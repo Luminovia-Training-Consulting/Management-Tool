@@ -1,0 +1,30 @@
+# Dependencies
+node_modules/
+
+# Nuxt & Nitro build artifacts
+.nuxt/
+.output/
+.nitro/
+.cache/
+dist/
+
+# Local runtime data (SQLite + uploaded PDFs)
+.data/
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# Environment secrets
+.env
+.env.*
+!.env.example
+
+# Tests & coverage
+playwright-report/
+test-results/
+coverage/
+
+# OS / editor noise
+.DS_Store
+Thumbs.db

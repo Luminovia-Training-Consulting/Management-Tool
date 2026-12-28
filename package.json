@@ -1,0 +1,45 @@
+{
+  "name": "luminovia-management-tool",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun --bun nuxt dev",
+    "build": "bun --bun nuxt build",
+    "preview": "bun .output/server/index.mjs",
+    "prepare": "bun --bun nuxt prepare",
+    "typecheck": "bun --bun nuxt typecheck",
+    "lint": "bunx oxlint",
+    "lint:fix": "bunx oxlint --fix",
+    "fmt": "bunx oxfmt",
+    "fmt:check": "bunx oxfmt --check",
+    "test": "bun test",
+    "test:e2e": "bunx playwright test",
+    "db:generate": "bun --bun drizzle-kit generate",
+    "db:migrate": "bun --bun drizzle-kit migrate",
+    "db:push": "bun --bun drizzle-kit push",
+    "db:studio": "bun --bun drizzle-kit studio"
+  },
+  "dependencies": {
+    "@date-fns/tz": "^1.5.0",
+    "@iconify-json/lucide": "^1.2.170",
+    "@nuxt/ui": "^4.13.3",
+    "date-fns": "^4.4.0",
+    "drizzle-orm": "^0.45.4",
+    "ical-generator": "^11.1.5",
+    "nodemailer": "^11.4.1",
+    "nuxt": "^4.7.1",
+    "nuxt-auth-utils": "^0.6.5",
+    "tailwindcss": "^4.3.5",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@types/bun": "^1.5.0",
+    "@types/nodemailer": "^8.0.2",
+    "drizzle-kit": "^0.31.11",
+    "oxfmt": "^0.85.0",
+    "oxlint": "^1.100.0",
+    "typescript": "^6.0.3",
+    "vue-tsc": "^3.4.5"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "unicorn", "oxc", "vue"],
+  "categories": {
+    "correctness": "error"
+  },
+  "ignorePatterns": [
+    ".nuxt/**",
+    ".output/**",
+    ".nitro/**",
+    ".data/**",
+    "data/**",
+    "dist/**",
+    "node_modules/**",
+    "drizzle/**",
+    "playwright-report/**",
+    "test-results/**"
+  ]
+}
