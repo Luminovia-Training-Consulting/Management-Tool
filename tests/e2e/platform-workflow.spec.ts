@@ -168,7 +168,7 @@ test('multi-role platform workflow from import through claim, rating, and invoic
 
     // Navigate calendar to the claimed course month and inspect day Slideover
     await navigateViaSidebar(page, 'Kalender', /\/calendar$/)
-    await expect(page.getByRole('heading', { name: 'Kalender' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Kalender', exact: true })).toBeVisible()
     await expect(
       page.getByRole('button', { name: /^\d{4}-\d{2}-\d{2} \(\d+\)$/ }).first(),
     ).toBeVisible()
