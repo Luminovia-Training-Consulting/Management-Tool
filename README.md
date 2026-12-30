@@ -145,6 +145,7 @@ Aufbewahrungsrichtlinie im Skript: `--keep-daily 14 --keep-weekly 4 --keep-month
 ## Dokumentation
 
 - [AGENTS.md](./AGENTS.md) — Verbindliche Architektur-Invarianten & 3-Rollen-Datenschutzmatrix
+- [docs/api.md](./docs/api.md) — Vollständige REST-API-Referenz (62 Endpunkte inkl. `/api/health` & `/api/openapi.json`)
 - [docs/architecture.md](./docs/architecture.md) — Systemarchitektur, Scheduler & ER-Diagramm
 - [docs/workflows.md](./docs/workflows.md) — End-to-End-Prozesse, Fristen (14/7 Tage) & Vergütung
 - [docs/json-schemas.md](./docs/json-schemas.md) — `luminovia.v1` JSON- & ZIP-Import/Export-Spezifikation

@@ -377,6 +377,15 @@ const steps = computed(() => [
           >
             {{ t('importExport.loadSample') }}
           </UButton>
+          <UButton
+            to="/api/import/sample-zip"
+            external
+            color="neutral"
+            variant="soft"
+            icon="i-lucide-archive"
+          >
+            {{ t('importExport.downloadSampleZip') }}
+          </UButton>
         </div>
       </div>
     </div>

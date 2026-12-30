@@ -2,6 +2,7 @@
 import {
   LUMINOVIA_TONES,
   euroToCentsSchema,
+  type FileCategory,
   type LuminoviaTone,
   type PayoutModeType,
   type UserRole,
@@ -38,17 +39,36 @@ interface CompanyRow {
   courseCount: number
 }
 
+interface DirectoryFileRow {
+  id: string
+  ownerUserId: string
+  ownerName: string
+  companyId: string | null
+  courseId: string | null
+  category: FileCategory
+  label: string
+  originalName: string
+  mimeType: string
+  sizeBytes: number
+  createdAt: string
+}
+
 const { locale, t } = useLocale()
 const { isAdmin } = useAuthSession()
 const toast = useToast()
 
 const SENTINEL_NONE = '__none__'
 
-const activeTab = ref<'lecturers' | 'companies'>('lecturers')
+const activeTab = ref<'lecturers' | 'companies' | 'files'>('lecturers')
 const search = ref('')
 const loading = ref(true)
 const lecturers = ref<LecturerRow[]>([])
 const companies = ref<CompanyRow[]>([])
+const allFiles = ref<DirectoryFileRow[]>([])
+
+const fileToDelete = ref<DirectoryFileRow | null>(null)
+const deleteFileConfirmOpen = ref(false)
+const deletingFile = ref(false)
 
 const selectedLecturerId = ref<string | null>(null)
 const slideoverOpen = ref(false)
@@ -114,15 +134,20 @@ const companySelectItems = computed(() => [
 async function loadDirectory() {
   loading.value = true
   try {
-    const [lecRes, compRes] = await Promise.all([
+    const [lecRes, compRes, filesRes] = await Promise.all([
       $fetch<LecturerRow[]>('/api/lecturers'),
       $fetch<CompanyRow[]>('/api/companies'),
+      isAdmin.value
+        ? $fetch<DirectoryFileRow[]>('/api/files').catch(() => [])
+        : Promise.resolve([]),
     ])
     lecturers.value = Array.isArray(lecRes) ? lecRes : []
     companies.value = Array.isArray(compRes) ? compRes : []
+    allFiles.value = Array.isArray(filesRes) ? filesRes : []
   } catch {
     lecturers.value = []
     companies.value = []
+    allFiles.value = []
   } finally {
     loading.value = false
   }
@@ -153,6 +178,76 @@ const filteredCompanies = computed(() => {
       c.contactEmail.toLowerCase().includes(q),
   )
 })
+
+const filteredFiles = computed(() => {
+  const q = search.value.trim().toLowerCase()
+  if (!q) return allFiles.value
+  return allFiles.value.filter(
+    (f) =>
+      f.label.toLowerCase().includes(q) ||
+      f.originalName.toLowerCase().includes(q) ||
+      f.ownerName.toLowerCase().includes(q) ||
+      f.category.toLowerCase().includes(q),
+  )
+})
+
+function formatSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function fileCategoryColor(
+  category: FileCategory,
+): 'primary' | 'success' | 'warning' | 'info' | 'neutral' {
+  switch (category) {
+    case 'cv':
+      return 'primary'
+    case 'qualification':
+      return 'info'
+    case 'invoice':
+      return 'warning'
+    case 'material':
+      return 'success'
+    default:
+      return 'neutral'
+  }
+}
+
+function fileCategoryLabel(category: FileCategory): string {
+  switch (category) {
+    case 'cv':
+      return 'CV'
+    case 'qualification':
+      return locale.value === 'en' ? 'Qualification' : 'Qualifikation'
+    case 'invoice':
+      return locale.value === 'en' ? 'Invoice' : 'Rechnung'
+    case 'material':
+      return locale.value === 'en' ? 'Material' : 'Material'
+  }
+}
+
+function promptDeleteFile(file: DirectoryFileRow) {
+  fileToDelete.value = file
+  deleteFileConfirmOpen.value = true
+}
+
+async function confirmDeleteFile() {
+  if (!fileToDelete.value) return
+  deletingFile.value = true
+  try {
+    await $fetch(`/api/files/${fileToDelete.value.id}`, { method: 'DELETE' })
+    toast.add({ color: 'success', title: t('profile.fileDeleted') })
+    deleteFileConfirmOpen.value = false
+    fileToDelete.value = null
+    await loadDirectory()
+  } catch (err) {
+    const e = err as { data?: { message?: string }; message?: string }
+    toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Delete failed' })
+  } finally {
+    deletingFile.value = false
+  }
+}
 
 function openLecturer(id: string) {
   selectedLecturerId.value = id
@@ -320,7 +415,7 @@ async function submitCompany() {
     <!-- Tabs + Search -->
     <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <div
-        class="flex items-center gap-1.5 rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface)] p-1.5"
+        class="flex flex-wrap items-center gap-1.5 rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface)] p-1.5"
       >
         <button
           type="button"
@@ -345,6 +440,19 @@ async function submitCompany() {
           @click="activeTab = 'companies'"
         >
           {{ t('directory.tabCompanies') }} ({{ companies.length }})
+        </button>
+        <button
+          v-if="isAdmin"
+          type="button"
+          class="cursor-pointer rounded-xl px-4 py-2 text-xs font-semibold transition-colors"
+          :class="
+            activeTab === 'files'
+              ? 'bg-[var(--lum-accent)] text-[var(--lum-primary)]'
+              : 'text-[var(--lum-muted)] hover:text-[var(--lum-fg)]'
+          "
+          @click="activeTab = 'files'"
+        >
+          {{ t('directory.tabFiles') }} ({{ allFiles.length }})
         </button>
       </div>
 
@@ -463,7 +571,7 @@ async function submitCompany() {
     </template>
 
     <!-- Companies Table -->
-    <template v-else>
+    <template v-else-if="activeTab === 'companies'">
       <div v-if="loading" class="lum-card space-y-3 p-5">
         <div v-for="n in 3" :key="n" class="shimmer-bar h-11 rounded-xl" />
       </div>
@@ -536,6 +644,135 @@ async function submitCompany() {
         </table>
       </div>
     </template>
+
+    <!-- Admin All Files Table -->
+    <template v-else-if="activeTab === 'files' && isAdmin">
+      <div v-if="loading" class="lum-card space-y-3 p-5">
+        <div v-for="n in 4" :key="n" class="shimmer-bar h-11 rounded-xl" />
+      </div>
+
+      <EmptyStateCard
+        v-else-if="filteredFiles.length === 0"
+        icon="i-lucide-folder-open"
+        :title="t('directory.noFiles')"
+      />
+
+      <div
+        v-else
+        tabindex="0"
+        role="region"
+        :aria-label="t('directory.tabFiles')"
+        class="lum-table-region lum-card"
+      >
+        <table class="w-full min-w-[780px] border-collapse text-left text-sm">
+          <thead class="border-b border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)]">
+            <tr>
+              <th
+                class="px-4 py-3 text-xs font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+              >
+                {{ t('profile.fileLabel') }}
+              </th>
+              <th
+                class="px-4 py-3 text-xs font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+              >
+                {{ locale === 'en' ? 'Owner' : 'Eigentümer' }}
+              </th>
+              <th
+                class="px-4 py-3 text-xs font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+              >
+                {{ t('profile.fileCategory') }}
+              </th>
+              <th
+                class="px-4 py-3 text-right text-xs font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+              >
+                {{ locale === 'en' ? 'Size' : 'Größe' }}
+              </th>
+              <th
+                class="px-4 py-3 text-xs font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+              >
+                {{ t('common.date') }}
+              </th>
+              <th
+                class="px-4 py-3 text-right text-xs font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+              >
+                {{ t('common.actions') }}
+              </th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-[var(--lum-hairline)]">
+            <tr v-for="file in filteredFiles" :key="file.id">
+              <td class="px-4 py-3">
+                <div class="flex items-center gap-2.5">
+                  <UIcon
+                    name="i-lucide-file-text"
+                    class="size-4 shrink-0 text-[var(--lum-primary)]"
+                  />
+                  <div class="min-w-0">
+                    <div class="truncate font-semibold text-[var(--lum-fg)]">
+                      {{ file.label || file.originalName }}
+                    </div>
+                    <div
+                      v-if="file.label && file.label !== file.originalName"
+                      class="font-mono-num truncate text-xs text-[var(--lum-muted)]"
+                    >
+                      {{ file.originalName }}
+                    </div>
+                  </div>
+                </div>
+              </td>
+              <td class="px-4 py-3 text-xs font-medium text-[var(--lum-fg)]">
+                {{ file.ownerName }}
+              </td>
+              <td class="px-4 py-3">
+                <UBadge :color="fileCategoryColor(file.category)" variant="subtle" size="sm">
+                  {{ fileCategoryLabel(file.category) }}
+                </UBadge>
+              </td>
+              <td class="font-mono-num px-4 py-3 text-right text-xs text-[var(--lum-muted)]">
+                {{ formatSize(file.sizeBytes) }}
+              </td>
+              <td class="font-mono-num px-4 py-3 text-xs text-[var(--lum-muted)]">
+                {{ file.createdAt.slice(0, 10) }}
+              </td>
+              <td class="px-4 py-3 text-right">
+                <div class="inline-flex items-center gap-1">
+                  <UButton
+                    :to="`/api/files/${file.id}`"
+                    external
+                    color="neutral"
+                    variant="ghost"
+                    size="xs"
+                    icon="i-lucide-download"
+                    :aria-label="t('common.download')"
+                  />
+                  <UButton
+                    color="error"
+                    variant="ghost"
+                    size="xs"
+                    icon="i-lucide-trash-2"
+                    :aria-label="t('common.delete')"
+                    @click="promptDeleteFile(file)"
+                  />
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </template>
+
+    <ConfirmActionModal
+      v-model:open="deleteFileConfirmOpen"
+      :title="t('common.confirmDeleteTitle')"
+      :description="
+        fileToDelete
+          ? `${fileToDelete.label || fileToDelete.originalName} — ${t('common.confirmDeleteDesc')}`
+          : t('common.confirmDeleteDesc')
+      "
+      danger
+      :loading="deletingFile"
+      @confirm="confirmDeleteFile"
+    />
 
     <LecturerDirectorySlideover
       v-model:open="slideoverOpen"

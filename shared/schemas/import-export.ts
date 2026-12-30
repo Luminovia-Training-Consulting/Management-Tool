@@ -7,6 +7,8 @@ export const IMPORT_EXPORT_SCHEMA_VERSION = 'luminovia.v1' as const
 export const EXPORT_ENTITIES = [
   'courses',
   'templates',
+  'companies',
+  'lecturers',
   'finance',
   'invoices',
   'logs',
@@ -17,6 +19,29 @@ export const EXPORT_ENTITIES = [
 ] as const
 export type ExportEntity = (typeof EXPORT_ENTITIES)[number]
 export const exportEntitySchema = z.enum(EXPORT_ENTITIES)
+
+export const UNIVERSAL_IMPORT_ENTITIES = [
+  'courses',
+  'templates',
+  'companies',
+  'invoices',
+  'ratings',
+  'tickets',
+  'wiki',
+  'logs',
+  'bundle',
+] as const
+export type UniversalImportEntity = (typeof UNIVERSAL_IMPORT_ENTITIES)[number]
+export const universalImportEntitySchema = z.enum(UNIVERSAL_IMPORT_ENTITIES)
+
+export const universalEntityImportSchema = z.object({
+  schemaVersion: z.literal(IMPORT_EXPORT_SCHEMA_VERSION).optional(),
+  entity: universalImportEntitySchema,
+  exportedAt: z.string().optional(),
+  items: z.array(z.unknown()).optional(),
+  data: z.unknown().optional(),
+})
+export type UniversalEntityImportInput = z.infer<typeof universalEntityImportSchema>
 
 export const IMPORT_TARGET_MODES = ['draft', 'published', 'assigned', 'template'] as const
 export type ImportTargetMode = (typeof IMPORT_TARGET_MODES)[number]

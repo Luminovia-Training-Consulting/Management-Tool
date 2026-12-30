@@ -23,7 +23,6 @@ interface FinanceSummary {
 const { locale, t } = useLocale()
 const { user, isAdmin, isLecturer, isCompany } = useAuthSession()
 
-const currentYear = 2027
 const courses = ref<CourseItem[]>([])
 const summary = ref<FinanceSummary | null>(null)
 const loading = ref(true)
@@ -36,7 +35,7 @@ async function loadDashboard() {
   try {
     const [courseRes, summaryRes] = await Promise.all([
       $fetch<CourseItem[]>('/api/courses'),
-      $fetch<FinanceSummary>('/api/finance/summary', { query: { year: currentYear } }),
+      $fetch<FinanceSummary>('/api/finance/summary'),
     ])
     courses.value = Array.isArray(courseRes) ? courseRes : []
     summary.value = summaryRes
@@ -71,13 +70,14 @@ const kpis = computed(() => {
   const s = summary.value
   const avgLabel =
     s?.avgRating !== null && s?.avgRating !== undefined ? `${s.avgRating.toFixed(1)} / 5` : '–'
+  const allYearsLabel = t('finance.allYears')
 
   if (isAdmin.value) {
     return [
       {
         label: t('dashboard.activeCourses'),
         value: activeCount.value,
-        sub: `${s?.totalCourses ?? 0} ${t('finance.coursesCount')} (${currentYear})`,
+        sub: `${s?.totalCourses ?? 0} ${t('finance.coursesCount')} (${allYearsLabel})`,
         icon: 'i-lucide-book-open',
         tone: 'blue' as const,
         mono: true,
@@ -85,7 +85,7 @@ const kpis = computed(() => {
       {
         label: t('dashboard.totalRevenue'),
         value: formatEuroCents(s?.totalRevenueCents ?? 0, locale.value),
-        sub: String(currentYear),
+        sub: allYearsLabel,
         icon: 'i-lucide-trending-up',
         tone: 'mint' as const,
         mono: true,
@@ -122,13 +122,13 @@ const kpis = computed(() => {
       {
         label: t('dashboard.totalEarnings'),
         value: formatEuroCents(s?.totalEarnedCents ?? 0, locale.value),
-        sub: String(currentYear),
+        sub: allYearsLabel,
         icon: 'i-lucide-wallet',
         tone: 'mint' as const,
         mono: true,
       },
       {
-        label: t('dashboard.utilization', { year: currentYear }),
+        label: t('dashboard.utilization', { year: allYearsLabel }),
         value: `${(s?.utilizationPercent ?? 0).toFixed(1)}%`,
         sub: `${s?.taughtDays ?? 0} / 220 ${t('finance.daysCount')}`,
         icon: 'i-lucide-trending-up',
@@ -150,7 +150,7 @@ const kpis = computed(() => {
     {
       label: t('dashboard.activeCourses'),
       value: s?.totalCourses ?? activeCount.value,
-      sub: String(currentYear),
+      sub: allYearsLabel,
       icon: 'i-lucide-book-open',
       tone: 'blue' as const,
       mono: true,
@@ -166,7 +166,7 @@ const kpis = computed(() => {
     {
       label: t('dashboard.totalCost'),
       value: formatEuroCents(s?.totalSpendCents ?? 0, locale.value),
-      sub: String(currentYear),
+      sub: allYearsLabel,
       icon: 'i-lucide-wallet',
       tone: 'mint' as const,
       mono: true,

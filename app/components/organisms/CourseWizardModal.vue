@@ -782,7 +782,7 @@ const wizardSteps = computed(() => [
             </div>
           </div>
 
-          <UFormField :label="t('courses.status')">
+          <UFormField :label="t('common.status')">
             <USelect
               v-model="targetStatus"
               :items="statusOptions"

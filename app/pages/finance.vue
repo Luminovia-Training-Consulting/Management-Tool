@@ -60,16 +60,18 @@ interface FinanceSummary {
 
 const { locale, t } = useLocale()
 const { isAdmin, isLecturer, isCompany } = useAuthSession()
+const route = useRoute()
 const toast = useToast()
 
 const SENTINEL_NONE = '__none__'
 
-const selectedYear = ref('2027')
-const yearOptions = [
-  { label: '2027', value: '2027' },
+const selectedYear = ref('all')
+const yearOptions = computed(() => [
+  { label: t('finance.allYears'), value: 'all' },
   { label: '2026', value: '2026' },
+  { label: '2027', value: '2027' },
   { label: '2028', value: '2028' },
-]
+])
 
 const loading = ref(true)
 const summary = ref<FinanceSummary | null>(null)
@@ -85,6 +87,10 @@ const invoiceCourseId = ref<string>(SENTINEL_NONE)
 const invoiceNotes = ref('')
 const invoiceFile = ref<File | null>(null)
 
+function formatFeeEuroInput(cents: number): string {
+  return (cents / 100).toFixed(2).replace('.', locale.value === 'de' ? ',' : '.')
+}
+
 const courseOptions = computed(() => [
   {
     label: locale.value === 'en' ? '— No linked course —' : '— Kein Kurs verknüpft —',
@@ -96,12 +102,20 @@ const courseOptions = computed(() => [
   })),
 ])
 
+watch(invoiceCourseId, (courseId) => {
+  if (courseId === SENTINEL_NONE || invoiceAmountEuro.value.trim()) return
+  const matched = lecturerCourses.value.find((c) => c.id === courseId)
+  if (matched && typeof matched.lecturerFeeCents === 'number') {
+    invoiceAmountEuro.value = formatFeeEuroInput(matched.lecturerFeeCents)
+  }
+})
+
 async function loadFinance() {
   loading.value = true
   try {
     const reqs: Promise<unknown>[] = [
       $fetch<FinanceSummary>('/api/finance/summary', {
-        query: { year: Number(selectedYear.value) },
+        query: selectedYear.value === 'all' ? undefined : { year: Number(selectedYear.value) },
       }),
     ]
     if (isAdmin.value || isLecturer.value) {
@@ -125,7 +139,20 @@ async function loadFinance() {
   }
 }
 
-onMounted(loadFinance)
+onMounted(async () => {
+  await loadFinance()
+  const rawCourseId = route.query.invoiceCourseId
+  if (isLecturer.value && typeof rawCourseId === 'string' && rawCourseId.trim()) {
+    const matched = lecturerCourses.value.find((c) => c.id === rawCourseId.trim())
+    if (matched) {
+      openUploadModal()
+      invoiceCourseId.value = matched.id
+      if (typeof matched.lecturerFeeCents === 'number') {
+        invoiceAmountEuro.value = formatFeeEuroInput(matched.lecturerFeeCents)
+      }
+    }
+  }
+})
 watch(selectedYear, loadFinance)
 
 const kpis = computed(() => {
@@ -304,7 +331,7 @@ const companyPerLecturer = computed<CompanyPerLecturer[]>(() =>
       tone="mint"
     >
       <template #actions>
-        <USelect v-model="selectedYear" :items="yearOptions" value-key="value" class="w-28" />
+        <USelect v-model="selectedYear" :items="yearOptions" value-key="value" class="w-36" />
         <UButton
           to="/api/export/finance"
           external
@@ -349,7 +376,11 @@ const companyPerLecturer = computed<CompanyPerLecturer[]>(() =>
     <section v-if="isLecturer && summary" class="lum-card space-y-3 p-5">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h2 class="font-display text-sm font-bold text-[var(--lum-fg)]">
-          {{ t('dashboard.utilization', { year: selectedYear }) }}
+          {{
+            t('dashboard.utilization', {
+              year: selectedYear === 'all' ? t('finance.allYears') : selectedYear,
+            })
+          }}
         </h2>
         <span class="font-mono-num text-sm font-bold text-[var(--lum-primary)]">
           {{ (summary.utilizationPercent ?? 0).toFixed(1) }}% ({{ summary.taughtDays ?? 0 }} / 220
@@ -566,8 +597,10 @@ const companyPerLecturer = computed<CompanyPerLecturer[]>(() =>
           </UFormField>
           <UFormField :label="t('finance.pdfFile')">
             <input
+              id="invoice-pdf-file"
               type="file"
               accept="application/pdf,.pdf"
+              :aria-label="t('finance.pdfFile')"
               class="block w-full rounded-xl border border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)] px-3 py-2 text-xs text-[var(--lum-fg)] file:mr-3 file:rounded-lg file:border-0 file:bg-[var(--lum-accent)] file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-[var(--lum-primary)]"
               @change="onPdfSelected"
             />

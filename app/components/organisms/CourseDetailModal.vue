@@ -41,6 +41,13 @@ const rejectReason = ref('')
 const rejectBlockLecturer = ref(false)
 const rejecting = ref(false)
 
+const completing = ref(false)
+
+const ratingOpen = ref(false)
+const ratingStars = ref(5)
+const ratingComment = ref('')
+const savingRating = ref(false)
+
 watch(
   () => [open.value, props.course?.id],
   () => {
@@ -51,6 +58,10 @@ watch(
     rejectOpen.value = false
     rejectReason.value = ''
     rejectBlockLecturer.value = false
+    completing.value = false
+    ratingOpen.value = false
+    ratingStars.value = 5
+    ratingComment.value = ''
   },
 )
 
@@ -74,6 +85,34 @@ const isOwnAssignedCourseForLecturer = computed(
       props.course &&
       props.course.lecturerId === user.value?.id &&
       props.course.status === 'assigned',
+    ),
+)
+
+const canMarkCompleted = computed(() =>
+  Boolean(
+    props.course &&
+    props.course.status === 'assigned' &&
+    (isOwnAssignedCourseForLecturer.value || canManageCourse.value),
+  ),
+)
+
+const canCreateCourseInvoice = computed(
+  () =>
+    isLecturer.value &&
+    Boolean(
+      props.course &&
+      props.course.lecturerId === user.value?.id &&
+      (props.course.status === 'assigned' || props.course.status === 'completed'),
+    ),
+)
+
+const canRateCourseLecturer = computed(
+  () =>
+    canManageCourse.value &&
+    Boolean(
+      props.course &&
+      props.course.lecturerId &&
+      (props.course.status === 'assigned' || props.course.status === 'completed'),
     ),
 )
 
@@ -259,6 +298,59 @@ async function handleDelete() {
     toast.add({ color: 'error', title: parsed.message })
   } finally {
     deleting.value = false
+  }
+}
+
+async function handleMarkCompleted() {
+  if (!props.course) return
+  actionError.value = null
+  completing.value = true
+  try {
+    const updated = await $fetch<CourseItem>(`/api/courses/${props.course.id}/complete`, {
+      method: 'POST',
+    })
+    toast.add({
+      color: 'success',
+      title: t('courses.completedSuccess'),
+    })
+    emit('updated', updated)
+    open.value = false
+  } catch (err) {
+    const parsed = extractErrorMessage(err)
+    actionError.value = parsed.message
+    toast.add({ color: 'error', title: parsed.message })
+  } finally {
+    completing.value = false
+  }
+}
+
+async function handleSubmitCourseRating() {
+  if (!props.course?.lecturerId || !ratingComment.value.trim()) return
+  actionError.value = null
+  savingRating.value = true
+  try {
+    await $fetch('/api/ratings', {
+      method: 'POST',
+      body: {
+        lecturerId: props.course.lecturerId,
+        courseId: props.course.id,
+        stars: ratingStars.value,
+        comment: ratingComment.value.trim(),
+      },
+    })
+    toast.add({
+      color: 'success',
+      title: locale.value === 'en' ? 'Rating saved.' : 'Bewertung gespeichert.',
+    })
+    ratingStars.value = 5
+    ratingComment.value = ''
+    ratingOpen.value = false
+  } catch (err) {
+    const parsed = extractErrorMessage(err)
+    actionError.value = parsed.message
+    toast.add({ color: 'error', title: parsed.message })
+  } finally {
+    savingRating.value = false
   }
 }
 </script>
@@ -605,50 +697,132 @@ async function handleDelete() {
             </UButton>
           </div>
         </div>
+
+        <!-- Admin / Company Inline Lecturer Rating Panel -->
+        <div
+          v-if="canRateCourseLecturer"
+          class="space-y-3 rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)] p-4"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2 text-xs font-semibold text-[var(--lum-fg)]">
+              <UIcon name="i-lucide-star" class="size-4 text-amber-500" />
+              <span>{{ t('courses.rateCourseLecturer') }}</span>
+            </div>
+            <UButton
+              color="primary"
+              variant="soft"
+              size="xs"
+              :icon="ratingOpen ? 'i-lucide-chevron-up' : 'i-lucide-star'"
+              @click="ratingOpen = !ratingOpen"
+            >
+              {{ ratingOpen ? t('common.close') : t('directory.addRating') }}
+            </UButton>
+          </div>
+
+          <div v-if="ratingOpen" class="space-y-3 border-t border-[var(--lum-hairline)] pt-3">
+            <UFormField :label="t('directory.starsLabel')">
+              <StarRatingInput v-model="ratingStars" />
+            </UFormField>
+            <UFormField :label="t('directory.commentLabel')" required>
+              <UTextarea
+                v-model="ratingComment"
+                :rows="2"
+                class="w-full"
+                :placeholder="
+                  locale === 'en'
+                    ? 'Feedback on teaching quality, punctuality, and organization…'
+                    : 'Feedback zu Unterrichtsqualität, Zuverlässigkeit und Organisation…'
+                "
+              />
+            </UFormField>
+            <div class="flex justify-end gap-2">
+              <UButton color="neutral" variant="outline" size="sm" @click="ratingOpen = false">
+                {{ t('common.cancel') }}
+              </UButton>
+              <UButton
+                color="primary"
+                size="sm"
+                icon="i-lucide-star"
+                :disabled="!ratingComment.trim()"
+                :loading="savingRating"
+                @click="handleSubmitCourseRating"
+              >
+                {{ t('directory.addRating') }}
+              </UButton>
+            </div>
+          </div>
+        </div>
       </div>
     </template>
 
     <template #footer>
       <div class="flex w-full flex-wrap items-center justify-between gap-2">
-        <div v-if="course && canManageCourse" class="flex flex-wrap items-center gap-2">
+        <div
+          v-if="course && (canManageCourse || canMarkCompleted || canCreateCourseInvoice)"
+          class="flex flex-wrap items-center gap-2"
+        >
           <UButton
+            v-if="canMarkCompleted"
+            color="success"
+            variant="soft"
+            size="sm"
+            icon="i-lucide-check-check"
+            :loading="completing"
+            @click="handleMarkCompleted"
+          >
+            {{ t('courses.markCompleted') }}
+          </UButton>
+          <UButton
+            v-if="canCreateCourseInvoice"
+            :to="`/finance?invoiceCourseId=${course.id}`"
             color="primary"
             variant="soft"
             size="sm"
-            icon="i-lucide-pencil"
-            @click="emit('edit', course)"
+            icon="i-lucide-file-up"
+            @click="open = false"
           >
-            {{ t('common.edit') }}
+            {{ t('courses.createCourseInvoice') }}
           </UButton>
-          <UButton
-            color="neutral"
-            variant="outline"
-            size="sm"
-            icon="i-lucide-bookmark-plus"
-            :loading="savingTemplate"
-            @click="handleSaveTemplate"
-          >
-            {{ t('courses.saveAsTemplate') }}
-          </UButton>
-          <UButton
-            v-if="course.lecturerId"
-            color="warning"
-            variant="soft"
-            size="sm"
-            icon="i-lucide-ban"
-            @click="rejectOpen = !rejectOpen"
-          >
-            {{ t('courses.rejectLecturer') }}
-          </UButton>
-          <UButton
-            color="error"
-            variant="soft"
-            size="sm"
-            icon="i-lucide-trash-2"
-            @click="deleteConfirmOpen = true"
-          >
-            {{ t('common.delete') }}
-          </UButton>
+          <template v-if="canManageCourse">
+            <UButton
+              color="primary"
+              variant="soft"
+              size="sm"
+              icon="i-lucide-pencil"
+              @click="emit('edit', course)"
+            >
+              {{ t('common.edit') }}
+            </UButton>
+            <UButton
+              color="neutral"
+              variant="outline"
+              size="sm"
+              icon="i-lucide-bookmark-plus"
+              :loading="savingTemplate"
+              @click="handleSaveTemplate"
+            >
+              {{ t('courses.saveAsTemplate') }}
+            </UButton>
+            <UButton
+              v-if="course.lecturerId"
+              color="warning"
+              variant="soft"
+              size="sm"
+              icon="i-lucide-ban"
+              @click="rejectOpen = !rejectOpen"
+            >
+              {{ t('courses.rejectLecturer') }}
+            </UButton>
+            <UButton
+              color="error"
+              variant="soft"
+              size="sm"
+              icon="i-lucide-trash-2"
+              @click="deleteConfirmOpen = true"
+            >
+              {{ t('common.delete') }}
+            </UButton>
+          </template>
         </div>
         <div v-else />
 

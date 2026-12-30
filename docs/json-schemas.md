@@ -19,8 +19,11 @@ Jeder Export verwendet einen standardisierten JSON-Umschlag:
 
 - **`schemaVersion`**: Konstant `"luminovia.v1"` (`IMPORT_EXPORT_SCHEMA_VERSION`). Beim Import optional, wenn gesetzt aber strikt `"luminovia.v1"`.
 - **`entity`**: Eine der `EXPORT_ENTITIES`:
-  `courses` | `templates` | `finance` | `invoices` | `logs` | `ratings` | `tickets` | `wiki` | `bundle`
-- **`items`** (beim Kurs-Import alternativ **`courses`**): Array der Datensätze.
+  `courses` | `templates` | `companies` | `lecturers` | `finance` | `invoices` | `logs` | `ratings` | `tickets` | `wiki` | `bundle`
+- **`UNIVERSAL_IMPORT_ENTITIES`** (`POST /api/import/entity`):
+  `courses` | `templates` | `companies` | `invoices` | `ratings` | `tickets` | `wiki` | `logs` | `bundle` _(Hinweis: `lecturers` und `finance` sind bewusst export-only.)_
+- **`items`** (beim Kurs-Import alternativ **`courses`**): Array der Datensätze für Listen-Entitäten.
+- **`data`**: Objekt-Payload für strukturierte Entitäten wie `finance`, `logs` (`{ auditLogs, jobs }`) und `bundle`.
 
 ### Datenschutz beim Export
 
@@ -140,35 +143,97 @@ Basiert auf `SAMPLE_COURSE_IMPORT_JSON` in `shared/schemas/import-export.ts` (er
 }
 ```
 
-### 3.3 `finance` (Admin-Sicht mit Marge)
+### 3.3 `companies` (Export & Roundtrip-Import)
+
+Nur für `admin` und `company` (für `company` auf das eigene Unternehmen begrenzt; `lecturer` erhält `403 FORBIDDEN`):
+
+```json
+{
+  "schemaVersion": "luminovia.v1",
+  "entity": "companies",
+  "exportedAt": "2027-03-01T09:00:00.000Z",
+  "items": [
+    {
+      "id": "comp-cbw",
+      "code": "CBW",
+      "name": "CBW Hamburg",
+      "labelTone": "blue",
+      "contactPerson": "Laura Meyer",
+      "contactEmail": "cbw@luminovia.de",
+      "phone": "+49 40 123456",
+      "website": "https://cbw.example",
+      "address": "Hamburg",
+      "defaultHasCredentials": true,
+      "courseCount": 5,
+      "blockedLecturerIds": []
+    }
+  ]
+}
+```
+
+### 3.4 `lecturers` (Export)
+
+Export-only (`GET /api/export/lecturers`, nicht für `lecturer` zugänglich; `403 FORBIDDEN`). Für `company` werden `payoutMode`, `payoutValue` und `blockedByCompanyIds` strikt entfernt:
+
+```json
+{
+  "schemaVersion": "luminovia.v1",
+  "entity": "lecturers",
+  "exportedAt": "2027-03-01T09:00:00.000Z",
+  "items": [
+    {
+      "id": "usr-dozent-1",
+      "email": "dozent@luminovia.de",
+      "name": "Dr. Anna Weber",
+      "isActive": true,
+      "headline": "Senior Cloud & TypeScript Trainerin",
+      "bio": "Langjährige Praxis in Nuxt 4 und SQLite.",
+      "qualificationsText": "M.Sc. Informatik",
+      "skills": ["TypeScript", "Nuxt 4", "SQLite"],
+      "phone": "+49 40 987654",
+      "city": "Hamburg",
+      "website": "https://anna-weber.example",
+      "payoutMode": "percent",
+      "payoutValue": 5000,
+      "avgRating": 4.9,
+      "ratingCount": 7,
+      "assignedCoursesCount": 4,
+      "blockedByCompanyIds": []
+    }
+  ]
+}
+```
+
+### 3.5 `finance` (Admin-Sicht mit Marge)
+
+`GET /api/export/finance` liefert das rollenspezifische Zusammenfassungsobjekt unter `data` (`AdminFinanceSummaryDto`, `CompanyFinanceSummaryDto` oder `LecturerFinanceSummaryDto`):
 
 ```json
 {
   "schemaVersion": "luminovia.v1",
   "entity": "finance",
   "exportedAt": "2027-03-01T09:00:00.000Z",
-  "items": [
-    {
-      "courseId": "crs-2027-014",
-      "courseCode": "LUM-2027-014",
-      "title": "TypeScript & Nuxt 4 Architektur",
-      "companyCode": "CBW",
-      "lecturerEmail": "dozent@luminovia.de",
-      "status": "completed",
-      "firstStartDate": "2027-03-15",
-      "lastEndDate": "2027-03-16",
-      "totalDays": 2,
-      "companyPriceCents": 400000,
-      "lecturerFeeCents": 200000,
-      "marginCents": 200000
-    }
-  ]
+  "data": {
+    "role": "admin",
+    "year": null,
+    "totalRevenueCents": 1200000,
+    "totalLecturerFeesCents": 600000,
+    "totalProfitCents": 600000,
+    "totalCourses": 3,
+    "openInvoicesCount": 1,
+    "openInvoicesCents": 200000,
+    "paidInvoicesCents": 400000,
+    "avgRating": 4.9,
+    "perLecturer": [],
+    "perCompany": [],
+    "monthlySeries": []
+  }
 }
 ```
 
-_(Hinweis: Für `company` entfallen `lecturerFeeCents` und `marginCents`; für `lecturer` entfallen `companyPriceCents` und `marginCents`.)_
+_(Hinweis: Für `company` liefert `data` ausschließlich `totalSpendCents`, `upcomingCourses` und `monthlySpend` ohne `lecturerFeeCents` oder `marginCents`; für `lecturer` ausschließlich `totalEarnedCents`, `paidCents`, `openInvoicesCents` und `monthlyEarnings`.)_
 
-### 3.4 `invoices` (Rechnungen)
+### 3.6 `invoices` (Rechnungen)
 
 ```json
 {
@@ -192,33 +257,38 @@ _(Hinweis: Für `company` entfallen `lecturerFeeCents` und `marginCents`; für `
 }
 ```
 
-### 3.5 `logs` (Audit-Protokolle)
+### 3.7 `logs` (Audit-Protokolle & Outbox-Jobs)
+
+Nur für `admin` (`403 FORBIDDEN` für `company` und `lecturer`). Exportiert bis zu 500 Audit-Einträge und 500 Jobs unter `data`:
 
 ```json
 {
   "schemaVersion": "luminovia.v1",
   "entity": "logs",
   "exportedAt": "2027-03-22T09:00:00.000Z",
-  "items": [
-    {
-      "id": "log-0192",
-      "actorUserId": "usr-admin-1",
-      "actorEmail": "admin@luminovia.de",
-      "actorRole": "admin",
-      "action": "invoice.paid",
-      "entityType": "invoice",
-      "entityId": "inv-2027-009",
-      "summary": "Rechnung RE-2027-0042 als bezahlt markiert (2.000,00 €)",
-      "detailsJson": "{\"previousStatus\":\"open\",\"status\":\"paid\"}",
-      "createdAt": "2027-03-22T08:30:00.000Z"
-    }
-  ]
+  "data": {
+    "auditLogs": [
+      {
+        "id": "log-0192",
+        "actorUserId": "usr-admin-1",
+        "actorEmail": "admin@luminovia.de",
+        "actorRole": "admin",
+        "action": "invoice.status_updated",
+        "entityType": "invoice",
+        "entityId": "inv-2027-009",
+        "summary": "Updated invoice RE-2027-0042 to paid",
+        "details": { "status": "paid", "paidAt": "2027-03-22T08:30:00.000Z" },
+        "createdAt": "2027-03-22T08:30:00.000Z"
+      }
+    ],
+    "jobs": []
+  }
 }
 ```
 
-### 3.6 Guided Import Execution Request (`executeImportRequestSchema`)
+### 3.8 Guided Import Execution Request (`executeImportRequestSchema`)
 
-Maximal **500 Items** pro Aufruf. Globale Werte gelten als Fallback für Einträge ohne eigenes `override*`:
+Maximal **500 Items** pro Aufruf (`POST /api/import/execute`). Globale Werte gelten als Fallback für Einträge ohne eigenes `override*`:
 
 ```json
 {
@@ -249,18 +319,76 @@ Maximal **500 Items** pro Aufruf. Globale Werte gelten als Fallback für Einträ
 }
 ```
 
+### 3.9 Universeller Roundtrip-Import (`POST /api/import/entity`)
+
+Akzeptiert entweder **`multipart/form-data`** (`file` als `.json`, max. **20 MB**) oder **`application/json`** (direkt als `universalEntityImportSchema`-Envelope oder gewrappt in `{ "json": ... }`). Schema: `schemaVersion: "luminovia.v1"` optional, `entity`, optional `exportedAt`, sowie `items` für Listen-Entitäten bzw. `data` für `logs` und `bundle`. Die gesamte Operation läuft in einer synchronen `IMMEDIATE`-Transaktion und schreibt einen Audit-Log-Eintrag (`import.entity_executed`):
+
+| `entity`    | Quellfeld | Rollenrechte / Verhalten                                                                                                                                                                |
+| ----------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `courses`   | `items`   | `admin`, `company` (`lecturer` → `403 FORBIDDEN`) — legt Kurse an (inkl. Terminsessions & Firmen-/Dozentenauflösung)                                                                    |
+| `templates` | `items`   | `admin`, `company` (`lecturer` → `403 FORBIDDEN`) — legt Kursvorlagen an                                                                                                                |
+| `companies` | `items`   | `admin` (`company`/`lecturer` → `403 FORBIDDEN`) — legt/aktualisiert Partnerunternehmen per `code` (`createCompanySchema`)                                                              |
+| `invoices`  | `items`   | `admin`, `lecturer` (`company` → `403 FORBIDDEN`) — importiert Rechnungsdatensätze (`status`: `open` \| `paid` \| `rejected`)                                                           |
+| `ratings`   | `items`   | `admin`, `company` (`lecturer` → `403 FORBIDDEN`) — importiert Dozentenbewertungen (1–5 Sterne)                                                                                         |
+| `tickets`   | `items`   | Alle Rollen (`admin`, `company`, `lecturer`) — importiert Support-Tickets inkl. Nachrichten                                                                                             |
+| `wiki`      | `items`   | `admin` (`company`/`lecturer` → `403 FORBIDDEN`) — Upsert zweisprachiger Wiki-Artikel per `slug` (`wikiArticleSchema`)                                                                  |
+| `logs`      | `data`    | `admin` (`company`/`lecturer` → `403 FORBIDDEN`) — akzeptiert `items[]`, `data[]` oder `data.auditLogs[]` (append-only)                                                                 |
+| `bundle`    | `data`    | Alle Rollen — importiert jede in `data` enthaltene Entität, für die der Aufrufer berechtigt ist (`companies`, `wiki`, `templates`, `courses`, `invoices`, `ratings`, `tickets`, `logs`) |
+
+Beispiel-Anfrage (`wiki`):
+
+```json
+{
+  "schemaVersion": "luminovia.v1",
+  "entity": "wiki",
+  "items": [
+    {
+      "slug": "schnellstart-universeller-import",
+      "category": "import_export",
+      "tone": "peach",
+      "titleDe": "Schnellstart: Universeller JSON-Import",
+      "titleEn": "Quickstart: Universal JSON Import",
+      "summaryDe": "So importierst du luminovia.v1 JSON-Dateien rollenbasiert.",
+      "summaryEn": "How to import luminovia.v1 JSON envelopes with role checks.",
+      "bodyDe": "Lade eine exportierte JSON-Datei hoch oder füge sie direkt ein.",
+      "bodyEn": "Upload an exported JSON file or paste it directly.",
+      "sortOrder": 90
+    }
+  ]
+}
+```
+
+Antwort (`201 Created`):
+
+```json
+{
+  "entity": "wiki",
+  "importedCount": 1,
+  "details": {
+    "wiki": 1
+  }
+}
+```
+
 ---
 
-## 4. ZIP-Batch-Import & Export-Bundle
+## 4. ZIP-Batch-Import, Export-Bundle & Beispiel-Archiv
 
 Der reine TypeScript-ZIP-Handler in [`shared/utils/zip.ts`](../shared/utils/zip.ts) nutzt `node:zlib` (Methoden **Stored `0`** und **Deflate `8`**) mit UTF-8-Dateinamen.
+
+- **`GET /api/export/courses?format=zip`:** Exportiert alle sichtbaren Kurse als ZIP (`manifest.json` + `courses/<CODE>.json`).
+- **`GET /api/import/sample-zip`:** Authentifizierter Endpunkt (`requireActor`), liefert `luminovia-sample-courses.zip` (`application/zip`) mit 3 gültigen Beispiel-Kursdateien (`courses/course-1.json`, `courses/course-2.json`, `courses/course-3.json`) zum sofortigen Testen des geführten Import-Wizards (`POST /api/import/parse` → `POST /api/import/execute`).
 
 ### Empfohlene Bundle-Struktur
 
 ```text
 luminovia-bundle-2027-03-01.zip
-├── courses.json
+├── manifest.json
+├── courses/
+│   └── KRS-2027-0001.json
 ├── templates.json
+├── companies.json
+├── lecturers.json
 ├── finance.json
 ├── invoices.json
 ├── ratings.json
@@ -269,7 +397,7 @@ luminovia-bundle-2027-03-01.zip
 └── logs.json
 ```
 
-Beliebige Unterordner (z. B. `courses/batch-a.json`) werden beim Import rekursiv eingescannt.
+Beliebige Unterordner (z. B. `courses/batch-a.json`) werden beim Import rekursiv eingescannt; `manifest.json` ohne `items`/`courses`/`sessions` wird automatisch übersprungen.
 
 ### Sicherheits- & Größenlimits beim ZIP-Import
 
@@ -280,4 +408,5 @@ Beliebige Unterordner (z. B. `courses/batch-a.json`) werden beim Import rekursiv
 | Kompressionsmethoden             | Ausschließlich Stored (`0`) und Deflate (`8`)                                             |
 | Max. Größe pro `.json`-Eintrag   | **10 MB** (erzwungen via `inflateRawSync(..., { maxOutputLength })`)                      |
 | Max. entpackte Gesamtgröße       | **50 MB** pro Archiv                                                                      |
+| Max. Upload-Größe (Parse-Route)  | **20 MB** (`POST /api/import/parse`)                                                      |
 | Max. Kurse pro Import-Ausführung | **500 Einträge** (`executeImportRequestSchema`)                                           |

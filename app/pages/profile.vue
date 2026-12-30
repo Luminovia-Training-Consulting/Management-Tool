@@ -53,6 +53,17 @@ interface UserFile {
   createdAt: string
 }
 
+interface ReceivedRating {
+  id: string
+  courseId: string | null
+  courseCode: string | null
+  companyName: string | null
+  authorName: string
+  stars: number
+  comment: string
+  createdAt: string
+}
+
 const { locale, t } = useLocale()
 const { isAdmin, isLecturer, isCompany, refreshSession } = useAuthSession()
 const toast = useToast()
@@ -63,6 +74,8 @@ const saving = ref(false)
 const rotatingIcs = ref(false)
 const profileData = ref<ProfileResponse | null>(null)
 const myFiles = ref<UserFile[]>([])
+const myRatings = ref<ReceivedRating[]>([])
+const docFileInputRef = ref<HTMLInputElement | null>(null)
 
 // Lecturer fields
 const lecForm = reactive({
@@ -89,7 +102,7 @@ const compForm = reactive({
 })
 
 // Upload file
-const uploadCategory = ref<FileCategory>('cv')
+const uploadCategory = ref<FileCategory>(isCompany.value ? 'material' : 'cv')
 const uploadLabel = ref('')
 const uploadFileObj = ref<File | null>(null)
 const uploadingFile = ref(false)
@@ -101,11 +114,21 @@ const toneItems = computed(() =>
   })),
 )
 
-const fileCategoryItems = computed(() => [
-  { label: t('profile.catCv'), value: 'cv' },
-  { label: t('profile.catQualification'), value: 'qualification' },
-  { label: t('profile.catMaterial'), value: 'material' },
-])
+const fileCategoryItems = computed(() =>
+  isCompany.value
+    ? [{ label: t('profile.catMaterial'), value: 'material' }]
+    : [
+        { label: t('profile.catCv'), value: 'cv' },
+        { label: t('profile.catQualification'), value: 'qualification' },
+        { label: t('profile.catMaterial'), value: 'material' },
+      ],
+)
+
+const avgRating = computed(() => {
+  if (myRatings.value.length === 0) return 0
+  const sum = myRatings.value.reduce((acc, r) => acc + r.stars, 0)
+  return Math.round((sum / myRatings.value.length) * 10) / 10
+})
 
 const icsFeedUrl = computed(() => {
   const token = profileData.value?.user.icsToken
@@ -138,12 +161,23 @@ async function loadProfile() {
       compForm.website = res.company.website ?? ''
       compForm.address = res.company.address ?? ''
       compForm.defaultHasCredentials = res.company.defaultHasCredentials
+      uploadCategory.value = 'material'
     }
     if (isLecturer.value) {
+      const [filesRes, ratingsRes] = await Promise.all([
+        $fetch<UserFile[]>('/api/files', {
+          query: { ownerUserId: res.user.id },
+        }).catch(() => []),
+        $fetch<ReceivedRating[]>('/api/ratings').catch(() => []),
+      ])
+      myFiles.value = Array.isArray(filesRes) ? filesRes : []
+      myRatings.value = Array.isArray(ratingsRes) ? ratingsRes : []
+    } else if (isCompany.value) {
       const filesRes = await $fetch<UserFile[]>('/api/files', {
         query: { ownerUserId: res.user.id },
       }).catch(() => [])
       myFiles.value = Array.isArray(filesRes) ? filesRes : []
+      myRatings.value = []
     }
   } finally {
     loading.value = false
@@ -208,11 +242,14 @@ async function uploadDocument() {
   try {
     const fd = new FormData()
     fd.append('file', uploadFileObj.value)
-    fd.append('category', uploadCategory.value)
+    fd.append('category', isCompany.value ? 'material' : uploadCategory.value)
     fd.append('label', uploadLabel.value.trim())
     await $fetch('/api/files/upload', { method: 'POST', body: fd })
     uploadLabel.value = ''
     uploadFileObj.value = null
+    if (docFileInputRef.value) {
+      docFileInputRef.value.value = ''
+    }
     toast.add({ color: 'success', title: t('profile.fileUploaded') })
     await loadProfile()
   } catch (err) {
@@ -413,10 +450,10 @@ function formatSize(bytes: number): string {
           />
         </div>
 
-        <!-- Lecturer Document Uploads -->
-        <div v-if="isLecturer" class="lum-card space-y-4 p-6">
+        <!-- Document Uploads (Lecturers: CV/Qual/Material, Companies: Material only) -->
+        <div v-if="isLecturer || isCompany" class="lum-card space-y-4 p-6">
           <h2 class="font-display text-base font-bold text-[var(--lum-fg)]">
-            {{ t('directory.filesHeading') }}
+            {{ isCompany ? t('profile.catMaterial') : t('directory.filesHeading') }}
           </h2>
 
           <div
@@ -427,6 +464,7 @@ function formatSize(bytes: number): string {
                 v-model="uploadCategory"
                 :items="fileCategoryItems"
                 value-key="value"
+                :disabled="isCompany"
                 class="w-full"
               />
             </UFormField>
@@ -435,7 +473,10 @@ function formatSize(bytes: number): string {
             </UFormField>
             <UFormField :label="t('common.upload')">
               <input
+                id="profile-doc-file"
+                ref="docFileInputRef"
                 type="file"
+                :aria-label="t('common.upload')"
                 class="block w-full rounded-xl border border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-2.5 py-2 text-xs text-[var(--lum-fg)]"
                 @change="onFileChange"
               />
@@ -485,15 +526,64 @@ function formatSize(bytes: number): string {
                   variant="ghost"
                   size="xs"
                   icon="i-lucide-download"
+                  :aria-label="t('common.download')"
                 />
                 <UButton
                   color="error"
                   variant="ghost"
                   size="xs"
                   icon="i-lucide-trash-2"
+                  :aria-label="t('common.delete')"
                   @click="removeFile(file.id)"
                 />
               </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Lecturer Received Ratings -->
+        <div v-if="isLecturer" class="lum-card space-y-4 p-6">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="font-display text-base font-bold text-[var(--lum-fg)]">
+              {{ t('profile.myRatings') }}
+            </h2>
+            <div class="flex items-center gap-2">
+              <StarRatingInput :model-value="avgRating" readonly size="sm" />
+              <span class="font-mono-num text-xs text-[var(--lum-muted)]">
+                ({{ myRatings.length }})
+              </span>
+            </div>
+          </div>
+
+          <p v-if="myRatings.length === 0" class="text-xs text-[var(--lum-muted)]">
+            {{ t('directory.noRatings') }}
+          </p>
+          <div v-else class="space-y-2.5">
+            <div
+              v-for="r in myRatings"
+              :key="r.id"
+              class="rounded-xl border border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)] p-3.5"
+            >
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex flex-wrap items-center gap-2">
+                  <StarRatingInput :model-value="r.stars" readonly size="sm" />
+                  <UBadge
+                    v-if="r.courseCode"
+                    color="neutral"
+                    variant="subtle"
+                    size="xs"
+                    class="font-mono-num"
+                  >
+                    {{ r.courseCode }}
+                  </UBadge>
+                </div>
+                <div class="text-[11px] font-medium text-[var(--lum-muted)]">
+                  {{ r.authorName }}
+                  <span v-if="r.companyName"> · {{ r.companyName }}</span>
+                  · <span class="font-mono-num">{{ r.createdAt.slice(0, 10) }}</span>
+                </div>
+              </div>
+              <p class="mt-2 text-xs leading-relaxed text-[var(--lum-fg)]">{{ r.comment }}</p>
             </div>
           </div>
         </div>

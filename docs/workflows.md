@@ -89,15 +89,18 @@ Der Scheduler (`jobs:flush` / 30s-Laufzeitprüfung) identifiziert zugewiesene Ku
 
 ## 6. Abschluss & Bewertung (1–5 Sterne)
 
-1. Nach Kursende wird der Kurs auf `status = 'completed'` gesetzt (sichtbar in Auslastungs- und Finanzkennzahlen).
-2. Berechtigte Rollen geben eine **Bewertung** (`ratings`: `stars` 1–5, `comment`, zugehöriger `lecturerId`, optional `courseId`) ab.
-3. Jede neue Bewertung löst atomar eine E-Mail-Benachrichtigung an den Dozenten über die Outbox (`jobs`) sowie einen Audit-Log-Eintrag aus.
+1. **Kursabschluss (`POST /api/courses/:id/complete`):** Ein Kurs im Status `assigned` kann vom **zugewiesenen Dozenten (`lecturer`)**, dem **eigentlichen Partnerunternehmen (`company`)** oder dem **Management (`admin`)** auf `status = 'completed'` gesetzt werden (sichtbar in Auslastungs- und Finanzkennzahlen). Der Vorgang läuft in einer `IMMEDIATE`-Transaktion, erzeugt einen `audit_logs`-Eintrag (`course.completed`) und benachrichtigt Unternehmen sowie aktive Admins per Outbox-E-Mail.
+2. **Inline-Kursbewertung:** Berechtigte Rollen (`admin`, eigenes `company`) können eine **Bewertung** (`ratings`: `stars` 1–5, `comment`, zugehöriger `lecturerId`, optional `courseId`) direkt inline am abgeschlossenen Kurs bzw. im Verzeichnis abgeben.
+3. **Bewertungssichtbarkeit & Firmen-Anonymisierung:**
+   - Über `GET /api/ratings?lecturerId=:id` und `GET /api/lecturers/:id` sehen Unternehmen **sämtliche Bewertungen und Durchschnittswerte** eines Dozenten zur fundierten Qualitätsbeurteilung.
+   - Bewertungen **fremder Unternehmen** werden dabei auf DAO-Ebene strikt anonymisiert (`companyId: null`, `companyName: "Verifiziertes Unternehmen"`, `courseId: null`, `courseCode: null`, `authorUserId: null`, `authorName: "Verifiziertes Unternehmen"`). Ohne `lecturerId`-Filter (`GET /api/ratings`) sieht ein Unternehmen ausschließlich eigene Bewertungen.
+4. Jede neue Bewertung löst atomar eine E-Mail-Benachrichtigung an den Dozenten über die Outbox (`jobs`) sowie einen Audit-Log-Eintrag aus.
 
 ---
 
 ## 7. Rechnungs-PDF-Upload & „Bezahlt“-Workflow
 
-1. **Einreichung (Dozent):** Im Bereich **Finanzen & Rechnungen** lädt der Dozent eine Rechnungs-PDF (`files.category = 'invoice'`) hoch und verknüpft sie mit `invoiceNumber`, `amountCents`, optional `courseId` und `notes`. Der Startstatus ist **`open`**.
+1. **Direkt-Shortcut & Einreichung (Dozent):** Aus einem Kurs heraus führt der Shortcut **`/finance?invoiceCourseId=<courseId>`** direkt in den Bereich **Finanzen & Rechnungen** mit vorausgewählter Kursverknüpfung (`courseId`). Dort lädt der Dozent eine Rechnungs-PDF (`files.category = 'invoice'`) hoch und verknüpft sie mit `invoiceNumber`, `amountCents`, optional `courseId` und `notes`. Der Startstatus ist **`open`**.
 2. **Prüfung (Management / `admin`):**
    - **Bezahlt markieren (`status = 'paid'`):** Setzt `paidAt` (UTC ISO-8601) und `paidByUserId`, protokolliert den Vorgang in `audit_logs` und reiht eine Bestätigungs-E-Mail an den Dozenten in `jobs` ein.
    - **Ablehnen (`status = 'rejected'`):** Speichert Prüfnotiz (`notes`), protokolliert im Audit-Log und informiert den Dozenten asynchron per E-Mail.
@@ -105,15 +108,16 @@ Der Scheduler (`jobs:flush` / 30s-Laufzeitprüfung) identifiziert zugewiesene Ku
 
 ---
 
-## 8. Support-Tickets, zweisprachiges Wiki & Audit-Logs
+## 8. Zentraler Admin-Dateimanager, Support-Tickets, Wiki & Audit-Logs
 
+- **Zentraler Dateimanager (Admin-Tab):** Das Management verfügt über einen zentralen Dateimanager-Tab, der sämtliche hochgeladenen Dateien aus `/data/files` (`cv`, `qualification`, `invoice`, `material`) über `GET /api/files` filterbar auflistet sowie Uploads (`POST /api/files/upload`), RBAC-geschützte Downloads (`GET /api/files/:id`) und Löschungen (`DELETE /api/files/:id`) bündelt.
 - **Support-Tickets (`support_tickets` / `support_messages`):**
   - Kategorien: `course`, `billing`, `technical`, `account`.
   - Prioritäten: `normal`, `high`.
   - Status-Workflow: `open` → `in_progress` → `resolved` → `closed`.
   - Rückmeldungen und Statuswechsel laufen im Thread und benachrichtigen per Outbox-E-Mail.
 - **Zweisprachiges Wiki (`wiki_articles`):** Artikel besitzen parallele `DE`/`EN`-Felder (`titleDe`/`titleEn`, `summaryDe`/`summaryEn`, `bodyDe`/`bodyEn`) in den Kategorien `workflow`, `lecturers`, `companies`, `billing` und `import_export`.
-- **Unveränderliche Audit-Logs (`audit_logs`):** Alle Buchungen, Stornos, Sperren, Vergütungsänderungen, Rechnungsstatuswechsel, Importe/Exporte und Benutzerverwaltungsaktionen werden append-only mit Akteur, Rolle, Entität, Zusammenfassung und UTC-Zeitstempel gespeichert.
+- **Unveränderliche Audit-Logs (`audit_logs`):** Alle Buchungen, Kursabschlüsse, Stornos, Sperren, Vergütungsänderungen, Rechnungsstatuswechsel, Importe/Exporte und Benutzerverwaltungsaktionen werden append-only mit Akteur, Rolle, Entität, Zusammenfassung und UTC-Zeitstempel gespeichert.
 
 ---
 
@@ -123,12 +127,15 @@ Der Scheduler (`jobs:flush` / 30s-Laufzeitprüfung) identifiziert zugewiesene Ku
 | ---------------------------------------------- | :------------------: | :-------------------------: | :--------------------------------------: |
 | Kurse anlegen / Vorlagen verwalten             |   Ja (alle Firmen)   |      Ja (eigene Firma)      |                   Nein                   |
 | Stellenbörse einsehen & Kurs übernehmen        |          —           |            Nein             | Ja (nicht gesperrt, überschneidungsfrei) |
-| Kurs absagen (≥ 14 Tage vorher)                |          Ja          |              —              |            Ja (eigene Kurse)             |
+| Kurs absagen (≥ 14 Tage vorher)                |          —           |              —              |            Ja (eigene Kurse)             |
+| Kurs als abgeschlossen markieren               |          Ja          |      Ja (eigene Firma)      |            Ja (eigene Kurse)             |
 | Kurs löschen (≥ 7 Tage vorher)                 |          Ja          | Ja (eigene veröffentlichte) |                   Nein                   |
 | Dozent für Firma sperren                       |          Ja          |      Ja (eigene Firma)      |                   Nein                   |
 | Individuelle Vergütung pflegen                 |          Ja          |            Nein             |            Nur lesen (eigene)            |
-| Bewertungen abgeben (1–5 Sterne)               |          Ja          |             Ja              |                   Nein                   |
-| Rechnungs-PDF hochladen                        |          —           |            Nein             |                    Ja                    |
+| Bewertungen abgeben (1–5 Sterne, inline)       |          Ja          |      Ja (eigene Kurse)      |                   Nein                   |
+| Bewertungen eines Dozenten einsehen            |      Ja (alle)       | Ja (fremde Firmen anonym.)  |               Ja (eigene)                |
+| Rechnungs-PDF hochladen                        |  Ja (für Dozenten)   |            Nein             |  Ja (inkl. `/finance?invoiceCourseId`)   |
 | Rechnung als „Bezahlt“ / „Abgelehnt“ markieren |          Ja          |            Nein             |                   Nein                   |
+| Zentraler Dateimanager (alle Kategorien)       |          Ja          |   Nur CVs/Zert./eig. Mat.   |      Eigene Dateien & Kursmaterial       |
 | JSON/ZIP Import & Audit-Logs                   |          Ja          |  Rollengefilterter Export   |         Rollengefilterter Export         |
 | Support-Tickets & Wiki lesen                   | Ja (Wiki editierbar) |     Ja (eigene Tickets)     |           Ja (eigene Tickets)            |

@@ -14,7 +14,7 @@ interface LecturerOpt {
   email: string
 }
 
-const activeTab = ref<'import' | 'export'>('import')
+const activeTab = ref<'import' | 'universal' | 'export'>('import')
 const companies = ref<CompanyOpt[]>([])
 const lecturers = ref<LecturerOpt[]>([])
 
@@ -44,6 +44,7 @@ const exportCards = computed(() => {
   const cards: Array<{
     entity: string
     label: string
+    description?: string
     href: string
     zipHref?: string
     icon: string
@@ -95,9 +96,27 @@ const exportCards = computed(() => {
       icon: 'i-lucide-bookmark-plus',
       tone: 'lilac',
     })
+    cards.splice(
+      2,
+      0,
+      {
+        entity: 'companies',
+        label: locale.value === 'en' ? 'Companies' : 'Unternehmen',
+        href: '/api/export/companies',
+        icon: 'i-lucide-building-2',
+        tone: 'peach',
+      },
+      {
+        entity: 'lecturers',
+        label: locale.value === 'en' ? 'Lecturers' : 'Dozenten',
+        href: '/api/export/lecturers',
+        icon: 'i-lucide-graduation-cap',
+        tone: 'sky',
+      },
+    )
   }
   if (isAdmin.value || !isCompany.value) {
-    cards.splice(3, 0, {
+    cards.splice(isAdmin.value || isCompany.value ? 5 : 3, 0, {
       entity: 'invoices',
       label: locale.value === 'en' ? 'Invoices' : 'Rechnungen',
       href: '/api/export/invoices',
@@ -114,13 +133,26 @@ const exportCards = computed(() => {
       tone: 'pink',
     })
   }
-  cards.push({
-    entity: 'bundle',
-    label: locale.value === 'en' ? 'Full Bundle (luminovia.v1)' : 'Gesamt-Bundle (luminovia.v1)',
-    href: '/api/export/bundle',
-    icon: 'i-lucide-archive',
-    tone: 'blue',
-  })
+  cards.push(
+    {
+      entity: 'bundle',
+      label: locale.value === 'en' ? 'Full Bundle (luminovia.v1)' : 'Gesamt-Bundle (luminovia.v1)',
+      href: '/api/export/bundle',
+      icon: 'i-lucide-archive',
+      tone: 'blue',
+    },
+    {
+      entity: 'openapi',
+      label: locale.value === 'en' ? 'OpenAPI 3.1 Specification' : 'OpenAPI 3.1 Spezifikation',
+      description:
+        locale.value === 'en'
+          ? 'Download the machine-readable OpenAPI 3.1 REST API specification.'
+          : 'Maschinenlesbare OpenAPI 3.1 REST-API-Spezifikation herunterladen.',
+      href: '/api/openapi.json',
+      icon: 'i-lucide-file-code',
+      tone: 'slate',
+    },
+  )
 
   return cards
 })
@@ -136,10 +168,10 @@ const exportCards = computed(() => {
     />
 
     <div
-      v-if="canImport"
-      class="flex items-center gap-1.5 rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface)] p-1.5"
+      class="flex flex-wrap items-center gap-1.5 rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface)] p-1.5"
     >
       <button
+        v-if="canImport"
         type="button"
         class="cursor-pointer rounded-xl px-4 py-2 text-xs font-semibold transition-colors"
         :class="
@@ -150,6 +182,18 @@ const exportCards = computed(() => {
         @click="activeTab = 'import'"
       >
         {{ t('importExport.tabImport') }}
+      </button>
+      <button
+        type="button"
+        class="cursor-pointer rounded-xl px-4 py-2 text-xs font-semibold transition-colors"
+        :class="
+          activeTab === 'universal'
+            ? 'bg-[var(--lum-accent)] text-[var(--lum-primary)]'
+            : 'text-[var(--lum-muted)] hover:text-[var(--lum-fg)]'
+        "
+        @click="activeTab = 'universal'"
+      >
+        {{ t('importExport.tabUniversalImport') }}
       </button>
       <button
         type="button"
@@ -171,6 +215,8 @@ const exportCards = computed(() => {
       :lecturers="lecturers"
     />
 
+    <EntityJsonImportPanel v-else-if="activeTab === 'universal'" />
+
     <div v-else class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
       <article
         v-for="card in exportCards"
@@ -185,7 +231,7 @@ const exportCards = computed(() => {
           <div>
             <h2 class="font-display text-base font-bold text-[var(--lum-fg)]">{{ card.label }}</h2>
             <p class="mt-1 text-xs leading-relaxed text-[var(--lum-muted)]">
-              {{ t('importExport.exportEntityDesc') }}
+              {{ card.description ?? t('importExport.exportEntityDesc') }}
             </p>
           </div>
         </div>

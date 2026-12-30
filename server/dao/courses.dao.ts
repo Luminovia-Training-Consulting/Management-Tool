@@ -1280,6 +1280,83 @@ export function cancelCourseByLecturer(
   )
 }
 
+export function completeCourse(
+  actor: SessionActor,
+  courseId: string,
+  db: AppDatabase = getDb().db,
+): CourseDto {
+  return db.transaction(
+    (tx) => {
+      const existing = tx.select().from(courses).where(eq(courses.id, courseId)).get()
+      if (!existing) {
+        throw new DaoError(404, 'COURSE_NOT_FOUND', 'Course not found')
+      }
+
+      const isAllowed =
+        actor.role === 'admin' ||
+        (actor.role === 'company' &&
+          Boolean(actor.companyId) &&
+          actor.companyId === existing.companyId) ||
+        (actor.role === 'lecturer' && actor.id === existing.lecturerId)
+
+      if (!isAllowed) {
+        throw new DaoError(
+          403,
+          'FORBIDDEN',
+          'Only admins, the owning company, or the assigned lecturer can mark this course as completed',
+        )
+      }
+
+      if (existing.status !== 'assigned') {
+        throw new DaoError(
+          409,
+          'INVALID_STATUS',
+          'Only assigned courses can be marked as completed',
+        )
+      }
+
+      const nowIso = nowUtcIso()
+      tx.update(courses)
+        .set({
+          status: 'completed',
+          updatedAt: nowIso,
+        })
+        .where(eq(courses.id, existing.id))
+        .run()
+
+      const company = tx.select().from(companies).where(eq(companies.id, existing.companyId)).get()
+      const adminEmails = getActiveAdminEmailsInTx(tx)
+      const recipients = company ? [company.contactEmail, ...adminEmails] : adminEmails
+
+      enqueueEmailsInTx(
+        tx,
+        recipients,
+        `[Luminovia] Kurs abgeschlossen: ${existing.title} (${existing.courseCode})`,
+        `Der Kurs "${existing.title}" (${existing.courseCode}) wurde von ${actor.name} (${actor.email}) als abgeschlossen markiert.\nZeitraum: ${existing.firstStartDate} bis ${existing.lastEndDate} (${existing.totalDays} Tage).`,
+        undefined,
+        nowIso,
+      )
+
+      insertAuditLogInTx(tx, {
+        actor,
+        action: 'course.completed',
+        entityType: 'course',
+        entityId: existing.id,
+        summary: `Marked course ${existing.courseCode} as completed`,
+        details: {
+          previousStatus: existing.status,
+          nextStatus: 'completed',
+          completedBy: actor.role,
+        },
+        nowIso,
+      })
+
+      return loadCourseDtoInTx(tx, actor, existing.id)
+    },
+    { behavior: 'immediate' },
+  )
+}
+
 export function rejectLecturerFromCourse(
   actor: SessionActor,
   courseId: string,

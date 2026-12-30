@@ -16,6 +16,7 @@
 
 ## References
 
+- REST API reference & OpenAPI spec (`/api/openapi.json`): [docs/api.md](./docs/api.md)
 - System architecture & ER diagram: [docs/architecture.md](./docs/architecture.md)
 - Operational workflows & deadlines: [docs/workflows.md](./docs/workflows.md)
 - `luminovia.v1` JSON & ZIP schemas: [docs/json-schemas.md](./docs/json-schemas.md)

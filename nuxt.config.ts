@@ -85,8 +85,15 @@ export default defineNuxtConfig({
         'lucide:archive',
         'lucide:trending-up',
         'lucide:more-horizontal',
+        'lucide:save',
+        'lucide:check-check',
+        'lucide:folder-open',
+        'lucide:file-code',
       ],
     },
+  },
+  fonts: {
+    provider: 'bunny',
   },
   runtimeConfig: {
     databasePath: process.env.DATABASE_PATH || './.data/luminovia.db',

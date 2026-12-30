@@ -451,7 +451,7 @@ export function listRatings(
 
   if (actor.role === 'lecturer') {
     rows = rows.filter((r) => r.lecturerId === actor.id)
-  } else if (actor.role === 'company') {
+  } else if (actor.role === 'company' && !lecturerId) {
     rows = rows.filter((r) => actor.companyId && r.companyId === actor.companyId)
   }
 
@@ -481,20 +481,31 @@ export function listRatings(
       .map((c) => [c.id, c.courseCode]),
   )
 
-  return rows.map((r) => ({
-    id: r.id,
-    lecturerId: r.lecturerId,
-    lecturerName: userMap.get(r.lecturerId) ?? 'Unknown',
-    companyId: r.companyId,
-    companyName: r.companyId ? (companyMap.get(r.companyId) ?? null) : null,
-    courseId: r.courseId,
-    courseCode: r.courseId ? (courseMap.get(r.courseId) ?? null) : null,
-    authorUserId: r.authorUserId,
-    authorName: r.authorName,
-    stars: r.stars,
-    comment: r.comment,
-    createdAt: r.createdAt,
-  }))
+  return rows.map((r) => {
+    const isRedacted =
+      actor.role === 'company' &&
+      Boolean(lecturerId) &&
+      !(actor.companyId && r.companyId === actor.companyId)
+
+    return {
+      id: r.id,
+      lecturerId: r.lecturerId,
+      lecturerName: userMap.get(r.lecturerId) ?? 'Unknown',
+      companyId: isRedacted ? null : r.companyId,
+      companyName: isRedacted
+        ? 'Verifiziertes Unternehmen'
+        : r.companyId
+          ? (companyMap.get(r.companyId) ?? null)
+          : null,
+      courseId: isRedacted ? null : r.courseId,
+      courseCode: isRedacted ? null : r.courseId ? (courseMap.get(r.courseId) ?? null) : null,
+      authorUserId: isRedacted ? null : r.authorUserId,
+      authorName: isRedacted ? 'Verifiziertes Unternehmen' : r.authorName,
+      stars: r.stars,
+      comment: r.comment,
+      createdAt: r.createdAt,
+    }
+  })
 }
 
 export function createRating(

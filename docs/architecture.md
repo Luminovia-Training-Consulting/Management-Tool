@@ -17,7 +17,7 @@ flowchart LR
   end
 
   subgraph Server["Nitro Server (Bun Preset · Port 3000)"]
-    API["server/api/*\nZod Validation · RBAC · Session"]
+    API["server/api/* (62 Endpunkte inkl. /api/health)\nZod Validation · RBAC · Session · /api/openapi.json"]
     Auth["nuxt-auth-utils v0.6\n(NUXT_APP_SECRET + sessionVersion)"]
     Scheduler["30s Scheduler & Cron Task\njobs:flush (* * * * *)"]
     DAO["server/dao/*.dao.ts\nStrict Boundary · 3-Role Stripping\nSynchronous IMMEDIATE Tx"]
@@ -273,3 +273,10 @@ Benutzer-HTTP-Mutationen senden niemals direkt per SMTP. Stattdessen wird innerh
 - **App-Container (`Dockerfile`):** Multi-Stage-Build mit `oven/bun:1-slim`, führt `bun .output/server/index.mjs` auf Port `3000` aus. Healthcheck prüft `GET /api/health`.
 - **Persistenz:** `./data:/data` hält sowohl `/data/luminovia.db` (+ WAL/SHM) als auch `/data/files`.
 - **Backups (`scripts/backup.sh`):** Konsistenter Hot-Snapshot via `sqlite3 ... "VACUUM INTO ..."`, anschließend `restic backup` von DB-Snapshot + `/data/files` und Pruning (`14 daily / 4 weekly / 6 monthly`).
+
+### 6. OpenAPI-Spezifikation & API-Übersicht (62 Endpunkte)
+
+- **Umfang:** `server/api/` stellt insgesamt **62 HTTP-Endpunkte** bereit (inkl. `GET /api/health` und `GET /api/openapi.json`).
+- **Maschinenlesbare OpenAPI-Spezifikation:** `GET /api/openapi.json` wird dynamisch als OpenAPI `3.1.0` aus [`server/utils/openapi.ts`](../server/utils/openapi.ts) ausgeliefert (Schemas, Routen, `sessionCookie`-Security-Scheme und Tag-Gruppen).
+- **Universeller Roundtrip-Import:** `POST /api/import/entity` erlaubt den direkten JSON-Envelope-Import (`luminovia.v1`) für `courses`, `templates`, `companies`, `invoices`, `ratings`, `tickets`, `wiki`, `logs` und `bundle`.
+- **Vollständige Referenz:** Alle Routen, Rollenregeln, Payloads und `DaoError`-Codes sind in [api.md](./api.md) dokumentiert.
