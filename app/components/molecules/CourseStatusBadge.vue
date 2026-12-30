@@ -24,6 +24,7 @@ const STATUS_META: Record<string, StatusMeta> = {
   pending: { color: 'warning', dot: 'bg-amber-500' },
   processing: { color: 'info', dot: 'bg-sky-500' },
   failed: { color: 'error', dot: 'bg-rose-500' },
+  template: { color: 'secondary', dot: 'bg-violet-500' },
 }
 
 const props = defineProps<{

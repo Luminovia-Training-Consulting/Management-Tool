@@ -182,7 +182,8 @@ const kpis = computed(() => {
       },
       {
         label: t('dashboard.openInvoices'),
-        value: `${s?.openInvoicesCount ?? 0} (${formatEuroCents(s?.openInvoicesCents ?? 0, locale.value)})`,
+        value: s?.openInvoicesCount ?? 0,
+        sub: formatEuroCents(s?.openInvoicesCents ?? 0, locale.value),
         icon: 'i-lucide-file-text',
         tone: 'yellow' as const,
       },
@@ -320,6 +321,17 @@ const adminPerLecturer = computed<AdminPerLecturer[]>(() =>
 const companyPerLecturer = computed<CompanyPerLecturer[]>(() =>
   isCompany.value ? ((summary.value?.perLecturer ?? []) as CompanyPerLecturer[]) : [],
 )
+
+const LECTURER_TONES: readonly LuminoviaTone[] = ['blue', 'mint', 'lilac', 'sky', 'peach', 'yellow']
+
+function lecturerTone(index: number): LuminoviaTone {
+  return LECTURER_TONES[index % LECTURER_TONES.length] ?? 'blue'
+}
+
+function profitSharePercent(row: AdminPerCompany): number {
+  if (!row.totalSpendCents || row.totalSpendCents <= 0) return 0
+  return Math.max(0, Math.min(100, (row.totalProfitCents / row.totalSpendCents) * 100))
+}
 </script>
 
 <template>
@@ -366,6 +378,7 @@ const companyPerLecturer = computed<CompanyPerLecturer[]>(() =>
         :key="kpi.label"
         :label="kpi.label"
         :value="kpi.value"
+        :sub="'sub' in kpi ? kpi.sub : undefined"
         :icon="kpi.icon"
         :tone="kpi.tone"
         mono
@@ -373,21 +386,42 @@ const companyPerLecturer = computed<CompanyPerLecturer[]>(() =>
     </section>
 
     <!-- Lecturer Utilization Progress Bar -->
-    <section v-if="isLecturer && summary" class="lum-card space-y-3 p-5">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <h2 class="font-display text-sm font-bold text-[var(--lum-fg)]">
-          {{
-            t('dashboard.utilization', {
-              year: selectedYear === 'all' ? t('finance.allYears') : selectedYear,
-            })
-          }}
-        </h2>
-        <span class="font-mono-num text-sm font-bold text-[var(--lum-primary)]">
-          {{ (summary.utilizationPercent ?? 0).toFixed(1) }}% ({{ summary.taughtDays ?? 0 }} / 220
-          {{ t('finance.daysCount') }})
+    <section
+      v-if="isLecturer && summary"
+      class="tone-sky surface-tile relative space-y-4 overflow-hidden rounded-3xl p-6"
+    >
+      <span
+        class="pointer-events-none absolute -top-12 -right-12 size-40 rounded-full opacity-22 blur-2xl"
+        style="background: var(--tone)"
+        aria-hidden="true"
+      />
+      <div class="relative flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-3">
+          <ToneAvatarOrb icon="i-lucide-activity" tone="sky" size="lg" />
+          <div>
+            <h2 class="font-display text-base font-bold text-[var(--lum-fg)]">
+              {{
+                t('dashboard.utilization', {
+                  year: selectedYear === 'all' ? t('finance.allYears') : selectedYear,
+                })
+              }}
+            </h2>
+            <p class="font-mono-num text-xs text-[var(--lum-muted)]">
+              {{ summary.taughtDays ?? 0 }} / 220 {{ t('finance.daysCount') }}
+            </p>
+          </div>
+        </div>
+        <span class="lum-pill-tone font-mono-num rounded-full px-3 py-1 text-sm font-bold">
+          {{ (summary.utilizationPercent ?? 0).toFixed(1) }}%
         </span>
       </div>
-      <UProgress :model-value="summary.utilizationPercent ?? 0" color="primary" size="lg" />
+      <div class="relative">
+        <UProgress
+          :model-value="Math.min(100, summary.utilizationPercent ?? 0)"
+          color="info"
+          size="lg"
+        />
+      </div>
     </section>
 
     <!-- Admin Per-Lecturer Breakdown -->
@@ -396,68 +430,110 @@ const companyPerLecturer = computed<CompanyPerLecturer[]>(() =>
         {{ t('finance.perLecturer') }}
       </h2>
       <div
-        tabindex="0"
         role="region"
         :aria-label="t('finance.perLecturer')"
-        class="lum-table-region lum-card"
+        class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3"
       >
-        <table class="w-full min-w-[740px] border-collapse text-left text-sm">
-          <thead class="border-b border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)]">
-            <tr>
-              <th class="px-4 py-3 text-xs font-semibold text-[var(--lum-muted)] uppercase">
-                {{ t('courses.lecturer') }}
-              </th>
-              <th
-                class="px-4 py-3 text-right text-xs font-semibold text-[var(--lum-muted)] uppercase"
-              >
-                {{ t('finance.coursesCount') }}
-              </th>
-              <th
-                class="px-4 py-3 text-right text-xs font-semibold text-[var(--lum-muted)] uppercase"
-              >
-                {{ t('finance.daysCount') }}
-              </th>
-              <th
-                class="px-4 py-3 text-right text-xs font-semibold text-[var(--lum-muted)] uppercase"
-              >
-                {{ t('finance.utilization') }}
-              </th>
-              <th
-                class="px-4 py-3 text-right text-xs font-semibold text-[var(--lum-muted)] uppercase"
-              >
-                {{ t('finance.lecturerCost') }}
-              </th>
-              <th
-                class="px-4 py-3 text-right text-xs font-semibold text-[var(--lum-muted)] uppercase"
-              >
-                {{ t('statuses.paid') }}
-              </th>
-              <th class="px-4 py-3 text-xs font-semibold text-[var(--lum-muted)] uppercase">
-                {{ t('finance.ratingAvg') }}
-              </th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-[var(--lum-hairline)]">
-            <tr v-for="row in adminPerLecturer" :key="row.lecturerId">
-              <td class="px-4 py-3">
-                <div class="font-semibold text-[var(--lum-fg)]">{{ row.lecturerName }}</div>
-                <div class="font-mono-num text-xs text-[var(--lum-muted)]">
+        <article
+          v-for="(row, idx) in adminPerLecturer"
+          :key="row.lecturerId"
+          :class="`tone-${lecturerTone(idx)}`"
+          class="surface-bento surface-bento-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
+        >
+          <span
+            class="pointer-events-none absolute -top-10 -right-10 size-32 rounded-full opacity-18 blur-2xl"
+            style="background: var(--tone)"
+            aria-hidden="true"
+          />
+
+          <div class="relative space-y-3">
+            <div class="flex items-start gap-3">
+              <ToneAvatarOrb :name="row.lecturerName" :tone="lecturerTone(idx)" size="lg" />
+              <div class="min-w-0 flex-1">
+                <div class="font-display truncate text-base font-bold text-[var(--lum-fg)]">
+                  {{ row.lecturerName }}
+                </div>
+                <div class="font-mono-num truncate text-xs text-[var(--lum-muted)]">
                   {{ row.lecturerEmail }}
                 </div>
-              </td>
-              <td class="font-mono-num px-4 py-3 text-right">{{ row.coursesCount }}</td>
-              <td class="font-mono-num px-4 py-3 text-right">{{ row.taughtDays }}</td>
-              <td class="font-mono-num px-4 py-3 text-right">
-                {{ row.utilizationPercent.toFixed(1) }}%
-              </td>
-              <td class="px-4 py-3 text-right"><MoneyText :cents="row.totalFeeCents" /></td>
-              <td class="px-4 py-3 text-right"><MoneyText :cents="row.paidCents" muted /></td>
-              <td class="px-4 py-3">
-                <StarRatingInput :model-value="row.avgRating ?? 0" readonly size="sm" />
-              </td>
-            </tr>
-          </tbody>
-        </table>
+                <div class="mt-1.5">
+                  <StarRatingInput :model-value="row.avgRating ?? 0" readonly size="sm" />
+                </div>
+              </div>
+            </div>
+
+            <div class="space-y-1.5">
+              <div class="flex items-center justify-between text-xs">
+                <span class="font-semibold text-[var(--lum-muted)]">{{
+                  t('finance.utilization')
+                }}</span>
+                <span class="font-mono-num font-bold text-[var(--tone)]">
+                  {{ row.utilizationPercent.toFixed(1) }}%
+                </span>
+              </div>
+              <div
+                role="progressbar"
+                :aria-valuenow="Math.round(Math.min(100, Math.max(0, row.utilizationPercent)))"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                :aria-label="`${row.lecturerName} — ${t('finance.utilization')}`"
+                class="h-2.5 w-full overflow-hidden rounded-full bg-[var(--lum-surface)]/80 ring-1 ring-[var(--lum-hairline)]/60"
+              >
+                <div
+                  class="h-full rounded-full transition-all duration-300"
+                  :style="{
+                    width: `${Math.min(100, Math.max(0, row.utilizationPercent))}%`,
+                    background:
+                      'linear-gradient(90deg, var(--tone), color-mix(in oklab, var(--tone) 68%, var(--lum-primary)))',
+                  }"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div class="relative grid grid-cols-2 gap-2.5">
+            <div class="lum-subtile rounded-2xl p-3">
+              <div
+                class="text-[10px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
+              >
+                {{ t('finance.coursesCount') }}
+              </div>
+              <div class="font-mono-num mt-0.5 text-sm font-bold text-[var(--lum-fg)]">
+                {{ row.coursesCount }}
+              </div>
+            </div>
+            <div class="lum-subtile rounded-2xl p-3">
+              <div
+                class="text-[10px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
+              >
+                {{ t('finance.daysCount') }}
+              </div>
+              <div class="font-mono-num mt-0.5 text-sm font-bold text-[var(--lum-fg)]">
+                {{ row.taughtDays }}
+              </div>
+            </div>
+            <div class="lum-subtile rounded-2xl p-3">
+              <div
+                class="text-[10px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
+              >
+                {{ t('finance.lecturerCost') }}
+              </div>
+              <div class="mt-0.5">
+                <MoneyText :cents="row.totalFeeCents" />
+              </div>
+            </div>
+            <div class="lum-subtile rounded-2xl p-3">
+              <div
+                class="text-[10px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
+              >
+                {{ t('statuses.paid') }}
+              </div>
+              <div class="mt-0.5">
+                <MoneyText :cents="row.paidCents" muted />
+              </div>
+            </div>
+          </div>
+        </article>
       </div>
     </section>
 
@@ -467,51 +543,88 @@ const companyPerLecturer = computed<CompanyPerLecturer[]>(() =>
         {{ t('finance.perCompany') }}
       </h2>
       <div
-        tabindex="0"
         role="region"
         :aria-label="t('finance.perCompany')"
-        class="lum-table-region lum-card"
+        class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3"
       >
-        <table class="w-full min-w-[600px] border-collapse text-left text-sm">
-          <thead class="border-b border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)]">
-            <tr>
-              <th class="px-4 py-3 text-xs font-semibold text-[var(--lum-muted)] uppercase">
-                {{ t('courses.company') }}
-              </th>
-              <th
-                class="px-4 py-3 text-right text-xs font-semibold text-[var(--lum-muted)] uppercase"
-              >
-                {{ t('finance.coursesCount') }}
-              </th>
-              <th
-                class="px-4 py-3 text-right text-xs font-semibold text-[var(--lum-muted)] uppercase"
-              >
-                {{ t('finance.revenue') }}
-              </th>
-              <th
-                class="px-4 py-3 text-right text-xs font-semibold text-[var(--lum-muted)] uppercase"
-              >
-                {{ t('finance.profit') }}
-              </th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-[var(--lum-hairline)]">
-            <tr v-for="row in summary?.perCompany ?? []" :key="row.companyId">
-              <td class="px-4 py-3">
+        <article
+          v-for="row in summary?.perCompany ?? []"
+          :key="row.companyId"
+          :class="`tone-${row.labelTone}`"
+          class="surface-tile surface-tile-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
+        >
+          <span
+            class="pointer-events-none absolute -top-10 -right-10 size-32 rounded-full opacity-20 blur-2xl"
+            style="background: var(--tone)"
+            aria-hidden="true"
+          />
+
+          <div class="relative flex items-start justify-between gap-3">
+            <div class="flex min-w-0 items-center gap-3">
+              <ToneAvatarOrb :code="row.companyCode" :tone="row.labelTone" size="lg" />
+              <div class="min-w-0">
                 <CompanyToneBadge
                   :name="row.companyName"
                   :code="row.companyCode"
                   :tone="row.labelTone"
                 />
-              </td>
-              <td class="font-mono-num px-4 py-3 text-right">{{ row.coursesCount }}</td>
-              <td class="px-4 py-3 text-right"><MoneyText :cents="row.totalSpendCents" /></td>
-              <td class="px-4 py-3 text-right">
+              </div>
+            </div>
+            <span
+              class="lum-pill-tone font-mono-num shrink-0 rounded-full px-2.5 py-1 text-xs font-bold whitespace-nowrap"
+            >
+              {{ row.coursesCount }} {{ t('finance.coursesCount') }}
+            </span>
+          </div>
+
+          <div class="relative grid grid-cols-2 gap-2.5">
+            <div class="lum-subtile rounded-2xl p-3">
+              <div
+                class="text-[10px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
+              >
+                {{ t('finance.revenue') }}
+              </div>
+              <div class="mt-0.5">
+                <MoneyText :cents="row.totalSpendCents" />
+              </div>
+            </div>
+            <div class="lum-subtile rounded-2xl p-3">
+              <div
+                class="text-[10px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
+              >
+                {{ t('finance.profit') }}
+              </div>
+              <div class="mt-0.5">
                 <MoneyText :cents="row.totalProfitCents" class="text-[var(--lum-success)]" />
-              </td>
-            </tr>
-          </tbody>
-        </table>
+              </div>
+            </div>
+          </div>
+
+          <div class="relative space-y-1.5">
+            <div class="flex items-center justify-between text-xs">
+              <span class="font-semibold text-[var(--lum-muted)]">{{ t('finance.profit') }}</span>
+              <span class="font-mono-num font-bold text-[var(--lum-success)]">
+                {{ profitSharePercent(row).toFixed(1) }}%
+              </span>
+            </div>
+            <div
+              role="progressbar"
+              :aria-valuenow="Math.round(profitSharePercent(row))"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              :aria-label="`${row.companyName} — ${t('finance.profit')}`"
+              class="h-2.5 w-full overflow-hidden rounded-full bg-[var(--lum-surface)]/80 ring-1 ring-[var(--lum-hairline)]/60"
+            >
+              <div
+                class="h-full rounded-full transition-all duration-300"
+                :style="{
+                  width: `${profitSharePercent(row)}%`,
+                  background: 'linear-gradient(90deg, var(--tone), var(--lum-success))',
+                }"
+              />
+            </div>
+          </div>
+        </article>
       </div>
     </section>
 
@@ -521,43 +634,55 @@ const companyPerLecturer = computed<CompanyPerLecturer[]>(() =>
         {{ t('finance.perLecturer') }}
       </h2>
       <div
-        tabindex="0"
         role="region"
         :aria-label="t('finance.perLecturer')"
-        class="lum-table-region lum-card"
+        class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3"
       >
-        <table class="w-full min-w-[520px] border-collapse text-left text-sm">
-          <thead class="border-b border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)]">
-            <tr>
-              <th class="px-4 py-3 text-xs font-semibold text-[var(--lum-muted)] uppercase">
-                {{ t('courses.lecturer') }}
-              </th>
-              <th
-                class="px-4 py-3 text-right text-xs font-semibold text-[var(--lum-muted)] uppercase"
+        <article
+          v-for="(row, idx) in companyPerLecturer"
+          :key="row.lecturerId"
+          :class="`tone-${lecturerTone(idx)}`"
+          class="surface-bento surface-bento-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
+        >
+          <span
+            class="pointer-events-none absolute -top-10 -right-10 size-32 rounded-full opacity-18 blur-2xl"
+            style="background: var(--tone)"
+            aria-hidden="true"
+          />
+
+          <div class="relative flex items-start gap-3">
+            <ToneAvatarOrb :name="row.lecturerName" :tone="lecturerTone(idx)" size="lg" />
+            <div class="min-w-0 flex-1 space-y-1.5">
+              <div class="font-display truncate text-base font-bold text-[var(--lum-fg)]">
+                {{ row.lecturerName }}
+              </div>
+              <StarRatingInput :model-value="row.avgRating ?? 0" readonly size="sm" />
+            </div>
+          </div>
+
+          <div class="relative grid grid-cols-2 gap-2.5">
+            <div class="lum-subtile rounded-2xl p-3">
+              <div
+                class="text-[10px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
               >
                 {{ t('finance.coursesCount') }}
-              </th>
-              <th
-                class="px-4 py-3 text-right text-xs font-semibold text-[var(--lum-muted)] uppercase"
+              </div>
+              <div class="font-mono-num mt-0.5 text-sm font-bold text-[var(--lum-fg)]">
+                {{ row.coursesCount }}
+              </div>
+            </div>
+            <div class="lum-subtile rounded-2xl p-3">
+              <div
+                class="text-[10px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
               >
                 {{ t('finance.daysCount') }}
-              </th>
-              <th class="px-4 py-3 text-xs font-semibold text-[var(--lum-muted)] uppercase">
-                {{ t('finance.ratingAvg') }}
-              </th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-[var(--lum-hairline)]">
-            <tr v-for="row in companyPerLecturer" :key="row.lecturerId">
-              <td class="px-4 py-3 font-semibold text-[var(--lum-fg)]">{{ row.lecturerName }}</td>
-              <td class="font-mono-num px-4 py-3 text-right">{{ row.coursesCount }}</td>
-              <td class="font-mono-num px-4 py-3 text-right">{{ row.taughtDays }}</td>
-              <td class="px-4 py-3">
-                <StarRatingInput :model-value="row.avgRating ?? 0" readonly size="sm" />
-              </td>
-            </tr>
-          </tbody>
-        </table>
+              </div>
+              <div class="font-mono-num mt-0.5 text-sm font-bold text-[var(--lum-fg)]">
+                {{ row.taughtDays }}
+              </div>
+            </div>
+          </div>
+        </article>
       </div>
     </section>
 

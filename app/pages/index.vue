@@ -240,6 +240,20 @@ const quickLinks = computed(() => {
   ]
 })
 
+function formatDateBadge(ymd: string): { day: string; month: string } {
+  const [y, m, d] = ymd.split('-').map(Number)
+  if (!y || !m || !d) return { day: '–', month: '' }
+  const dt = new Date(Date.UTC(y, m - 1, d))
+  const intlLocale = locale.value === 'en' ? 'en-US' : 'de-DE'
+  const month = new Intl.DateTimeFormat(intlLocale, { month: 'short', timeZone: 'UTC' })
+    .format(dt)
+    .replace('.', '')
+  return {
+    day: String(d).padStart(2, '0'),
+    month: month.toUpperCase(),
+  }
+}
+
 function openCourse(course: CourseItem) {
   selectedCourse.value = course
   detailOpen.value = true
@@ -277,9 +291,12 @@ function handleEditFromDetail() {
     <!-- 4 Role-Aware KPI Tiles -->
     <section class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
       <template v-if="loading">
-        <div v-for="i in 4" :key="i" class="lum-card h-32 p-5">
-          <div class="shimmer-bar h-4 w-24 rounded" />
-          <div class="shimmer-bar mt-6 h-8 w-32 rounded-lg" />
+        <div v-for="i in 4" :key="i" class="surface-bento tone-slate h-34 rounded-3xl p-5">
+          <div class="flex items-start justify-between gap-3">
+            <div class="shimmer-bar h-4 w-24 rounded-full" />
+            <div class="shimmer-bar size-11 rounded-full" />
+          </div>
+          <div class="shimmer-bar mt-5 h-8 w-32 rounded-full" />
         </div>
       </template>
       <KpiToneTile
@@ -295,28 +312,172 @@ function handleEditFromDetail() {
       />
     </section>
 
-    <!-- Quick Actions Strip -->
-    <section class="lum-card space-y-3 p-5">
-      <h2 class="font-display text-sm font-bold text-[var(--lum-fg)]">
-        {{ t('dashboard.quickActions') }}
-      </h2>
-      <div class="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
+    <!-- 12-Column Bento Row: Upcoming Sessions + Action Tiles -->
+    <section class="grid grid-cols-1 gap-5 lg:grid-cols-12">
+      <!-- Left: Upcoming Sessions Bento Card -->
+      <div
+        class="tone-sky surface-bento relative flex flex-col gap-4 overflow-hidden rounded-3xl p-5 sm:p-6 lg:col-span-7"
+      >
+        <span
+          class="pointer-events-none absolute -top-12 -right-12 size-36 rounded-full opacity-20 blur-3xl"
+          style="background: var(--tone)"
+          aria-hidden="true"
+        />
+
+        <div class="relative flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-3">
+            <ToneAvatarOrb icon="i-lucide-calendar-days" tone="sky" size="md" />
+            <div>
+              <h2 class="font-display text-base font-bold text-[var(--lum-fg)]">
+                {{ locale === 'en' ? 'Next sessions' : 'Nächste Termine' }}
+              </h2>
+              <p class="text-xs text-[var(--lum-muted)]">
+                {{
+                  locale === 'en'
+                    ? 'Your closest upcoming training dates'
+                    : 'Deine nächsten anstehenden Kurstermine'
+                }}
+              </p>
+            </div>
+          </div>
+
+          <UButton
+            to="/calendar"
+            color="neutral"
+            variant="soft"
+            size="xs"
+            icon="i-lucide-arrow-up-right"
+            class="rounded-full"
+          >
+            {{ t('nav.calendar') }}
+          </UButton>
+        </div>
+
+        <div v-if="loading" class="relative flex flex-col gap-2.5">
+          <div
+            v-for="i in 3"
+            :key="i"
+            class="lum-subtile flex items-center gap-3.5 rounded-2xl p-3.5"
+          >
+            <div class="shimmer-bar size-13 shrink-0 rounded-2xl" />
+            <div class="flex-1 space-y-2">
+              <div class="shimmer-bar h-4 w-2/3 rounded-full" />
+              <div class="shimmer-bar h-3.5 w-1/3 rounded-full" />
+            </div>
+            <div class="shimmer-bar h-6 w-16 rounded-full" />
+          </div>
+        </div>
+
+        <div
+          v-else-if="upcomingCourses.length === 0"
+          class="lum-subtile relative flex flex-1 items-center gap-3.5 rounded-2xl p-5"
+        >
+          <ToneAvatarOrb icon="i-lucide-calendar" tone="slate" size="md" />
+          <p class="text-sm font-medium text-[var(--lum-muted)]">
+            {{ t('dashboard.noUpcoming') }}
+          </p>
+        </div>
+
+        <div v-else class="relative flex flex-col gap-2.5">
+          <button
+            v-for="c in upcomingCourses.slice(0, 3)"
+            :key="c.id"
+            type="button"
+            :class="`tone-${c.companyTone}`"
+            class="surface-tile surface-tile-interactive group flex w-full cursor-pointer items-center gap-3.5 rounded-2xl p-3.5 text-left focus-visible:ring-3 focus-visible:ring-[var(--lum-primary)]/35 focus-visible:outline-none"
+            @click="openCourse(c)"
+          >
+            <div
+              class="lum-orb flex size-13 shrink-0 flex-col items-center justify-center rounded-2xl leading-none ring-2 ring-[var(--lum-surface)]/80"
+              aria-hidden="true"
+            >
+              <span class="font-mono-num text-base font-bold">
+                {{ formatDateBadge(c.firstStartDate).day }}
+              </span>
+              <span class="mt-0.5 text-[10px] font-bold tracking-wider opacity-85">
+                {{ formatDateBadge(c.firstStartDate).month }}
+              </span>
+            </div>
+
+            <div class="min-w-0 flex-1 space-y-1.5">
+              <p
+                class="font-display truncate text-sm font-bold text-[var(--lum-fg)] transition-colors group-hover:text-[var(--lum-primary)]"
+              >
+                {{ c.title }}
+              </p>
+              <div class="flex flex-wrap items-center gap-2">
+                <CompanyToneBadge
+                  :name="c.companyName"
+                  :code="c.companyCode"
+                  :tone="c.companyTone"
+                />
+                <span class="font-mono-num text-[11px] font-medium text-[var(--lum-muted)]">
+                  {{ c.courseCode }}
+                </span>
+              </div>
+            </div>
+
+            <span
+              class="lum-pill-tone font-mono-num hidden shrink-0 items-center rounded-full px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap sm:inline-flex"
+            >
+              {{ t('courses.daysCount', { count: c.totalDays }) }}
+            </span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Right: Balanced 5-Tile Colorful Action Bento Grid -->
+      <nav
+        :aria-label="t('dashboard.quickActions')"
+        class="grid h-full grid-cols-2 gap-3 lg:col-span-5"
+      >
         <NuxtLink
-          v-for="item in quickLinks"
+          v-for="(item, idx) in quickLinks"
           :key="item.to"
           :to="item.to"
-          :class="`tone-${item.tone}`"
-          class="flex items-center gap-2.5 rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)] px-3.5 py-3 text-xs font-semibold text-[var(--lum-fg)] transition-all hover:border-[var(--tone)] hover:bg-[var(--lum-accent)]/35"
+          :class="[
+            `tone-${item.tone}`,
+            idx === quickLinks.length - 1
+              ? 'col-span-2 flex-row items-center justify-between'
+              : 'flex-col justify-between',
+          ]"
+          class="surface-tile surface-tile-interactive group relative flex gap-3 overflow-hidden rounded-3xl p-4 focus-visible:ring-3 focus-visible:ring-[var(--lum-primary)]/35 focus-visible:outline-none"
         >
           <span
-            class="lum-pill-tone grid size-8 shrink-0 place-items-center rounded-xl"
+            class="pointer-events-none absolute -top-6 -right-6 size-20 rounded-full opacity-22 blur-2xl"
+            style="background: var(--tone)"
             aria-hidden="true"
-          >
-            <UIcon :name="item.icon" class="size-4" />
-          </span>
-          <span class="truncate">{{ item.label }}</span>
+          />
+
+          <template v-if="idx === quickLinks.length - 1">
+            <div class="relative flex min-w-0 items-center gap-3">
+              <ToneAvatarOrb :icon="item.icon" :tone="item.tone" size="md" />
+              <span class="font-display truncate text-sm font-bold text-[var(--lum-fg)]">
+                {{ item.label }}
+              </span>
+            </div>
+            <UIcon
+              name="i-lucide-arrow-up-right"
+              class="relative size-4 shrink-0 text-[var(--lum-muted)] transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[var(--tone)]"
+              aria-hidden="true"
+            />
+          </template>
+
+          <template v-else>
+            <div class="relative flex items-start justify-between gap-2">
+              <ToneAvatarOrb :icon="item.icon" :tone="item.tone" size="md" />
+              <UIcon
+                name="i-lucide-arrow-up-right"
+                class="size-4 shrink-0 text-[var(--lum-muted)] transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[var(--tone)]"
+                aria-hidden="true"
+              />
+            </div>
+            <span class="font-display relative text-sm leading-snug font-bold text-[var(--lum-fg)]">
+              {{ item.label }}
+            </span>
+          </template>
         </NuxtLink>
-      </div>
+      </nav>
     </section>
 
     <!-- Upcoming Courses -->

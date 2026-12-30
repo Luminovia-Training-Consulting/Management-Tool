@@ -23,12 +23,23 @@ const safeTone = computed<LuminoviaTone>(() =>
 <template>
   <section
     :class="`tone-${safeTone}`"
-    class="surface-hero flex flex-col gap-4 rounded-2xl p-5 sm:flex-row sm:items-center sm:justify-between sm:p-7"
+    class="surface-hero relative flex flex-col gap-5 overflow-hidden rounded-3xl p-6 sm:flex-row sm:items-center sm:justify-between sm:p-8"
   >
-    <div class="min-w-0 space-y-2">
+    <span
+      class="pointer-events-none absolute -top-16 -right-12 size-56 rounded-full opacity-22 blur-3xl"
+      style="background: var(--tone)"
+      aria-hidden="true"
+    />
+    <span
+      class="pointer-events-none absolute -bottom-20 left-1/3 size-44 rounded-full opacity-14 blur-3xl"
+      style="background: var(--lum-blob-mint)"
+      aria-hidden="true"
+    />
+
+    <div class="relative min-w-0 space-y-2.5">
       <span
         v-if="eyebrow"
-        class="lum-pill-tone inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold tracking-wider uppercase"
+        class="lum-pill-tone inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold tracking-wider uppercase"
       >
         <span class="size-1.5 rounded-full bg-[var(--tone)]" aria-hidden="true" />
         {{ eyebrow }}
@@ -41,7 +52,7 @@ const safeTone = computed<LuminoviaTone>(() =>
       </p>
     </div>
 
-    <div v-if="$slots.actions" class="flex shrink-0 flex-wrap items-center gap-2.5">
+    <div v-if="$slots.actions" class="relative flex shrink-0 flex-wrap items-center gap-2.5">
       <slot name="actions" />
     </div>
   </section>

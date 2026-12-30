@@ -11,7 +11,7 @@ export default defineAppConfig({
     },
     card: {
       slots: {
-        root: 'rounded-2xl shadow-2xs',
+        root: 'rounded-3xl shadow-xs',
       },
     },
     modal: {

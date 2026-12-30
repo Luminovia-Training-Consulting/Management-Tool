@@ -141,6 +141,50 @@ const filteredArticles = computed(() => {
     })
 })
 
+const openTicketsCount = computed(() => tickets.value.filter((tk) => tk.status === 'open').length)
+const inProgressTicketsCount = computed(
+  () => tickets.value.filter((tk) => tk.status === 'in_progress').length,
+)
+const resolvedTicketsCount = computed(
+  () => tickets.value.filter((tk) => tk.status === 'resolved' || tk.status === 'closed').length,
+)
+
+function wikiCategoryIcon(category: WikiCategory): string {
+  switch (category) {
+    case 'workflow':
+      return 'i-lucide-layers'
+    case 'lecturers':
+      return 'i-lucide-graduation-cap'
+    case 'companies':
+      return 'i-lucide-building-2'
+    case 'billing':
+      return 'i-lucide-wallet'
+    case 'import_export':
+      return 'i-lucide-arrow-left-right'
+    default:
+      return 'i-lucide-book-open'
+  }
+}
+
+function wikiCategoryLabel(category: WikiCategory): string {
+  const match = wikiCategoryItems.value.find((item) => item.value === category)
+  return match?.label ?? category.replace('_', ' ')
+}
+
+function ticketStatusTone(status: TicketStatus): LuminoviaTone {
+  switch (status) {
+    case 'open':
+      return 'yellow'
+    case 'in_progress':
+      return 'sky'
+    case 'resolved':
+      return 'mint'
+    case 'closed':
+    default:
+      return 'slate'
+  }
+}
+
 function openArticle(article: WikiArticle) {
   selectedArticle.value = article
   articleModalOpen.value = true
@@ -284,7 +328,7 @@ async function submitTicket() {
       <template #actions>
         <UButton
           v-if="activeTab === 'wiki' && isAdmin"
-          class="btn-brand-gradient"
+          class="btn-brand-gradient rounded-full px-5"
           icon="i-lucide-plus"
           @click="openCreateArticle"
         >
@@ -292,7 +336,7 @@ async function submitTicket() {
         </UButton>
         <UButton
           v-else-if="activeTab === 'tickets'"
-          class="btn-brand-gradient"
+          class="btn-brand-gradient rounded-full px-5"
           icon="i-lucide-plus"
           @click="openNewTicket"
         >
@@ -301,17 +345,17 @@ async function submitTicket() {
       </template>
     </PageHeroBanner>
 
-    <!-- Tabs -->
+    <!-- Segmented Pill Tabs -->
     <div
-      class="flex items-center gap-1.5 rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface)] p-1.5"
+      class="inline-flex flex-wrap items-center gap-1 rounded-full border border-[var(--lum-hairline)] bg-[var(--lum-surface)] p-1.5 shadow-xs"
     >
       <button
         type="button"
-        class="cursor-pointer rounded-xl px-4 py-2 text-xs font-semibold transition-colors"
+        class="cursor-pointer rounded-full px-4 py-2 text-xs font-semibold transition-all"
         :class="
           activeTab === 'wiki'
-            ? 'bg-[var(--lum-accent)] text-[var(--lum-primary)]'
-            : 'text-[var(--lum-muted)] hover:text-[var(--lum-fg)]'
+            ? 'bg-[var(--lum-accent)] text-[var(--lum-primary)] shadow-xs'
+            : 'text-[var(--lum-muted)] hover:bg-[var(--lum-surface-muted)] hover:text-[var(--lum-fg)]'
         "
         @click="activeTab = 'wiki'"
       >
@@ -319,11 +363,11 @@ async function submitTicket() {
       </button>
       <button
         type="button"
-        class="cursor-pointer rounded-xl px-4 py-2 text-xs font-semibold transition-colors"
+        class="cursor-pointer rounded-full px-4 py-2 text-xs font-semibold transition-all"
         :class="
           activeTab === 'tickets'
-            ? 'bg-[var(--lum-accent)] text-[var(--lum-primary)]'
-            : 'text-[var(--lum-muted)] hover:text-[var(--lum-fg)]'
+            ? 'bg-[var(--lum-accent)] text-[var(--lum-primary)] shadow-xs'
+            : 'text-[var(--lum-muted)] hover:bg-[var(--lum-surface-muted)] hover:text-[var(--lum-fg)]'
         "
         @click="activeTab = 'tickets'"
       >
@@ -333,21 +377,24 @@ async function submitTicket() {
 
     <!-- Wiki Tab -->
     <template v-if="activeTab === 'wiki'">
-      <div class="lum-card flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+      <div
+        class="lum-card flex flex-col gap-3.5 rounded-3xl p-4 sm:flex-row sm:items-center sm:justify-between"
+      >
         <UInput
           v-model="wikiSearch"
           icon="i-lucide-search"
           :placeholder="t('common.search')"
           class="w-full sm:max-w-sm"
+          :ui="{ base: 'rounded-full' }"
         />
         <div class="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
-            class="cursor-pointer rounded-full border px-3 py-1 text-xs font-semibold"
+            class="cursor-pointer rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-all"
             :class="
               wikiCategory === 'all'
-                ? 'border-[var(--lum-primary)] bg-[var(--lum-accent)] text-[var(--lum-primary)]'
-                : 'border-[var(--lum-hairline)] text-[var(--lum-muted)]'
+                ? 'border-[var(--lum-primary)] bg-[var(--lum-accent)] text-[var(--lum-primary)] shadow-xs'
+                : 'border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)]/60 text-[var(--lum-muted)] hover:text-[var(--lum-fg)]'
             "
             @click="wikiCategory = 'all'"
           >
@@ -357,11 +404,11 @@ async function submitTicket() {
             v-for="cat in wikiCategoryItems"
             :key="cat.value"
             type="button"
-            class="cursor-pointer rounded-full border px-3 py-1 text-xs font-semibold"
+            class="cursor-pointer rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-all"
             :class="
               wikiCategory === cat.value
-                ? 'border-[var(--lum-primary)] bg-[var(--lum-accent)] text-[var(--lum-primary)]'
-                : 'border-[var(--lum-hairline)] text-[var(--lum-muted)]'
+                ? 'border-[var(--lum-primary)] bg-[var(--lum-accent)] text-[var(--lum-primary)] shadow-xs'
+                : 'border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)]/60 text-[var(--lum-muted)] hover:text-[var(--lum-fg)]'
             "
             @click="wikiCategory = cat.value"
           >
@@ -376,22 +423,35 @@ async function submitTicket() {
         :title="t('support.noArticles')"
         tone="slate"
       />
-      <div v-else class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+      <div v-else class="grid grid-cols-1 gap-4 md:grid-cols-2">
         <button
           v-for="article in filteredArticles"
           :key="article.id"
           type="button"
           :class="`tone-${article.tone}`"
-          class="lum-card lum-card-interactive flex h-full w-full cursor-pointer flex-col justify-between gap-3 border-t-[3px] border-t-[var(--tone)] p-5 text-left"
+          class="group surface-tile surface-tile-interactive relative flex h-full w-full cursor-pointer flex-col justify-between gap-4 overflow-hidden rounded-3xl p-6 text-left"
           @click="openArticle(article)"
         >
-          <div class="space-y-2">
-            <span
-              class="lum-pill-tone inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold uppercase"
-            >
-              {{ article.category.replace('_', ' ') }}
-            </span>
-            <h2 class="font-display text-base font-bold text-[var(--lum-fg)]">
+          <span
+            class="pointer-events-none absolute -top-8 -right-8 size-28 rounded-full opacity-20 blur-2xl"
+            style="background: var(--tone)"
+            aria-hidden="true"
+          />
+
+          <div class="relative space-y-3">
+            <div class="flex items-center justify-between gap-3">
+              <ToneAvatarOrb
+                :icon="wikiCategoryIcon(article.category)"
+                :tone="article.tone"
+                size="md"
+              />
+              <span
+                class="lum-pill-tone inline-flex rounded-full px-3 py-1 text-[11px] font-semibold tracking-wide uppercase"
+              >
+                {{ wikiCategoryLabel(article.category) }}
+              </span>
+            </div>
+            <h2 class="font-display text-lg leading-snug font-bold text-[var(--lum-fg)]">
               {{ locale === 'en' ? article.titleEn : article.titleDe }}
             </h2>
             <p class="line-clamp-3 text-xs leading-relaxed text-[var(--lum-muted)]">
@@ -399,10 +459,10 @@ async function submitTicket() {
             </p>
           </div>
           <span
-            class="inline-flex items-center gap-1 text-xs font-semibold text-[var(--lum-primary)]"
+            class="lum-pill-tone relative inline-flex w-fit items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-transform group-hover:translate-x-0.5"
           >
             {{ locale === 'en' ? 'Read article' : 'Artikel lesen' }}
-            <UIcon name="i-lucide-chevron-right" class="size-3.5" />
+            <UIcon name="i-lucide-arrow-up-right" class="size-3.5" aria-hidden="true" />
           </span>
         </button>
       </div>
@@ -410,6 +470,30 @@ async function submitTicket() {
 
     <!-- Tickets Tab -->
     <template v-else>
+      <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <KpiToneTile
+          :label="t('statuses.open')"
+          :value="openTicketsCount"
+          icon="i-lucide-clock"
+          tone="yellow"
+          mono
+        />
+        <KpiToneTile
+          :label="t('statuses.in_progress')"
+          :value="inProgressTicketsCount"
+          icon="i-lucide-activity"
+          tone="sky"
+          mono
+        />
+        <KpiToneTile
+          :label="t('statuses.resolved')"
+          :value="resolvedTicketsCount"
+          icon="i-lucide-check-circle"
+          tone="mint"
+          mono
+        />
+      </div>
+
       <EmptyStateCard
         v-if="!loading && tickets.length === 0"
         icon="i-lucide-life-buoy"
@@ -417,7 +501,7 @@ async function submitTicket() {
         tone="slate"
       >
         <template #action>
-          <UButton color="primary" icon="i-lucide-plus" @click="openNewTicket">
+          <UButton color="primary" icon="i-lucide-plus" class="rounded-full" @click="openNewTicket">
             {{ t('support.newTicket') }}
           </UButton>
         </template>
@@ -428,61 +512,94 @@ async function submitTicket() {
         tabindex="0"
         role="region"
         :aria-label="t('support.tabTickets')"
-        class="lum-table-region lum-card"
+        class="lum-table-region tone-sky surface-bento overflow-x-auto rounded-3xl p-3 sm:p-4"
       >
-        <table class="w-full min-w-[680px] border-collapse text-left text-sm">
-          <thead class="border-b border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)]">
+        <table class="w-full min-w-[680px] border-separate border-spacing-y-2.5 text-left text-sm">
+          <thead>
             <tr>
-              <th class="px-4 py-3 text-xs font-semibold text-[var(--lum-muted)] uppercase">ID</th>
-              <th class="px-4 py-3 text-xs font-semibold text-[var(--lum-muted)] uppercase">
+              <th
+                class="px-4 py-2 text-[11px] font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+              >
+                ID
+              </th>
+              <th
+                class="px-4 py-2 text-[11px] font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+              >
                 {{ t('support.ticketSubject') }}
               </th>
               <th
                 v-if="isAdmin"
-                class="px-4 py-3 text-xs font-semibold text-[var(--lum-muted)] uppercase"
+                class="px-4 py-2 text-[11px] font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
               >
                 {{ t('logs.actor') }}
               </th>
-              <th class="px-4 py-3 text-xs font-semibold text-[var(--lum-muted)] uppercase">
+              <th
+                class="px-4 py-2 text-[11px] font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+              >
                 {{ t('support.ticketPriority') }}
               </th>
-              <th class="px-4 py-3 text-xs font-semibold text-[var(--lum-muted)] uppercase">
+              <th
+                class="px-4 py-2 text-[11px] font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+              >
                 {{ t('common.status') }}
               </th>
               <th
-                class="px-4 py-3 text-right text-xs font-semibold text-[var(--lum-muted)] uppercase"
+                class="px-4 py-2 text-right text-[11px] font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
               >
                 {{ locale === 'en' ? 'Replies' : 'Antworten' }}
               </th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-[var(--lum-hairline)]">
+          <tbody>
             <tr
               v-for="tk in tickets"
               :key="tk.id"
-              class="cursor-pointer transition-colors hover:bg-[var(--lum-surface-muted)]/70"
+              class="group cursor-pointer"
               @click="openTicket(tk.id)"
             >
-              <td class="font-mono-num px-4 py-3 text-xs font-semibold text-[var(--lum-primary)]">
+              <td
+                class="font-mono-num border-y border-l border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 text-xs font-semibold whitespace-nowrap text-[var(--lum-primary)] transition-colors first:rounded-l-2xl group-hover:bg-[var(--lum-accent)]/25"
+              >
                 {{ tk.ticketCode }}
               </td>
-              <td class="px-4 py-3 font-semibold text-[var(--lum-fg)]">{{ tk.subject }}</td>
-              <td v-if="isAdmin" class="px-4 py-3 text-xs text-[var(--lum-muted)]">
+              <td
+                class="border-y border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 transition-colors group-hover:bg-[var(--lum-accent)]/25"
+              >
+                <div class="flex items-center gap-3">
+                  <ToneAvatarOrb
+                    icon="i-lucide-message-square"
+                    :tone="ticketStatusTone(tk.status)"
+                    size="sm"
+                  />
+                  <span class="font-semibold text-[var(--lum-fg)]">{{ tk.subject }}</span>
+                </div>
+              </td>
+              <td
+                v-if="isAdmin"
+                class="border-y border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 text-xs text-[var(--lum-muted)] transition-colors group-hover:bg-[var(--lum-accent)]/25"
+              >
                 {{ tk.authorName }}
               </td>
-              <td class="px-4 py-3">
+              <td
+                class="border-y border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 transition-colors group-hover:bg-[var(--lum-accent)]/25"
+              >
                 <UBadge
                   :color="tk.priority === 'high' ? 'error' : 'neutral'"
                   variant="subtle"
                   size="xs"
+                  class="rounded-full"
                 >
                   {{ tk.priority === 'high' ? (locale === 'en' ? 'High' : 'Hoch') : 'Normal' }}
                 </UBadge>
               </td>
-              <td class="px-4 py-3">
+              <td
+                class="border-y border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 transition-colors group-hover:bg-[var(--lum-accent)]/25"
+              >
                 <CourseStatusBadge :status="tk.status" />
               </td>
-              <td class="font-mono-num px-4 py-3 text-right text-xs text-[var(--lum-muted)]">
+              <td
+                class="font-mono-num border-y border-r border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 text-right text-xs text-[var(--lum-muted)] transition-colors last:rounded-r-2xl group-hover:bg-[var(--lum-accent)]/25"
+              >
                 {{ tk.messageCount }}
               </td>
             </tr>

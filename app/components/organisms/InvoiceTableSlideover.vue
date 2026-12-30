@@ -90,12 +90,24 @@ async function markRejected() {
     busy.value = false
   }
 }
+function statusTone(status: InvoiceStatus): 'yellow' | 'mint' | 'pink' | 'slate' {
+  switch (status) {
+    case 'open':
+      return 'yellow'
+    case 'paid':
+      return 'mint'
+    case 'rejected':
+      return 'pink'
+    default:
+      return 'slate'
+  }
+}
 </script>
 
 <template>
   <div>
-    <div v-if="loading" class="lum-card space-y-3 p-5">
-      <div v-for="n in 4" :key="n" class="shimmer-bar h-11 rounded-xl" />
+    <div v-if="loading" class="tone-mint surface-bento space-y-2.5 rounded-3xl p-4">
+      <div v-for="n in 4" :key="n" class="shimmer-bar h-12 rounded-2xl" />
     </div>
 
     <EmptyStateCard
@@ -110,76 +122,92 @@ async function markRejected() {
       tabindex="0"
       role="region"
       :aria-label="t('nav.finance')"
-      class="lum-table-region lum-card"
+      class="lum-table-region tone-mint surface-bento rounded-3xl p-3 sm:p-4"
     >
-      <table class="w-full min-w-[680px] border-collapse text-left text-sm">
-        <thead class="border-b border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)]">
+      <table class="w-full min-w-[680px] border-separate border-spacing-y-2.5 text-left text-sm">
+        <thead>
           <tr>
             <th
-              class="px-4 py-3 text-xs font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+              class="px-4 py-1.5 text-[11px] font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
             >
               {{ t('finance.invoiceNumber') }}
             </th>
             <th
               v-if="isAdmin"
-              class="px-4 py-3 text-xs font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+              class="px-4 py-1.5 text-[11px] font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
             >
               {{ t('courses.lecturer') }}
             </th>
             <th
-              class="px-4 py-3 text-xs font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+              class="px-4 py-1.5 text-[11px] font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
             >
               {{ t('finance.linkedCourse') }}
             </th>
             <th
-              class="px-4 py-3 text-right text-xs font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+              class="px-4 py-1.5 text-right text-[11px] font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
             >
               {{ t('finance.amount') }}
             </th>
             <th
-              class="px-4 py-3 text-xs font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+              class="px-4 py-1.5 text-[11px] font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
             >
               {{ t('common.status') }}
             </th>
             <th
-              class="px-4 py-3 text-xs font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+              class="px-4 py-1.5 text-[11px] font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
             >
               {{ t('common.date') }}
             </th>
           </tr>
         </thead>
-        <tbody class="divide-y divide-[var(--lum-hairline)]">
+        <tbody>
           <tr
             v-for="inv in props.invoices"
             :key="inv.id"
-            class="cursor-pointer transition-colors hover:bg-[var(--lum-surface-muted)]/70"
+            class="group cursor-pointer"
             @click="openInvoice(inv)"
           >
-            <td class="px-4 py-3">
-              <button
-                type="button"
-                class="font-mono-num cursor-pointer font-semibold text-[var(--lum-primary)] hover:underline"
-              >
-                {{ inv.invoiceNumber }}
-              </button>
+            <td
+              class="border-y border-l border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 transition-colors first:rounded-l-2xl last:rounded-r-2xl group-hover:bg-[var(--lum-accent)]/25"
+            >
+              <div class="flex items-center gap-2.5">
+                <ToneAvatarOrb icon="i-lucide-file-text" :tone="statusTone(inv.status)" size="sm" />
+                <button
+                  type="button"
+                  class="font-mono-num cursor-pointer font-semibold text-[var(--lum-primary)] hover:underline"
+                >
+                  {{ inv.invoiceNumber }}
+                </button>
+              </div>
             </td>
-            <td v-if="isAdmin" class="px-4 py-3 font-medium text-[var(--lum-fg)]">
+            <td
+              v-if="isAdmin"
+              class="border-y border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 font-medium text-[var(--lum-fg)] transition-colors group-hover:bg-[var(--lum-accent)]/25"
+            >
               {{ inv.lecturerName }}
             </td>
-            <td class="px-4 py-3 text-xs text-[var(--lum-muted)]">
+            <td
+              class="border-y border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 text-xs text-[var(--lum-muted)] transition-colors group-hover:bg-[var(--lum-accent)]/25"
+            >
               <span v-if="inv.courseCode" class="font-mono-num font-semibold text-[var(--lum-fg)]">
                 {{ inv.courseCode }}
               </span>
               <span v-if="inv.courseTitle"> · {{ inv.courseTitle }}</span>
               <span v-if="!inv.courseCode">—</span>
             </td>
-            <td class="px-4 py-3 text-right">
+            <td
+              class="border-y border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 text-right transition-colors group-hover:bg-[var(--lum-accent)]/25"
+            >
               <MoneyText :cents="inv.amountCents" />
             </td>
-            <td class="px-4 py-3">
+            <td
+              class="border-y border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 transition-colors group-hover:bg-[var(--lum-accent)]/25"
+            >
               <CourseStatusBadge :status="inv.status" />
             </td>
-            <td class="font-mono-num px-4 py-3 text-xs text-[var(--lum-muted)]">
+            <td
+              class="font-mono-num border-y border-r border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 text-xs text-[var(--lum-muted)] transition-colors first:rounded-l-2xl last:rounded-r-2xl group-hover:bg-[var(--lum-accent)]/25"
+            >
               {{ inv.createdAt.slice(0, 10) }}
             </td>
           </tr>
@@ -200,7 +228,8 @@ async function markRejected() {
           </div>
 
           <div
-            class="space-y-2 rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)] p-4 text-sm"
+            :class="`tone-${statusTone(selected.status)}`"
+            class="surface-tile space-y-2.5 rounded-2xl p-4 text-sm"
           >
             <div class="flex justify-between gap-2">
               <span class="text-[var(--lum-muted)]">{{ t('courses.lecturer') }}</span>
@@ -228,10 +257,10 @@ async function markRejected() {
 
           <div
             v-if="selected.fileId"
-            class="flex items-center justify-between gap-2 rounded-xl border border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-3 py-2.5"
+            class="lum-subtile flex items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5"
           >
-            <div class="flex min-w-0 items-center gap-2">
-              <UIcon name="i-lucide-file-text" class="size-4 shrink-0 text-[var(--lum-primary)]" />
+            <div class="flex min-w-0 items-center gap-2.5">
+              <ToneAvatarOrb icon="i-lucide-file-text" tone="blue" size="sm" />
               <span class="truncate text-xs font-semibold text-[var(--lum-fg)]">
                 {{ selected.fileName || t('finance.pdfFile') }}
               </span>
@@ -243,15 +272,13 @@ async function markRejected() {
               variant="soft"
               size="xs"
               icon="i-lucide-download"
+              class="rounded-full"
             >
               {{ t('common.download') }}
             </UButton>
           </div>
 
-          <div
-            v-if="!isAdmin && selected.notes"
-            class="rounded-xl border border-[var(--lum-hairline)] p-3 text-xs"
-          >
+          <div v-if="!isAdmin && selected.notes" class="lum-subtile rounded-2xl p-3.5 text-xs">
             <div class="mb-1 font-semibold text-[var(--lum-muted)]">{{ t('common.notes') }}</div>
             <p class="whitespace-pre-line text-[var(--lum-fg)]">{{ selected.notes }}</p>
           </div>

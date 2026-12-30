@@ -197,6 +197,31 @@ function formatSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
+const LECTURER_TONES: readonly LuminoviaTone[] = ['mint', 'blue', 'lilac', 'sky', 'peach', 'yellow']
+
+function lecturerTone(index: number): LuminoviaTone {
+  return LECTURER_TONES[index % LECTURER_TONES.length] ?? 'mint'
+}
+
+function safeTone(tone: LuminoviaTone | undefined): LuminoviaTone {
+  return tone && LUMINOVIA_TONES.includes(tone) ? tone : 'blue'
+}
+
+function fileCategoryTone(category: FileCategory): LuminoviaTone {
+  switch (category) {
+    case 'cv':
+      return 'blue'
+    case 'qualification':
+      return 'sky'
+    case 'invoice':
+      return 'yellow'
+    case 'material':
+      return 'mint'
+    default:
+      return 'slate'
+  }
+}
+
 function fileCategoryColor(
   category: FileCategory,
 ): 'primary' | 'success' | 'warning' | 'info' | 'neutral' {
@@ -415,15 +440,15 @@ async function submitCompany() {
     <!-- Tabs + Search -->
     <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <div
-        class="flex flex-wrap items-center gap-1.5 rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface)] p-1.5"
+        class="inline-flex max-w-full flex-wrap items-center gap-1 rounded-full border border-[var(--lum-hairline)] bg-[var(--lum-surface)] p-1.5 shadow-xs"
       >
         <button
           type="button"
-          class="cursor-pointer rounded-xl px-4 py-2 text-xs font-semibold transition-colors"
+          class="cursor-pointer rounded-full border px-4 py-2 text-xs font-semibold transition-all"
           :class="
             activeTab === 'lecturers'
-              ? 'bg-[var(--lum-accent)] text-[var(--lum-primary)]'
-              : 'text-[var(--lum-muted)] hover:text-[var(--lum-fg)]'
+              ? 'tone-mint lum-pill-tone shadow-xs'
+              : 'border-transparent text-[var(--lum-muted)] hover:bg-[var(--lum-surface-muted)] hover:text-[var(--lum-fg)]'
           "
           @click="activeTab = 'lecturers'"
         >
@@ -431,11 +456,11 @@ async function submitCompany() {
         </button>
         <button
           type="button"
-          class="cursor-pointer rounded-xl px-4 py-2 text-xs font-semibold transition-colors"
+          class="cursor-pointer rounded-full border px-4 py-2 text-xs font-semibold transition-all"
           :class="
             activeTab === 'companies'
-              ? 'bg-[var(--lum-accent)] text-[var(--lum-primary)]'
-              : 'text-[var(--lum-muted)] hover:text-[var(--lum-fg)]'
+              ? 'tone-blue lum-pill-tone shadow-xs'
+              : 'border-transparent text-[var(--lum-muted)] hover:bg-[var(--lum-surface-muted)] hover:text-[var(--lum-fg)]'
           "
           @click="activeTab = 'companies'"
         >
@@ -444,11 +469,11 @@ async function submitCompany() {
         <button
           v-if="isAdmin"
           type="button"
-          class="cursor-pointer rounded-xl px-4 py-2 text-xs font-semibold transition-colors"
+          class="cursor-pointer rounded-full border px-4 py-2 text-xs font-semibold transition-all"
           :class="
             activeTab === 'files'
-              ? 'bg-[var(--lum-accent)] text-[var(--lum-primary)]'
-              : 'text-[var(--lum-muted)] hover:text-[var(--lum-fg)]'
+              ? 'tone-yellow lum-pill-tone shadow-xs'
+              : 'border-transparent text-[var(--lum-muted)] hover:bg-[var(--lum-surface-muted)] hover:text-[var(--lum-fg)]'
           "
           @click="activeTab = 'files'"
         >
@@ -464,300 +489,420 @@ async function submitCompany() {
       />
     </div>
 
-    <!-- Lecturers Table -->
+    <!-- Lecturers Bento Grid -->
     <template v-if="activeTab === 'lecturers'">
-      <div v-if="loading" class="lum-card space-y-3 p-5">
-        <div v-for="n in 4" :key="n" class="shimmer-bar h-11 rounded-xl" />
+      <div v-if="loading" class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <div v-for="n in 6" :key="n" class="tone-slate surface-bento space-y-4 rounded-3xl p-5">
+          <div class="flex items-center gap-3">
+            <div class="shimmer-bar size-12 shrink-0 rounded-full" />
+            <div class="flex-1 space-y-2">
+              <div class="shimmer-bar h-4 w-2/3 rounded-full" />
+              <div class="shimmer-bar h-3 w-1/2 rounded-full" />
+            </div>
+          </div>
+          <div class="shimmer-bar h-12 rounded-2xl" />
+          <div class="grid grid-cols-2 gap-2">
+            <div class="shimmer-bar h-12 rounded-2xl" />
+            <div class="shimmer-bar h-12 rounded-2xl" />
+          </div>
+        </div>
       </div>
+
+      <EmptyStateCard
+        v-else-if="filteredLecturers.length === 0"
+        icon="i-lucide-users"
+        :title="t('common.noResults')"
+        tone="mint"
+      />
 
       <div
         v-else
-        tabindex="0"
         role="region"
         :aria-label="t('directory.tabLecturers')"
-        class="lum-table-region lum-card"
+        class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3"
       >
-        <table class="w-full min-w-[700px] border-collapse text-left text-sm">
-          <thead class="border-b border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)]">
-            <tr>
-              <th
-                class="px-4 py-3 text-xs font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
-              >
-                {{ t('common.name') }}
-              </th>
-              <th
-                class="px-4 py-3 text-xs font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
-              >
-                {{ t('directory.headline') }}
-              </th>
-              <th
-                v-if="isAdmin"
-                class="px-4 py-3 text-xs font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
-              >
-                {{ t('courses.payoutRule') }}
-              </th>
-              <th
-                class="px-4 py-3 text-xs font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
-              >
-                {{ t('directory.ratingsHeading') }}
-              </th>
-              <th
-                class="px-4 py-3 text-right text-xs font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
-              >
-                {{ t('finance.coursesCount') }}
-              </th>
-              <th
-                class="px-4 py-3 text-xs font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
-              >
-                {{ t('common.status') }}
-              </th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-[var(--lum-hairline)]">
-            <tr
-              v-for="lec in filteredLecturers"
-              :key="lec.id"
-              class="cursor-pointer transition-colors hover:bg-[var(--lum-surface-muted)]/70"
-              @click="openLecturer(lec.id)"
-            >
-              <td class="px-4 py-3">
-                <button type="button" class="cursor-pointer text-left">
-                  <div class="font-semibold text-[var(--lum-primary)] hover:underline">
+        <button
+          v-for="(lec, idx) in filteredLecturers"
+          :key="lec.id"
+          type="button"
+          :class="`tone-${lecturerTone(idx)}`"
+          class="surface-tile surface-tile-interactive group relative flex h-full w-full cursor-pointer flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5 text-left"
+          @click="openLecturer(lec.id)"
+        >
+          <span
+            class="pointer-events-none absolute -top-10 -right-10 size-32 rounded-full opacity-20 blur-2xl"
+            style="background: var(--tone)"
+            aria-hidden="true"
+          />
+
+          <div class="relative space-y-3">
+            <div class="flex items-start justify-between gap-3">
+              <div class="flex min-w-0 items-center gap-3">
+                <ToneAvatarOrb :name="lec.name" :tone="lecturerTone(idx)" size="lg" />
+                <div class="min-w-0">
+                  <div
+                    class="font-display truncate text-base font-bold text-[var(--lum-fg)] transition-colors group-hover:text-[var(--tone)]"
+                  >
                     {{ lec.name }}
                   </div>
-                  <div class="font-mono-num text-xs text-[var(--lum-muted)]">{{ lec.email }}</div>
-                </button>
-              </td>
-              <td class="px-4 py-3 text-xs text-[var(--lum-fg)]">
-                {{ lec.headline || '—' }}
-              </td>
-              <td
-                v-if="isAdmin"
-                class="font-mono-num px-4 py-3 text-xs font-semibold text-[var(--lum-fg)]"
+                  <div class="font-mono-num truncate text-xs text-[var(--lum-muted)]">
+                    {{ lec.email }}
+                  </div>
+                </div>
+              </div>
+              <UBadge
+                v-if="lec.isBlockedByCompany || (lec.blockedByCompanyIds?.length ?? 0) > 0"
+                color="error"
+                variant="subtle"
+                size="sm"
+                icon="i-lucide-ban"
+                class="shrink-0 rounded-full"
               >
-                {{
-                  lec.payoutMode && typeof lec.payoutValue === 'number'
-                    ? formatPayoutRule(lec.payoutMode, lec.payoutValue, locale)
-                    : '—'
-                }}
-              </td>
-              <td class="px-4 py-3">
-                <StarRatingInput :model-value="lec.avgRating ?? 0" readonly size="sm" />
-              </td>
-              <td class="font-mono-num px-4 py-3 text-right font-semibold text-[var(--lum-fg)]">
-                {{ lec.assignedCoursesCount }}
-              </td>
-              <td class="px-4 py-3">
-                <UBadge
-                  v-if="lec.isBlockedByCompany || (lec.blockedByCompanyIds?.length ?? 0) > 0"
-                  color="error"
-                  variant="subtle"
-                  size="sm"
-                  icon="i-lucide-ban"
+                {{ t('directory.blockedBadge') }}
+                <span v-if="isAdmin && lec.blockedByCompanyIds">
+                  ({{ lec.blockedByCompanyIds.length }})
+                </span>
+              </UBadge>
+              <UBadge
+                v-else
+                color="success"
+                variant="subtle"
+                size="sm"
+                class="shrink-0 rounded-full"
+              >
+                {{ locale === 'en' ? 'Active' : 'Aktiv' }}
+              </UBadge>
+            </div>
+
+            <p class="line-clamp-2 text-xs leading-relaxed text-[var(--lum-fg)]/90">
+              {{ lec.headline || '—' }}
+            </p>
+            <div
+              v-if="lec.city"
+              class="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--lum-muted)]"
+            >
+              <UIcon name="i-lucide-map-pin" class="size-3.5 shrink-0" aria-hidden="true" />
+              <span>{{ lec.city }}</span>
+            </div>
+          </div>
+
+          <div class="relative space-y-2">
+            <div
+              class="lum-subtile flex flex-wrap items-center justify-between gap-2 rounded-2xl p-2.5"
+            >
+              <div
+                class="text-[10px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
+              >
+                {{ t('directory.ratingsHeading') }}
+                <span v-if="lec.ratingCount > 0" class="font-mono-num ml-1 opacity-80">
+                  ({{ lec.ratingCount }})
+                </span>
+              </div>
+              <StarRatingInput :model-value="lec.avgRating ?? 0" readonly size="sm" />
+            </div>
+
+            <div class="grid gap-2" :class="isAdmin ? 'grid-cols-2' : 'grid-cols-1'">
+              <div class="lum-subtile rounded-2xl p-2.5">
+                <div
+                  class="text-[10px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
                 >
-                  {{ t('directory.blockedBadge') }}
-                  <span v-if="isAdmin && lec.blockedByCompanyIds">
-                    ({{ lec.blockedByCompanyIds.length }})
-                  </span>
-                </UBadge>
-                <UBadge v-else color="success" variant="subtle" size="sm">
-                  {{ locale === 'en' ? 'Active' : 'Aktiv' }}
-                </UBadge>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+                  {{ t('finance.coursesCount') }}
+                </div>
+                <div class="font-mono-num mt-0.5 text-sm font-bold text-[var(--lum-fg)]">
+                  {{ lec.assignedCoursesCount }}
+                </div>
+              </div>
+              <div v-if="isAdmin" class="lum-subtile rounded-2xl p-2.5">
+                <div
+                  class="text-[10px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
+                >
+                  {{ t('courses.payoutRule') }}
+                </div>
+                <div class="font-mono-num mt-0.5 truncate text-xs font-bold text-[var(--lum-fg)]">
+                  {{
+                    lec.payoutMode && typeof lec.payoutValue === 'number'
+                      ? formatPayoutRule(lec.payoutMode, lec.payoutValue, locale)
+                      : '—'
+                  }}
+                </div>
+              </div>
+            </div>
+          </div>
+        </button>
       </div>
     </template>
 
-    <!-- Companies Table -->
+    <!-- Companies Bento Grid -->
     <template v-else-if="activeTab === 'companies'">
-      <div v-if="loading" class="lum-card space-y-3 p-5">
-        <div v-for="n in 3" :key="n" class="shimmer-bar h-11 rounded-xl" />
+      <div v-if="loading" class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <div v-for="n in 3" :key="n" class="tone-slate surface-bento space-y-4 rounded-3xl p-5">
+          <div class="flex items-center gap-3">
+            <div class="shimmer-bar size-12 shrink-0 rounded-full" />
+            <div class="flex-1 space-y-2">
+              <div class="shimmer-bar h-4 w-2/3 rounded-full" />
+              <div class="shimmer-bar h-3 w-1/3 rounded-full" />
+            </div>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <div class="shimmer-bar h-12 rounded-2xl" />
+            <div class="shimmer-bar h-12 rounded-2xl" />
+          </div>
+        </div>
       </div>
+
+      <EmptyStateCard
+        v-else-if="filteredCompanies.length === 0"
+        icon="i-lucide-building-2"
+        :title="t('common.noResults')"
+        tone="blue"
+      />
 
       <div
         v-else
-        tabindex="0"
         role="region"
         :aria-label="t('directory.tabCompanies')"
-        class="lum-table-region lum-card"
+        class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3"
       >
-        <table class="w-full min-w-[680px] border-collapse text-left text-sm">
-          <thead class="border-b border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)]">
-            <tr>
-              <th
-                class="px-4 py-3 text-xs font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+        <article
+          v-for="comp in filteredCompanies"
+          :key="comp.id"
+          :class="`tone-${safeTone(comp.labelTone)}`"
+          class="surface-tile surface-tile-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
+        >
+          <span
+            class="pointer-events-none absolute -top-10 -right-10 size-32 rounded-full opacity-20 blur-2xl"
+            style="background: var(--tone)"
+            aria-hidden="true"
+          />
+
+          <div class="relative flex items-start justify-between gap-3">
+            <div class="flex min-w-0 items-center gap-3">
+              <ToneAvatarOrb :code="comp.code" :tone="safeTone(comp.labelTone)" size="lg" />
+              <div class="min-w-0 space-y-1.5">
+                <CompanyToneBadge
+                  :name="comp.name"
+                  :code="comp.code"
+                  :tone="safeTone(comp.labelTone)"
+                />
+                <div class="text-xs font-medium text-[var(--lum-muted)]">
+                  {{ comp.website || '—' }}
+                </div>
+              </div>
+            </div>
+            <span
+              class="lum-pill-tone font-mono-num shrink-0 rounded-full px-2.5 py-1 text-xs font-bold whitespace-nowrap"
+            >
+              {{ comp.courseCount }} {{ t('finance.coursesCount') }}
+            </span>
+          </div>
+
+          <div class="relative grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <div class="lum-subtile rounded-2xl p-2.5">
+              <div
+                class="flex items-center gap-1 text-[10px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
               >
-                {{ t('courses.company') }}
-              </th>
-              <th
-                class="px-4 py-3 text-xs font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
-              >
-                {{ t('directory.contactPerson') }}
-              </th>
-              <th
-                class="px-4 py-3 text-xs font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
-              >
-                {{ t('common.email') }}
-              </th>
-              <th
-                class="px-4 py-3 text-right text-xs font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
-              >
-                {{ t('finance.coursesCount') }}
-              </th>
-              <th
-                v-if="isAdmin"
-                class="px-4 py-3 text-right text-xs font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
-              >
-                {{ t('common.actions') }}
-              </th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-[var(--lum-hairline)]">
-            <tr v-for="comp in filteredCompanies" :key="comp.id">
-              <td class="px-4 py-3">
-                <CompanyToneBadge :name="comp.name" :code="comp.code" :tone="comp.labelTone" />
-              </td>
-              <td class="px-4 py-3 font-medium text-[var(--lum-fg)]">
+                <UIcon name="i-lucide-user" class="size-3 shrink-0" aria-hidden="true" />
+                <span class="truncate">{{ t('directory.contactPerson') }}</span>
+              </div>
+              <div class="mt-0.5 truncate text-xs font-semibold text-[var(--lum-fg)]">
                 {{ comp.contactPerson }}
-              </td>
-              <td class="font-mono-num px-4 py-3 text-xs text-[var(--lum-muted)]">
+              </div>
+            </div>
+            <div class="lum-subtile rounded-2xl p-2.5">
+              <div
+                class="flex items-center gap-1 text-[10px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
+              >
+                <UIcon name="i-lucide-mail" class="size-3 shrink-0" aria-hidden="true" />
+                <span class="truncate">{{ t('common.email') }}</span>
+              </div>
+              <div class="font-mono-num mt-0.5 truncate text-xs font-medium text-[var(--lum-fg)]">
                 {{ comp.contactEmail }}
-              </td>
-              <td class="font-mono-num px-4 py-3 text-right font-semibold text-[var(--lum-fg)]">
-                {{ comp.courseCount }}
-              </td>
-              <td v-if="isAdmin" class="px-4 py-3 text-right">
-                <UButton
-                  color="neutral"
-                  variant="ghost"
-                  size="xs"
-                  icon="i-lucide-pencil"
-                  @click="openEditCompany(comp)"
-                >
-                  {{ t('common.edit') }}
-                </UButton>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+              </div>
+            </div>
+            <div
+              v-if="comp.phone || comp.address"
+              class="lum-subtile col-span-full flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-2xl p-2.5 text-xs text-[var(--lum-fg)]"
+            >
+              <span
+                v-if="comp.phone"
+                class="font-mono-num inline-flex min-w-0 items-center gap-1.5"
+              >
+                <UIcon
+                  name="i-lucide-phone"
+                  class="size-3.5 shrink-0 text-[var(--lum-muted)]"
+                  aria-hidden="true"
+                />
+                <span class="truncate">{{ comp.phone }}</span>
+              </span>
+              <span v-if="comp.address" class="inline-flex min-w-0 items-center gap-1.5">
+                <UIcon
+                  name="i-lucide-map-pin"
+                  class="size-3.5 shrink-0 text-[var(--lum-muted)]"
+                  aria-hidden="true"
+                />
+                <span class="truncate">{{ comp.address }}</span>
+              </span>
+            </div>
+          </div>
+
+          <div class="relative flex flex-wrap items-center justify-between gap-2 pt-1">
+            <UBadge
+              v-if="comp.defaultHasCredentials"
+              color="info"
+              variant="subtle"
+              size="sm"
+              icon="i-lucide-key-round"
+              class="rounded-full"
+            >
+              {{ t('directory.defaultCredentials') }}
+            </UBadge>
+            <UBadge v-else color="neutral" variant="subtle" size="sm" class="rounded-full">
+              {{ t('courses.accessMeetingLink') }}
+            </UBadge>
+
+            <UButton
+              v-if="isAdmin"
+              color="neutral"
+              variant="soft"
+              size="xs"
+              icon="i-lucide-pencil"
+              class="rounded-full"
+              @click="openEditCompany(comp)"
+            >
+              {{ t('common.edit') }}
+            </UButton>
+          </div>
+        </article>
       </div>
     </template>
 
-    <!-- Admin All Files Table -->
+    <!-- Admin All Files Bento Grid -->
     <template v-else-if="activeTab === 'files' && isAdmin">
-      <div v-if="loading" class="lum-card space-y-3 p-5">
-        <div v-for="n in 4" :key="n" class="shimmer-bar h-11 rounded-xl" />
+      <div v-if="loading" class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <div v-for="n in 6" :key="n" class="tone-slate surface-bento space-y-3 rounded-3xl p-5">
+          <div class="flex items-center gap-3">
+            <div class="shimmer-bar size-10 shrink-0 rounded-full" />
+            <div class="flex-1 space-y-2">
+              <div class="shimmer-bar h-4 w-3/4 rounded-full" />
+              <div class="shimmer-bar h-3 w-1/2 rounded-full" />
+            </div>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <div class="shimmer-bar h-11 rounded-2xl" />
+            <div class="shimmer-bar h-11 rounded-2xl" />
+          </div>
+        </div>
       </div>
 
       <EmptyStateCard
         v-else-if="filteredFiles.length === 0"
         icon="i-lucide-folder-open"
         :title="t('directory.noFiles')"
+        tone="yellow"
       />
 
       <div
         v-else
-        tabindex="0"
         role="region"
         :aria-label="t('directory.tabFiles')"
-        class="lum-table-region lum-card"
+        class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3"
       >
-        <table class="w-full min-w-[780px] border-collapse text-left text-sm">
-          <thead class="border-b border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)]">
-            <tr>
-              <th
-                class="px-4 py-3 text-xs font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
-              >
-                {{ t('profile.fileLabel') }}
-              </th>
-              <th
-                class="px-4 py-3 text-xs font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+        <article
+          v-for="file in filteredFiles"
+          :key="file.id"
+          :class="`tone-${fileCategoryTone(file.category)}`"
+          class="surface-bento surface-bento-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
+        >
+          <span
+            class="pointer-events-none absolute -top-10 -right-10 size-28 rounded-full opacity-18 blur-2xl"
+            style="background: var(--tone)"
+            aria-hidden="true"
+          />
+
+          <div class="relative flex items-start justify-between gap-3">
+            <div class="flex min-w-0 items-start gap-3">
+              <ToneAvatarOrb
+                icon="i-lucide-file-text"
+                :tone="fileCategoryTone(file.category)"
+                size="md"
+              />
+              <div class="min-w-0">
+                <div class="truncate font-semibold text-[var(--lum-fg)]">
+                  {{ file.label || file.originalName }}
+                </div>
+                <div
+                  v-if="file.label && file.label !== file.originalName"
+                  class="font-mono-num truncate text-xs text-[var(--lum-muted)]"
+                >
+                  {{ file.originalName }}
+                </div>
+              </div>
+            </div>
+            <UBadge
+              :color="fileCategoryColor(file.category)"
+              variant="subtle"
+              size="sm"
+              class="shrink-0 rounded-full"
+            >
+              {{ fileCategoryLabel(file.category) }}
+            </UBadge>
+          </div>
+
+          <div class="relative grid grid-cols-2 gap-2">
+            <div class="lum-subtile col-span-2 rounded-2xl p-2.5">
+              <div
+                class="text-[10px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
               >
                 {{ locale === 'en' ? 'Owner' : 'Eigentümer' }}
-              </th>
-              <th
-                class="px-4 py-3 text-xs font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
-              >
-                {{ t('profile.fileCategory') }}
-              </th>
-              <th
-                class="px-4 py-3 text-right text-xs font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+              </div>
+              <div class="mt-0.5 truncate text-xs font-semibold text-[var(--lum-fg)]">
+                {{ file.ownerName }}
+              </div>
+            </div>
+            <div class="lum-subtile rounded-2xl p-2.5">
+              <div
+                class="text-[10px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
               >
                 {{ locale === 'en' ? 'Size' : 'Größe' }}
-              </th>
-              <th
-                class="px-4 py-3 text-xs font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+              </div>
+              <div class="font-mono-num mt-0.5 text-xs font-bold text-[var(--lum-fg)]">
+                {{ formatSize(file.sizeBytes) }}
+              </div>
+            </div>
+            <div class="lum-subtile rounded-2xl p-2.5">
+              <div
+                class="text-[10px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
               >
                 {{ t('common.date') }}
-              </th>
-              <th
-                class="px-4 py-3 text-right text-xs font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
-              >
-                {{ t('common.actions') }}
-              </th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-[var(--lum-hairline)]">
-            <tr v-for="file in filteredFiles" :key="file.id">
-              <td class="px-4 py-3">
-                <div class="flex items-center gap-2.5">
-                  <UIcon
-                    name="i-lucide-file-text"
-                    class="size-4 shrink-0 text-[var(--lum-primary)]"
-                  />
-                  <div class="min-w-0">
-                    <div class="truncate font-semibold text-[var(--lum-fg)]">
-                      {{ file.label || file.originalName }}
-                    </div>
-                    <div
-                      v-if="file.label && file.label !== file.originalName"
-                      class="font-mono-num truncate text-xs text-[var(--lum-muted)]"
-                    >
-                      {{ file.originalName }}
-                    </div>
-                  </div>
-                </div>
-              </td>
-              <td class="px-4 py-3 text-xs font-medium text-[var(--lum-fg)]">
-                {{ file.ownerName }}
-              </td>
-              <td class="px-4 py-3">
-                <UBadge :color="fileCategoryColor(file.category)" variant="subtle" size="sm">
-                  {{ fileCategoryLabel(file.category) }}
-                </UBadge>
-              </td>
-              <td class="font-mono-num px-4 py-3 text-right text-xs text-[var(--lum-muted)]">
-                {{ formatSize(file.sizeBytes) }}
-              </td>
-              <td class="font-mono-num px-4 py-3 text-xs text-[var(--lum-muted)]">
+              </div>
+              <div class="font-mono-num mt-0.5 text-xs font-bold text-[var(--lum-fg)]">
                 {{ file.createdAt.slice(0, 10) }}
-              </td>
-              <td class="px-4 py-3 text-right">
-                <div class="inline-flex items-center gap-1">
-                  <UButton
-                    :to="`/api/files/${file.id}`"
-                    external
-                    color="neutral"
-                    variant="ghost"
-                    size="xs"
-                    icon="i-lucide-download"
-                    :aria-label="t('common.download')"
-                  />
-                  <UButton
-                    color="error"
-                    variant="ghost"
-                    size="xs"
-                    icon="i-lucide-trash-2"
-                    :aria-label="t('common.delete')"
-                    @click="promptDeleteFile(file)"
-                  />
-                </div>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+              </div>
+            </div>
+          </div>
+
+          <div class="relative flex items-center justify-end gap-1.5 pt-0.5">
+            <UButton
+              :to="`/api/files/${file.id}`"
+              external
+              color="neutral"
+              variant="soft"
+              size="sm"
+              icon="i-lucide-download"
+              class="rounded-full"
+              :aria-label="t('common.download')"
+            />
+            <UButton
+              color="error"
+              variant="soft"
+              size="sm"
+              icon="i-lucide-trash-2"
+              class="rounded-full"
+              :aria-label="t('common.delete')"
+              @click="promptDeleteFile(file)"
+            />
+          </div>
+        </article>
       </div>
     </template>
 

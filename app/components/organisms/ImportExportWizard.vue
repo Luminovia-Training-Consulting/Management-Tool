@@ -281,33 +281,34 @@ const steps = computed(() => [
 </script>
 
 <template>
-  <div class="lum-card space-y-6 p-5 sm:p-6">
+  <div class="lum-card space-y-6 rounded-3xl p-5 sm:p-6">
     <!-- 4-step stepper -->
-    <ol class="grid grid-cols-2 gap-2 sm:grid-cols-4">
+    <ol class="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
       <li v-for="s in steps" :key="s.num">
         <button
           type="button"
-          class="flex w-full cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-left text-xs font-semibold transition-colors"
+          class="flex w-full cursor-pointer items-center gap-3 rounded-2xl px-3.5 py-2.5 text-left text-xs font-semibold transition-all"
+          style="border-radius: 1rem"
           :class="
             step === s.num
-              ? 'border-[var(--lum-primary)] bg-[var(--lum-accent)] text-[var(--lum-primary)]'
+              ? 'tone-blue surface-tile text-[var(--lum-fg)] shadow-xs'
               : step > s.num
-                ? 'border-[var(--lum-success)]/40 bg-[var(--lum-surface-muted)] text-[var(--lum-fg)]'
-                : 'border-[var(--lum-hairline)] bg-[var(--lum-surface)] text-[var(--lum-muted)]'
+                ? 'tone-mint surface-bento text-[var(--lum-fg)]'
+                : 'border border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)]/60 text-[var(--lum-muted)]'
           "
           @click="s.num < step ? (step = s.num) : undefined"
         >
           <span
-            class="font-mono-num grid size-5 shrink-0 place-items-center rounded-full text-[11px]"
+            class="font-mono-num grid size-8 shrink-0 place-items-center rounded-full text-xs font-bold transition-all"
             :class="
               step === s.num
-                ? 'bg-[var(--lum-primary)] text-[var(--lum-primary-fg)]'
+                ? 'btn-brand-gradient ring-2 ring-[var(--lum-surface)]'
                 : step > s.num
-                  ? 'bg-[var(--lum-success)] text-white'
-                  : 'bg-[var(--lum-surface-muted)] text-[var(--lum-muted)]'
+                  ? 'tone-mint lum-orb ring-2 ring-[var(--lum-surface)]'
+                  : 'border border-[var(--lum-hairline)] bg-[var(--lum-surface)] text-[var(--lum-muted)]'
             "
           >
-            <UIcon v-if="step > s.num" name="i-lucide-check" class="size-3" />
+            <UIcon v-if="step > s.num" name="i-lucide-check" class="size-4" />
             <span v-else>{{ s.num }}</span>
           </span>
           <span class="truncate">{{ s.label }}</span>
@@ -321,6 +322,7 @@ const steps = computed(() => [
       variant="subtle"
       icon="i-lucide-alert-triangle"
       :title="errorMsg"
+      class="rounded-2xl"
     />
 
     <UAlert
@@ -328,6 +330,7 @@ const steps = computed(() => [
       color="success"
       variant="subtle"
       icon="i-lucide-check-circle"
+      class="rounded-2xl"
       :title="
         t('importExport.importSuccess', {
           created: resultBanner.courses,
@@ -339,30 +342,50 @@ const steps = computed(() => [
     <!-- Step 1: Upload / Sample -->
     <div v-show="step === 1" class="space-y-4">
       <div
-        class="flex flex-col items-center justify-center gap-4 rounded-2xl border-2 border-dashed border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)] p-8 text-center"
+        class="tone-peach surface-hero relative flex flex-col items-center justify-center gap-5 overflow-hidden rounded-3xl p-8 text-center sm:p-10"
+        style="border: 2px dashed color-mix(in oklab, var(--tone) 45%, var(--lum-hairline))"
       >
-        <div class="lum-pill-tone tone-blue grid size-14 place-items-center rounded-2xl">
+        <span
+          class="pointer-events-none absolute -top-12 -right-12 size-44 rounded-full opacity-22 blur-3xl"
+          style="background: var(--tone)"
+          aria-hidden="true"
+        />
+        <span
+          class="pointer-events-none absolute -bottom-14 -left-10 size-40 rounded-full opacity-16 blur-3xl"
+          style="background: var(--lum-blob-yellow)"
+          aria-hidden="true"
+        />
+
+        <div
+          class="lum-orb relative grid size-16 place-items-center rounded-full ring-4 ring-[var(--lum-surface)]/80"
+          aria-hidden="true"
+        >
           <UIcon name="i-lucide-file-up" class="size-7" />
         </div>
-        <div class="space-y-1">
-          <h3 class="font-display text-base font-bold text-[var(--lum-fg)]">
+        <div class="relative space-y-2">
+          <h3 class="font-display text-lg font-bold text-[var(--lum-fg)]">
             {{ t('importExport.dropHint') }}
           </h3>
-          <p class="font-mono-num text-xs text-[var(--lum-muted)]">luminovia.v1 · .json / .zip</p>
+          <p
+            class="lum-pill-tone font-mono-num inline-flex items-center rounded-full px-3 py-0.5 text-xs font-semibold"
+          >
+            luminovia.v1 · .json / .zip
+          </p>
         </div>
 
         <input
           ref="fileInputRef"
           type="file"
           accept=".json,.zip,application/json,application/zip"
-          class="hidden"
+          class="sr-only"
           @change="onFileSelected"
         />
 
-        <div class="flex flex-wrap items-center justify-center gap-3">
+        <div class="relative flex flex-wrap items-center justify-center gap-3">
           <UButton
             color="primary"
             icon="i-lucide-upload"
+            class="rounded-full px-5"
             :loading="parsing"
             @click="fileInputRef?.click()"
           >
@@ -372,6 +395,7 @@ const steps = computed(() => [
             color="neutral"
             variant="outline"
             icon="i-lucide-sparkles"
+            class="rounded-full bg-[var(--lum-surface)]/80 px-5"
             :loading="parsing"
             @click="loadSampleJson"
           >
@@ -383,6 +407,7 @@ const steps = computed(() => [
             color="neutral"
             variant="soft"
             icon="i-lucide-archive"
+            class="rounded-full px-5"
           >
             {{ t('importExport.downloadSampleZip') }}
           </UButton>
@@ -393,10 +418,14 @@ const steps = computed(() => [
     <!-- Step 2: Global Defaults -->
     <div v-show="step === 2" class="space-y-4">
       <div
-        class="rounded-xl bg-[var(--lum-surface-muted)] px-4 py-3 text-xs text-[var(--lum-muted)]"
+        class="tone-sky surface-bento flex flex-wrap items-center gap-3 rounded-2xl px-4 py-3 text-xs text-[var(--lum-muted)]"
+        style="border-radius: 1rem"
       >
-        <strong class="text-[var(--lum-fg)]">{{ parseSourceName }}:</strong>
-        {{ t('importExport.parsedSummary', { count: rows.length }) }}
+        <ToneAvatarOrb icon="i-lucide-file-text" tone="sky" size="sm" />
+        <p class="min-w-0">
+          <strong class="font-mono-num text-[var(--lum-fg)]">{{ parseSourceName }}:</strong>
+          {{ t('importExport.parsedSummary', { count: rows.length }) }}
+        </p>
       </div>
 
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -435,38 +464,42 @@ const steps = computed(() => [
         tabindex="0"
         role="region"
         :aria-label="t('importExport.step3')"
-        class="lum-table-region rounded-2xl border border-[var(--lum-hairline)]"
+        class="lum-table-region tone-sky surface-bento overflow-x-auto rounded-3xl p-3 sm:p-4"
       >
-        <table class="w-full min-w-[780px] border-collapse text-left text-xs">
-          <thead class="border-b border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)]">
+        <table class="w-full min-w-[780px] border-separate border-spacing-y-2.5 text-left text-xs">
+          <thead>
             <tr>
-              <th class="w-10 px-3 py-2.5" />
-              <th class="px-3 py-2.5 font-semibold text-[var(--lum-muted)] uppercase">
+              <th class="w-10 px-3 py-2" />
+              <th class="px-3 py-2 font-semibold tracking-wider text-[var(--lum-muted)] uppercase">
                 {{ t('common.title') }}
               </th>
-              <th class="px-3 py-2.5 font-semibold text-[var(--lum-muted)] uppercase">
+              <th class="px-3 py-2 font-semibold tracking-wider text-[var(--lum-muted)] uppercase">
                 {{ t('courses.sessions') }}
               </th>
               <th
                 v-if="isAdmin"
-                class="px-3 py-2.5 font-semibold text-[var(--lum-muted)] uppercase"
+                class="px-3 py-2 font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
               >
                 {{ t('courses.company') }}
               </th>
-              <th class="px-3 py-2.5 font-semibold text-[var(--lum-muted)] uppercase">
+              <th class="px-3 py-2 font-semibold tracking-wider text-[var(--lum-muted)] uppercase">
                 {{ t('courses.lecturer') }}
               </th>
-              <th class="px-3 py-2.5 font-semibold text-[var(--lum-muted)] uppercase">
+              <th class="px-3 py-2 font-semibold tracking-wider text-[var(--lum-muted)] uppercase">
                 {{ t('importExport.targetMode') }}
               </th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-[var(--lum-hairline)]">
-            <tr v-for="(row, idx) in rows" :key="row.clientKey ?? idx">
-              <td class="px-3 py-2.5">
+          <tbody>
+            <tr v-for="(row, idx) in rows" :key="row.clientKey ?? idx" class="group">
+              <td
+                class="border-y border-l border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-3 py-3 transition-colors first:rounded-l-2xl group-hover:bg-[var(--lum-accent)]/25"
+              >
                 <UCheckbox v-model="row.selected" />
               </td>
-              <td class="px-3 py-2.5">
+              <td
+                class="border-y border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-3 py-3 transition-colors group-hover:bg-[var(--lum-accent)]/25"
+              >
                 <div class="font-semibold text-[var(--lum-fg)]">{{ row.title }}</div>
                 <div
                   v-if="row.sourceFile"
@@ -475,11 +508,16 @@ const steps = computed(() => [
                   {{ row.sourceFile }}
                 </div>
               </td>
-              <td class="font-mono-num px-3 py-2.5 text-[var(--lum-muted)]">
+              <td
+                class="font-mono-num border-y border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-3 py-3 text-[var(--lum-muted)] transition-colors group-hover:bg-[var(--lum-accent)]/25"
+              >
                 {{ row.sessions[0]?.startDate }}
                 <span v-if="row.sessions.length > 1">(+{{ row.sessions.length - 1 }})</span>
               </td>
-              <td v-if="isAdmin" class="px-3 py-2.5">
+              <td
+                v-if="isAdmin"
+                class="border-y border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-3 py-3 transition-colors group-hover:bg-[var(--lum-accent)]/25"
+              >
                 <USelect
                   v-model="row.overrideCompanyId"
                   :items="rowCompanyItems"
@@ -488,7 +526,9 @@ const steps = computed(() => [
                   class="w-40"
                 />
               </td>
-              <td class="px-3 py-2.5">
+              <td
+                class="border-y border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-3 py-3 transition-colors group-hover:bg-[var(--lum-accent)]/25"
+              >
                 <USelect
                   v-model="row.overrideLecturerId"
                   :items="rowLecturerItems"
@@ -497,7 +537,9 @@ const steps = computed(() => [
                   class="w-40"
                 />
               </td>
-              <td class="px-3 py-2.5">
+              <td
+                class="border-y border-r border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-3 py-3 transition-colors last:rounded-r-2xl group-hover:bg-[var(--lum-accent)]/25"
+              >
                 <USelect
                   v-model="row.overrideTargetMode"
                   :items="rowTargetModeItems"
@@ -514,7 +556,7 @@ const steps = computed(() => [
 
     <!-- Step 4: Review & Execute -->
     <div v-show="step === 4" class="space-y-4">
-      <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <KpiToneTile
           :label="locale === 'en' ? 'Selected items' : 'Ausgewählte Kurse'"
           :value="selectedRows.length"
@@ -538,19 +580,20 @@ const steps = computed(() => [
         />
       </div>
 
-      <div
-        class="rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)] p-4 text-xs text-[var(--lum-muted)]"
-      >
-        <div class="mb-2 font-semibold text-[var(--lum-fg)]">
+      <div class="tone-blue surface-bento rounded-3xl p-5 text-xs text-[var(--lum-muted)]">
+        <div
+          class="mb-3 flex items-center gap-2 font-display text-sm font-bold text-[var(--lum-fg)]"
+        >
+          <ToneAvatarOrb icon="i-lucide-clipboard-check" tone="blue" size="sm" />
           {{ locale === 'en' ? 'Ready to import' : 'Bereit für den Import' }}
         </div>
-        <ul class="space-y-1">
+        <ul class="space-y-2">
           <li
             v-for="(row, idx) in selectedRows"
             :key="row.clientKey ?? idx"
-            class="flex justify-between gap-2"
+            class="lum-subtile flex items-center justify-between gap-3 rounded-2xl px-3.5 py-2.5"
           >
-            <span class="truncate font-medium text-[var(--lum-fg)]">{{ row.title }}</span>
+            <span class="truncate font-semibold text-[var(--lum-fg)]">{{ row.title }}</span>
             <CourseStatusBadge :status="effectiveMode(row)" />
           </li>
         </ul>
@@ -566,11 +609,18 @@ const steps = computed(() => [
           v-if="step > 1"
           color="neutral"
           variant="outline"
+          class="rounded-full px-4"
           @click="step = (step - 1) as 1 | 2 | 3 | 4"
         >
           {{ t('common.back') }}
         </UButton>
-        <UButton v-if="resultBanner" color="neutral" variant="soft" @click="resetWizard">
+        <UButton
+          v-if="resultBanner"
+          color="neutral"
+          variant="soft"
+          class="rounded-full px-4"
+          @click="resetWizard"
+        >
           {{ t('common.reset') }}
         </UButton>
       </div>
@@ -580,6 +630,7 @@ const steps = computed(() => [
           v-if="step < 4"
           color="primary"
           icon="i-lucide-chevron-right"
+          class="rounded-full px-5"
           :disabled="rows.length === 0"
           @click="step = (step + 1) as 1 | 2 | 3 | 4"
         >
@@ -587,7 +638,7 @@ const steps = computed(() => [
         </UButton>
         <UButton
           v-else
-          class="btn-brand-gradient"
+          class="btn-brand-gradient rounded-full px-5"
           icon="i-lucide-check-circle"
           :disabled="selectedRows.length === 0 || executing"
           :loading="executing"

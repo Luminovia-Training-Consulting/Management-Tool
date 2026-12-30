@@ -85,17 +85,24 @@ function formatDateRange(start: string, end: string): string {
 
 <template>
   <div v-if="loading" class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-    <div v-for="i in 6" :key="i" class="lum-card space-y-4 p-5">
+    <div v-for="i in 6" :key="i" class="surface-bento tone-slate space-y-4 rounded-3xl p-5">
       <div class="flex items-center justify-between gap-2">
-        <div class="shimmer-bar h-5 w-24 rounded-full" />
+        <div class="flex items-center gap-2">
+          <div class="shimmer-bar size-8 rounded-full" />
+          <div class="shimmer-bar h-5 w-20 rounded-full" />
+        </div>
         <div class="shimmer-bar h-5 w-20 rounded-full" />
       </div>
       <div class="space-y-2">
-        <div class="shimmer-bar h-6 w-3/4 rounded-lg" />
-        <div class="shimmer-bar h-4 w-full rounded-lg" />
-        <div class="shimmer-bar h-4 w-2/3 rounded-lg" />
+        <div class="shimmer-bar h-6 w-3/4 rounded-full" />
+        <div class="shimmer-bar h-4 w-full rounded-full" />
+        <div class="shimmer-bar h-4 w-2/3 rounded-full" />
       </div>
-      <div class="shimmer-bar h-10 w-full rounded-xl" />
+      <div class="grid grid-cols-2 gap-2.5">
+        <div class="shimmer-bar h-16 rounded-2xl" />
+        <div class="shimmer-bar h-16 rounded-2xl" />
+      </div>
+      <div class="shimmer-bar h-12 w-full rounded-2xl" />
     </div>
   </div>
 
@@ -117,15 +124,26 @@ function formatDateRange(start: string, end: string): string {
       :key="course.id"
       type="button"
       :class="`tone-${course.companyTone}`"
-      class="lum-card lum-card-interactive group flex h-full w-full cursor-pointer flex-col justify-between gap-4 border-t-[3px] border-t-[var(--tone)] p-5 text-left focus-visible:ring-3 focus-visible:ring-[var(--lum-primary)]/35 focus-visible:outline-none"
+      class="surface-bento surface-bento-interactive group relative flex h-full w-full cursor-pointer flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5 text-left focus-visible:ring-3 focus-visible:ring-[var(--lum-primary)]/35 focus-visible:outline-none"
       @click="emit('select', course)"
     >
-      <div class="w-full space-y-3">
-        <!-- Header row: code + status badges -->
+      <span
+        class="pointer-events-none absolute -top-10 -right-10 size-28 rounded-full opacity-18 blur-2xl"
+        style="background: var(--tone)"
+        aria-hidden="true"
+      />
+
+      <div class="relative w-full space-y-3.5">
+        <!-- Header row: orb + code pill + status badges -->
         <div class="flex flex-wrap items-center justify-between gap-2">
-          <span class="font-mono-num text-xs font-semibold text-[var(--lum-muted)]">
-            {{ course.courseCode }}
-          </span>
+          <div class="flex min-w-0 items-center gap-2">
+            <ToneAvatarOrb :code="course.companyCode" :tone="course.companyTone" size="sm" />
+            <span
+              class="lum-subtile font-mono-num rounded-full px-2.5 py-0.5 text-[11px] font-semibold text-[var(--lum-muted)]"
+            >
+              {{ course.courseCode }}
+            </span>
+          </div>
           <div class="flex flex-wrap items-center gap-1.5">
             <CourseStatusBadge :status="course.timeline" />
             <CourseStatusBadge :status="course.status" />
@@ -157,37 +175,44 @@ function formatDateRange(start: string, end: string): string {
             variant="subtle"
             size="sm"
             icon="i-lucide-alert-triangle"
+            class="rounded-full"
           >
             {{ locale === 'en' ? 'Conflict' : 'Konflikt' }}
           </UBadge>
         </div>
 
-        <!-- Dates & meta -->
-        <div
-          class="space-y-1.5 rounded-xl bg-[var(--lum-surface-muted)] p-3 text-xs text-[var(--lum-fg)]"
-        >
-          <div class="flex items-center justify-between gap-2">
-            <span class="flex items-center gap-1.5 text-[var(--lum-muted)]">
-              <UIcon name="i-lucide-calendar-days" class="size-3.5 shrink-0" aria-hidden="true" />
-              <span class="font-mono-num font-medium text-[var(--lum-fg)]">
+        <!-- Dual meta sub-tiles -->
+        <div class="grid w-full grid-cols-2 gap-2.5 text-xs">
+          <div class="lum-subtile flex min-w-0 flex-col justify-between gap-2 rounded-2xl p-3">
+            <div class="flex items-start gap-1.5 text-[var(--lum-muted)]">
+              <UIcon
+                name="i-lucide-calendar-days"
+                class="mt-0.5 size-3.5 shrink-0"
+                aria-hidden="true"
+              />
+              <span class="font-mono-num text-[11px] leading-snug font-medium text-[var(--lum-fg)]">
                 {{ formatDateRange(course.firstStartDate, course.lastEndDate) }}
               </span>
-            </span>
-            <span class="font-mono-num shrink-0 font-semibold text-[var(--lum-muted)]">
+            </div>
+            <span
+              class="lum-pill-tone font-mono-num inline-flex w-fit items-center rounded-full px-2 py-0.5 text-[10px] font-semibold"
+            >
               {{ t('courses.daysCount', { count: course.totalDays }) }}
             </span>
           </div>
 
-          <div class="flex items-center justify-between gap-2">
-            <span class="flex min-w-0 items-center gap-1.5 text-[var(--lum-muted)]">
+          <div class="lum-subtile flex min-w-0 flex-col justify-between gap-2 rounded-2xl p-3">
+            <div class="flex min-w-0 items-center gap-1.5 text-[var(--lum-muted)]">
               <UIcon name="i-lucide-user" class="size-3.5 shrink-0" aria-hidden="true" />
-              <span class="truncate font-medium text-[var(--lum-fg)]">
+              <span class="truncate text-[11px] font-medium text-[var(--lum-fg)]">
                 {{ course.lecturerName ?? t('courses.unassigned') }}
               </span>
-            </span>
-            <span class="font-mono-num shrink-0 text-[var(--lum-muted)]">
+            </div>
+            <span
+              class="font-mono-num inline-flex w-fit items-center rounded-full bg-[var(--lum-surface-muted)] px-2 py-0.5 text-[10px] font-semibold text-[var(--lum-muted)]"
+            >
               {{ course.sessions.length }}
-              {{ course.sessions.length === 1 ? 'Block' : 'Blöcke' }}
+              {{ course.sessions.length === 1 ? 'Block' : locale === 'en' ? 'Blocks' : 'Blöcke' }}
             </span>
           </div>
         </div>
@@ -200,6 +225,7 @@ function formatDateRange(start: string, end: string): string {
             variant="subtle"
             size="xs"
             icon="i-lucide-clipboard-check"
+            class="rounded-full"
           >
             {{ locale === 'en' ? 'Exam' : 'Klausur' }}
           </UBadge>
@@ -209,6 +235,7 @@ function formatDateRange(start: string, end: string): string {
             variant="subtle"
             size="xs"
             icon="i-lucide-award"
+            class="rounded-full"
           >
             {{ locale === 'en' ? 'Certificate' : 'Zertifikat' }}
           </UBadge>
@@ -217,6 +244,7 @@ function formatDateRange(start: string, end: string): string {
             variant="subtle"
             size="xs"
             :icon="course.accessType === 'meeting_link' ? 'i-lucide-link' : 'i-lucide-key-round'"
+            class="rounded-full"
           >
             {{
               course.accessType === 'meeting_link'
@@ -233,11 +261,11 @@ function formatDateRange(start: string, end: string): string {
         </div>
       </div>
 
-      <!-- Role-safe financial footer -->
+      <!-- Role-safe financial capsule -->
       <div
-        class="flex w-full flex-wrap items-end justify-between gap-3 border-t border-[var(--lum-hairline)] pt-3"
+        class="lum-subtile relative flex w-full items-end justify-between gap-3 rounded-2xl px-3.5 py-3"
       >
-        <div class="flex flex-wrap items-center gap-4">
+        <div class="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
           <div
             v-if="(isAdmin || isCompany) && typeof course.companyPriceCents === 'number'"
             class="space-y-0.5"
@@ -267,7 +295,7 @@ function formatDateRange(start: string, end: string): string {
         </div>
 
         <span
-          class="inline-flex items-center gap-1 text-xs font-semibold text-[var(--lum-primary)]"
+          class="lum-pill-tone inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold transition-transform group-hover:translate-x-0.5"
         >
           {{
             showClaimHint && isLecturer && course.isOpenJob
@@ -276,11 +304,7 @@ function formatDateRange(start: string, end: string): string {
                 : 'Prüfen & übernehmen'
               : t('common.details')
           }}
-          <UIcon
-            name="i-lucide-chevron-right"
-            class="size-3.5 transition-transform group-hover:translate-x-0.5"
-            aria-hidden="true"
-          />
+          <UIcon name="i-lucide-chevron-right" class="size-3.5" aria-hidden="true" />
         </span>
       </div>
     </button>

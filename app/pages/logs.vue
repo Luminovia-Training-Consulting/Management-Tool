@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import type { LuminoviaTone } from '#shared/schemas/common'
+
 interface AuditLogRow {
   id: string
   actorEmail: string
@@ -39,6 +41,34 @@ const flushing = ref(false)
 const auditLogs = ref<AuditLogRow[]>([])
 const jobs = ref<JobRow[]>([])
 const counts = ref<JobCounts>({ pending: 0, processing: 0, completed: 0, failed: 0, total: 0 })
+
+function auditEntityTone(entityType: string): LuminoviaTone {
+  const key = entityType.toLowerCase()
+  if (key.includes('template')) return 'lilac'
+  if (key.includes('course')) return 'blue'
+  if (key.includes('invoice') || key.includes('finance')) return 'mint'
+  if (key.includes('rating')) return 'yellow'
+  if (key.includes('user') || key.includes('company') || key.includes('lecturer')) return 'sky'
+  if (key.includes('import')) return 'peach'
+  if (key.includes('ticket') || key.includes('wiki') || key.includes('support')) return 'pink'
+  if (key.includes('system')) return 'mint'
+  return 'slate'
+}
+
+function auditEntityIcon(entityType: string): string {
+  const key = entityType.toLowerCase()
+  if (key.includes('template')) return 'i-lucide-bookmark-plus'
+  if (key.includes('course')) return 'i-lucide-book-open'
+  if (key.includes('invoice') || key.includes('finance')) return 'i-lucide-wallet'
+  if (key.includes('rating')) return 'i-lucide-star'
+  if (key.includes('company')) return 'i-lucide-building-2'
+  if (key.includes('user') || key.includes('lecturer')) return 'i-lucide-user'
+  if (key.includes('import')) return 'i-lucide-arrow-left-right'
+  if (key.includes('wiki')) return 'i-lucide-book-text'
+  if (key.includes('ticket') || key.includes('support')) return 'i-lucide-message-square'
+  if (key.includes('system')) return 'i-lucide-badge-check'
+  return 'i-lucide-activity'
+}
 
 async function loadLogs() {
   if (!isAdmin.value) {
@@ -109,11 +139,12 @@ async function flushOutbox() {
           color="neutral"
           variant="outline"
           icon="i-lucide-file-down"
+          class="rounded-full bg-[var(--lum-surface)]/80 px-4"
         >
           JSON
         </UButton>
         <UButton
-          class="btn-brand-gradient"
+          class="btn-brand-gradient rounded-full px-5"
           icon="i-lucide-send"
           :loading="flushing"
           @click="flushOutbox"
@@ -128,21 +159,54 @@ async function flushOutbox() {
       color="error"
       variant="subtle"
       icon="i-lucide-shield-alert"
+      class="rounded-2xl"
       :title="locale === 'en' ? 'Admin access required' : 'Nur für Management (Admin) sichtbar'"
     />
 
     <template v-else>
-      <!-- Tabs -->
+      <!-- Persistent 4-Tile Bento KPI Overview -->
+      <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <KpiToneTile
+          :label="locale === 'en' ? 'Audit events' : 'Audit-Ereignisse'"
+          :value="auditLogs.length"
+          icon="i-lucide-scroll-text"
+          tone="lilac"
+          mono
+        />
+        <KpiToneTile
+          :label="t('statuses.completed')"
+          :value="counts.completed"
+          icon="i-lucide-check-circle"
+          tone="mint"
+          mono
+        />
+        <KpiToneTile
+          :label="t('statuses.pending')"
+          :value="counts.pending"
+          icon="i-lucide-clock"
+          tone="yellow"
+          mono
+        />
+        <KpiToneTile
+          :label="t('statuses.failed')"
+          :value="counts.failed"
+          icon="i-lucide-alert-triangle"
+          tone="pink"
+          mono
+        />
+      </div>
+
+      <!-- Segmented Pill Tabs -->
       <div
-        class="flex items-center gap-1.5 rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface)] p-1.5"
+        class="inline-flex flex-wrap items-center gap-1 rounded-full border border-[var(--lum-hairline)] bg-[var(--lum-surface)] p-1.5 shadow-xs"
       >
         <button
           type="button"
-          class="cursor-pointer rounded-xl px-4 py-2 text-xs font-semibold transition-colors"
+          class="cursor-pointer rounded-full px-4 py-2 text-xs font-semibold transition-all"
           :class="
             activeTab === 'audit'
-              ? 'bg-[var(--lum-accent)] text-[var(--lum-primary)]'
-              : 'text-[var(--lum-muted)] hover:text-[var(--lum-fg)]'
+              ? 'bg-[var(--lum-accent)] text-[var(--lum-primary)] shadow-xs'
+              : 'text-[var(--lum-muted)] hover:bg-[var(--lum-surface-muted)] hover:text-[var(--lum-fg)]'
           "
           @click="activeTab = 'audit'"
         >
@@ -150,11 +214,11 @@ async function flushOutbox() {
         </button>
         <button
           type="button"
-          class="cursor-pointer rounded-xl px-4 py-2 text-xs font-semibold transition-colors"
+          class="cursor-pointer rounded-full px-4 py-2 text-xs font-semibold transition-all"
           :class="
             activeTab === 'jobs'
-              ? 'bg-[var(--lum-accent)] text-[var(--lum-primary)]'
-              : 'text-[var(--lum-muted)] hover:text-[var(--lum-fg)]'
+              ? 'bg-[var(--lum-accent)] text-[var(--lum-primary)] shadow-xs'
+              : 'text-[var(--lum-muted)] hover:bg-[var(--lum-surface-muted)] hover:text-[var(--lum-fg)]'
           "
           @click="activeTab = 'jobs'"
         >
@@ -162,140 +226,155 @@ async function flushOutbox() {
         </button>
       </div>
 
-      <!-- Audit Log Table -->
+      <!-- Audit Log Activity Tile Grid -->
       <template v-if="activeTab === 'audit'">
         <div
-          tabindex="0"
+          v-if="loading"
           role="region"
           :aria-label="t('logs.tabAudit')"
-          class="lum-table-region lum-card"
+          class="grid grid-cols-1 gap-3.5 lg:grid-cols-2"
         >
-          <table class="w-full min-w-[780px] border-collapse text-left text-xs">
-            <thead class="border-b border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)]">
-              <tr>
-                <th class="px-4 py-3 font-semibold text-[var(--lum-muted)] uppercase">
-                  {{ t('logs.timestamp') }}
-                </th>
-                <th class="px-4 py-3 font-semibold text-[var(--lum-muted)] uppercase">
-                  {{ t('logs.actor') }}
-                </th>
-                <th class="px-4 py-3 font-semibold text-[var(--lum-muted)] uppercase">
-                  {{ t('logs.action') }}
-                </th>
-                <th class="px-4 py-3 font-semibold text-[var(--lum-muted)] uppercase">
-                  {{ t('logs.entity') }}
-                </th>
-                <th class="px-4 py-3 font-semibold text-[var(--lum-muted)] uppercase">
-                  {{ t('logs.summary') }}
-                </th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-[var(--lum-hairline)]">
-              <tr v-if="loading">
-                <td colspan="5" class="p-4">
-                  <div class="shimmer-bar h-8 rounded-lg" />
-                </td>
-              </tr>
-              <tr v-for="entry in auditLogs" v-else :key="entry.id">
-                <td class="font-mono-num whitespace-nowrap px-4 py-3 text-[var(--lum-muted)]">
-                  {{ entry.createdAt.slice(0, 19).replace('T', ' ') }}
-                </td>
-                <td class="px-4 py-3">
-                  <div class="font-medium text-[var(--lum-fg)]">{{ entry.actorEmail }}</div>
-                  <UBadge color="neutral" variant="subtle" size="xs" class="mt-0.5">
-                    {{ entry.actorRole }}
-                  </UBadge>
-                </td>
-                <td class="font-mono-num px-4 py-3 font-semibold text-[var(--lum-primary)]">
+          <div
+            v-for="idx in 4"
+            :key="idx"
+            class="tone-slate surface-bento space-y-3 rounded-3xl p-4 sm:p-5"
+          >
+            <div class="shimmer-bar h-6 w-2/3 rounded-full" />
+            <div class="shimmer-bar h-4 w-full rounded-full" />
+            <div class="shimmer-bar h-9 w-full rounded-2xl" />
+          </div>
+        </div>
+        <EmptyStateCard
+          v-else-if="auditLogs.length === 0"
+          icon="i-lucide-scroll-text"
+          :title="locale === 'en' ? 'No audit events yet' : 'Noch keine Audit-Ereignisse'"
+          tone="lilac"
+        />
+        <div
+          v-else
+          role="region"
+          :aria-label="t('logs.tabAudit')"
+          class="grid grid-cols-1 gap-3.5 lg:grid-cols-2"
+        >
+          <article
+            v-for="entry in auditLogs"
+            :key="entry.id"
+            :class="`tone-${auditEntityTone(entry.entityType)}`"
+            class="surface-bento flex flex-col justify-between gap-3 rounded-3xl p-4 sm:p-5"
+          >
+            <div class="flex flex-wrap items-start justify-between gap-2">
+              <div class="flex min-w-0 flex-wrap items-center gap-2">
+                <ToneAvatarOrb
+                  :icon="auditEntityIcon(entry.entityType)"
+                  :tone="auditEntityTone(entry.entityType)"
+                  size="sm"
+                />
+                <span
+                  class="lum-pill-tone font-mono-num inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
+                >
                   {{ entry.action }}
-                </td>
-                <td class="font-mono-num px-4 py-3 text-[var(--lum-muted)]">
+                </span>
+                <span class="font-mono-num text-[11px] font-medium text-[var(--lum-muted)]">
                   {{ entry.entityType }}
-                </td>
-                <td class="px-4 py-3 text-[var(--lum-fg)]">{{ entry.summary }}</td>
-              </tr>
-            </tbody>
-          </table>
+                </span>
+              </div>
+              <span
+                class="lum-subtile font-mono-num inline-flex shrink-0 items-center px-2.5 py-0.5 text-[11px] whitespace-nowrap text-[var(--lum-muted)]"
+                style="border-radius: 9999px"
+              >
+                {{ entry.createdAt.slice(0, 19).replace('T', ' ') }}
+              </span>
+            </div>
+
+            <p class="text-sm leading-relaxed text-[var(--lum-fg)]">{{ entry.summary }}</p>
+
+            <div
+              class="lum-subtile flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
+            >
+              <span class="truncate font-medium text-[var(--lum-fg)]">{{ entry.actorEmail }}</span>
+              <UBadge color="neutral" variant="subtle" size="xs" class="rounded-full">
+                {{ entry.actorRole }}
+              </UBadge>
+            </div>
+          </article>
         </div>
       </template>
 
       <!-- Mail Outbox Tab -->
       <template v-else>
-        <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
-          <KpiToneTile
-            :label="t('statuses.pending')"
-            :value="counts.pending"
-            icon="i-lucide-clock"
-            tone="yellow"
-            mono
-          />
-          <KpiToneTile
-            :label="t('statuses.processing')"
-            :value="counts.processing"
-            icon="i-lucide-refresh-cw"
-            tone="sky"
-            mono
-          />
-          <KpiToneTile
-            :label="t('statuses.completed')"
-            :value="counts.completed"
-            icon="i-lucide-check-circle"
-            tone="mint"
-            mono
-          />
-          <KpiToneTile
-            :label="t('statuses.failed')"
-            :value="counts.failed"
-            icon="i-lucide-alert-triangle"
-            tone="pink"
-            mono
-          />
-        </div>
-
+        <EmptyStateCard
+          v-if="!loading && jobs.length === 0"
+          icon="i-lucide-inbox"
+          :title="locale === 'en' ? 'No mail jobs queued' : 'Keine E-Mail-Jobs vorhanden'"
+          tone="blue"
+        />
         <div
+          v-else
           tabindex="0"
           role="region"
           :aria-label="t('logs.tabJobs')"
-          class="lum-table-region lum-card"
+          class="lum-table-region tone-blue surface-bento overflow-x-auto rounded-3xl p-3 sm:p-4"
         >
-          <table class="w-full min-w-[740px] border-collapse text-left text-xs">
-            <thead class="border-b border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)]">
+          <table
+            class="w-full min-w-[740px] border-separate border-spacing-y-2.5 text-left text-xs"
+          >
+            <thead>
               <tr>
-                <th class="px-4 py-3 font-semibold text-[var(--lum-muted)] uppercase">
+                <th
+                  class="px-4 py-2 font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+                >
                   {{ t('logs.timestamp') }}
                 </th>
-                <th class="px-4 py-3 font-semibold text-[var(--lum-muted)] uppercase">
+                <th
+                  class="px-4 py-2 font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+                >
                   {{ t('common.status') }}
                 </th>
-                <th class="px-4 py-3 font-semibold text-[var(--lum-muted)] uppercase">
+                <th
+                  class="px-4 py-2 font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+                >
                   {{ t('common.email') }}
                 </th>
-                <th class="px-4 py-3 font-semibold text-[var(--lum-muted)] uppercase">
+                <th
+                  class="px-4 py-2 font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+                >
                   {{ t('support.ticketSubject') }}
                 </th>
-                <th class="px-4 py-3 text-right font-semibold text-[var(--lum-muted)] uppercase">
+                <th
+                  class="px-4 py-2 text-right font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+                >
                   Attempts
                 </th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-[var(--lum-hairline)]">
-              <tr v-for="job in jobs" :key="job.id">
-                <td class="font-mono-num whitespace-nowrap px-4 py-3 text-[var(--lum-muted)]">
+            <tbody>
+              <tr v-for="job in jobs" :key="job.id" class="group">
+                <td
+                  class="font-mono-num border-y border-l border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 whitespace-nowrap text-[var(--lum-muted)] transition-colors first:rounded-l-2xl group-hover:bg-[var(--lum-accent)]/25"
+                >
                   {{ job.createdAt.slice(0, 19).replace('T', ' ') }}
                 </td>
-                <td class="px-4 py-3">
+                <td
+                  class="border-y border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 transition-colors group-hover:bg-[var(--lum-accent)]/25"
+                >
                   <CourseStatusBadge :status="job.status" />
                 </td>
-                <td class="font-mono-num px-4 py-3 text-[var(--lum-fg)]">
+                <td
+                  class="font-mono-num border-y border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 text-[var(--lum-fg)] transition-colors group-hover:bg-[var(--lum-accent)]/25"
+                >
                   {{ job.payload?.to ?? '—' }}
                 </td>
-                <td class="px-4 py-3 text-[var(--lum-fg)]">
-                  <div>{{ job.payload?.subject ?? job.type }}</div>
+                <td
+                  class="border-y border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 text-[var(--lum-fg)] transition-colors group-hover:bg-[var(--lum-accent)]/25"
+                >
+                  <div class="font-medium">{{ job.payload?.subject ?? job.type }}</div>
                   <div v-if="job.lastError" class="mt-0.5 text-[11px] text-[var(--lum-danger)]">
                     {{ job.lastError }}
                   </div>
                 </td>
-                <td class="font-mono-num px-4 py-3 text-right text-[var(--lum-muted)]">
+                <td
+                  class="font-mono-num border-y border-r border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 text-right text-[var(--lum-muted)] transition-colors last:rounded-r-2xl group-hover:bg-[var(--lum-accent)]/25"
+                >
                   {{ job.attempts }} / {{ job.maxAttempts }}
                 </td>
               </tr>

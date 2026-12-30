@@ -306,6 +306,46 @@ function formatSize(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
+
+const identityTone = computed<LuminoviaTone>(() => {
+  if (isAdmin.value) return 'blue'
+  if (isLecturer.value) return 'mint'
+  return 'lilac'
+})
+
+const roleLabel = computed(() => {
+  if (isAdmin.value) return t('roles.admin')
+  if (isLecturer.value) return t('roles.lecturer')
+  return t('roles.company')
+})
+
+const parsedSkills = computed(() =>
+  lecForm.skillsCsv
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean),
+)
+
+const SKILL_TONES: readonly LuminoviaTone[] = ['mint', 'blue', 'lilac', 'sky', 'peach', 'yellow']
+
+function skillTone(index: number): LuminoviaTone {
+  return SKILL_TONES[index % SKILL_TONES.length] ?? 'blue'
+}
+
+function fileCategoryTone(category: FileCategory): LuminoviaTone {
+  switch (category) {
+    case 'cv':
+      return 'blue'
+    case 'qualification':
+      return 'sky'
+    case 'invoice':
+      return 'yellow'
+    case 'material':
+      return 'mint'
+    default:
+      return 'slate'
+  }
+}
 </script>
 
 <template>
@@ -334,37 +374,75 @@ function formatSize(bytes: number): string {
     </div>
 
     <div v-else-if="profileData" class="grid grid-cols-1 gap-6 lg:grid-cols-3">
-      <!-- Left: Editable Profile Form -->
+      <!-- Left: Identity Header + Editable Profile Form -->
       <div class="space-y-6 lg:col-span-2">
-        <!-- Admin Overview -->
-        <div v-if="isAdmin" class="lum-card space-y-3 p-6">
-          <h2 class="font-display text-lg font-bold text-[var(--lum-fg)]">
-            {{ profileData.user.name }}
-          </h2>
-          <p class="font-mono-num text-sm text-[var(--lum-muted)]">{{ profileData.user.email }}</p>
-          <UBadge color="primary" variant="subtle">{{ t('roles.admin') }}</UBadge>
+        <!-- Role-toned Identity Header Card -->
+        <div
+          :class="`tone-${identityTone}`"
+          class="surface-tile relative overflow-hidden rounded-3xl p-6"
+        >
+          <span
+            class="pointer-events-none absolute -top-12 -right-12 size-40 rounded-full opacity-22 blur-2xl"
+            style="background: var(--tone)"
+            aria-hidden="true"
+          />
+          <div class="relative flex flex-wrap items-center justify-between gap-4">
+            <div class="flex min-w-0 items-center gap-4">
+              <ToneAvatarOrb
+                :name="profileData.user.name"
+                :code="isCompany ? profileData.company?.code : undefined"
+                :tone="identityTone"
+                size="lg"
+              />
+              <div class="min-w-0 space-y-1">
+                <h2 class="font-display truncate text-xl font-bold text-[var(--lum-fg)]">
+                  {{
+                    isCompany && profileData.company
+                      ? profileData.company.name
+                      : profileData.user.name
+                  }}
+                </h2>
+                <p class="font-mono-num truncate text-sm text-[var(--lum-muted)]">
+                  {{ profileData.user.email }}
+                </p>
+              </div>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <span
+                class="lum-pill-tone inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold"
+              >
+                <span class="size-1.5 rounded-full bg-[var(--tone)]" aria-hidden="true" />
+                {{ roleLabel }}
+              </span>
+              <span
+                v-if="isLecturer && profileData.lecturerProfile"
+                class="tone-mint lum-pill-tone font-mono-num inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold"
+              >
+                <UIcon name="i-lucide-badge-check" class="size-3.5" aria-hidden="true" />
+                {{
+                  formatPayoutRule(
+                    profileData.lecturerProfile.payoutMode,
+                    profileData.lecturerProfile.payoutValue,
+                    locale,
+                  )
+                }}
+              </span>
+              <CompanyToneBadge
+                v-if="isCompany && profileData.company"
+                :name="profileData.company.name"
+                :code="profileData.company.code"
+                :tone="profileData.company.labelTone"
+              />
+            </div>
+          </div>
         </div>
 
         <!-- Lecturer Profile Form -->
-        <div v-if="isLecturer" class="lum-card space-y-4 p-6">
+        <div v-if="isLecturer" class="lum-card space-y-4 rounded-3xl p-6">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <h2 class="font-display text-lg font-bold text-[var(--lum-fg)]">
               {{ t('directory.tabLecturers') }}
             </h2>
-            <UBadge
-              v-if="profileData.lecturerProfile"
-              color="primary"
-              variant="subtle"
-              class="font-mono-num"
-            >
-              {{
-                formatPayoutRule(
-                  profileData.lecturerProfile.payoutMode,
-                  profileData.lecturerProfile.payoutValue,
-                  locale,
-                )
-              }}
-            </UBadge>
           </div>
 
           <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -381,13 +459,25 @@ function formatSize(bytes: number): string {
           <UFormField :label="t('directory.qualifications')">
             <UTextarea v-model="lecForm.qualificationsText" :rows="3" class="w-full" />
           </UFormField>
-          <UFormField :label="t('directory.skills')">
-            <UInput
-              v-model="lecForm.skillsCsv"
-              class="w-full"
-              placeholder="TypeScript, Nuxt 4, Cloud"
-            />
-          </UFormField>
+          <div>
+            <UFormField :label="t('directory.skills')">
+              <UInput
+                v-model="lecForm.skillsCsv"
+                class="w-full"
+                placeholder="TypeScript, Nuxt 4, Cloud"
+              />
+            </UFormField>
+            <div v-if="parsedSkills.length > 0" class="mt-2.5 flex flex-wrap gap-1.5">
+              <span
+                v-for="(skill, idx) in parsedSkills"
+                :key="`${skill}-${idx}`"
+                :class="`tone-${skillTone(idx)}`"
+                class="lum-pill-tone inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold"
+              >
+                {{ skill }}
+              </span>
+            </div>
+          </div>
           <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <UFormField :label="t('common.phone')">
               <UInput v-model="lecForm.phone" class="font-mono-num w-full" />
@@ -402,7 +492,7 @@ function formatSize(bytes: number): string {
         </div>
 
         <!-- Company Profile Form -->
-        <div v-if="isCompany && profileData.company" class="lum-card space-y-4 p-6">
+        <div v-if="isCompany && profileData.company" class="lum-card space-y-4 rounded-3xl p-6">
           <div class="flex items-center justify-between gap-2">
             <h2 class="font-display text-lg font-bold text-[var(--lum-fg)]">
               {{ profileData.company.name }}
@@ -451,14 +541,12 @@ function formatSize(bytes: number): string {
         </div>
 
         <!-- Document Uploads (Lecturers: CV/Qual/Material, Companies: Material only) -->
-        <div v-if="isLecturer || isCompany" class="lum-card space-y-4 p-6">
+        <div v-if="isLecturer || isCompany" class="lum-card space-y-4 rounded-3xl p-6">
           <h2 class="font-display text-base font-bold text-[var(--lum-fg)]">
             {{ isCompany ? t('profile.catMaterial') : t('directory.filesHeading') }}
           </h2>
 
-          <div
-            class="grid grid-cols-1 gap-3 rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)] p-4 sm:grid-cols-3"
-          >
+          <div class="lum-subtile grid grid-cols-1 gap-3 rounded-2xl p-4 sm:grid-cols-3">
             <UFormField :label="t('profile.fileCategory')">
               <USelect
                 v-model="uploadCategory"
@@ -487,6 +575,7 @@ function formatSize(bytes: number): string {
               color="primary"
               variant="soft"
               icon="i-lucide-upload"
+              class="rounded-full"
               :disabled="!uploadFileObj"
               :loading="uploadingFile"
               @click="uploadDocument"
@@ -498,22 +587,24 @@ function formatSize(bytes: number): string {
           <p v-if="myFiles.length === 0" class="text-xs text-[var(--lum-muted)]">
             {{ t('directory.noFiles') }}
           </p>
-          <div v-else class="space-y-2">
-            <div
+          <div v-else class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <article
               v-for="file in myFiles"
               :key="file.id"
-              class="flex items-center justify-between gap-2 rounded-xl border border-[var(--lum-hairline)] px-3.5 py-2.5"
+              :class="`tone-${fileCategoryTone(file.category)}`"
+              class="surface-tile surface-tile-interactive flex items-center justify-between gap-3 rounded-2xl p-3.5"
             >
-              <div class="flex min-w-0 items-center gap-2.5">
-                <UIcon
-                  name="i-lucide-file-text"
-                  class="size-4 shrink-0 text-[var(--lum-primary)]"
+              <div class="flex min-w-0 items-center gap-3">
+                <ToneAvatarOrb
+                  icon="i-lucide-file-text"
+                  :tone="fileCategoryTone(file.category)"
+                  size="sm"
                 />
                 <div class="min-w-0">
                   <div class="truncate text-xs font-semibold text-[var(--lum-fg)]">
                     {{ file.label || file.originalName }}
                   </div>
-                  <div class="font-mono-num text-[11px] text-[var(--lum-muted)]">
+                  <div class="font-mono-num truncate text-[11px] text-[var(--lum-muted)]">
                     {{ file.category.toUpperCase() }} · {{ formatSize(file.sizeBytes) }}
                   </div>
                 </div>
@@ -526,6 +617,7 @@ function formatSize(bytes: number): string {
                   variant="ghost"
                   size="xs"
                   icon="i-lucide-download"
+                  class="rounded-full"
                   :aria-label="t('common.download')"
                 />
                 <UButton
@@ -533,16 +625,17 @@ function formatSize(bytes: number): string {
                   variant="ghost"
                   size="xs"
                   icon="i-lucide-trash-2"
+                  class="rounded-full"
                   :aria-label="t('common.delete')"
                   @click="removeFile(file.id)"
                 />
               </div>
-            </div>
+            </article>
           </div>
         </div>
 
         <!-- Lecturer Received Ratings -->
-        <div v-if="isLecturer" class="lum-card space-y-4 p-6">
+        <div v-if="isLecturer" class="lum-card space-y-4 rounded-3xl p-6">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <h2 class="font-display text-base font-bold text-[var(--lum-fg)]">
               {{ t('profile.myRatings') }}
@@ -558,60 +651,79 @@ function formatSize(bytes: number): string {
           <p v-if="myRatings.length === 0" class="text-xs text-[var(--lum-muted)]">
             {{ t('directory.noRatings') }}
           </p>
-          <div v-else class="space-y-2.5">
-            <div
+          <div v-else class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <article
               v-for="r in myRatings"
               :key="r.id"
-              class="rounded-xl border border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)] p-3.5"
+              class="tone-yellow surface-tile flex h-full flex-col justify-between gap-3 rounded-2xl p-4"
             >
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <div class="flex flex-wrap items-center gap-2">
-                  <StarRatingInput :model-value="r.stars" readonly size="sm" />
+              <div class="space-y-2.5">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="flex min-w-0 items-center gap-2.5">
+                    <ToneAvatarOrb :name="r.authorName" tone="yellow" size="sm" />
+                    <div class="min-w-0">
+                      <div class="truncate text-xs font-bold text-[var(--lum-fg)]">
+                        {{ r.authorName }}
+                      </div>
+                      <div class="truncate text-[11px] text-[var(--lum-muted)]">
+                        <span v-if="r.companyName">{{ r.companyName }} · </span>
+                        <span class="font-mono-num">{{ r.createdAt.slice(0, 10) }}</span>
+                      </div>
+                    </div>
+                  </div>
                   <UBadge
                     v-if="r.courseCode"
                     color="neutral"
                     variant="subtle"
                     size="xs"
-                    class="font-mono-num"
+                    class="font-mono-num shrink-0 rounded-full"
                   >
                     {{ r.courseCode }}
                   </UBadge>
                 </div>
-                <div class="text-[11px] font-medium text-[var(--lum-muted)]">
-                  {{ r.authorName }}
-                  <span v-if="r.companyName"> · {{ r.companyName }}</span>
-                  · <span class="font-mono-num">{{ r.createdAt.slice(0, 10) }}</span>
-                </div>
+                <StarRatingInput :model-value="r.stars" readonly size="sm" />
               </div>
-              <p class="mt-2 text-xs leading-relaxed text-[var(--lum-fg)]">{{ r.comment }}</p>
-            </div>
+              <p class="text-xs leading-relaxed whitespace-pre-line text-[var(--lum-fg)]">
+                {{ r.comment }}
+              </p>
+            </article>
           </div>
         </div>
       </div>
 
       <!-- Right: ICS Calendar Feed Card -->
       <aside class="space-y-4">
-        <div class="lum-card space-y-3 p-5">
-          <div class="flex items-center gap-2">
-            <UIcon name="i-lucide-calendar-days" class="size-5 text-[var(--lum-primary)]" />
+        <div class="tone-sky surface-tile relative space-y-4 overflow-hidden rounded-3xl p-6">
+          <span
+            class="pointer-events-none absolute -top-12 -right-12 size-36 rounded-full opacity-22 blur-2xl"
+            style="background: var(--tone)"
+            aria-hidden="true"
+          />
+          <div class="relative flex items-center gap-3">
+            <ToneAvatarOrb icon="i-lucide-calendar-days" tone="sky" size="lg" />
             <h2 class="font-display text-base font-bold text-[var(--lum-fg)]">
               {{ t('calendar.icsExport') }}
             </h2>
           </div>
-          <p class="text-xs leading-relaxed text-[var(--lum-muted)]">
+          <p class="relative text-xs leading-relaxed text-[var(--lum-muted)]">
             {{
               locale === 'en'
                 ? 'Subscribe to your personal Luminovia schedule in Apple Calendar, Google Calendar, or Outlook.'
                 : 'Abonniere deinen persönlichen Luminovia-Kalender direkt in Apple Calendar, Google Calendar oder Outlook.'
             }}
           </p>
-          <UInput :model-value="icsFeedUrl" readonly class="font-mono-num w-full text-xs" />
-          <div class="flex flex-wrap gap-2">
+          <UInput
+            :model-value="icsFeedUrl"
+            readonly
+            class="font-mono-num relative w-full text-xs"
+          />
+          <div class="relative flex flex-wrap gap-2">
             <UButton
               color="primary"
               variant="soft"
               size="sm"
               icon="i-lucide-copy"
+              class="rounded-full"
               @click="copyIcsUrl"
             >
               {{ t('common.copy') }}
@@ -621,6 +733,7 @@ function formatSize(bytes: number): string {
               variant="outline"
               size="sm"
               icon="i-lucide-refresh-cw"
+              class="rounded-full"
               :loading="rotatingIcs"
               @click="rotateIcs"
             >

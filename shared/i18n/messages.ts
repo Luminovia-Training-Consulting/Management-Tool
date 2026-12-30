@@ -95,6 +95,7 @@ export const messages = {
       pending: 'Wartend',
       processing: 'Läuft',
       failed: 'Fehlgeschlagen',
+      template: 'Vorlage',
     },
     auth: {
       loginTitle: 'Willkommen zurück',
@@ -455,6 +456,7 @@ export const messages = {
       pending: 'Pending',
       processing: 'Processing',
       failed: 'Failed',
+      template: 'Template',
     },
     auth: {
       loginTitle: 'Welcome back',

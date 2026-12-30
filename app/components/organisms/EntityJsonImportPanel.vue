@@ -232,14 +232,22 @@ async function runUniversalImport() {
 </script>
 
 <template>
-  <div class="lum-card space-y-5 p-5 sm:p-6">
-    <div class="space-y-1">
-      <h2 class="font-display text-lg font-bold text-[var(--lum-fg)]">
-        {{ t('importExport.tabUniversalImport') }}
-      </h2>
-      <p class="text-xs leading-relaxed text-[var(--lum-muted)]">
-        {{ t('importExport.universalDropHint') }}
-      </p>
+  <div class="lum-card space-y-5 rounded-3xl p-5 sm:p-6">
+    <div class="flex flex-wrap items-start justify-between gap-3">
+      <div class="space-y-1">
+        <h2 class="font-display text-lg font-bold text-[var(--lum-fg)]">
+          {{ t('importExport.tabUniversalImport') }}
+        </h2>
+        <p class="text-xs leading-relaxed text-[var(--lum-muted)]">
+          {{ t('importExport.universalDropHint') }}
+        </p>
+      </div>
+      <span
+        class="tone-lilac lum-pill-tone font-mono-num inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold"
+      >
+        <UIcon name="i-lucide-file-code" class="size-3.5" aria-hidden="true" />
+        luminovia.v1
+      </span>
     </div>
 
     <UAlert
@@ -248,6 +256,7 @@ async function runUniversalImport() {
       variant="subtle"
       icon="i-lucide-alert-triangle"
       :title="errorMsg"
+      class="rounded-2xl"
     />
 
     <UAlert
@@ -255,6 +264,7 @@ async function runUniversalImport() {
       color="success"
       variant="subtle"
       icon="i-lucide-check-circle"
+      class="rounded-2xl"
       :title="
         t('importExport.universalImported', {
           count: resultBanner.importedCount,
@@ -263,68 +273,80 @@ async function runUniversalImport() {
       "
     >
       <template v-if="detailChips.length > 0" #description>
-        <div class="mt-2 flex flex-wrap gap-1.5">
-          <UBadge
+        <div class="mt-2.5 flex flex-wrap gap-1.5">
+          <span
             v-for="chip in detailChips"
             :key="chip.key"
-            color="success"
-            variant="subtle"
-            size="sm"
-            class="font-mono-num"
+            class="tone-mint lum-pill-tone font-mono-num inline-flex items-center rounded-full px-3 py-0.5 text-[11px] font-semibold"
           >
             {{ chip.key }}: {{ chip.value }}
-          </UBadge>
+          </span>
         </div>
       </template>
     </UAlert>
 
     <!-- File Picker & Quick Samples -->
     <div
-      class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-dashed border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)] p-4"
+      class="tone-lilac surface-tile relative flex flex-wrap items-center justify-between gap-4 overflow-hidden rounded-3xl p-5"
     >
-      <div class="flex min-w-0 flex-wrap items-center gap-2.5">
+      <span
+        class="pointer-events-none absolute -top-8 -right-8 size-28 rounded-full opacity-22 blur-2xl"
+        style="background: var(--tone)"
+        aria-hidden="true"
+      />
+
+      <div class="relative flex min-w-0 flex-wrap items-center gap-3">
+        <ToneAvatarOrb icon="i-lucide-database" tone="lilac" size="md" />
         <input
           id="universal-json-file"
           ref="fileInputRef"
           type="file"
           accept=".json,application/json"
-          class="hidden"
+          class="sr-only"
           :aria-label="t('importExport.universalDropHint')"
           @change="onFileSelected"
         />
-        <UButton
-          color="primary"
-          variant="soft"
-          icon="i-lucide-upload"
-          size="sm"
-          @click="fileInputRef?.click()"
-        >
-          {{ t('common.upload') }}
-        </UButton>
-        <UButton
-          v-if="isAdmin"
-          color="neutral"
-          variant="outline"
-          icon="i-lucide-book-text"
-          size="sm"
-          @click="loadWikiSample"
-        >
-          {{ locale === 'en' ? 'Wiki sample' : 'Wiki-Beispiel' }}
-        </UButton>
-        <UButton
-          v-if="isAdmin || isCompany"
-          color="neutral"
-          variant="outline"
-          icon="i-lucide-bookmark-plus"
-          size="sm"
-          @click="loadTemplateSample"
-        >
-          {{ locale === 'en' ? 'Template sample' : 'Vorlagen-Beispiel' }}
-        </UButton>
+        <div class="flex flex-wrap items-center gap-2">
+          <UButton
+            color="primary"
+            icon="i-lucide-upload"
+            size="sm"
+            class="rounded-full px-4"
+            @click="fileInputRef?.click()"
+          >
+            {{ t('common.upload') }}
+          </UButton>
+          <UButton
+            v-if="isAdmin"
+            color="neutral"
+            variant="outline"
+            icon="i-lucide-book-text"
+            size="sm"
+            class="rounded-full bg-[var(--lum-surface)]/80 px-4"
+            @click="loadWikiSample"
+          >
+            {{ locale === 'en' ? 'Wiki sample' : 'Wiki-Beispiel' }}
+          </UButton>
+          <UButton
+            v-if="isAdmin || isCompany"
+            color="neutral"
+            variant="outline"
+            icon="i-lucide-bookmark-plus"
+            size="sm"
+            class="rounded-full bg-[var(--lum-surface)]/80 px-4"
+            @click="loadTemplateSample"
+          >
+            {{ locale === 'en' ? 'Template sample' : 'Vorlagen-Beispiel' }}
+          </UButton>
+        </div>
       </div>
 
-      <span v-if="selectedFileName" class="font-mono-num truncate text-xs text-[var(--lum-muted)]">
-        {{ selectedFileName }}
+      <span
+        v-if="selectedFileName"
+        class="font-mono-num relative inline-flex max-w-full items-center gap-1.5 truncate rounded-full border border-[var(--lum-hairline)] bg-[var(--lum-surface)]/85 px-3 py-1 text-xs font-medium text-[var(--lum-fg)]"
+      >
+        <UIcon name="i-lucide-file-text" class="size-3.5 shrink-0" aria-hidden="true" />
+        <span class="truncate">{{ selectedFileName }}</span>
       </span>
     </div>
 
@@ -334,6 +356,7 @@ async function runUniversalImport() {
         v-model="rawText"
         :rows="12"
         class="font-mono-num w-full text-xs"
+        :ui="{ base: 'rounded-2xl' }"
         :placeholder="`{\n  &quot;schemaVersion&quot;: &quot;luminovia.v1&quot;,\n  &quot;entity&quot;: &quot;wiki&quot;,\n  &quot;items&quot;: []\n}`"
       />
     </UFormField>
@@ -341,10 +364,16 @@ async function runUniversalImport() {
     <!-- Live Client-Side Preview -->
     <div v-if="preview" class="flex flex-wrap items-center gap-2">
       <template v-if="preview.valid">
-        <UBadge color="primary" variant="subtle" size="sm" icon="i-lucide-database">
+        <span
+          class="tone-lilac lum-pill-tone inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold"
+        >
+          <UIcon name="i-lucide-database" class="size-3.5" aria-hidden="true" />
           {{ locale === 'en' ? 'Entity' : 'Entität' }}: {{ preview.entity }}
-        </UBadge>
-        <UBadge color="success" variant="subtle" size="sm" class="font-mono-num">
+        </span>
+        <span
+          class="tone-mint lum-pill-tone font-mono-num inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold"
+        >
+          <UIcon name="i-lucide-check-circle" class="size-3.5" aria-hidden="true" />
           {{
             preview.countKind === 'keys'
               ? locale === 'en'
@@ -354,14 +383,20 @@ async function runUniversalImport() {
                 ? `${preview.count} record(s)`
                 : `${preview.count} Datensätze`
           }}
-        </UBadge>
-        <UBadge color="neutral" variant="subtle" size="sm" class="font-mono-num">
+        </span>
+        <span
+          class="tone-slate lum-pill-tone font-mono-num inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold"
+        >
           {{ preview.schemaVersion }}
-        </UBadge>
+        </span>
       </template>
-      <UBadge v-else color="error" variant="subtle" size="sm" icon="i-lucide-alert-circle">
+      <span
+        v-else
+        class="tone-pink lum-pill-tone inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold"
+      >
+        <UIcon name="i-lucide-alert-circle" class="size-3.5" aria-hidden="true" />
         {{ preview.error }}
-      </UBadge>
+      </span>
     </div>
 
     <!-- Actions -->
@@ -372,13 +407,14 @@ async function runUniversalImport() {
         color="neutral"
         variant="outline"
         size="sm"
+        class="rounded-full px-4"
         :disabled="!rawText && !resultBanner && !errorMsg"
         @click="clearInput"
       >
         {{ t('common.reset') }}
       </UButton>
       <UButton
-        class="btn-brand-gradient"
+        class="btn-brand-gradient rounded-full px-5"
         icon="i-lucide-check-circle"
         :disabled="!preview?.valid || submitting"
         :loading="submitting"

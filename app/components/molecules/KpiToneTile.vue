@@ -25,26 +25,38 @@ const safeTone = computed<LuminoviaTone>(() =>
 <template>
   <div
     :class="`tone-${safeTone}`"
-    class="surface-tile flex h-full flex-col justify-between gap-3 rounded-2xl p-4 sm:p-5"
+    class="surface-tile surface-tile-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
   >
-    <div class="flex items-start justify-between gap-3">
+    <span
+      class="pointer-events-none absolute -top-8 -right-8 size-28 rounded-full opacity-25 blur-2xl"
+      style="background: var(--tone)"
+      aria-hidden="true"
+    />
+
+    <div class="relative flex items-start justify-between gap-3">
       <p class="text-xs font-semibold tracking-wide text-[var(--lum-muted)]">{{ label }}</p>
       <span
-        class="grid size-9 shrink-0 place-items-center rounded-xl border border-[var(--lum-hairline)]/70 bg-[var(--lum-surface)]/80 text-[var(--tone)]"
+        class="lum-orb grid size-11 shrink-0 place-items-center rounded-full ring-2 ring-[var(--lum-surface)]/80"
         aria-hidden="true"
       >
-        <UIcon :name="icon" class="size-4" />
+        <UIcon :name="icon" class="size-5" />
       </span>
     </div>
 
-    <div class="space-y-1">
+    <div class="relative space-y-2">
       <p
         class="text-2xl font-bold tracking-tight text-[var(--lum-fg)] sm:text-3xl"
         :class="mono ? 'font-mono-num' : 'font-display'"
       >
         {{ value }}
       </p>
-      <p v-if="sub" class="text-xs text-[var(--lum-muted)]">{{ sub }}</p>
+      <span
+        v-if="sub"
+        class="lum-pill-tone inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
+      >
+        <span class="size-1.5 shrink-0 rounded-full bg-[var(--tone)]" aria-hidden="true" />
+        {{ sub }}
+      </span>
     </div>
   </div>
 </template>

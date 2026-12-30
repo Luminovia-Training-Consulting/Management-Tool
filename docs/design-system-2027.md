@@ -80,11 +80,13 @@ Jedes Unternehmen (`companies.labelTone`) und Wiki-Thema (`wiki_articles.tone`) 
 ## 4. Oberflächen-Rezepte & `@nuxt/ui` v4 Defaults
 
 - **`.btn-brand-gradient`**: Höchstens **eine** prominente Cobalt-Primäraktion pro Seite.
-- **`.lum-card` / `.lum-card-interactive`**: `border-radius: 1.125rem`, dezenter Hairline-Rand, sanftes Anheben beim Hover.
-- **`.surface-hero` / `.surface-tile`**: Farbverlauf aus `--tone` via `color-mix(in oklab, ...)` (`--hero-wash: 12%` light / `16%` dark).
+- **`.lum-card` / `.lum-card-interactive`**: `border-radius: 1.5rem`, dezenter Hairline-Rand, sanftes Anheben beim Hover.
+- **`.surface-hero` / `.surface-tile` / `.surface-bento`**: Farbige, abgerundete Bento-Flächen (`1.5rem`–`1.75rem`) aus `--tone` via `color-mix(in oklab, ...)` (`--hero-wash: 15%/20%`, `--tint-wash: 8%/12%`, `--tint-wash-strong: 13%/18%` für Light/Dark) inkl. `*-interactive`-Hover-Physik.
+- **`.lum-orb` & `.lum-subtile`**: Runde Monogramm-/Icon-Orbs (`border-radius: 9999px`) und sanfte innere Kapsel-Kacheln (`1rem`).
 - **`.lum-pill-tone` / `.lum-event-pill`**: Firmen- und Kalender-Markierungen mit `3px` linker Akzentkante.
-- **`.lum-table-region`**: Horizontales Scrollen mit Sticky-`<thead>` und `container-type: inline-size`.
-- **Komponenten-Defaults (`app/app.config.ts`)**: `colors.primary: 'blue'`, `colors.neutral: 'slate'`, Buttons/Inputs/Selects mit `min-h-10 rounded-xl`, Cards `rounded-2xl`, Modals `rounded-3xl`, Badges `rounded-full`.
+- **`.lum-table-region`**: Horizontales Scrollen mit Sticky-`<thead>`, `container-type: inline-size` und schwebenden abgerundeten Zeilen-Kacheln (`border-separate border-spacing-y-2.5`).
+- **Barrierefreiheit:** `@media (forced-colors: active)` erzwingt klare `1px solid CanvasText`-Rahmen auf allen Bento-Flächen.
+- **Komponenten-Defaults (`app/app.config.ts`)**: `colors.primary: 'blue'`, `colors.neutral: 'slate'`, Buttons/Inputs/Selects mit `min-h-10 rounded-xl`, Cards `rounded-3xl`, Modals `rounded-3xl`, Badges `rounded-full`.
 
 ---
 
@@ -92,18 +94,18 @@ Jedes Unternehmen (`companies.labelTone`) und Wiki-Thema (`wiki_articles.tone`) 
 
 Jede Ansicht in der Applikation folgt genau einem von drei wiederkehrenden Interaktionsmustern:
 
-| Archetyp                        | Struktur                                                                                                                                                                                       | Typische Ansichten                                                                                                    |
-| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| **1. Card Grid + Modal**        | Such-/Filterleiste oben, responsives Kartenraster mit `.tone-*`-Akzenten; Detailansicht, Konditionsbestätigung oder Bearbeitung öffnet zentriertes `UModal` (`rounded-3xl`).                   | Stellenbörse, Kursvorlagen, Zweisprachiges Wiki                                                                       |
-| **2. Table + Slideover**        | Kompakter Tabellenbereich (`.lum-table-region`, Sticky-Header, Tabular-Zahlen in `JetBrains Mono`); Zeilenklick öffnet seitliches `USlideover` mit Aktionen, Dateien, Verlauf oder Prüfstatus. | Kurse, Finanzen & Rechnungen, Dozenten & Firmen, Support-Tickets, Audit-Logs                                          |
-| **3. Guided Multi-Step Wizard** | Geführter Schritt-für-Schritt-Prozess mit klarem Fortschritt, Validierung je Schritt, Vorschau und expliziter Bestätigung am Ende.                                                             | 3-Schritt-Kursanlage (`Grunddaten` → `Termine & Zugang` → `Vergütung & Veröffentlichung`), JSON-/ZIP-Import-Assistent |
+| Archetyp                        | Struktur                                                                                                                                                                                       | Typische Ansichten                                                                                                     |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| **1. Card Grid + Modal**        | Such-/Filterleiste oben, responsives farbiges Bento-Kartenraster mit `.tone-*`-Akzenten; Detailansicht, Konditionsbestätigung oder Bearbeitung öffnet zentriertes `UModal` (`rounded-3xl`).    | Dashboard, Stellenbörse, Kurse & Vorlagen, Verzeichnis (Dozenten, Firmen, Dateien), Zweisprachiges Wiki, Export-Karten |
+| **2. Table + Slideover**        | Kompakter Tabellenbereich (`.lum-table-region`, schwebende abgerundete Zeilen-Kacheln, Tabular-Zahlen in `JetBrains Mono`); Zeilenklick öffnet seitliches `USlideover` mit Aktionen & Verlauf. | Rechnungen, Support-Tickets, Mail-Outbox (Logs & Auswertungen als Bento-Tile-Grids)                                    |
+| **3. Guided Multi-Step Wizard** | Geführter Schritt-für-Schritt-Prozess mit klarem Fortschritt, Validierung je Schritt, Vorschau und expliziter Bestätigung am Ende.                                                             | 3-Schritt-Kursanlage (`Grunddaten` → `Termine & Zugang` → `Vergütung & Veröffentlichung`), JSON-/ZIP-Import-Assistent  |
 
 ---
 
 ## 6. 3-Tier Light Atomic UI
 
 1. **Atoms:** `@nuxt/ui` v4 Primitives direkt verwenden (`UButton`, `UCard`, `UBadge`, `UModal`, `USlideover`, `UInput`, `USelect`, …) — keine unnötigen Wrapper-Kopien.
-2. **Molecules (`app/components/molecules/`):** Kleine, fokussierte Domänen-Bausteine (z. B. Status-/Ton-Badges, Währungs-/Datumsanzeige, Dateikarten).
+2. **Molecules (`app/components/molecules/`):** Kleine, fokussierte Domänen-Bausteine (`ToneAvatarOrb`, `KpiToneTile`, `PageHeroBanner`, Status-/Ton-Badges, Währungs-/Datumsanzeige).
 3. **Organisms (`app/components/organisms/`):** Zusammengesetzte Business-Widgets (z. B. Kalender + Day Inspector, Kurs-Wizard, Import-Vorschau, Rechnungs-Panel).
 
 Alle Komponenten müssen sowohl in **Light & Dark** als auch in **Deutsch & Englisch** (`shared/i18n/messages.ts`) sauber funktionieren.

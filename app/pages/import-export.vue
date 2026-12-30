@@ -45,6 +45,7 @@ const exportCards = computed(() => {
     entity: string
     label: string
     description?: string
+    schema?: string
     href: string
     zipHref?: string
     icon: string
@@ -77,7 +78,7 @@ const exportCards = computed(() => {
       label: locale.value === 'en' ? 'Support Tickets' : 'Support-Tickets',
       href: '/api/export/tickets',
       icon: 'i-lucide-life-buoy',
-      tone: 'sky',
+      tone: 'pink',
     },
     {
       entity: 'wiki',
@@ -130,7 +131,7 @@ const exportCards = computed(() => {
       label: locale.value === 'en' ? 'Audit Logs & Jobs' : 'Audit-Logs & Jobs',
       href: '/api/export/logs',
       icon: 'i-lucide-scroll-text',
-      tone: 'pink',
+      tone: 'lilac',
     })
   }
   cards.push(
@@ -148,6 +149,7 @@ const exportCards = computed(() => {
         locale.value === 'en'
           ? 'Download the machine-readable OpenAPI 3.1 REST API specification.'
           : 'Maschinenlesbare OpenAPI 3.1 REST-API-Spezifikation herunterladen.',
+      schema: 'OpenAPI 3.1',
       href: '/api/openapi.json',
       icon: 'i-lucide-file-code',
       tone: 'slate',
@@ -168,16 +170,16 @@ const exportCards = computed(() => {
     />
 
     <div
-      class="flex flex-wrap items-center gap-1.5 rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface)] p-1.5"
+      class="inline-flex flex-wrap items-center gap-1 rounded-full border border-[var(--lum-hairline)] bg-[var(--lum-surface)] p-1.5 shadow-xs"
     >
       <button
         v-if="canImport"
         type="button"
-        class="cursor-pointer rounded-xl px-4 py-2 text-xs font-semibold transition-colors"
+        class="cursor-pointer rounded-full px-4 py-2 text-xs font-semibold transition-all"
         :class="
           activeTab === 'import'
-            ? 'bg-[var(--lum-accent)] text-[var(--lum-primary)]'
-            : 'text-[var(--lum-muted)] hover:text-[var(--lum-fg)]'
+            ? 'bg-[var(--lum-accent)] text-[var(--lum-primary)] shadow-xs'
+            : 'text-[var(--lum-muted)] hover:bg-[var(--lum-surface-muted)] hover:text-[var(--lum-fg)]'
         "
         @click="activeTab = 'import'"
       >
@@ -185,11 +187,11 @@ const exportCards = computed(() => {
       </button>
       <button
         type="button"
-        class="cursor-pointer rounded-xl px-4 py-2 text-xs font-semibold transition-colors"
+        class="cursor-pointer rounded-full px-4 py-2 text-xs font-semibold transition-all"
         :class="
           activeTab === 'universal'
-            ? 'bg-[var(--lum-accent)] text-[var(--lum-primary)]'
-            : 'text-[var(--lum-muted)] hover:text-[var(--lum-fg)]'
+            ? 'bg-[var(--lum-accent)] text-[var(--lum-primary)] shadow-xs'
+            : 'text-[var(--lum-muted)] hover:bg-[var(--lum-surface-muted)] hover:text-[var(--lum-fg)]'
         "
         @click="activeTab = 'universal'"
       >
@@ -197,11 +199,11 @@ const exportCards = computed(() => {
       </button>
       <button
         type="button"
-        class="cursor-pointer rounded-xl px-4 py-2 text-xs font-semibold transition-colors"
+        class="cursor-pointer rounded-full px-4 py-2 text-xs font-semibold transition-all"
         :class="
           activeTab === 'export'
-            ? 'bg-[var(--lum-accent)] text-[var(--lum-primary)]'
-            : 'text-[var(--lum-muted)] hover:text-[var(--lum-fg)]'
+            ? 'bg-[var(--lum-accent)] text-[var(--lum-primary)] shadow-xs'
+            : 'text-[var(--lum-muted)] hover:bg-[var(--lum-surface-muted)] hover:text-[var(--lum-fg)]'
         "
         @click="activeTab = 'export'"
       >
@@ -222,21 +224,39 @@ const exportCards = computed(() => {
         v-for="card in exportCards"
         :key="card.entity"
         :class="`tone-${card.tone}`"
-        class="lum-card flex flex-col justify-between gap-4 border-t-[3px] border-t-[var(--tone)] p-5"
+        class="surface-tile surface-tile-interactive relative flex flex-col justify-between gap-4 overflow-hidden rounded-3xl p-6"
       >
-        <div class="space-y-2.5">
-          <span class="lum-pill-tone grid size-10 place-items-center rounded-xl" aria-hidden="true">
-            <UIcon :name="card.icon" class="size-5" />
-          </span>
+        <span
+          class="pointer-events-none absolute -top-8 -right-8 size-28 rounded-full opacity-20 blur-2xl"
+          style="background: var(--tone)"
+          aria-hidden="true"
+        />
+
+        <div class="relative space-y-3">
+          <div class="flex items-start justify-between gap-3">
+            <span
+              class="lum-orb grid size-12 shrink-0 place-items-center rounded-full ring-2 ring-[var(--lum-surface)]/80"
+              aria-hidden="true"
+            >
+              <UIcon :name="card.icon" class="size-5.5" />
+            </span>
+            <span
+              class="lum-pill-tone font-mono-num inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
+            >
+              {{ card.schema ?? 'luminovia.v1' }}
+            </span>
+          </div>
           <div>
-            <h2 class="font-display text-base font-bold text-[var(--lum-fg)]">{{ card.label }}</h2>
+            <h2 class="font-display text-lg font-bold text-[var(--lum-fg)]">{{ card.label }}</h2>
             <p class="mt-1 text-xs leading-relaxed text-[var(--lum-muted)]">
               {{ card.description ?? t('importExport.exportEntityDesc') }}
             </p>
           </div>
         </div>
 
-        <div class="flex flex-wrap items-center gap-2 border-t border-[var(--lum-hairline)] pt-3">
+        <div
+          class="relative flex flex-wrap items-center gap-2 border-t border-[var(--lum-hairline)]/70 pt-3.5"
+        >
           <UButton
             :to="card.href"
             external
@@ -244,6 +264,7 @@ const exportCards = computed(() => {
             variant="soft"
             size="sm"
             icon="i-lucide-file-down"
+            class="rounded-full px-4"
           >
             JSON
           </UButton>
@@ -255,6 +276,7 @@ const exportCards = computed(() => {
             variant="outline"
             size="sm"
             icon="i-lucide-archive"
+            class="rounded-full bg-[var(--lum-surface)]/80 px-4"
           >
             {{ t('importExport.exportCoursesZip') }}
           </UButton>

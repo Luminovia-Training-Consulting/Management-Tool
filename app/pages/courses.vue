@@ -209,16 +209,16 @@ async function handleDeleteTemplate() {
 
     <!-- Tabs -->
     <div
-      class="flex flex-wrap items-center gap-1.5 rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface)] p-1.5"
+      class="inline-flex max-w-full flex-wrap items-center gap-1 rounded-full border border-[var(--lum-hairline)] bg-[var(--lum-surface)] p-1.5"
     >
       <button
         v-for="tab in tabs"
         :key="tab.key"
         type="button"
-        class="cursor-pointer rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors"
+        class="cursor-pointer rounded-full px-4 py-2 text-xs font-semibold transition-all focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)]/40 focus-visible:outline-none"
         :class="
           activeTab === tab.key
-            ? 'bg-[var(--lum-accent)] text-[var(--lum-primary)]'
+            ? 'bg-[var(--lum-accent)] text-[var(--lum-primary)] shadow-xs'
             : 'text-[var(--lum-muted)] hover:bg-[var(--lum-surface-muted)] hover:text-[var(--lum-fg)]'
         "
         @click="activeTab = tab.key"
@@ -228,7 +228,9 @@ async function handleDeleteTemplate() {
     </div>
 
     <!-- Search & Company Filters -->
-    <div class="lum-card flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+    <div
+      class="lum-card flex flex-col gap-3 rounded-3xl p-4 sm:flex-row sm:items-center sm:justify-between"
+    >
       <UInput
         v-model="search"
         icon="i-lucide-search"
@@ -238,11 +240,11 @@ async function handleDeleteTemplate() {
       <div v-if="companyFilters.length > 1" class="flex flex-wrap items-center gap-2">
         <button
           type="button"
-          class="cursor-pointer rounded-full border px-3 py-1 text-xs font-semibold transition-colors"
+          class="cursor-pointer rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-all focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)]/40 focus-visible:outline-none"
           :class="
             selectedCompanyId === 'all'
               ? 'border-[var(--lum-primary)] bg-[var(--lum-accent)] text-[var(--lum-primary)]'
-              : 'border-[var(--lum-hairline)] bg-[var(--lum-surface)] text-[var(--lum-muted)]'
+              : 'border-[var(--lum-hairline)] bg-[var(--lum-surface)] text-[var(--lum-muted)] hover:text-[var(--lum-fg)]'
           "
           @click="selectedCompanyId = 'all'"
         >
@@ -256,11 +258,12 @@ async function handleDeleteTemplate() {
             `tone-${comp.tone}`,
             selectedCompanyId === comp.id
               ? 'lum-pill-tone ring-2 ring-[var(--tone)]/40'
-              : 'border-[var(--lum-hairline)] bg-[var(--lum-surface)] text-[var(--lum-muted)]',
+              : 'border-[var(--lum-hairline)] bg-[var(--lum-surface)] text-[var(--lum-muted)] hover:text-[var(--lum-fg)]',
           ]"
-          class="cursor-pointer rounded-full border px-3 py-1 text-xs font-semibold transition-all"
+          class="inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-all focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)]/40 focus-visible:outline-none"
           @click="selectedCompanyId = comp.id"
         >
+          <span class="size-1.5 shrink-0 rounded-full bg-[var(--tone)]" aria-hidden="true" />
           {{ comp.code }}
         </button>
       </div>
@@ -268,8 +271,21 @@ async function handleDeleteTemplate() {
 
     <!-- Templates Tab Grid -->
     <template v-if="activeTab === 'templates' && canManage">
+      <div v-if="loading" class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <div v-for="i in 6" :key="i" class="surface-bento tone-lilac space-y-4 rounded-3xl p-5">
+          <div class="flex items-center justify-between gap-2">
+            <div class="shimmer-bar size-10 rounded-full" />
+            <div class="shimmer-bar h-7 w-24 rounded-full" />
+          </div>
+          <div class="space-y-2">
+            <div class="shimmer-bar h-5 w-3/4 rounded-full" />
+            <div class="shimmer-bar h-4 w-full rounded-full" />
+          </div>
+          <div class="shimmer-bar h-9 w-full rounded-full" />
+        </div>
+      </div>
       <EmptyStateCard
-        v-if="!loading && filteredTemplates.length === 0"
+        v-else-if="filteredTemplates.length === 0"
         icon="i-lucide-bookmark-plus"
         :title="t('courses.noTemplates')"
         :description="t('courses.noTemplatesDesc')"
@@ -280,46 +296,82 @@ async function handleDeleteTemplate() {
           v-for="tpl in filteredTemplates"
           :key="tpl.id"
           :class="`tone-${tpl.companyTone}`"
-          class="lum-card flex flex-col justify-between gap-4 border-t-[3px] border-t-[var(--tone)] p-5"
+          class="surface-tile surface-tile-interactive relative flex flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
         >
-          <div class="space-y-3">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <CompanyToneBadge
-                :name="tpl.companyName"
-                :code="tpl.companyCode"
-                :tone="tpl.companyTone"
-              />
-              <MoneyText :cents="tpl.companyPriceCents" class="text-sm" />
+          <span
+            class="pointer-events-none absolute -top-8 -right-8 size-28 rounded-full opacity-22 blur-2xl"
+            style="background: var(--tone)"
+            aria-hidden="true"
+          />
+
+          <div class="relative space-y-3.5">
+            <div class="flex items-center justify-between gap-2">
+              <ToneAvatarOrb icon="i-lucide-bookmark-plus" :tone="tpl.companyTone" size="md" />
+              <div class="lum-subtile rounded-full px-3 py-1">
+                <MoneyText :cents="tpl.companyPriceCents" class="text-sm" />
+              </div>
             </div>
-            <div class="space-y-1">
-              <h3 class="font-display text-base font-bold text-[var(--lum-fg)]">
+
+            <div class="space-y-1.5">
+              <h3 class="font-display text-base leading-snug font-bold text-[var(--lum-fg)]">
                 {{ tpl.title }}
               </h3>
               <p class="line-clamp-2 text-xs leading-relaxed text-[var(--lum-muted)]">
                 {{ tpl.description }}
               </p>
             </div>
+
+            <div class="flex flex-wrap items-center gap-2">
+              <CompanyToneBadge
+                :name="tpl.companyName"
+                :code="tpl.companyCode"
+                :tone="tpl.companyTone"
+              />
+              <CourseStatusBadge status="template" />
+            </div>
+
             <div class="flex flex-wrap items-center gap-1.5">
-              <UBadge color="neutral" variant="subtle" size="xs" icon="i-lucide-calendar">
+              <UBadge
+                color="neutral"
+                variant="subtle"
+                size="xs"
+                icon="i-lucide-calendar"
+                class="rounded-full"
+              >
                 {{ tpl.defaultSessions.length }} {{ t('courses.sessions') }}
               </UBadge>
-              <UBadge v-if="tpl.requiresExam" color="warning" variant="subtle" size="xs">
+              <UBadge
+                v-if="tpl.requiresExam"
+                color="warning"
+                variant="subtle"
+                size="xs"
+                icon="i-lucide-clipboard-check"
+                class="rounded-full"
+              >
                 {{ locale === 'en' ? 'Exam' : 'Klausur' }}
               </UBadge>
-              <UBadge v-if="tpl.requiresCertification" color="primary" variant="subtle" size="xs">
+              <UBadge
+                v-if="tpl.requiresCertification"
+                color="primary"
+                variant="subtle"
+                size="xs"
+                icon="i-lucide-award"
+                class="rounded-full"
+              >
                 {{ locale === 'en' ? 'Certificate' : 'Zertifikat' }}
               </UBadge>
             </div>
           </div>
 
           <div
-            class="flex items-center justify-between gap-2 border-t border-[var(--lum-hairline)] pt-3"
+            class="relative flex items-center justify-between gap-2 border-t border-[var(--lum-hairline)]/70 pt-3"
           >
             <UButton
               color="primary"
               variant="soft"
               size="sm"
               icon="i-lucide-plus"
+              class="rounded-full"
               @click="useTemplate(tpl)"
             >
               {{ t('courses.useTemplate') }}
@@ -329,6 +381,7 @@ async function handleDeleteTemplate() {
               variant="ghost"
               size="sm"
               icon="i-lucide-trash-2"
+              class="rounded-full"
               :aria-label="t('courses.deleteTemplate')"
               @click="confirmDeleteTemplate(tpl)"
             />
