@@ -16,7 +16,7 @@ import {
   updateCourse,
 } from '../../server/dao/courses.dao'
 import { createRating } from '../../server/dao/finance.dao'
-import { runMigrations } from '../../server/dao/migrate.dao'
+import { syncDatabaseSchema } from '../../server/dao/schema-sync.dao'
 import {
   createTemplate,
   deleteTemplate,
@@ -40,11 +40,11 @@ import { addBerlinDays, formatBerlinDate } from '../../shared/utils/dates'
 const tempDirs: string[] = []
 const DUMMY_HASH = '$argon2id$v=19$m=65536,t=2,p=1$dummy$dummyhashvalue'
 
-function setupTestWorld() {
+async function setupTestWorld() {
   const dir = mkdtempSync(join(tmpdir(), 'luminovia-courses-test-'))
   tempDirs.push(dir)
   const client = createDbClient(join(dir, 'test.db'))
-  runMigrations(client.db, './drizzle')
+  await syncDatabaseSchema(client.db)
 
   // Bootstrap an admin directly via DAO helper requires an existing admin actor role
   const bootstrapAdmin: SessionActor = {
@@ -231,7 +231,10 @@ function expectDaoError(fn: () => unknown, expectedStatus: number, expectedCode:
   }
 }
 
-function emailRecipients(db: ReturnType<typeof setupTestWorld>['db'], subjectContains?: string) {
+function emailRecipients(
+  db: Awaited<ReturnType<typeof setupTestWorld>>['db'],
+  subjectContains?: string,
+) {
   return listJobs(200, db)
     .filter((job) => job.type === 'email:send')
     .map((job) => job.payload as { to: string; subject: string; text: string })
@@ -248,8 +251,8 @@ afterEach(() => {
 })
 
 describe('3-role privacy & margin stripping matrix', () => {
-  test('enforces strict field stripping across admin, company, and lecturer roles', () => {
-    const w = setupTestWorld()
+  test('enforces strict field stripping across admin, company, and lecturer roles', async () => {
+    const w = await setupTestWorld()
     try {
       const today = formatBerlinDate()
       const courseA = createCourse(
@@ -387,8 +390,8 @@ describe('3-role privacy & margin stripping matrix', () => {
 })
 
 describe('individual lecturer payout modes & dynamic Job Board fee preview', () => {
-  test('computes percent, fixed, and daily fees accurately and previews per viewing lecturer', () => {
-    const w = setupTestWorld()
+  test('computes percent, fixed, and daily fees accurately and previews per viewing lecturer', async () => {
+    const w = await setupTestWorld()
     try {
       const today = formatBerlinDate()
       const threeDaySessions = [
@@ -561,8 +564,8 @@ describe('individual lecturer payout modes & dynamic Job Board fee preview', () 
 })
 
 describe('Job Board claiming, calendar overlap & targeted publish notifications', () => {
-  test('requires confirmTerms, locks fee, audits, and emails company + admins on claim', () => {
-    const w = setupTestWorld()
+  test('requires confirmTerms, locks fee, audits, and emails company + admins on claim', async () => {
+    const w = await setupTestWorld()
     try {
       const today = formatBerlinDate()
       const job = createCourse(
@@ -628,8 +631,8 @@ describe('Job Board claiming, calendar overlap & targeted publish notifications'
     }
   })
 
-  test('rejects overlapping claim with CALENDAR_OVERLAP (409) and allows non-overlapping same-day times', () => {
-    const w = setupTestWorld()
+  test('rejects overlapping claim with CALENDAR_OVERLAP (409) and allows non-overlapping same-day times', async () => {
+    const w = await setupTestWorld()
     try {
       const today = formatBerlinDate()
       const day = addBerlinDays(today, 20)
@@ -716,8 +719,8 @@ describe('Job Board claiming, calendar overlap & targeted publish notifications'
     }
   })
 
-  test('publishing a course only emails lecturers with NO overlap and NOT blocked by company', () => {
-    const w = setupTestWorld()
+  test('publishing a course only emails lecturers with NO overlap and NOT blocked by company', async () => {
+    const w = await setupTestWorld()
     try {
       const today = formatBerlinDate()
       const start = addBerlinDays(today, 30)
@@ -797,8 +800,8 @@ describe('Job Board claiming, calendar overlap & targeted publish notifications'
 })
 
 describe('deadlines: 14-day lecturer cancel & 7-day company delete', () => {
-  test('14-day lecturer cancellation rule allows >= 14 days and rejects < 14 days', () => {
-    const w = setupTestWorld()
+  test('14-day lecturer cancellation rule allows >= 14 days and rejects < 14 days', async () => {
+    const w = await setupTestWorld()
     try {
       const today = formatBerlinDate()
 
@@ -879,8 +882,8 @@ describe('deadlines: 14-day lecturer cancel & 7-day company delete', () => {
     }
   })
 
-  test('7-day company deletion rule allows drafts anytime, published >= 7 days, rejects < 7 days; admin deletes anytime', () => {
-    const w = setupTestWorld()
+  test('7-day company deletion rule allows drafts anytime, published >= 7 days, rejects < 7 days; admin deletes anytime', async () => {
+    const w = await setupTestWorld()
     try {
       const today = formatBerlinDate()
 
@@ -987,8 +990,8 @@ describe('deadlines: 14-day lecturer cancel & 7-day company delete', () => {
 })
 
 describe('company-lecturer blocking, reminders & ordering', () => {
-  test('blocking hides company & its courses from lecturer, prevents claiming (403), emails admin, and logs audit', () => {
-    const w = setupTestWorld()
+  test('blocking hides company & its courses from lecturer, prevents claiming (403), emails admin, and logs audit', async () => {
+    const w = await setupTestWorld()
     try {
       const today = formatBerlinDate()
       const courseA = createCourse(
@@ -1057,8 +1060,8 @@ describe('company-lecturer blocking, reminders & ordering', () => {
     }
   })
 
-  test('rejectLecturerFromCourse with blockLecturer=true unassigns, blocks, and notifies admin & lecturer', () => {
-    const w = setupTestWorld()
+  test('rejectLecturerFromCourse with blockLecturer=true unassigns, blocks, and notifies admin & lecturer', async () => {
+    const w = await setupTestWorld()
     try {
       const today = formatBerlinDate()
       const course = createCourse(
@@ -1116,8 +1119,8 @@ describe('company-lecturer blocking, reminders & ordering', () => {
     }
   })
 
-  test('enqueueDueCourseReminders sends strictly to assigned lecturer and is idempotent', () => {
-    const w = setupTestWorld()
+  test('enqueueDueCourseReminders sends strictly to assigned lecturer and is idempotent', async () => {
+    const w = await setupTestWorld()
     try {
       // Fixed reference time: 2027-05-10 08:00 UTC -> 2027-05-10 in Europe/Berlin
       const checkTimeIso = '2027-05-10T08:00:00.000Z'
@@ -1232,8 +1235,8 @@ describe('company-lecturer blocking, reminders & ordering', () => {
     }
   })
 
-  test('listCourses returns newest-date-first ordering by firstStartDate DESC', () => {
-    const w = setupTestWorld()
+  test('listCourses returns newest-date-first ordering by firstStartDate DESC', async () => {
+    const w = await setupTestWorld()
     try {
       const cMid = createCourse(
         w.admin,
@@ -1324,8 +1327,8 @@ describe('company-lecturer blocking, reminders & ordering', () => {
     }
   })
 
-  test('template CRUD and publishTemplate enforce role isolation and propagate defaults', () => {
-    const w = setupTestWorld()
+  test('template CRUD and publishTemplate enforce role isolation and propagate defaults', async () => {
+    const w = await setupTestWorld()
     try {
       const tpl = createTemplate(
         w.companyActorA,
@@ -1400,8 +1403,8 @@ describe('company-lecturer blocking, reminders & ordering', () => {
     }
   })
 
-  test('start-day notification fires on T-0d after T-5d reminder and is idempotent', () => {
-    const w = setupTestWorld()
+  test('start-day notification fires on T-0d after T-5d reminder and is idempotent', async () => {
+    const w = await setupTestWorld()
     try {
       const course = createCourse(
         w.admin,
@@ -1453,8 +1456,8 @@ describe('company-lecturer blocking, reminders & ordering', () => {
     }
   })
 
-  test('updateCourse force-assign emails, company <7d cancel guard, reject without block email, and assigned delete email', () => {
-    const w = setupTestWorld()
+  test('updateCourse force-assign emails, company <7d cancel guard, reject without block email, and assigned delete email', async () => {
+    const w = await setupTestWorld()
     try {
       const today = formatBerlinDate()
       const draft = createCourse(
@@ -1551,8 +1554,8 @@ describe('company-lecturer blocking, reminders & ordering', () => {
     }
   })
 
-  test('getLecturerDetail redacts cross-company ratings and admin can update lecturer profile', () => {
-    const w = setupTestWorld()
+  test('getLecturerDetail redacts cross-company ratings and admin can update lecturer profile', async () => {
+    const w = await setupTestWorld()
     try {
       createRating(
         w.companyActorA,

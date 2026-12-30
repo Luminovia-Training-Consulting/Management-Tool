@@ -115,6 +115,7 @@ export default defineNuxtConfig({
     public: {
       appUrl: process.env.APP_URL || 'http://localhost:3000',
       timezone: 'Europe/Berlin',
+      showDemoAccounts: true,
     },
   },
   nitro: {

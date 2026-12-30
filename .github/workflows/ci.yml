@@ -1,4 +1,4 @@
-name: CI
+name: CI / CD
 
 on:
   push:
@@ -64,3 +64,186 @@ jobs:
           path: playwright-report/
           if-no-files-found: ignore
           retention-days: 7
+
+  deploy:
+    name: Deploy to Hostinger KVM 2 (cms.luminovia.org)
+    needs: [verify]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: production-deploy-kvm2
+      cancel-in-progress: false
+    steps:
+      - name: Configure SSH client
+        env:
+          VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$VPS_SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -T 15 -H "$VPS_HOST" >> ~/.ssh/known_hosts
+
+      - name: Provision Docker & deploy stack on Hostinger KVM 2
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          DEFAULT_ADMIN_EMAIL: ${{ secrets.DEFAULT_ADMIN_EMAIL }}
+          DEFAULT_ADMIN_PASSWORD: ${{ secrets.DEFAULT_ADMIN_PASSWORD }}
+          PROD_DEMO_PASSWORD: ${{ secrets.PROD_DEMO_PASSWORD }}
+          NUXT_APP_SECRET: ${{ secrets.NUXT_APP_SECRET }}
+        run: |
+          set -euo pipefail
+          REMOTE_ENV_B64="$(
+            {
+              printf 'DEFAULT_ADMIN_EMAIL=%q\n' "$DEFAULT_ADMIN_EMAIL"
+              printf 'DEFAULT_ADMIN_PASSWORD=%q\n' "$DEFAULT_ADMIN_PASSWORD"
+              printf 'PROD_DEMO_PASSWORD=%q\n' "$PROD_DEMO_PASSWORD"
+              printf 'NUXT_APP_SECRET=%q\n' "$NUXT_APP_SECRET"
+            } | base64 -w0
+          )"
+          ssh -o BatchMode=yes -o ConnectTimeout=20 "${VPS_USER}@${VPS_HOST}" "REMOTE_ENV_B64='${REMOTE_ENV_B64}' bash -s" << 'REMOTE_SCRIPT'
+          set -euo pipefail
+
+          # Decode injected deployment secrets into current shell only
+          eval "$(printf '%s' "$REMOTE_ENV_B64" | base64 -d)"
+
+          # Install Docker & Compose plugin idempotently (Ubuntu 26.10 safe fallback)
+          if ! command -v docker >/dev/null 2>&1 || ! docker compose version >/dev/null 2>&1; then
+            rm -f /etc/apt/sources.list.d/docker.list
+            DEBIAN_FRONTEND=noninteractive apt-get update -y
+            DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates curl git docker.io docker-compose-v2 || {
+              curl -fsSL https://get.docker.com | sh
+            }
+            systemctl enable --now docker
+          fi
+          systemctl start docker
+
+          # Ensure curl and git are present
+          if ! command -v git >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then
+            DEBIAN_FRONTEND=noninteractive apt-get update -y
+            DEBIAN_FRONTEND=noninteractive apt-get install -y git curl
+          fi
+
+          # Stop conflicting host web servers on ports 80/443 if any
+          for svc in apache2 nginx caddy; do
+            if systemctl is-active --quiet "$svc" 2>/dev/null; then
+              systemctl disable --now "$svc" || true
+            fi
+          done
+
+          # Open firewall ports if ufw is active
+          if command -v ufw >/dev/null 2>&1 && ufw status | grep -q "Status: active"; then
+            ufw allow 22/tcp || true
+            ufw allow 80/tcp || true
+            ufw allow 443/tcp || true
+            ufw allow 443/udp || true
+          fi
+
+          # Clone or update repository without touching /opt/luminovia/data or .env
+          if [ -d /opt/luminovia/.git ]; then
+            git -C /opt/luminovia fetch origin main
+            git -C /opt/luminovia reset --hard origin/main
+          elif [ -d /opt/luminovia ]; then
+            rm -rf /tmp/luminovia-repo-sync
+            git clone --branch main https://github.com/Luminovia-Training-Consulting/Management-Tool.git /tmp/luminovia-repo-sync
+            cp -a /tmp/luminovia-repo-sync/. /opt/luminovia/
+            rm -rf /tmp/luminovia-repo-sync
+          else
+            git clone --branch main https://github.com/Luminovia-Training-Consulting/Management-Tool.git /opt/luminovia
+          fi
+
+          mkdir -p /opt/luminovia/data/files
+
+          # Preserve existing NUXT_APP_SECRET across redeployments so active sessions remain valid
+          EFFECTIVE_SECRET="$NUXT_APP_SECRET"
+          if [ -f /opt/luminovia/.env ]; then
+            EXISTING_SECRET="$(grep -E '^NUXT_APP_SECRET=' /opt/luminovia/.env | head -n1 | cut -d= -f2- || true)"
+            if [ -n "$EXISTING_SECRET" ]; then
+              EFFECTIVE_SECRET="$EXISTING_SECRET"
+            fi
+          fi
+
+          # Write production .env safely (chmod 600, never echoing secrets)
+          umask 077
+          {
+            printf 'NUXT_APP_SECRET=%s\n' "$EFFECTIVE_SECRET"
+            printf 'SITE_DOMAIN="cms.luminovia.org, portal.luminovia.org"\n'
+            printf 'APP_URL=https://cms.luminovia.org\n'
+            printf 'TZ=Europe/Berlin\n'
+            printf 'DEFAULT_ADMIN_EMAIL=%s\n' "$DEFAULT_ADMIN_EMAIL"
+            printf 'DEFAULT_ADMIN_PASSWORD=%s\n' "$DEFAULT_ADMIN_PASSWORD"
+            printf 'DEMO_PASSWORD=%s\n' "$PROD_DEMO_PASSWORD"
+            printf 'SEED_DEMO_DATA=true\n'
+            printf 'NUXT_PUBLIC_SHOW_DEMO_ACCOUNTS=false\n'
+          } > /opt/luminovia/.env
+          chmod 600 /opt/luminovia/.env
+
+          cd /opt/luminovia
+          docker compose up -d --build --remove-orphans
+
+          # Wait up to 90s for app container health
+          APP_OK=0
+          for attempt in $(seq 1 18); do
+            if docker compose exec -T app bun -e "const r = await fetch('http://127.0.0.1:3000/api/health'); if (!r.ok) process.exit(1);" >/dev/null 2>&1; then
+              APP_OK=1
+              break
+            fi
+            sleep 5
+          done
+
+          docker compose ps
+          if [ "$APP_OK" != "1" ]; then
+            echo "App container failed healthcheck"
+            docker compose logs --tail=80
+            exit 1
+          fi
+          REMOTE_SCRIPT
+
+      - name: Verify live HTTPS endpoints and default admin login
+        env:
+          DEFAULT_ADMIN_EMAIL: ${{ secrets.DEFAULT_ADMIN_EMAIL }}
+          DEFAULT_ADMIN_PASSWORD: ${{ secrets.DEFAULT_ADMIN_PASSWORD }}
+        run: |
+          set -euo pipefail
+
+          echo "Waiting for TLS certificate and health on https://cms.luminovia.org/api/health ..."
+          CMS_HEALTH=""
+          for attempt in $(seq 1 24); do
+            if CMS_HEALTH="$(curl -fsS --max-time 10 https://cms.luminovia.org/api/health 2>/dev/null)"; then
+              if printf '%s' "$CMS_HEALTH" | jq -e '.ok == true and .database.journalMode == "wal"' >/dev/null; then
+                echo "cms.luminovia.org health OK (attempt ${attempt})"
+                break
+              fi
+            fi
+            sleep 5
+          done
+          printf '%s\n' "$CMS_HEALTH" | jq -e '.ok == true and .database.journalMode == "wal"' >/dev/null
+
+          echo "Checking https://portal.luminovia.org/api/health ..."
+          PORTAL_HEALTH=""
+          for attempt in $(seq 1 12); do
+            if PORTAL_HEALTH="$(curl -fsS --max-time 10 https://portal.luminovia.org/api/health 2>/dev/null)"; then
+              if printf '%s' "$PORTAL_HEALTH" | jq -e '.ok == true' >/dev/null; then
+                echo "portal.luminovia.org health OK (attempt ${attempt})"
+                break
+              fi
+            fi
+            sleep 5
+          done
+          printf '%s\n' "$PORTAL_HEALTH" | jq -e '.ok == true' >/dev/null
+
+          echo "Verifying default admin login on https://cms.luminovia.org/api/auth/login ..."
+          LOGIN_PAYLOAD="$(jq -n --arg email "$DEFAULT_ADMIN_EMAIL" --arg password "$DEFAULT_ADMIN_PASSWORD" '{email: $email, password: $password}')"
+          LOGIN_RESP=""
+          for attempt in $(seq 1 10); do
+            if LOGIN_RESP="$(curl -fsS --max-time 15 -X POST -H 'Content-Type: application/json' --data-binary "$LOGIN_PAYLOAD" https://cms.luminovia.org/api/auth/login 2>/dev/null)"; then
+              if printf '%s' "$LOGIN_RESP" | jq -e --arg email "$DEFAULT_ADMIN_EMAIL" '.user.role == "admin" and .user.email == ($email | ascii_downcase)' >/dev/null; then
+                echo "Default admin login verified successfully (attempt ${attempt})."
+                break
+              fi
+            fi
+            sleep 2
+          done
+          printf '%s\n' "$LOGIN_RESP" | jq -e --arg email "$DEFAULT_ADMIN_EMAIL" '.user.role == "admin" and .user.email == ($email | ascii_downcase)' >/dev/null

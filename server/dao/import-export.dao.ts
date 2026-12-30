@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, eq, like, sql } from 'drizzle-orm'
+import { and, eq, like } from 'drizzle-orm'
 import { z } from 'zod'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
@@ -328,7 +328,7 @@ export function executeCourseImport(
             const byCode = tx
               .select({ id: companies.id })
               .from(companies)
-              .where(eq(sql`upper(${companies.code})`, item.companyCode.trim().toUpperCase()))
+              .where(eq(companies.code, item.companyCode.trim().toUpperCase()))
               .get()
             companyId = byCode?.id ?? null
           }
@@ -355,7 +355,7 @@ export function executeCourseImport(
             .from(users)
             .where(
               and(
-                eq(sql`lower(${users.email})`, item.lecturerEmail.trim().toLowerCase()),
+                eq(users.email, item.lecturerEmail.trim().toLowerCase()),
                 eq(users.role, 'lecturer'),
               ),
             )
@@ -585,7 +585,7 @@ function resolveAdminCompanyIdInTx(
     const byCode = tx
       .select({ id: companies.id })
       .from(companies)
-      .where(eq(sql`upper(${companies.code})`, companyCode.trim().toUpperCase()))
+      .where(eq(companies.code, companyCode.trim().toUpperCase()))
       .get()
     if (byCode) return byCode.id
   }
@@ -676,11 +676,7 @@ function importCompanyItemsInTx(tx: DbOrTx, rawItems: unknown[], nowIso: string)
     }
     const input = parsed.data
     const normalizedCode = input.code.trim().toUpperCase()
-    const existing = tx
-      .select()
-      .from(companies)
-      .where(eq(sql`upper(${companies.code})`, normalizedCode))
-      .get()
+    const existing = tx.select().from(companies).where(eq(companies.code, normalizedCode)).get()
 
     if (existing) {
       tx.update(companies)
@@ -769,11 +765,7 @@ function importLecturerItemsInTx(
     const normalizedPayoutValue =
       input.payoutMode === 'percent' ? Math.min(10000, input.payoutValue) : input.payoutValue
 
-    const existing = tx
-      .select()
-      .from(users)
-      .where(eq(sql`lower(${users.email})`, normalizedEmail))
-      .get()
+    const existing = tx.select().from(users).where(eq(users.email, normalizedEmail)).get()
 
     let lecturerId: string
     if (existing) {
@@ -917,12 +909,7 @@ function resolveLecturerIdInTx(
     const byEmail = tx
       .select({ id: users.id, isActive: users.isActive })
       .from(users)
-      .where(
-        and(
-          eq(sql`lower(${users.email})`, lecturerEmail.trim().toLowerCase()),
-          eq(users.role, 'lecturer'),
-        ),
-      )
+      .where(and(eq(users.email, lecturerEmail.trim().toLowerCase()), eq(users.role, 'lecturer')))
       .get()
     if (byEmail && (!activeOnly || byEmail.isActive)) {
       return byEmail.id

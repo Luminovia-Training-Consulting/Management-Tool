@@ -149,33 +149,22 @@ function mapWikiDto(row: WikiArticleRow): WikiArticleDto {
 }
 
 export function listTickets(actor: SessionActor, db: AppDatabase = getDb().db): SupportTicketDto[] {
-  const rows =
-    actor.role === 'admin'
-      ? db.select().from(supportTickets).orderBy(desc(supportTickets.updatedAt)).all()
-      : db
-          .select()
-          .from(supportTickets)
-          .where(eq(supportTickets.authorUserId, actor.id))
-          .orderBy(desc(supportTickets.updatedAt))
-          .all()
+  const rows = db.query.supportTickets
+    .findMany({
+      where: actor.role === 'admin' ? undefined : eq(supportTickets.authorUserId, actor.id),
+      orderBy: [desc(supportTickets.updatedAt)],
+      with: {
+        author: {
+          columns: { name: true, email: true, role: true },
+        },
+        messages: {
+          columns: { id: true },
+        },
+      },
+    })
+    .sync()
 
-  const userMap = new Map(
-    db
-      .select({ id: users.id, name: users.name, email: users.email, role: users.role })
-      .from(users)
-      .all()
-      .map((u) => [u.id, { name: u.name, email: u.email, role: u.role }]),
-  )
-
-  const msgCounts = new Map<string, number>()
-  const msgs = db.select({ ticketId: supportMessages.ticketId }).from(supportMessages).all()
-  for (const m of msgs) {
-    msgCounts.set(m.ticketId, (msgCounts.get(m.ticketId) ?? 0) + 1)
-  }
-
-  return rows.map((row) =>
-    mapTicketDto(row, userMap.get(row.authorUserId), msgCounts.get(row.id) ?? 0),
-  )
+  return rows.map((row) => mapTicketDto(row, row.author ?? undefined, row.messages.length))
 }
 
 export function getTicketById(
@@ -183,7 +172,20 @@ export function getTicketById(
   ticketId: string,
   db: AppDatabase = getDb().db,
 ): SupportTicketDto {
-  const row = db.select().from(supportTickets).where(eq(supportTickets.id, ticketId)).get()
+  const row = db.query.supportTickets
+    .findFirst({
+      where: eq(supportTickets.id, ticketId),
+      with: {
+        author: {
+          columns: { name: true, email: true, role: true },
+        },
+        messages: {
+          orderBy: [asc(supportMessages.createdAt)],
+        },
+      },
+    })
+    .sync()
+
   if (!row) {
     throw new DaoError(404, 'TICKET_NOT_FOUND', 'Support ticket not found')
   }
@@ -191,19 +193,7 @@ export function getTicketById(
     throw new DaoError(403, 'FORBIDDEN', 'You can only view your own support tickets')
   }
 
-  const author = db
-    .select({ name: users.name, email: users.email, role: users.role })
-    .from(users)
-    .where(eq(users.id, row.authorUserId))
-    .get()
-  const messages = db
-    .select()
-    .from(supportMessages)
-    .where(eq(supportMessages.ticketId, row.id))
-    .orderBy(asc(supportMessages.createdAt))
-    .all()
-
-  return mapTicketDto(row, author, messages.length, messages)
+  return mapTicketDto(row, row.author ?? undefined, row.messages.length, row.messages)
 }
 
 export function createTicket(

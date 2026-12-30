@@ -22,7 +22,6 @@ ENV NODE_ENV=production \
 RUN mkdir -p /data/files
 
 COPY --from=builder /app/.output ./.output
-COPY --from=builder /app/drizzle ./drizzle
 
 EXPOSE 3000
 

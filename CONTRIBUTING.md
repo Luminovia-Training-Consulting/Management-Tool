@@ -27,7 +27,7 @@ Never commit `.env`, `.data/`, `data/`, real user documents, or real credentials
 
 1. Create a focused branch from `main` (e.g., `feat/<topic>`, `fix/<topic>`, `docs/<topic>`).
 2. Keep changes strictly scoped to the task; preserve unrelated comments and existing behavior.
-3. For database schema changes (`server/db/schema.ts`), always generate and commit the migration files with `bun run db:generate` (`drizzle/*.sql`, `drizzle/meta/*`).
+3. For database schema changes (`server/db/schema.ts`), also update Drizzle `relations(...)` when adding foreign keys; schema changes sync declaratively on startup via `syncDatabaseSchema` (`pushSQLiteSchema`) — do **not** commit `.sql` migration files.
 4. Write `bun test` integration tests against an in-memory or temporary SQLite database for every new DAO method.
 5. Open a pull request against `main` summarizing what changed, why, and how it was verified.
 6. Ensure all GitHub Actions CI checks pass before merging.
@@ -46,6 +46,7 @@ Every change must comply with [AGENTS.md](./AGENTS.md):
 6. **Outbox Emails Only:** Never `await` SMTP calls inside HTTP mutations. Enqueue rows in `jobs` inside the database transaction and let the scheduler / `jobs:flush` deliver asynchronously.
 7. **3-Tier Light Atomic UI:** Use `@nuxt/ui` v4 primitives directly as Atoms. Place small domain wrappers in `app/components/molecules/` and business widgets in `app/components/organisms/`. Follow [docs/design-system-2027.md](./docs/design-system-2027.md).
 8. **Code Hygiene & Bilingual Copy:** Keep UI labels and wiki content bilingual (DE/EN) via `shared/i18n/messages.ts`.
+9. **Zero Migrations & Zero Legacy Code:** Never introduce `.sql` migration files, compatibility shims, or legacy fallbacks. Delete superseded code immediately and recode directly to the latest specification.
 
 ---
 

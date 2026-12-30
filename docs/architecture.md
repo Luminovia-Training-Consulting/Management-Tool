@@ -21,7 +21,7 @@ flowchart LR
     Auth["nuxt-auth-utils v0.6\n(NUXT_APP_SECRET + sessionVersion)"]
     Scheduler["30s Scheduler & Cron Task\njobs:flush (* * * * *)"]
     DAO["server/dao/*.dao.ts\nStrict Boundary · 3-Role Stripping\nSynchronous IMMEDIATE Tx"]
-    Migrate["server/plugins/01.migrate.ts\nAuto Drizzle Migrations"]
+    Migrate["server/plugins/01.bootstrap.ts\nDeclarative Drizzle Schema Sync"]
   end
 
   subgraph Volume["Persistent Volume (/data)"]
@@ -49,7 +49,7 @@ flowchart LR
 
 ## Datenmodell (ER-Diagramm)
 
-Alle Tabellen sind in [`server/db/schema.ts`](../server/db/schema.ts) mit **Drizzle ORM** definiert und werden über Migrationen unter `drizzle/` verwaltet.
+Alle Tabellen und Relationen (`relations(...)`) sind in [`server/db/schema.ts`](../server/db/schema.ts) mit **Drizzle ORM** definiert und werden beim Start deklarativ über `syncDatabaseSchema` (`pushSQLiteSchema`) synchronisiert — ganz ohne `.sql`-Migrationsdateien oder Raw SQL.
 
 ```mermaid
 erDiagram
@@ -280,3 +280,8 @@ Benutzer-HTTP-Mutationen senden niemals direkt per SMTP. Stattdessen wird innerh
 - **Maschinenlesbare OpenAPI-Spezifikation:** `GET /api/openapi.json` wird dynamisch als OpenAPI `3.1.0` aus [`server/utils/openapi.ts`](../server/utils/openapi.ts) ausgeliefert (Schemas, Routen, `sessionCookie`-Security-Scheme und Tag-Gruppen).
 - **Universeller Roundtrip-Import:** `POST /api/import/entity` erlaubt den direkten JSON-Envelope-Import (`luminovia.v1`) für `courses`, `templates`, `companies`, `invoices`, `ratings`, `tickets`, `wiki`, `logs` und `bundle`.
 - **Vollständige Referenz:** Alle Routen, Rollenregeln, Payloads und `DaoError`-Codes sind in [api.md](./api.md) dokumentiert.
+
+### 7. Zero-Migration & Zero-Legacy-Prinzip (Latest-Only)
+
+- **Keine Migrationsdateien:** Die Plattform pflegt bewusst keine `.sql`-Migrationshistorie und keine `drizzle/`- oder `migrations/`-Verzeichnisse. Beim Start synchronisiert `syncDatabaseSchema` (`pushSQLiteSchema`) SQLite deklarativ auf den jeweils aktuellsten Stand von [`server/db/schema.ts`](../server/db/schema.ts) inklusive aller Drizzle-`relations(...)` (`0` Raw SQL, `0` Legacy-Adapter).
+- **Kein Legacy-Code:** Veraltete Endpunkte, Kompatibilitätsschichten, Übergangs-Fallbacks oder ungenutzte Codepfade werden nicht mitgeführt, sondern unmittelbar entfernt und sauber auf den aktuellen Zielstand neu geschrieben. Die Einhaltung wird durch `tests/unit/architecture.test.ts` automatisiert geprüft.

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, asc, eq, isNotNull, lte, or, sql } from 'drizzle-orm'
+import { and, asc, eq, isNotNull, lte, or } from 'drizzle-orm'
 import type { AppDatabase } from '../db/client'
 import { jobs } from '../db/schema'
 import type { JobRow } from '../db/schema'
@@ -79,7 +79,7 @@ export function claimDueJobs(db: AppDatabase, input: ClaimDueJobsInput): JobRow[
           .set({
             status: 'processing',
             lockedUntil: input.lockUntilIso,
-            attempts: sql`${jobs.attempts} + 1`,
+            attempts: row.attempts + 1,
             updatedAt: input.nowIso,
           })
           .where(eq(jobs.id, row.id))

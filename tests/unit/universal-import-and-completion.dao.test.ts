@@ -16,7 +16,7 @@ import {
   updateInvoiceStatus,
 } from '../../server/dao/finance.dao'
 import { exportEntityData, importEntityEnvelope } from '../../server/dao/import-export.dao'
-import { runMigrations } from '../../server/dao/migrate.dao'
+import { syncDatabaseSchema } from '../../server/dao/schema-sync.dao'
 import {
   createTicket,
   getTicketById,
@@ -35,12 +35,12 @@ const tempDirs: string[] = []
 const openClients: DbClient[] = []
 const DUMMY_HASH = '$argon2id$v=19$m=65536,t=2,p=1$dummy$dummyhashvalue'
 
-function createIsolatedDb() {
+async function createIsolatedDb() {
   const dir = mkdtempSync(join(tmpdir(), 'luminovia-uic-test-'))
   tempDirs.push(dir)
   const client = createDbClient(join(dir, 'test.db'))
   openClients.push(client)
-  runMigrations(client.db, './drizzle')
+  await syncDatabaseSchema(client.db)
 
   const bootstrapAdmin: SessionActor = {
     id: 'bootstrap-admin',
@@ -72,8 +72,8 @@ function createIsolatedDb() {
   return { client, db: client.db, admin }
 }
 
-function setupTestWorld() {
-  const { client, db, admin } = createIsolatedDb()
+async function setupTestWorld() {
+  const { client, db, admin } = await createIsolatedDb()
 
   const inactiveAdminRow = createUser(
     admin,
@@ -211,8 +211,8 @@ function setupTestWorld() {
   }
 }
 
-function createSeededWorldA() {
-  const world = setupTestWorld()
+async function createSeededWorldA() {
+  const world = await setupTestWorld()
   const { db, admin, companyA, companyActorA, lec1 } = world
 
   const wiki = upsertWikiArticle(
@@ -437,7 +437,10 @@ function expectDaoError(fn: () => unknown, expectedStatus: number, expectedCode:
   }
 }
 
-function emailJobs(db: ReturnType<typeof createIsolatedDb>['db'], subjectContains?: string) {
+function emailJobs(
+  db: Awaited<ReturnType<typeof createIsolatedDb>>['db'],
+  subjectContains?: string,
+) {
   return listJobs(200, db)
     .filter((job) => job.type === 'email:send')
     .map((job) => job.payload as { to: string; subject: string; text: string })
@@ -445,7 +448,7 @@ function emailJobs(db: ReturnType<typeof createIsolatedDb>['db'], subjectContain
 }
 
 function createAssignedCourse(
-  world: ReturnType<typeof setupTestWorld>,
+  world: Awaited<ReturnType<typeof setupTestWorld>>,
   overrides: Partial<Parameters<typeof createCourse>[1]> = {},
 ) {
   return createCourse(
@@ -493,8 +496,8 @@ afterEach(() => {
 })
 
 describe('completeCourse', () => {
-  test('assigned lecturer can complete their assigned course with role stripping, audit log, and emails', () => {
-    const world = setupTestWorld()
+  test('assigned lecturer can complete their assigned course with role stripping, audit log, and emails', async () => {
+    const world = await setupTestWorld()
     const course = createAssignedCourse(world)
 
     const completed = completeCourse(world.lec1, course.id, world.db)
@@ -525,8 +528,8 @@ describe('completeCourse', () => {
     expect(recipients).not.toContain(world.inactiveAdminEmail)
   })
 
-  test('owning company can complete its assigned course with lecturer fee and margin stripped', () => {
-    const world = setupTestWorld()
+  test('owning company can complete its assigned course with lecturer fee and margin stripped', async () => {
+    const world = await setupTestWorld()
     const course = createAssignedCourse(world)
 
     const completed = completeCourse(world.companyActorA, course.id, world.db)
@@ -540,8 +543,8 @@ describe('completeCourse', () => {
     expect('lecturerPayoutValue' in completed).toBe(false)
   })
 
-  test('admin can complete any assigned course and receives all financial fields', () => {
-    const world = setupTestWorld()
+  test('admin can complete any assigned course and receives all financial fields', async () => {
+    const world = await setupTestWorld()
     const course = createAssignedCourse(world, { companyId: world.companyB.id })
 
     const completed = completeCourse(world.admin, course.id, world.db)
@@ -553,16 +556,16 @@ describe('completeCourse', () => {
     expect(completed.internalNotes).toBe('Confidential margin note')
   })
 
-  test('rejects unassigned lecturer and other company with 403 FORBIDDEN', () => {
-    const world = setupTestWorld()
+  test('rejects unassigned lecturer and other company with 403 FORBIDDEN', async () => {
+    const world = await setupTestWorld()
     const course = createAssignedCourse(world)
 
     expectDaoError(() => completeCourse(world.lec2, course.id, world.db), 403, 'FORBIDDEN')
     expectDaoError(() => completeCourse(world.companyActorB, course.id, world.db), 403, 'FORBIDDEN')
   })
 
-  test('rejects draft, published, and already completed courses with 409 INVALID_STATUS', () => {
-    const world = setupTestWorld()
+  test('rejects draft, published, and already completed courses with 409 INVALID_STATUS', async () => {
+    const world = await setupTestWorld()
     const draftCourse = createAssignedCourse(world, { status: 'draft', lecturerId: null })
     const publishedCourse = createAssignedCourse(world, { status: 'published', lecturerId: null })
     const assignedCourse = createAssignedCourse(world)
@@ -588,8 +591,8 @@ describe('completeCourse', () => {
 })
 
 describe('listRatings cross-company redaction', () => {
-  test('redacts other companies ratings when filtering by lecturerId and isolates default list view', () => {
-    const world = setupTestWorld()
+  test('redacts other companies ratings when filtering by lecturerId and isolates default list view', async () => {
+    const world = await setupTestWorld()
     const courseA = createAssignedCourse(world, {
       companyId: world.companyA.id,
       lecturerId: world.lec1.id,
@@ -683,8 +686,8 @@ describe('listRatings cross-company redaction', () => {
 })
 
 describe('universal luminovia.v1 export/import roundtrip', () => {
-  test('lecturers export strips passwordHash and forbids lecturer role', () => {
-    const worldA = createSeededWorldA()
+  test('lecturers export strips passwordHash and forbids lecturer role', async () => {
+    const worldA = await createSeededWorldA()
 
     const exported = exportEntityData(worldA.admin, 'lecturers', worldA.db)
     expect(exported.schemaVersion).toBe('luminovia.v1')
@@ -699,9 +702,9 @@ describe('universal luminovia.v1 export/import roundtrip', () => {
     expectDaoError(() => exportEntityData(worldA.lec1, 'companies', worldA.db), 403, 'FORBIDDEN')
   })
 
-  test('roundtrips companies, wiki, templates, courses, tickets, and logs into fresh World B with idempotency', () => {
-    const worldA = createSeededWorldA()
-    const worldB = createIsolatedDb()
+  test('roundtrips companies, wiki, templates, courses, tickets, and logs into fresh World B with idempotency', async () => {
+    const worldA = await createSeededWorldA()
+    const worldB = await createIsolatedDb()
 
     // 1. Companies
     const companiesEnv = exportEntityData(worldA.admin, 'companies', worldA.db)
@@ -815,9 +818,9 @@ describe('universal luminovia.v1 export/import roundtrip', () => {
     expect(logsImport2.details.logs).toBe(0)
   })
 
-  test('roundtrips invoices and ratings with optional cross-DB FK nullification and idempotency', () => {
-    const worldA = createSeededWorldA()
-    const worldB = createIsolatedDb()
+  test('roundtrips invoices and ratings with optional cross-DB FK nullification and idempotency', async () => {
+    const worldA = await createSeededWorldA()
+    const worldB = await createIsolatedDb()
 
     const invoicesEnv = exportEntityData(worldA.admin, 'invoices', worldA.db)
     const ratingsEnv = exportEntityData(worldA.admin, 'ratings', worldA.db)
@@ -898,9 +901,9 @@ describe('universal luminovia.v1 export/import roundtrip', () => {
     expect(listRatings(worldB.admin, undefined, worldB.db)).toHaveLength(1)
   })
 
-  test('roundtrips full bundle envelope atomically across all slices', () => {
-    const worldA = createSeededWorldA()
-    const worldB = createIsolatedDb()
+  test('roundtrips full bundle envelope atomically across all slices', async () => {
+    const worldA = await createSeededWorldA()
+    const worldB = await createIsolatedDb()
 
     worldB.db
       .insert(users)
@@ -959,8 +962,8 @@ describe('universal luminovia.v1 export/import roundtrip', () => {
     expect(reimport.details.logs).toBe(0)
   })
 
-  test('enforces RBAC rejections and rejects malformed envelopes with 400 INVALID_IMPORT_ENVELOPE', () => {
-    const world = setupTestWorld()
+  test('enforces RBAC rejections and rejects malformed envelopes with 400 INVALID_IMPORT_ENVELOPE', async () => {
+    const world = await setupTestWorld()
 
     for (const nonAdmin of [world.companyActorA, world.lec1]) {
       expectDaoError(
@@ -1029,8 +1032,8 @@ describe('universal luminovia.v1 export/import roundtrip', () => {
     )
   })
 
-  test('roundtrips lecturers directory export/import and includes lecturers in admin bundle', () => {
-    const worldA = setupTestWorld()
+  test('roundtrips lecturers directory export/import and includes lecturers in admin bundle', async () => {
+    const worldA = await setupTestWorld()
     const exportedLecturers = exportEntityData(worldA.admin, 'lecturers', worldA.db)
     expect(exportedLecturers.entity).toBe('lecturers')
     expect((exportedLecturers.items ?? []).length).toBeGreaterThanOrEqual(1)
@@ -1054,7 +1057,7 @@ describe('universal luminovia.v1 export/import roundtrip', () => {
       )
     }
 
-    const worldB = createIsolatedDb()
+    const worldB = await createIsolatedDb()
     const imported = importEntityEnvelope(worldB.admin, exportedLecturers, worldB.db)
     expect(imported.entity).toBe('lecturers')
     expect(imported.importedCount).toBe((exportedLecturers.items ?? []).length)

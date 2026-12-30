@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, asc, desc, eq, inArray, notInArray, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, inArray, notInArray } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import {
@@ -295,7 +295,7 @@ export function findUserForLogin(
       sessionVersion: users.sessionVersion,
     })
     .from(users)
-    .where(eq(sql`lower(${users.email})`, normalized))
+    .where(eq(users.email, normalized))
     .get()
 
   return row ?? null
@@ -362,7 +362,7 @@ export function getUserProfile(
     const companyRow = db.select().from(companies).where(eq(companies.id, userRow.companyId)).get()
     if (companyRow) {
       const courseCount = db
-        .select({ count: sql<number>`count(*)` })
+        .select({ count: count() })
         .from(courses)
         .where(eq(courses.companyId, companyRow.id))
         .get()?.count
@@ -486,7 +486,7 @@ export function createUser(
         const existing = tx
           .select({ id: users.id })
           .from(users)
-          .where(eq(sql`lower(${users.email})`, normalizedEmail))
+          .where(eq(users.email, normalizedEmail))
           .get()
         if (existing) {
           throw new DaoError(409, 'EMAIL_EXISTS', 'A user with this email already exists')
@@ -654,10 +654,19 @@ export function updateUserStatus(
 export function bumpSessionVersion(userId: string, db: AppDatabase = getDb().db): number {
   return db.transaction(
     (tx) => {
+      const existing = tx
+        .select({ sessionVersion: users.sessionVersion })
+        .from(users)
+        .where(eq(users.id, userId))
+        .get()
+      if (!existing) {
+        throw new DaoError(404, 'USER_NOT_FOUND', 'User not found')
+      }
+      const nextVersion = existing.sessionVersion + 1
       const updated = tx
         .update(users)
         .set({
-          sessionVersion: sql`${users.sessionVersion} + 1`,
+          sessionVersion: nextVersion,
           updatedAt: nowUtcIso(),
         })
         .where(eq(users.id, userId))
@@ -783,7 +792,7 @@ export function getLecturerDetail(
 
   const courseCount =
     db
-      .select({ count: sql<number>`count(*)` })
+      .select({ count: count() })
       .from(courses)
       .where(
         and(eq(courses.lecturerId, lecturerId), inArray(courses.status, ['assigned', 'completed'])),
@@ -1121,11 +1130,8 @@ export function getCompanyById(
   }
 
   const courseCount =
-    db
-      .select({ count: sql<number>`count(*)` })
-      .from(courses)
-      .where(eq(courses.companyId, companyId))
-      .get()?.count ?? 0
+    db.select({ count: count() }).from(courses).where(eq(courses.companyId, companyId)).get()
+      ?.count ?? 0
 
   const blockedLecturerIds =
     actor.role === 'admin' || actor.role === 'company'
@@ -1154,7 +1160,7 @@ export function createCompany(
         const existing = tx
           .select({ id: companies.id })
           .from(companies)
-          .where(eq(sql`upper(${companies.code})`, normalizedCode))
+          .where(eq(companies.code, normalizedCode))
           .get()
         if (existing) {
           throw new DaoError(409, 'COMPANY_CODE_EXISTS', 'Company code is already in use')
@@ -1235,7 +1241,7 @@ export function updateCompany(
           const conflict = tx
             .select({ id: companies.id })
             .from(companies)
-            .where(eq(sql`upper(${companies.code})`, nextCode))
+            .where(eq(companies.code, nextCode))
             .get()
           if (conflict && conflict.id !== companyId) {
             throw new DaoError(409, 'COMPANY_CODE_EXISTS', 'Company code is already in use')
@@ -1284,11 +1290,8 @@ export function updateCompany(
         })
 
         const courseCount =
-          tx
-            .select({ count: sql<number>`count(*)` })
-            .from(courses)
-            .where(eq(courses.companyId, companyId))
-            .get()?.count ?? 0
+          tx.select({ count: count() }).from(courses).where(eq(courses.companyId, companyId)).get()
+            ?.count ?? 0
         const blockedIds = tx
           .select({ lecturerId: companyLecturerBlocks.lecturerId })
           .from(companyLecturerBlocks)
@@ -1535,7 +1538,7 @@ export function getJobCounts(db: AppDatabase = getDb().db): JobCountsDto {
   const rows = db
     .select({
       status: jobs.status,
-      count: sql<number>`count(*)`,
+      count: count(),
     })
     .from(jobs)
     .groupBy(jobs.status)

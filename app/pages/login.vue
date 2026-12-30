@@ -5,6 +5,8 @@ definePageMeta({
 
 const { locale, t } = useLocale()
 const { refreshSession } = useAuthSession()
+const runtimeConfig = useRuntimeConfig()
+const showDemoAccounts = computed(() => Boolean(runtimeConfig.public.showDemoAccounts))
 
 const email = ref('')
 const password = ref('')
@@ -151,7 +153,7 @@ async function quickLogin(demoEmail: string) {
               type="email"
               icon="i-lucide-mail"
               autocomplete="email"
-              placeholder="name@luminovia.de"
+              placeholder="info@luminovia.org"
               required
               class="w-full"
             />
@@ -181,7 +183,7 @@ async function quickLogin(demoEmail: string) {
           </UButton>
         </form>
 
-        <div class="space-y-3 border-t border-[var(--lum-hairline)] pt-5">
+        <div v-if="showDemoAccounts" class="space-y-3 border-t border-[var(--lum-hairline)] pt-5">
           <div class="flex items-center justify-between text-xs">
             <span class="font-semibold text-[var(--lum-muted)]">
               {{ t('auth.demoAccounts') }}

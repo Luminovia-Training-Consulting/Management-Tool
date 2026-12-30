@@ -11,7 +11,7 @@ import {
   exportCoursesAsZip,
   exportEntityData,
 } from '../../server/dao/import-export.dao'
-import { runMigrations } from '../../server/dao/migrate.dao'
+import { syncDatabaseSchema } from '../../server/dao/schema-sync.dao'
 import { createCompany, createUser } from '../../server/dao/users.dao'
 import { createDbClient } from '../../server/db/client'
 import { createZipArchive, extractJsonFilesFromZip } from '../../shared/utils/zip'
@@ -19,11 +19,11 @@ import { createZipArchive, extractJsonFilesFromZip } from '../../shared/utils/zi
 const tempDirs: string[] = []
 const DUMMY_HASH = '$argon2id$v=19$m=65536,t=2,p=1$dummy$dummyhashvalue'
 
-function setupTestWorld() {
+async function setupTestWorld() {
   const dir = mkdtempSync(join(tmpdir(), 'luminovia-io-test-'))
   tempDirs.push(dir)
   const client = createDbClient(join(dir, 'test.db'))
-  runMigrations(client.db, './drizzle')
+  await syncDatabaseSchema(client.db)
 
   const bootstrapAdmin: SessionActor = {
     id: 'bootstrap-admin',
@@ -217,8 +217,8 @@ describe('ZIP archive creator & extractor', () => {
 })
 
 describe('executeCourseImport', () => {
-  test('imports batch as draft, published, assigned (global + per-item overrides), and template', () => {
-    const w = setupTestWorld()
+  test('imports batch as draft, published, assigned (global + per-item overrides), and template', async () => {
+    const w = await setupTestWorld()
     try {
       const result = executeCourseImport(
         w.admin,
@@ -399,8 +399,8 @@ describe('executeCourseImport', () => {
     }
   })
 
-  test('validates assigned lecturer requirement and forbids lecturers from importing', () => {
-    const w = setupTestWorld()
+  test('validates assigned lecturer requirement and forbids lecturers from importing', async () => {
+    const w = await setupTestWorld()
     try {
       expectDaoError(
         () =>
@@ -481,8 +481,8 @@ describe('executeCourseImport', () => {
 })
 
 describe('exportEntityData & exportCoursesAsZip', () => {
-  test('respects role privacy on JSON exports, denies unauthorized entities, and produces readable course ZIP', () => {
-    const w = setupTestWorld()
+  test('respects role privacy on JSON exports, denies unauthorized entities, and produces readable course ZIP', async () => {
+    const w = await setupTestWorld()
     try {
       const courseA = createCourse(
         w.admin,
@@ -619,8 +619,8 @@ describe('exportEntityData & exportCoursesAsZip', () => {
     }
   })
 
-  test('company role executes guided import locked to own companyId across modes', () => {
-    const w = setupTestWorld()
+  test('company role executes guided import locked to own companyId across modes', async () => {
+    const w = await setupTestWorld()
     try {
       const result = executeCourseImport(
         w.companyActorA,

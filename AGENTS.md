@@ -3,7 +3,7 @@
 > **License:** Proprietary Source-Available (`UNLICENSED`, Open Code — no usage rights granted). See [LICENSE](./LICENSE).
 
 1. **Runtime & Dev:** Run everything via Bun (`bun --bun nuxt dev`, `bun test`). Do not add Vitest, Prisma, or external database containers.
-2. **Strict DAO Boundary:** Database imports (`server/db/client.ts` and `schema.ts`) are permitted ONLY inside `server/dao/*.dao.ts` and `server/tasks/*`. API routes in `server/api/*` call typed DAO methods and Zod validators from `shared/schemas/`. Use Drizzle ORM (`0 Raw SQL` in application DAOs).
+2. **Strict DAO Boundary & Eloquent-Style ORM:** Database imports (`server/db/client.ts` and `schema.ts`) are permitted ONLY inside `server/dao/*.dao.ts` and `server/tasks/*`. API routes in `server/api/*` call typed DAO methods and Zod validators from `shared/schemas/`. Use Drizzle ORM relational queries (`relations(...)` + `db.query.*`) and declarative schema sync (`syncDatabaseSchema` via `pushSQLiteSchema`) — `0` `.sql` migration files and `0` raw `sql` template tags in application DAOs.
 3. **Synchronous SQLite Transactions:** `bun:sqlite` transactions are synchronous. Do not place `async`/`await` callbacks inside `db.transaction((tx) => { ... }, { behavior: 'immediate' })`. Perform password hashing or file writes outside the transaction block.
 4. **3-Role Margin & Privacy Matrix:** Enforce stripping strictly inside DAO mappers:
    - `admin`: sees all courses and fields (`companyPriceCents`, `lecturerFeeCents`, `marginCents`, `internalNotes`).
@@ -13,6 +13,7 @@
 6. **Outbox Emails Only:** Do not `await` SMTP calls directly inside user-facing HTTP mutations. Insert a row into the `jobs` table inside the database transaction and let `jobs:flush` / the 30s scheduler deliver it asynchronously.
 7. **3-Tier Light Atomic UI:** Use `@nuxt/ui` v4 primitives directly as Atoms. Place small domain wrappers in `app/components/molecules/` and business widgets in `app/components/organisms/`.
 8. **Code Hygiene:** Format with `oxfmt` and lint with `oxlint`. Write `bun test` integration tests against an in-memory or temp-file SQLite instance for every new DAO method.
+9. **Zero Migrations & Zero Legacy Code (Latest-Only Policy):** Never create or keep `.sql` migration files or incremental migration histories — `syncDatabaseSchema` (`pushSQLiteSchema`) always aligns SQLite directly to the latest `server/db/schema.ts` + `relations(...)`. Never keep legacy code, backwards-compatibility shims, deprecated fallbacks, or dead code paths; always delete superseded code immediately and recode cleanly to the latest target architecture.
 
 ## References
 

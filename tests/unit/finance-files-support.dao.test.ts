@@ -25,7 +25,7 @@ import type {
   CompanyFinanceSummaryDto,
   LecturerFinanceSummaryDto,
 } from '../../server/dao/finance.dao'
-import { runMigrations } from '../../server/dao/migrate.dao'
+import { syncDatabaseSchema } from '../../server/dao/schema-sync.dao'
 import {
   createTicket,
   deleteWikiArticle,
@@ -43,11 +43,11 @@ import { createDbClient } from '../../server/db/client'
 const tempDirs: string[] = []
 const DUMMY_HASH = '$argon2id$v=19$m=65536,t=2,p=1$dummy$dummyhashvalue'
 
-function setupTestWorld() {
+async function setupTestWorld() {
   const dir = mkdtempSync(join(tmpdir(), 'luminovia-ffs-test-'))
   tempDirs.push(dir)
   const client = createDbClient(join(dir, 'test.db'))
-  runMigrations(client.db, './drizzle')
+  await syncDatabaseSchema(client.db)
 
   const bootstrapAdmin: SessionActor = {
     id: 'bootstrap-admin',
@@ -210,7 +210,7 @@ function expectDaoError(fn: () => unknown, expectedStatus: number, expectedCode:
   }
 }
 
-function emails(db: ReturnType<typeof setupTestWorld>['db'], subjectContains?: string) {
+function emails(db: Awaited<ReturnType<typeof setupTestWorld>>['db'], subjectContains?: string) {
   return listJobs(200, db)
     .filter((job) => job.type === 'email:send')
     .map((job) => job.payload as { to: string; subject: string; text: string })
@@ -227,8 +227,8 @@ afterEach(() => {
 })
 
 describe('file metadata RBAC', () => {
-  test('enforces access control for cv, qualification, invoice, and material files', () => {
-    const w = setupTestWorld()
+  test('enforces access control for cv, qualification, invoice, and material files', async () => {
+    const w = await setupTestWorld()
     try {
       const courseA = createCourse(
         w.admin,
@@ -378,8 +378,8 @@ describe('file metadata RBAC', () => {
 })
 
 describe('invoices, ratings & finance summary aggregations', () => {
-  test('invoice lifecycle enforces role isolation, records paid metadata, emails lecturer & logs audit', () => {
-    const w = setupTestWorld()
+  test('invoice lifecycle enforces role isolation, records paid metadata, emails lecturer & logs audit', async () => {
+    const w = await setupTestWorld()
     try {
       const course = createCourse(
         w.admin,
@@ -472,8 +472,8 @@ describe('invoices, ratings & finance summary aggregations', () => {
     }
   })
 
-  test('ratings workflow enforces ownership & queues lecturer notification email', () => {
-    const w = setupTestWorld()
+  test('ratings workflow enforces ownership & queues lecturer notification email', async () => {
+    const w = await setupTestWorld()
     try {
       const courseA = createCourse(
         w.admin,
@@ -558,8 +558,8 @@ describe('invoices, ratings & finance summary aggregations', () => {
     }
   })
 
-  test('getFinanceSummary returns role-appropriate aggregations without cross-role leakage', () => {
-    const w = setupTestWorld()
+  test('getFinanceSummary returns role-appropriate aggregations without cross-role leakage', async () => {
+    const w = await setupTestWorld()
     try {
       const c1 = createCourse(
         w.admin,
@@ -683,8 +683,8 @@ describe('invoices, ratings & finance summary aggregations', () => {
 })
 
 describe('support tickets, bilingual wiki & audit log RBAC', () => {
-  test('ticket creation, threaded replies, status transitions, and email queuing', () => {
-    const w = setupTestWorld()
+  test('ticket creation, threaded replies, status transitions, and email queuing', async () => {
+    const w = await setupTestWorld()
     try {
       const ticket = createTicket(
         w.lec1,
@@ -744,8 +744,8 @@ describe('support tickets, bilingual wiki & audit log RBAC', () => {
     }
   })
 
-  test('bilingual wiki article upsert, list, filter, slug lookup & delete', () => {
-    const w = setupTestWorld()
+  test('bilingual wiki article upsert, list, filter, slug lookup & delete', async () => {
+    const w = await setupTestWorld()
     try {
       // Non-admin cannot upsert or delete
       expectDaoError(
@@ -824,8 +824,8 @@ describe('support tickets, bilingual wiki & audit log RBAC', () => {
     }
   })
 
-  test('audit log records mutations and listAuditLogs denies non-admins with 403', () => {
-    const w = setupTestWorld()
+  test('audit log records mutations and listAuditLogs denies non-admins with 403', async () => {
+    const w = await setupTestWorld()
     try {
       createTicket(
         w.lec1,

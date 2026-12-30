@@ -514,39 +514,22 @@ export function listCourses(
   filters?: CourseFilters,
   db: AppDatabase = getDb().db,
 ): CourseDto[] {
-  const allRows = db
-    .select()
-    .from(courses)
-    .orderBy(desc(courses.firstStartDate), desc(courses.createdAt))
-    .all()
+  const allRows = db.query.courses
+    .findMany({
+      orderBy: [desc(courses.firstStartDate), desc(courses.createdAt)],
+      with: {
+        company: true,
+        lecturer: {
+          columns: { id: true, name: true },
+        },
+        sessions: {
+          orderBy: [asc(courseSessions.sortOrder), asc(courseSessions.startDate)],
+        },
+      },
+    })
+    .sync()
 
   if (allRows.length === 0) return []
-
-  const companyMap = new Map(
-    db
-      .select()
-      .from(companies)
-      .all()
-      .map((c) => [c.id, c]),
-  )
-  const lecturerNameMap = new Map(
-    db
-      .select({ id: users.id, name: users.name })
-      .from(users)
-      .all()
-      .map((u) => [u.id, u.name]),
-  )
-  const sessionsByCourse = new Map<string, CourseSessionRow[]>()
-  const allSessions = db
-    .select()
-    .from(courseSessions)
-    .orderBy(asc(courseSessions.sortOrder), asc(courseSessions.startDate))
-    .all()
-  for (const s of allSessions) {
-    const arr = sessionsByCourse.get(s.courseId) ?? []
-    arr.push(s)
-    sessionsByCourse.set(s.courseId, arr)
-  }
 
   let blockedCompanyIds = new Set<string>()
   let lecturerProfile: LecturerProfileRow | undefined
@@ -554,14 +537,12 @@ export function listCourses(
 
   if (actor.role === 'lecturer') {
     blockedCompanyIds = getBlockedCompanyIdsForLecturer(db, actor.id)
-    lecturerProfile = db
-      .select()
-      .from(lecturerProfiles)
-      .where(eq(lecturerProfiles.userId, actor.id))
-      .get()
+    lecturerProfile = db.query.lecturerProfiles
+      .findFirst({ where: eq(lecturerProfiles.userId, actor.id) })
+      .sync()
     for (const c of allRows) {
       if (c.lecturerId === actor.id && c.status === 'assigned') {
-        lecturerAssignedSessions.push(...(sessionsByCourse.get(c.id) ?? []))
+        lecturerAssignedSessions.push(...c.sessions)
       }
     }
   }
@@ -593,8 +574,8 @@ export function listCourses(
         if (tl !== filters.timeline) return false
       }
       if (searchLower) {
-        const companyName = companyMap.get(c.companyId)?.name.toLowerCase() ?? ''
-        const lecName = c.lecturerId ? (lecturerNameMap.get(c.lecturerId)?.toLowerCase() ?? '') : ''
+        const companyName = c.company?.name.toLowerCase() ?? ''
+        const lecName = c.lecturer?.name.toLowerCase() ?? ''
         const hit =
           c.title.toLowerCase().includes(searchLower) ||
           c.courseCode.toLowerCase().includes(searchLower) ||
@@ -610,9 +591,9 @@ export function listCourses(
       mapCourseDto(
         actor,
         c,
-        companyMap.get(c.companyId),
-        c.lecturerId ? (lecturerNameMap.get(c.lecturerId) ?? null) : null,
-        sessionsByCourse.get(c.id) ?? [],
+        c.company ?? undefined,
+        c.lecturer?.name ?? null,
+        c.sessions,
         todayBerlin,
         actor.role === 'lecturer'
           ? { profile: lecturerProfile, assignedSessions: lecturerAssignedSessions }

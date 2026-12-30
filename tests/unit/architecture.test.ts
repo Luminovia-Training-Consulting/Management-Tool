@@ -44,4 +44,37 @@ describe('AGENTS.md Invariant #2: strict DAO boundary', () => {
       expect(rawCall.test(source), `Forbidden raw SQLite call found in ${file}`).toBe(false)
     }
   })
+
+  test('repository has zero SQL migration files and zero sql template literals in server/dao/*.dao.ts', () => {
+    expect(existsSync('drizzle')).toBe(false)
+    expect(existsSync('migrations')).toBe(false)
+    expect(existsSync('server/dao/migrate.dao.ts')).toBe(false)
+
+    const findSqlFiles = (dir: string): string[] => {
+      if (!existsSync(dir)) return []
+      const skip = new Set(['node_modules', '.git', '.nuxt', '.output', '.data', 'data'])
+      const out: string[] = []
+      for (const entry of readdirSync(dir)) {
+        if (skip.has(entry)) continue
+        const fullPath = join(dir, entry)
+        if (statSync(fullPath).isDirectory()) {
+          out.push(...findSqlFiles(fullPath))
+        } else if (fullPath.endsWith('.sql')) {
+          out.push(fullPath)
+        }
+      }
+      return out
+    }
+
+    expect(findSqlFiles('.')).toEqual([])
+
+    const daoFiles = collectFiles('server/dao').filter((f) => f.endsWith('.dao.ts'))
+    const rawSqlTag = /\bsql(?:<[^>]+>)?\s*`/
+    for (const file of daoFiles) {
+      const source = readFileSync(file, 'utf8')
+      expect(rawSqlTag.test(source), `Forbidden raw sql template literal found in ${file}`).toBe(
+        false,
+      )
+    }
+  })
 })

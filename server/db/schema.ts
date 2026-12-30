@@ -1,3 +1,4 @@
+import { relations } from 'drizzle-orm'
 import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 
 export const LABEL_TONES = [
@@ -362,6 +363,178 @@ export const jobs = sqliteTable(
   },
   (table) => [index('jobs_due_idx').on(table.status, table.runAfter, table.lockedUntil)],
 )
+
+export const companiesRelations = relations(companies, ({ many }) => ({
+  users: many(users),
+  templates: many(courseTemplates),
+  courses: many(courses),
+  blocks: many(companyLecturerBlocks),
+  files: many(files),
+  ratings: many(ratings),
+}))
+
+export const usersRelations = relations(users, ({ one, many }) => ({
+  company: one(companies, {
+    fields: [users.companyId],
+    references: [companies.id],
+  }),
+  lecturerProfile: one(lecturerProfiles, {
+    fields: [users.id],
+    references: [lecturerProfiles.userId],
+  }),
+  assignedCourses: many(courses, { relationName: 'courseLecturer' }),
+  createdTemplates: many(courseTemplates, { relationName: 'templateCreator' }),
+  lecturerBlocks: many(companyLecturerBlocks, { relationName: 'blockedLecturer' }),
+  createdBlocks: many(companyLecturerBlocks, { relationName: 'blockCreator' }),
+  files: many(files),
+  lecturerInvoices: many(invoices, { relationName: 'invoiceLecturer' }),
+  paidInvoices: many(invoices, { relationName: 'invoicePayer' }),
+  receivedRatings: many(ratings, { relationName: 'ratedLecturer' }),
+  authoredRatings: many(ratings, { relationName: 'ratingAuthor' }),
+  supportTickets: many(supportTickets),
+  supportMessages: many(supportMessages),
+}))
+
+export const lecturerProfilesRelations = relations(lecturerProfiles, ({ one }) => ({
+  user: one(users, {
+    fields: [lecturerProfiles.userId],
+    references: [users.id],
+  }),
+}))
+
+export const companyLecturerBlocksRelations = relations(companyLecturerBlocks, ({ one }) => ({
+  company: one(companies, {
+    fields: [companyLecturerBlocks.companyId],
+    references: [companies.id],
+  }),
+  lecturer: one(users, {
+    fields: [companyLecturerBlocks.lecturerId],
+    references: [users.id],
+    relationName: 'blockedLecturer',
+  }),
+  createdBy: one(users, {
+    fields: [companyLecturerBlocks.createdByUserId],
+    references: [users.id],
+    relationName: 'blockCreator',
+  }),
+}))
+
+export const courseTemplatesRelations = relations(courseTemplates, ({ one, many }) => ({
+  company: one(companies, {
+    fields: [courseTemplates.companyId],
+    references: [companies.id],
+  }),
+  createdBy: one(users, {
+    fields: [courseTemplates.createdByUserId],
+    references: [users.id],
+    relationName: 'templateCreator',
+  }),
+  courses: many(courses),
+}))
+
+export const coursesRelations = relations(courses, ({ one, many }) => ({
+  company: one(companies, {
+    fields: [courses.companyId],
+    references: [companies.id],
+  }),
+  lecturer: one(users, {
+    fields: [courses.lecturerId],
+    references: [users.id],
+    relationName: 'courseLecturer',
+  }),
+  template: one(courseTemplates, {
+    fields: [courses.templateId],
+    references: [courseTemplates.id],
+  }),
+  sessions: many(courseSessions),
+  files: many(files),
+  invoices: many(invoices),
+  ratings: many(ratings),
+}))
+
+export const courseSessionsRelations = relations(courseSessions, ({ one }) => ({
+  course: one(courses, {
+    fields: [courseSessions.courseId],
+    references: [courses.id],
+  }),
+}))
+
+export const filesRelations = relations(files, ({ one, many }) => ({
+  owner: one(users, {
+    fields: [files.ownerUserId],
+    references: [users.id],
+  }),
+  company: one(companies, {
+    fields: [files.companyId],
+    references: [companies.id],
+  }),
+  course: one(courses, {
+    fields: [files.courseId],
+    references: [courses.id],
+  }),
+  invoices: many(invoices),
+}))
+
+export const invoicesRelations = relations(invoices, ({ one }) => ({
+  lecturer: one(users, {
+    fields: [invoices.lecturerId],
+    references: [users.id],
+    relationName: 'invoiceLecturer',
+  }),
+  paidBy: one(users, {
+    fields: [invoices.paidByUserId],
+    references: [users.id],
+    relationName: 'invoicePayer',
+  }),
+  course: one(courses, {
+    fields: [invoices.courseId],
+    references: [courses.id],
+  }),
+  file: one(files, {
+    fields: [invoices.fileId],
+    references: [files.id],
+  }),
+}))
+
+export const ratingsRelations = relations(ratings, ({ one }) => ({
+  lecturer: one(users, {
+    fields: [ratings.lecturerId],
+    references: [users.id],
+    relationName: 'ratedLecturer',
+  }),
+  author: one(users, {
+    fields: [ratings.authorUserId],
+    references: [users.id],
+    relationName: 'ratingAuthor',
+  }),
+  company: one(companies, {
+    fields: [ratings.companyId],
+    references: [companies.id],
+  }),
+  course: one(courses, {
+    fields: [ratings.courseId],
+    references: [courses.id],
+  }),
+}))
+
+export const supportTicketsRelations = relations(supportTickets, ({ one, many }) => ({
+  author: one(users, {
+    fields: [supportTickets.authorUserId],
+    references: [users.id],
+  }),
+  messages: many(supportMessages),
+}))
+
+export const supportMessagesRelations = relations(supportMessages, ({ one }) => ({
+  ticket: one(supportTickets, {
+    fields: [supportMessages.ticketId],
+    references: [supportTickets.id],
+  }),
+  author: one(users, {
+    fields: [supportMessages.authorUserId],
+    references: [users.id],
+  }),
+}))
 
 export type CompanyRow = typeof companies.$inferSelect
 export type NewCompanyRow = typeof companies.$inferInsert

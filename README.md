@@ -77,6 +77,10 @@ bun run dev
 
 Session-Cookies werden mit einem Schlüssel aus **`NUXT_APP_SECRET`** (mindestens 32 Zeichen in Produktion) versiegelt. Setze **nicht** `NUXT_SESSION_PASSWORD` – diese Variable wurde in `nuxt-auth-utils` v0.6 entfernt.
 
+### Zero-Migration & Zero-Legacy-Prinzip
+
+Die Plattform arbeitet strikt nach dem **Latest-Only-Prinzip**: Das deklarative Drizzle-ORM-Schema (`server/db/schema.ts` + `relations(...)`) wird beim Start direkt über `syncDatabaseSchema` (`pushSQLiteSchema`) synchronisiert — **`0` `.sql`-Migrationsdateien, `0` Raw SQL**. Es werden keine historischen Migrationsketten, Kompatibilitätsschichten oder Legacy-Codepfade mitgeführt; veralteter Code wird sofort entfernt und sauber auf den aktuellen Zielstand neu geschrieben.
+
 ---
 
 ## Verfügbare Skripte (Scripts)
@@ -92,9 +96,7 @@ Session-Cookies werden mit einem Schlüssel aus **`NUXT_APP_SECRET`** (mindesten
 | `bun run fmt` / `bun run fmt:check` | Formatiert bzw. prüft Formatierung mit `oxfmt`                                           |
 | `bun test`                          | Führt Unit-, DAO- und Architektur-Tests unter `tests/unit/` aus                          |
 | `bun run test:e2e`                  | Führt Playwright-E2E-Tests unter `tests/e2e/` aus (eigene E2E-DB unter `./.data/e2e.db`) |
-| `bun run db:generate`               | Generiert Drizzle-SQLite-Migrationen nach `drizzle/`                                     |
-| `bun run db:migrate`                | Wendet Drizzle-Migrationen an                                                            |
-| `bun run db:push`                   | Synchronisiert das Schema direkt (nur Entwicklung)                                       |
+| `bun run db:push`                   | Synchronisiert das Drizzle-Schema deklarativ (0 Migrationsdateien)                       |
 | `bun run db:studio`                 | Öffnet Drizzle Studio für lokale Inspektion                                              |
 
 ---
@@ -110,7 +112,7 @@ bunx playwright install --with-deps chromium
 PLAYWRIGHT_USE_BUNDLED=1 bun run test:e2e
 ```
 
-Die CI-Pipeline in [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) prüft bei jedem Push auf `main` und jedem Pull Request alle Qualitätsgates (`fmt:check`, `lint`, `typecheck`, `bun test`, `build`, `test:e2e`).
+Die CI/CD-Pipeline in [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) prüft bei jedem Push auf `main` und jedem Pull Request alle Qualitätsgates (`fmt:check`, `lint`, `typecheck`, `bun test`, `build`, `test:e2e`) und deployt nach erfolgreichem `main`-Build automatisiert auf den Hostinger KVM 2 (`https://cms.luminovia.org`).
 
 ---
 
@@ -124,7 +126,7 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-- Der App-Container führt beim Start automatisch ausstehende Drizzle-Migrationen aus (`server/plugins/01.migrate.ts`).
+- Der App-Container synchronisiert beim Start deklarativ das Drizzle-Schema (`server/plugins/01.bootstrap.ts`, 0 Migrationsdateien) und stellt den Standard-Admin (`DEFAULT_ADMIN_EMAIL`, Standard `info@luminovia.org`) sicher.
 - Healthcheck: `GET /api/health` (prüft SQLite-Status, `journalMode`, `foreignKeys` und Zeitzone `Europe/Berlin`).
 - Caddy setzt `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` und `Referrer-Policy: strict-origin-when-cross-origin`.
 
