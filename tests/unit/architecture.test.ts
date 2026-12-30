@@ -33,4 +33,15 @@ describe('AGENTS.md Invariant #2: strict DAO boundary', () => {
       expect(forbidden.test(source), `Forbidden DB import found in ${file}`).toBe(false)
     }
   })
+
+  test('server/dao/*.dao.ts contains zero raw sqlite.query or sqlite.exec calls', () => {
+    const daoFiles = collectFiles('server/dao').filter((f) => f.endsWith('.dao.ts'))
+    expect(daoFiles.length).toBeGreaterThan(0)
+
+    const rawCall = /\.sqlite\.(?:query|exec)\s*\(/
+    for (const file of daoFiles) {
+      const source = readFileSync(file, 'utf8')
+      expect(rawCall.test(source), `Forbidden raw SQLite call found in ${file}`).toBe(false)
+    }
+  })
 })

@@ -3,6 +3,7 @@ import { formatBerlinDate } from '#shared/utils/dates'
 import type { CourseItem } from '~/components/organisms/CourseCardGrid.vue'
 
 const { locale, t } = useLocale()
+const { isLecturer } = useAuthSession()
 
 const courses = ref<CourseItem[]>([])
 const loading = ref(true)
@@ -12,7 +13,8 @@ const detailOpen = ref(false)
 async function loadCourses() {
   loading.value = true
   try {
-    const res = await $fetch<CourseItem[]>('/api/courses')
+    const courseQuery = isLecturer.value ? { scope: 'mine' } : undefined
+    const res = await $fetch<CourseItem[]>('/api/courses', { query: courseQuery })
     courses.value = Array.isArray(res) ? res : []
   } catch {
     courses.value = []

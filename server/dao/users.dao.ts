@@ -779,11 +779,6 @@ export function getLecturerDetail(
     .orderBy(desc(ratings.createdAt))
     .all()
 
-  const visibleRatings =
-    actor.role === 'company'
-      ? ratingRows.filter((r) => !actor.companyId || r.companyId === actor.companyId)
-      : ratingRows
-
   const allStars = ratingRows.map((r) => r.stars)
 
   const courseCount =
@@ -837,15 +832,19 @@ export function getLecturerDetail(
 
   const detail: LecturerDetailDto = {
     ...item,
-    ratings: visibleRatings.map((r) => ({
-      id: r.id,
-      companyId: r.companyId,
-      courseId: r.courseId,
-      authorName: r.authorName,
-      stars: r.stars,
-      comment: r.comment,
-      createdAt: r.createdAt,
-    })),
+    ratings: ratingRows.map((r) => {
+      const redactForCompany =
+        actor.role === 'company' && (!actor.companyId || r.companyId !== actor.companyId)
+      return {
+        id: r.id,
+        companyId: redactForCompany ? null : r.companyId,
+        courseId: redactForCompany ? null : r.courseId,
+        authorName: redactForCompany ? 'Verifiziertes Unternehmen' : r.authorName,
+        stars: r.stars,
+        comment: r.comment,
+        createdAt: r.createdAt,
+      }
+    }),
     files: fileQueryRows.map((f) => ({
       id: f.id,
       category: f.category,

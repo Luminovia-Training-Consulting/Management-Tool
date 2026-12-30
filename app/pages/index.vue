@@ -33,8 +33,9 @@ const detailOpen = ref(false)
 async function loadDashboard() {
   loading.value = true
   try {
+    const courseQuery = isLecturer.value ? { scope: 'mine' } : undefined
     const [courseRes, summaryRes] = await Promise.all([
-      $fetch<CourseItem[]>('/api/courses'),
+      $fetch<CourseItem[]>('/api/courses', { query: courseQuery }),
       $fetch<FinanceSummary>('/api/finance/summary'),
     ])
     courses.value = Array.isArray(courseRes) ? courseRes : []

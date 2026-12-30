@@ -88,6 +88,20 @@ const payoutMode = ref<PayoutModeType>('percent')
 const payoutRaw = ref('50')
 const savingPayout = ref(false)
 
+// Admin profile editor
+const profileEditOpen = ref(false)
+const savingProfile = ref(false)
+const profileForm = reactive({
+  name: '',
+  headline: '',
+  bio: '',
+  qualificationsText: '',
+  skillsRaw: '',
+  phone: '',
+  city: '',
+  website: '',
+})
+
 // Rating form
 const ratingStars = ref(5)
 const ratingComment = ref('')
@@ -133,6 +147,54 @@ function syncPayoutFromDetail(data: LecturerDetail) {
   }
 }
 
+function syncProfileFromDetail(data: LecturerDetail) {
+  profileForm.name = data.name
+  profileForm.headline = data.headline ?? ''
+  profileForm.bio = data.bio ?? ''
+  profileForm.qualificationsText = data.qualificationsText ?? ''
+  profileForm.skillsRaw = (data.skills ?? []).join(', ')
+  profileForm.phone = data.phone ?? ''
+  profileForm.city = data.city ?? ''
+  profileForm.website = data.website ?? ''
+}
+
+async function saveLecturerProfile() {
+  if (!detail.value || !isAdmin.value) return
+  savingProfile.value = true
+  try {
+    const skills = profileForm.skillsRaw
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+    const updated = await $fetch<LecturerDetail>(`/api/lecturers/${detail.value.id}`, {
+      method: 'PUT',
+      body: {
+        name: profileForm.name.trim(),
+        headline: profileForm.headline.trim(),
+        bio: profileForm.bio.trim(),
+        qualificationsText: profileForm.qualificationsText.trim(),
+        skills,
+        phone: profileForm.phone.trim(),
+        city: profileForm.city.trim(),
+        website: profileForm.website.trim(),
+      },
+    })
+    detail.value = updated
+    syncProfileFromDetail(updated)
+    profileEditOpen.value = false
+    toast.add({
+      color: 'success',
+      title: locale.value === 'en' ? 'Lecturer profile updated.' : 'Dozentenprofil aktualisiert.',
+    })
+    emit('updated')
+  } catch (err) {
+    const e = err as { data?: { message?: string }; message?: string }
+    toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Save failed' })
+  } finally {
+    savingProfile.value = false
+  }
+}
+
 async function fetchDetail() {
   if (!props.lecturerId) {
     detail.value = null
@@ -140,10 +202,12 @@ async function fetchDetail() {
   }
   loading.value = true
   errorMsg.value = null
+  profileEditOpen.value = false
   try {
     const res = await $fetch<LecturerDetail>(`/api/lecturers/${props.lecturerId}`)
     detail.value = res
     syncPayoutFromDetail(res)
+    syncProfileFromDetail(res)
     const firstUnblocked = props.companies.find(
       (c) => !(res.blockedByCompanyIds ?? []).includes(c.id),
     )
@@ -414,6 +478,74 @@ async function unblockForCompany(companyId: string) {
             >
               {{ skill }}
             </UBadge>
+          </div>
+        </div>
+
+        <!-- Admin Edit Lecturer Profile -->
+        <div
+          v-if="isAdmin"
+          class="space-y-3 rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface)] p-4"
+        >
+          <div class="flex items-center justify-between gap-2">
+            <h3 class="font-display text-sm font-bold text-[var(--lum-fg)]">
+              {{ locale === 'en' ? 'Edit lecturer profile' : 'Dozentenprofil bearbeiten' }}
+            </h3>
+            <UButton
+              color="primary"
+              variant="soft"
+              size="xs"
+              :icon="profileEditOpen ? 'i-lucide-chevron-up' : 'i-lucide-pencil'"
+              class="rounded-full"
+              @click="profileEditOpen = !profileEditOpen"
+            >
+              {{ profileEditOpen ? t('common.close') : t('common.edit') }}
+            </UButton>
+          </div>
+
+          <div v-if="profileEditOpen" class="space-y-3 border-t border-[var(--lum-hairline)] pt-3">
+            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <UFormField :label="t('common.name')" required>
+                <UInput v-model="profileForm.name" class="w-full" />
+              </UFormField>
+              <UFormField :label="locale === 'en' ? 'Headline' : 'Profiltitel'">
+                <UInput v-model="profileForm.headline" class="w-full" />
+              </UFormField>
+            </div>
+            <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <UFormField :label="t('common.phone')">
+                <UInput v-model="profileForm.phone" class="w-full" />
+              </UFormField>
+              <UFormField :label="locale === 'en' ? 'City' : 'Stadt'">
+                <UInput v-model="profileForm.city" class="w-full" />
+              </UFormField>
+              <UFormField :label="locale === 'en' ? 'Website' : 'Webseite'">
+                <UInput v-model="profileForm.website" class="w-full" />
+              </UFormField>
+            </div>
+            <UFormField
+              :label="locale === 'en' ? 'Skills (comma-separated)' : 'Skills (Komma-getrennt)'"
+            >
+              <UInput v-model="profileForm.skillsRaw" class="w-full" />
+            </UFormField>
+            <UFormField :label="locale === 'en' ? 'Qualifications' : 'Qualifikationen'">
+              <UTextarea v-model="profileForm.qualificationsText" :rows="2" class="w-full" />
+            </UFormField>
+            <UFormField :label="locale === 'en' ? 'Short bio' : 'Kurzprofil'">
+              <UTextarea v-model="profileForm.bio" :rows="2" class="w-full" />
+            </UFormField>
+            <div class="flex justify-end">
+              <UButton
+                color="primary"
+                size="sm"
+                icon="i-lucide-save"
+                class="rounded-full"
+                :loading="savingProfile"
+                :disabled="!profileForm.name.trim()"
+                @click="saveLecturerProfile"
+              >
+                {{ t('common.save') }}
+              </UButton>
+            </div>
           </div>
         </div>
 

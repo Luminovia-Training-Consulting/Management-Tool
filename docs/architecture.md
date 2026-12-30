@@ -234,7 +234,7 @@ erDiagram
 ### 1. Strikte DAO-Grenze & 3-Rollen-Datenschutz
 
 - **Regel:** Nur Dateien in `server/dao/*.dao.ts` und `server/tasks/*` dürfen `server/db/client.ts` oder `server/db/schema.ts` importieren (automatisch geprüft via `tests/unit/architecture.test.ts`).
-- **Drizzle ORM:** Alle Anwendungsabfragen laufen typsicher über Drizzle (`0 Raw SQL` in DAOs). Einzige SQLite-Engine-Befehle sind die Initialisierungs-`PRAGMA`s in `server/db/client.ts` sowie `VACUUM INTO` in `scripts/backup.sh`.
+- **Drizzle ORM:** Alle Anwendungsabfragen laufen typsicher über Drizzle (`0 Raw SQL` in `server/dao/*.dao.ts`). Einzige direkte SQLite-Engine-Befehle sind die Initialisierungs-`PRAGMA`s und `readHealth()` in `server/db/client.ts` sowie `VACUUM INTO` in `scripts/backup.sh`.
 - **Rollen-Stripping im DAO-Mapper:**
   - `admin`: sieht alle Kurse, `companyPriceCents`, `lecturerFeeCents`, `marginCents` und `internalNotes`.
   - `company`: sieht nur eigene Kurse sowie `companyPriceCents`; entfernt `lecturerFeeCents`, `marginCents` und `internalNotes`.

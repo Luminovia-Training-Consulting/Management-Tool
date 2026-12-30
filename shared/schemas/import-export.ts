@@ -24,6 +24,7 @@ export const UNIVERSAL_IMPORT_ENTITIES = [
   'courses',
   'templates',
   'companies',
+  'lecturers',
   'invoices',
   'ratings',
   'tickets',

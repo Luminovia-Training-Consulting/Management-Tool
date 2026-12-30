@@ -578,6 +578,35 @@ export function buildOpenApiSpec(): Record<string, unknown> {
             '404': ERR_404,
           },
         },
+        put: {
+          tags: ['Lecturers'],
+          summary: 'Update lecturer profile fields (admin only)',
+          security: SESSION_SECURITY,
+          parameters: [ID_PARAM],
+          requestBody: {
+            required: true,
+            content: JSON_CONTENT({
+              type: 'object',
+              properties: {
+                name: { type: 'string' },
+                headline: { type: 'string' },
+                bio: { type: 'string' },
+                qualificationsText: { type: 'string' },
+                skills: { type: 'array', items: { type: 'string' } },
+                phone: { type: 'string' },
+                city: { type: 'string' },
+                website: { type: 'string' },
+              },
+            }),
+          },
+          responses: {
+            '200': { description: 'Updated lecturer detail DTO' },
+            '400': ERR_400,
+            '401': ERR_401,
+            '403': ERR_403,
+            '404': ERR_404,
+          },
+        },
       },
       '/api/lecturers/{id}/payout': {
         put: {
@@ -724,7 +753,7 @@ export function buildOpenApiSpec(): Record<string, unknown> {
         },
         delete: {
           tags: ['Courses'],
-          summary: 'Delete a course (company non-draft courses require >= 14 days notice)',
+          summary: 'Delete a course (company non-draft courses require >= 7 days notice)',
           security: SESSION_SECURITY,
           parameters: [ID_PARAM],
           responses: {

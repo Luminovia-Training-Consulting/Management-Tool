@@ -62,7 +62,7 @@ Kurse (`courses`) bestehen aus mindestens einer Terminsession (`course_sessions`
    - Eintägige Sessions am selben Tag vergleichen zusätzlich ihre Uhrzeitintervalle (`HH:mm`).
 4. **Verbindliche Übernahme (`claimCourseSchema`):**
    - Der Dozent muss explizit **`confirmTerms: true`** setzen.
-   - Die Zuweisung läuft in einer **synchronen `IMMEDIATE`-SQLite-Transaktion**: Status wechselt auf `assigned`, `lecturerId` und `termsConfirmedAt` werden gesetzt, `lecturerFeeCents` wird in Cent berechnet, ein `audit_logs`-Eintrag sowie Outbox-E-Mails (`jobs`) für Management, Unternehmen und Dozent werden atomar erzeugt.
+   - Die Zuweisung läuft in einer **synchronen `IMMEDIATE`-SQLite-Transaktion**: Status wechselt auf `assigned`, `lecturerId` und `termsConfirmedAt` werden gesetzt, `lecturerFeeCents` wird in Cent berechnet, ein `audit_logs`-Eintrag sowie Outbox-E-Mails (`jobs`) für Management und Unternehmen werden atomar erzeugt.
 
 ---
 
@@ -78,12 +78,13 @@ Die Fristen sind zentral in [`shared/utils/dates.ts`](../shared/utils/dates.ts) 
 
 ---
 
-## 5. Automatische 7-Tage-Vorab-Erinnerung
+## 5. Automatische 7-Tage-Vorab-Erinnerung & Kursstart-Mail
 
-Der Scheduler (`jobs:flush` / 30s-Laufzeitprüfung) identifiziert zugewiesene Kurse (`status = 'assigned'`), deren `firstStartDate` innerhalb der nächsten **7 Tage** liegt und bei denen `reminderSentAt` noch `null` ist:
+Der Scheduler (`jobs:flush` / 30s-Laufzeitprüfung) identifiziert zugewiesene Kurse (`status = 'assigned'`), deren `firstStartDate` in `Europe/Berlin` erreicht oder innerhalb der nächsten **7 Tage** liegt:
 
-1. In einer `IMMEDIATE`-Transaktion wird eine E-Mail (`email:send`) für den Dozenten (inkl. Terminen, Zugangsart/Meeting-Link und Kursdetails) in `jobs` eingestellt und `courses.reminderSentAt` auf den UTC-Zeitstempel gesetzt (Idempotenz gegen Doppelversand).
-2. Die Zustellung erfolgt asynchron via `nodemailer` mit exponentiellem Backoff bei temporären SMTP-Fehlern.
+1. **7-Tage-Vorab-Erinnerung (`1–7 Tage` vor Start, `reminderSentAt` noch `null`):** In einer `IMMEDIATE`-Transaktion wird eine E-Mail (`email:send`) inkl. Vorbereitungshinweis, Terminen, Zugangsart/Meeting-Link und Kursdetails ausschließlich an den Dozenten (nicht an das Unternehmen) in `jobs` eingestellt und `courses.reminderSentAt` gesetzt.
+2. **Kursstart-E-Mail (`0 Tage`, also am `firstStartDate`):** Am Starttag wird eine separate, idempotente `Kursstart heute`-Mail ausschließlich an den zugewiesenen Dozenten in `jobs` eingestellt (`audit_logs`-Aktion `course.start_notification_enqueued` verhindert Doppelversand pro `{lecturerId, firstStartDate}`).
+3. Die Zustellung erfolgt asynchron via `nodemailer` mit exponentiellem Backoff bei temporären SMTP-Fehlern.
 
 ---
 

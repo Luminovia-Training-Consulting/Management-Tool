@@ -280,7 +280,10 @@ async function copyIcsUrl() {
       title: locale.value === 'en' ? 'ICS link copied.' : 'ICS-Link kopiert.',
     })
   } catch {
-    toast.add({ color: 'error', title: 'Clipboard unavailable' })
+    toast.add({
+      color: 'error',
+      title: locale.value === 'en' ? 'Clipboard unavailable' : 'Zwischenablage nicht verfügbar',
+    })
   }
 }
 

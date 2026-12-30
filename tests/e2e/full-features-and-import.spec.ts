@@ -716,6 +716,88 @@ test('full feature coverage across OpenAPI, wizard, templates, ZIP/JSON import, 
     await signOut(page)
   })
 
+  await test.step('Phase 7: Timeline tabs, save existing course as template, edit template, cross-company rating redaction, company guided import, and read-only lecturer calendar scope', async () => {
+    await signIn(page, 'nordlicht@luminovia.de')
+
+    // Verify anonymized cross-company lecturer rating in directory slideover
+    await navigateViaSidebar(page, 'Dozenten & Firmen', /\/directory$/)
+    await page.getByRole('button', { name: /Dr\. Elena Vance/ }).click()
+    const elenaSlideover = page.getByRole('dialog', { name: /Dr\. Elena Vance/ })
+    await expect(elenaSlideover).toBeVisible()
+    await expect(elenaSlideover.getByText('Top E2E Kursdurchführung')).toBeVisible()
+    await expect(elenaSlideover.getByText('Verifiziertes Unternehmen').first()).toBeVisible()
+    await elenaSlideover.getByRole('button', { name: 'Schließen', exact: true }).click()
+    await expect(elenaSlideover).toBeHidden()
+
+    // Company runs 4-step Guided Import Wizard locked to own company
+    await navigateViaSidebar(page, 'Import & Export', /\/import-export$/)
+    await page.getByRole('button', { name: 'Beispiel-JSON laden', exact: true }).click()
+    await expect(page.getByText(/1 Kurs\(e\) erkannt und validiert\./).first()).toBeVisible()
+    await page.getByRole('button', { name: 'Weiter', exact: true }).click()
+    await page.getByRole('button', { name: 'Weiter', exact: true }).click()
+    await page.getByRole('button', { name: 'Import jetzt ausführen', exact: true }).click()
+    await expect(
+      page.getByText(/1 Kurs\(e\) \/ 0 Vorlage\(n\) erfolgreich importiert\./).first(),
+    ).toBeVisible()
+
+    // Verify timeline tabs, save existing course as template, and edit template
+    await navigateViaSidebar(page, 'Kurse & Vorlagen', /\/courses$/)
+    for (const label of ['Aktuelle', 'Kommende', 'Vergangene', 'Entwürfe', 'Alle', 'Vorlagen']) {
+      await expect(page.getByRole('button', { name: label, exact: true })).toBeVisible()
+    }
+    await page.getByRole('button', { name: 'Kommende', exact: true }).click()
+    await page.getByRole('button', { name: 'Alle', exact: true }).click()
+
+    await page
+      .getByRole('button', { name: /TypeScript & Nuxt 4 Architektur/ })
+      .first()
+      .click()
+    const nordDialog = page.getByRole('dialog', { name: /TypeScript & Nuxt 4 Architektur/ })
+    await expect(nordDialog).toBeVisible()
+    await nordDialog.getByRole('button', { name: 'Als Vorlage speichern', exact: true }).click()
+    await expect(page.getByText('Kurs als Vorlage gespeichert.').first()).toBeVisible()
+    await nordDialog.getByRole('button', { name: 'Schließen', exact: true }).click()
+    await expect(nordDialog).toBeHidden()
+
+    await page.getByRole('button', { name: 'Vorlagen', exact: true }).click()
+    const savedTplCard = page
+      .locator('article')
+      .filter({ hasText: 'TypeScript & Nuxt 4 Architektur' })
+      .first()
+    await expect(savedTplCard).toBeVisible()
+    await savedTplCard.getByRole('button', { name: 'Vorlage bearbeiten' }).click()
+    const editTplDialog = page.getByRole('dialog', { name: /Vorlage bearbeiten/ })
+    await expect(editTplDialog).toBeVisible()
+    await editTplDialog.getByLabel(/^Titel/).fill('E2E Nordlicht Vorlage Bearbeitet')
+    await editTplDialog.getByRole('button', { name: 'Weiter', exact: true }).click()
+    await editTplDialog.getByRole('button', { name: 'Weiter', exact: true }).click()
+    await editTplDialog.getByRole('button', { name: 'Speichern', exact: true }).click()
+    await expect(page.getByText('Vorlage aktualisiert.').first()).toBeVisible()
+    await expect(
+      page.locator('article').filter({ hasText: 'E2E Nordlicht Vorlage Bearbeitet' }),
+    ).toBeVisible()
+
+    await signOut(page)
+
+    // Verify strictly read-only & personal-scoped /calendar for lecturer
+    await signIn(page, 'marcus@luminovia.de')
+    const myCalLoaded = page.waitForResponse(
+      (res) =>
+        res.url().includes('/api/courses') &&
+        res.url().includes('scope=mine') &&
+        res.status() === 200,
+    )
+    await navigateViaSidebar(page, 'Kalender', /\/calendar$/)
+    await myCalLoaded
+    await expect(page.getByRole('heading', { name: 'Kalender', exact: true })).toBeVisible()
+    await expect(
+      page.getByRole('button', { name: /Neuer Kurs|Kurs anlegen|Termin hinzufügen|Neuer Termin/i }),
+    ).toHaveCount(0)
+    await expect(page.getByText(blockCheckCourseTitle)).toHaveCount(0)
+
+    await signOut(page)
+  })
+
   expect(consoleErrors).toEqual([])
   expect(pageErrors).toEqual([])
 })

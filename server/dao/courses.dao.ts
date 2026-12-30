@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto'
-import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, like } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, inArray, isNotNull, like } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import {
+  auditLogs,
   companies,
   companyLecturerBlocks,
   courses,
@@ -44,6 +45,7 @@ import {
   enqueueEmailsInTx,
   getActiveAdminEmailsInTx,
   insertAuditLogInTx,
+  safeJsonParse,
 } from './audit.dao'
 import type { DbOrTx, SessionActor } from './audit.dao'
 
@@ -937,6 +939,23 @@ export function updateCourse(
         nextStatus = 'assigned'
       }
 
+      if (
+        actor.role === 'company' &&
+        existing.status !== 'draft' &&
+        nextStatus === 'cancelled' &&
+        existing.status !== 'cancelled'
+      ) {
+        const todayBerlin = formatBerlinDate()
+        const daysUntilStart = daysBetweenBerlinDates(todayBerlin, existing.firstStartDate)
+        if (daysUntilStart < COMPANY_DELETE_MIN_DAYS_BEFORE) {
+          throw new DaoError(
+            409,
+            'DELETE_DEADLINE_PASSED',
+            `Non-draft courses can only be cancelled at least ${COMPANY_DELETE_MIN_DAYS_BEFORE} days before start (${daysUntilStart} days remaining)`,
+          )
+        }
+      }
+
       const lecturerChanged = nextLecturerId !== existing.lecturerId
       if (nextLecturerId && (lecturerChanged || nextStatus === 'assigned')) {
         const lec = tx
@@ -1088,6 +1107,52 @@ export function updateCourse(
           nowIso,
         )
         notifyAvailableLecturersInTx(tx, updated, company, schedule.sortedSessions, nowIso)
+      }
+
+      if (
+        updated.status === 'assigned' &&
+        updated.lecturerId &&
+        (existing.lecturerId !== updated.lecturerId || existing.status !== 'assigned')
+      ) {
+        const assignedLecturer = tx
+          .select({ email: users.email, name: users.name })
+          .from(users)
+          .where(eq(users.id, updated.lecturerId))
+          .get()
+        if (assignedLecturer) {
+          enqueueEmailInTx(tx, {
+            to: assignedLecturer.email,
+            subject: `[Luminovia] Kurs zugewiesen: ${updated.title} (${updated.courseCode})`,
+            text: `Hallo ${assignedLecturer.name},\n\nIhnen wurde der Kurs "${updated.title}" (${updated.courseCode}) bei ${company.name} verbindlich zugewiesen.\nZeitraum: ${updated.firstStartDate} bis ${updated.lastEndDate} (${updated.totalDays} Tage).`,
+            nowIso,
+          })
+        }
+        if (existing.status === 'draft') {
+          const adminEmails = getActiveAdminEmailsInTx(tx)
+          enqueueEmailsInTx(
+            tx,
+            [...adminEmails, company.contactEmail],
+            `[Luminovia] Kurs angelegt & zugewiesen: ${updated.title} (${updated.courseCode})`,
+            `Der Kurs "${updated.title}" (${updated.courseCode}) wurde für ${company.name} angelegt und direkt an ${assignedLecturer?.name ?? updated.lecturerId} zugewiesen.`,
+            undefined,
+            nowIso,
+          )
+        }
+        if (existing.lecturerId && existing.lecturerId !== updated.lecturerId) {
+          const previousLecturer = tx
+            .select({ email: users.email })
+            .from(users)
+            .where(eq(users.id, existing.lecturerId))
+            .get()
+          if (previousLecturer) {
+            enqueueEmailInTx(tx, {
+              to: previousLecturer.email,
+              subject: `[Luminovia] Kurszuweisung aufgehoben: ${updated.title} (${updated.courseCode})`,
+              text: `Ihre Zuweisung für den Kurs "${updated.title}" (${updated.courseCode}) wurde aufgehoben.`,
+              nowIso,
+            })
+          }
+        }
       }
 
       return loadCourseDtoInTx(tx, actor, courseId)
@@ -1431,16 +1496,16 @@ export function rejectLecturerFromCourse(
       }
 
       const adminEmails = getActiveAdminEmailsInTx(tx)
-      if (newlyBlocked) {
-        enqueueEmailsInTx(
-          tx,
-          adminEmails,
-          `[Luminovia] Dozent abgelehnt & gesperrt: ${rejectedLecturer?.name ?? rejectedLecturerId}`,
-          `Unternehmen: ${company?.name ?? course.companyId}\nKurs: ${course.title} (${course.courseCode})\nDozent: ${rejectedLecturer?.name ?? rejectedLecturerId} (${rejectedLecturer?.email ?? ''})\nGrund: ${reason || 'Nicht angegeben'}\n\nDer Dozent wurde für dieses Unternehmen dauerhaft gesperrt.`,
-          undefined,
-          nowIso,
-        )
-      }
+      enqueueEmailsInTx(
+        tx,
+        adminEmails,
+        newlyBlocked
+          ? `[Luminovia] Dozent abgelehnt & gesperrt: ${rejectedLecturer?.name ?? rejectedLecturerId}`
+          : `[Luminovia] Dozent abgelehnt: ${rejectedLecturer?.name ?? rejectedLecturerId}`,
+        `Unternehmen: ${company?.name ?? course.companyId}\nKurs: ${course.title} (${course.courseCode})\nDozent: ${rejectedLecturer?.name ?? rejectedLecturerId} (${rejectedLecturer?.email ?? ''})\nGrund: ${reason || 'Nicht angegeben'}${newlyBlocked ? '\n\nDer Dozent wurde für dieses Unternehmen dauerhaft gesperrt.' : ''}`,
+        undefined,
+        nowIso,
+      )
 
       if (rejectedLecturer) {
         enqueueEmailInTx(tx, {
@@ -1498,6 +1563,33 @@ export function deleteCourse(
         }
       }
 
+      const nowIso = nowUtcIso()
+      if (course.lecturerId && course.status === 'assigned') {
+        const assignedLecturer = tx
+          .select({ email: users.email, name: users.name })
+          .from(users)
+          .where(eq(users.id, course.lecturerId))
+          .get()
+        const company = tx
+          .select({ name: companies.name })
+          .from(companies)
+          .where(eq(companies.id, course.companyId))
+          .get()
+        const recipients: string[] = []
+        if (assignedLecturer) recipients.push(assignedLecturer.email)
+        if (actor.role === 'company') recipients.push(...getActiveAdminEmailsInTx(tx))
+        if (recipients.length > 0) {
+          enqueueEmailsInTx(
+            tx,
+            recipients,
+            `[Luminovia] Kurs gelöscht: ${course.title} (${course.courseCode})`,
+            `Der zugewiesene Kurs "${course.title}" (${course.courseCode}) bei ${company?.name ?? course.companyId} (${course.firstStartDate} bis ${course.lastEndDate}) wurde von ${actor.name} (${actor.email}) gelöscht.`,
+            undefined,
+            nowIso,
+          )
+        }
+      }
+
       tx.delete(courses).where(eq(courses.id, courseId)).run()
 
       insertAuditLogInTx(tx, {
@@ -1507,6 +1599,7 @@ export function deleteCourse(
         entityId: courseId,
         summary: `Deleted course ${course.courseCode}: ${course.title}`,
         details: { status: course.status, companyId: course.companyId },
+        nowIso,
       })
 
       return { deleted: true as const, id: courseId }
@@ -1529,7 +1622,6 @@ export function enqueueDueCourseReminders(
         .where(
           and(
             eq(courses.status, 'assigned'),
-            isNull(courses.reminderSentAt),
             isNotNull(courses.lecturerId),
             gte(courses.firstStartDate, todayBerlin),
           ),
@@ -1555,30 +1647,83 @@ export function enqueueDueCourseReminders(
               ? 'Zugangsdaten werden durch das Unternehmen bereitgestellt.'
               : 'Zugangsdaten sind noch offen — bitte rechtzeitig prüfen.'
 
-        // Reminder goes STRICTLY to the assigned Lecturer, NOT to the company
-        enqueueEmailInTx(tx, {
-          to: lecturer.email,
-          subject: `[Luminovia] Erinnerung: Kurs startet in ${daysUntil} Tag(en) – ${course.title} (${course.courseCode})`,
-          text: `Hallo ${lecturer.name},\n\ndies ist Ihre Erinnerung für den bevorstehenden Kurs:\n\nKurs: ${course.title} (${course.courseCode})\nZeitraum: ${course.firstStartDate} bis ${course.lastEndDate} (${course.totalDays} Tage)\nZugang: ${accessInfo}\n\nVielen Dank und viel Erfolg!`,
-          nowIso,
-        })
+        if (daysUntil >= 1 && daysUntil <= 7 && !course.reminderSentAt) {
+          // 7-day advance reminder goes STRICTLY to the assigned Lecturer, NOT to the company
+          enqueueEmailInTx(tx, {
+            to: lecturer.email,
+            subject: `[Luminovia] Erinnerung: Kurs startet in ${daysUntil} Tag(en) – ${course.title} (${course.courseCode})`,
+            text: `Hallo ${lecturer.name},\n\ndies ist Ihre Erinnerung für den bevorstehenden Kurs:\n\nKurs: ${course.title} (${course.courseCode})\nZeitraum: ${course.firstStartDate} bis ${course.lastEndDate} (${course.totalDays} Tage)\nZugang: ${accessInfo}\n\nBitte prüfen Sie, ob alle Kursunterlagen und Materialien vorbereitet sind.\n\nVielen Dank und viel Erfolg!`,
+            nowIso,
+          })
 
-        tx.update(courses)
-          .set({ reminderSentAt: nowIso, updatedAt: nowIso })
-          .where(eq(courses.id, course.id))
-          .run()
+          tx.update(courses)
+            .set({ reminderSentAt: nowIso, updatedAt: nowIso })
+            .where(eq(courses.id, course.id))
+            .run()
 
-        insertAuditLogInTx(tx, {
-          actor: { id: null, email: 'scheduler@luminovia.system', role: 'system' },
-          action: 'course.reminder_enqueued',
-          entityType: 'course',
-          entityId: course.id,
-          summary: `Queued 7-day reminder for ${course.courseCode} to ${lecturer.email}`,
-          details: { daysUntil, recipient: lecturer.email },
-          nowIso,
-        })
+          insertAuditLogInTx(tx, {
+            actor: { id: null, email: 'scheduler@luminovia.system', role: 'system' },
+            action: 'course.reminder_enqueued',
+            entityType: 'course',
+            entityId: course.id,
+            summary: `Queued 7-day reminder for ${course.courseCode} to ${lecturer.email}`,
+            details: { daysUntil, recipient: lecturer.email },
+            nowIso,
+          })
 
-        enqueuedCourseIds.push(course.id)
+          enqueuedCourseIds.push(course.id)
+        } else if (daysUntil === 0) {
+          // Course start-day notification goes STRICTLY to the assigned Lecturer, idempotent per {lecturerId, firstStartDate}
+          const priorStartLogs = tx
+            .select({ detailsJson: auditLogs.detailsJson })
+            .from(auditLogs)
+            .where(
+              and(
+                eq(auditLogs.entityType, 'course'),
+                eq(auditLogs.entityId, course.id),
+                eq(auditLogs.action, 'course.start_notification_enqueued'),
+              ),
+            )
+            .all()
+          const alreadySent = priorStartLogs.some((row) => {
+            const d = safeJsonParse<{ lecturerId?: string; firstStartDate?: string }>(
+              row.detailsJson,
+              {},
+            )
+            return d.lecturerId === course.lecturerId && d.firstStartDate === course.firstStartDate
+          })
+          if (alreadySent) continue
+
+          enqueueEmailInTx(tx, {
+            to: lecturer.email,
+            subject: `[Luminovia] Kursstart heute: ${course.title} (${course.courseCode})`,
+            text: `Hallo ${lecturer.name},\n\nIhr Kurs startet heute:\n\nKurs: ${course.title} (${course.courseCode})\nZeitraum: ${course.firstStartDate} bis ${course.lastEndDate} (${course.totalDays} Tage)\nZugang: ${accessInfo}\n\nViel Erfolg bei der Durchführung!`,
+            nowIso,
+          })
+
+          if (!course.reminderSentAt) {
+            tx.update(courses)
+              .set({ reminderSentAt: nowIso, updatedAt: nowIso })
+              .where(eq(courses.id, course.id))
+              .run()
+          }
+
+          insertAuditLogInTx(tx, {
+            actor: { id: null, email: 'scheduler@luminovia.system', role: 'system' },
+            action: 'course.start_notification_enqueued',
+            entityType: 'course',
+            entityId: course.id,
+            summary: `Queued start-day email for ${course.courseCode} to ${lecturer.email}`,
+            details: {
+              lecturerId: course.lecturerId,
+              firstStartDate: course.firstStartDate,
+              recipient: lecturer.email,
+            },
+            nowIso,
+          })
+
+          enqueuedCourseIds.push(course.id)
+        }
       }
 
       return { enqueued: enqueuedCourseIds.length, courseIds: enqueuedCourseIds }

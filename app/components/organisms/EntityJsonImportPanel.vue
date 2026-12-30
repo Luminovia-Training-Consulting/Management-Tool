@@ -113,6 +113,15 @@ const preview = computed<ParsedPreview | null>(() => {
 
   const record = parsed as Record<string, unknown>
   const entity = typeof record.entity === 'string' ? record.entity.trim() : ''
+  if (entity === 'finance') {
+    return {
+      valid: false,
+      error:
+        locale.value === 'en'
+          ? 'Finance exports are computed analytics summaries. Import courses, invoices, or ratings to populate financial records.'
+          : 'Finanz-Exporte sind berechnete Auswertungen. Importiere Kurse, Rechnungen oder Bewertungen, um die Finanzdaten aufzubauen.',
+    }
+  }
   if (!validEntitySet.has(entity)) {
     return {
       valid: false,

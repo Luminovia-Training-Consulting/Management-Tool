@@ -931,6 +931,7 @@ describe('universal luminovia.v1 export/import roundtrip', () => {
 
     expect(result.entity).toBe('bundle')
     expect(result.details.companies).toBe(2)
+    expect(result.details.lecturers).toBe(2)
     expect(result.details.wiki).toBe(1)
     expect(result.details.templates).toBe(1)
     expect(result.details.courses).toBe(3)
@@ -938,7 +939,7 @@ describe('universal luminovia.v1 export/import roundtrip', () => {
     expect(result.details.ratings).toBe(1)
     expect(result.details.tickets).toBe(1)
     expect(result.details.logs).toBe(exportedLogs)
-    expect(result.importedCount).toBe(2 + 1 + 1 + 3 + 1 + 1 + 1 + exportedLogs)
+    expect(result.importedCount).toBe(2 + 2 + 1 + 1 + 3 + 1 + 1 + 1 + exportedLogs)
 
     // Cross-DB optional FKs for non-imported records (courses/files/admin user) are nullified
     const importedInv = listInvoices(worldB.admin, worldB.db)[0]
@@ -1026,5 +1027,49 @@ describe('universal luminovia.v1 export/import roundtrip', () => {
       400,
       'INVALID_IMPORT_ENVELOPE',
     )
+  })
+
+  test('roundtrips lecturers directory export/import and includes lecturers in admin bundle', () => {
+    const worldA = setupTestWorld()
+    const exportedLecturers = exportEntityData(worldA.admin, 'lecturers', worldA.db)
+    expect(exportedLecturers.entity).toBe('lecturers')
+    expect((exportedLecturers.items ?? []).length).toBeGreaterThanOrEqual(1)
+
+    const bundleA = exportEntityData(worldA.admin, 'bundle', worldA.db).data as Record<
+      string,
+      unknown
+    >
+    expect(Array.isArray(bundleA.lecturers)).toBe(true)
+
+    const companyBundle = exportEntityData(worldA.companyActorA, 'bundle', worldA.db)
+      .data as Record<string, unknown>
+    expect('lecturers' in companyBundle).toBe(false)
+
+    // Non-admins forbidden from importing lecturers
+    for (const nonAdmin of [worldA.companyActorA, worldA.lec1]) {
+      expectDaoError(
+        () => importEntityEnvelope(nonAdmin, exportedLecturers, worldA.db),
+        403,
+        'FORBIDDEN',
+      )
+    }
+
+    const worldB = createIsolatedDb()
+    const imported = importEntityEnvelope(worldB.admin, exportedLecturers, worldB.db)
+    expect(imported.entity).toBe('lecturers')
+    expect(imported.importedCount).toBe((exportedLecturers.items ?? []).length)
+
+    // Idempotent second import preserves records without duplicating
+    const reimported = importEntityEnvelope(worldB.admin, exportedLecturers, worldB.db)
+    expect(reimported.importedCount).toBe(imported.importedCount)
+
+    const migratedUser = worldB.db
+      .select()
+      .from(users)
+      .where(eq(users.email, worldA.lec1.email))
+      .get()
+    expect(migratedUser).toBeDefined()
+    expect(migratedUser?.role).toBe('lecturer')
+    expect(migratedUser?.passwordHash.startsWith('$argon2id$')).toBe(true)
   })
 })

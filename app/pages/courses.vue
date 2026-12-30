@@ -26,6 +26,8 @@ const detailOpen = ref(false)
 
 const wizardOpen = ref(false)
 const editingCourse = ref<CourseItem | null>(null)
+const editingTemplate = ref<WizardTemplateOption | null>(null)
+const templateOnlyModal = ref(false)
 const initialTemplate = ref<WizardTemplateOption | null>(null)
 
 const deleteTplOpen = ref(false)
@@ -144,6 +146,8 @@ function openCourse(course: CourseItem) {
 
 function openCreateWizard() {
   editingCourse.value = null
+  editingTemplate.value = null
+  templateOnlyModal.value = false
   initialTemplate.value = null
   wizardOpen.value = true
 }
@@ -151,12 +155,32 @@ function openCreateWizard() {
 function openEditWizard(course: CourseItem) {
   detailOpen.value = false
   editingCourse.value = course
+  editingTemplate.value = null
+  templateOnlyModal.value = false
+  initialTemplate.value = null
+  wizardOpen.value = true
+}
+
+function openCreateTemplate() {
+  editingCourse.value = null
+  editingTemplate.value = null
+  templateOnlyModal.value = true
+  initialTemplate.value = null
+  wizardOpen.value = true
+}
+
+function openEditTemplate(tpl: WizardTemplateOption) {
+  editingCourse.value = null
+  editingTemplate.value = tpl
+  templateOnlyModal.value = true
   initialTemplate.value = null
   wizardOpen.value = true
 }
 
 function useTemplate(tpl: WizardTemplateOption) {
   editingCourse.value = null
+  editingTemplate.value = null
+  templateOnlyModal.value = false
   initialTemplate.value = tpl
   wizardOpen.value = true
 }
@@ -196,14 +220,21 @@ async function handleDeleteTemplate() {
       tone="blue"
     >
       <template #actions>
-        <UButton
-          v-if="canManage"
-          class="btn-brand-gradient"
-          icon="i-lucide-plus"
-          @click="openCreateWizard"
-        >
-          {{ t('courses.newCourse') }}
-        </UButton>
+        <div v-if="canManage" class="flex flex-wrap items-center gap-2">
+          <UButton
+            v-if="activeTab === 'templates'"
+            color="neutral"
+            variant="outline"
+            icon="i-lucide-bookmark-plus"
+            class="rounded-full"
+            @click="openCreateTemplate"
+          >
+            {{ locale === 'en' ? 'New template' : 'Vorlage anlegen' }}
+          </UButton>
+          <UButton class="btn-brand-gradient" icon="i-lucide-plus" @click="openCreateWizard">
+            {{ t('courses.newCourse') }}
+          </UButton>
+        </div>
       </template>
     </PageHeroBanner>
 
@@ -341,6 +372,34 @@ async function handleDeleteTemplate() {
                 {{ tpl.defaultSessions.length }} {{ t('courses.sessions') }}
               </UBadge>
               <UBadge
+                v-if="tpl.accessType === 'meeting_link'"
+                color="info"
+                variant="subtle"
+                size="xs"
+                icon="i-lucide-link"
+                class="rounded-full"
+              >
+                {{ locale === 'en' ? 'Meeting Link' : 'Meeting-Link' }}
+              </UBadge>
+              <UBadge
+                v-else
+                :color="tpl.credentialsProvided ? 'success' : 'neutral'"
+                variant="subtle"
+                size="xs"
+                icon="i-lucide-key-round"
+                class="rounded-full"
+              >
+                {{
+                  tpl.credentialsProvided
+                    ? locale === 'en'
+                      ? 'Credentials ready'
+                      : 'Zugangsdaten bereit'
+                    : locale === 'en'
+                      ? 'Credentials'
+                      : 'Zugangsdaten'
+                }}
+              </UBadge>
+              <UBadge
                 v-if="tpl.requiresExam"
                 color="warning"
                 variant="subtle"
@@ -376,15 +435,26 @@ async function handleDeleteTemplate() {
             >
               {{ t('courses.useTemplate') }}
             </UButton>
-            <UButton
-              color="error"
-              variant="ghost"
-              size="sm"
-              icon="i-lucide-trash-2"
-              class="rounded-full"
-              :aria-label="t('courses.deleteTemplate')"
-              @click="confirmDeleteTemplate(tpl)"
-            />
+            <div class="flex items-center gap-1">
+              <UButton
+                color="neutral"
+                variant="ghost"
+                size="sm"
+                icon="i-lucide-pencil"
+                class="rounded-full"
+                :aria-label="locale === 'en' ? 'Edit template' : 'Vorlage bearbeiten'"
+                @click="openEditTemplate(tpl)"
+              />
+              <UButton
+                color="error"
+                variant="ghost"
+                size="sm"
+                icon="i-lucide-trash-2"
+                class="rounded-full"
+                :aria-label="t('courses.deleteTemplate')"
+                @click="confirmDeleteTemplate(tpl)"
+              />
+            </div>
           </div>
         </article>
       </div>
@@ -411,11 +481,14 @@ async function handleDeleteTemplate() {
     <CourseWizardModal
       v-model:open="wizardOpen"
       :editing-course="editingCourse"
+      :editing-template="editingTemplate"
+      :template-only="templateOnlyModal"
       :initial-template="initialTemplate"
       :companies="companies"
       :lecturers="lecturers"
       :templates="templates"
       @saved="loadAll"
+      @template-saved="loadAll"
     />
 
     <ConfirmActionModal

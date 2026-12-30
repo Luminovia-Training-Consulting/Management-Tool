@@ -618,4 +618,75 @@ describe('exportEntityData & exportCoursesAsZip', () => {
       w.client.close()
     }
   })
+
+  test('company role executes guided import locked to own companyId across modes', () => {
+    const w = setupTestWorld()
+    try {
+      const result = executeCourseImport(
+        w.companyActorA,
+        {
+          globalTargetMode: 'published',
+          globalCompanyId: w.companyB.id, // MUST be overridden to companyA for company role
+          items: [
+            {
+              selected: true,
+              title: 'Company Import Published',
+              description: 'Scoped to owning company',
+              overrideCompanyId: w.companyB.id,
+              requiresExam: true,
+              requiresCertification: false,
+              accessType: 'company_credentials',
+              credentialsProvided: true,
+              companyPriceCents: 280000,
+              lecturerPayoutMode: 'auto',
+              internalNotes: 'Should be stripped for company',
+              sessions: [
+                {
+                  startDate: '2027-09-10',
+                  endDate: '2027-09-11',
+                  startTime: '09:00',
+                  endTime: '17:00',
+                  label: 'Tag 1-2',
+                },
+              ],
+            },
+            {
+              selected: true,
+              title: 'Company Import Template',
+              description: 'Saved as template for companyA',
+              overrideTargetMode: 'template',
+              requiresExam: false,
+              requiresCertification: true,
+              accessType: 'meeting_link',
+              credentialsProvided: false,
+              meetingLink: 'https://meet.luminovia.example/co-tpl',
+              companyPriceCents: 310000,
+              lecturerPayoutMode: 'auto',
+              internalNotes: '',
+              sessions: [
+                {
+                  startDate: '2027-10-05',
+                  endDate: '2027-10-05',
+                  startTime: '09:00',
+                  endTime: '16:00',
+                  label: '',
+                },
+              ],
+            },
+          ],
+        },
+        w.db,
+      )
+      expect(result.importedCount).toBe(2)
+      expect(result.courses).toHaveLength(1)
+      expect(result.templates).toHaveLength(1)
+      expect(result.courses[0]?.companyId).toBe(w.companyA.id)
+      expect('lecturerFeeCents' in (result.courses[0] ?? {})).toBe(false)
+      expect('marginCents' in (result.courses[0] ?? {})).toBe(false)
+      expect('internalNotes' in (result.courses[0] ?? {})).toBe(false)
+      expect(result.templates[0]?.companyId).toBe(w.companyA.id)
+    } finally {
+      w.client.close()
+    }
+  })
 })

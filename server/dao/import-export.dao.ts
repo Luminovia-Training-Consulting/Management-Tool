@@ -10,6 +10,7 @@ import {
   courses,
   files,
   invoices,
+  lecturerProfiles,
   ratings,
   supportMessages,
   supportTickets,
@@ -17,6 +18,7 @@ import {
   wikiArticles,
 } from '../db/schema'
 import { createCompanySchema } from '../../shared/schemas/auth'
+import { payoutModeSchema } from '../../shared/schemas/common'
 import { courseTemplateSchema } from '../../shared/schemas/courses'
 import { invoiceStatusSchema } from '../../shared/schemas/finance'
 import {
@@ -206,6 +208,7 @@ export function exportEntityData(
         data.invoices = listInvoices(actor, db)
       }
       if (actor.role === 'admin') {
+        data.lecturers = listLecturers(actor, db)
         data.logs = {
           auditLogs: listAuditLogs(actor, 500, db),
           jobs: listJobs(500, db),
@@ -728,6 +731,134 @@ function importCompanyItemsInTx(tx: DbOrTx, rawItems: unknown[], nowIso: string)
   return count
 }
 
+const importLecturerItemSchema = z.object({
+  id: z.string().trim().min(1).max(120).optional(),
+  email: z.string().trim().email().max(200),
+  name: z.string().trim().min(2).max(160),
+  isActive: z.boolean().default(true),
+  headline: z.string().trim().max(240).default(''),
+  bio: z.string().trim().max(4000).default(''),
+  qualificationsText: z.string().trim().max(4000).default(''),
+  skills: z.array(z.string().trim().min(1).max(80)).default([]),
+  phone: z.string().trim().max(80).default(''),
+  city: z.string().trim().max(120).default(''),
+  website: z.string().trim().max(300).default(''),
+  payoutMode: payoutModeSchema.default('percent'),
+  payoutValue: z.number().int().min(0).max(100_000_000).default(5000),
+})
+
+function importLecturerItemsInTx(
+  tx: DbOrTx,
+  rawItems: unknown[],
+  fallbackPasswordHash: string,
+  nowIso: string,
+): number {
+  let count = 0
+  for (let i = 0; i < rawItems.length; i += 1) {
+    const raw = rawItems[i]
+    const parsed = importLecturerItemSchema.safeParse(raw)
+    if (!parsed.success) {
+      throw new DaoError(
+        400,
+        'INVALID_LECTURER_ITEM',
+        `Lecturer item #${i + 1}: ${formatZodIssue(parsed.error)}`,
+      )
+    }
+    const input = parsed.data
+    const normalizedEmail = input.email.trim().toLowerCase()
+    const normalizedPayoutValue =
+      input.payoutMode === 'percent' ? Math.min(10000, input.payoutValue) : input.payoutValue
+
+    const existing = tx
+      .select()
+      .from(users)
+      .where(eq(sql`lower(${users.email})`, normalizedEmail))
+      .get()
+
+    let lecturerId: string
+    if (existing) {
+      if (existing.role !== 'lecturer') {
+        throw new DaoError(
+          409,
+          'EMAIL_ROLE_CONFLICT',
+          `Lecturer item #${i + 1}: Email ${normalizedEmail} belongs to a non-lecturer account`,
+        )
+      }
+      lecturerId = existing.id
+      tx.update(users)
+        .set({
+          name: input.name.trim(),
+          isActive: input.isActive,
+          updatedAt: nowIso,
+        })
+        .where(eq(users.id, existing.id))
+        .run()
+    } else {
+      const candidateId = input.id?.trim() || null
+      const idTaken = candidateId
+        ? Boolean(tx.select({ id: users.id }).from(users).where(eq(users.id, candidateId)).get())
+        : false
+      lecturerId = candidateId && !idTaken ? candidateId : randomUUID()
+      tx.insert(users)
+        .values({
+          id: lecturerId,
+          email: normalizedEmail,
+          name: input.name.trim(),
+          role: 'lecturer',
+          companyId: null,
+          passwordHash: fallbackPasswordHash,
+          isActive: input.isActive,
+          sessionVersion: 1,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        })
+        .run()
+    }
+
+    const existingProfile = tx
+      .select({ userId: lecturerProfiles.userId })
+      .from(lecturerProfiles)
+      .where(eq(lecturerProfiles.userId, lecturerId))
+      .get()
+    if (existingProfile) {
+      tx.update(lecturerProfiles)
+        .set({
+          headline: input.headline,
+          bio: input.bio,
+          qualificationsText: input.qualificationsText,
+          skillsJson: JSON.stringify(input.skills),
+          phone: input.phone,
+          city: input.city,
+          website: input.website,
+          payoutMode: input.payoutMode,
+          payoutValue: normalizedPayoutValue,
+          updatedAt: nowIso,
+        })
+        .where(eq(lecturerProfiles.userId, lecturerId))
+        .run()
+    } else {
+      tx.insert(lecturerProfiles)
+        .values({
+          userId: lecturerId,
+          headline: input.headline,
+          bio: input.bio,
+          qualificationsText: input.qualificationsText,
+          skillsJson: JSON.stringify(input.skills),
+          phone: input.phone,
+          city: input.city,
+          website: input.website,
+          payoutMode: input.payoutMode,
+          payoutValue: normalizedPayoutValue,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        })
+        .run()
+    }
+    count += 1
+  }
+  return count
+}
+
 function importTemplateItemsInTx(tx: DbOrTx, actor: SessionActor, rawItems: unknown[]): number {
   let count = 0
   for (let i = 0; i < rawItems.length; i += 1) {
@@ -1222,6 +1353,11 @@ export function importEntityEnvelope(
 
   const envelope = parsed.data
   const nowIso = nowUtcIso()
+  const needsLecturerHash =
+    actor.role === 'admin' && (envelope.entity === 'lecturers' || envelope.entity === 'bundle')
+  const fallbackPasswordHash = needsLecturerHash
+    ? Bun.password.hashSync('ChangeMe-Luminovia2027!', { algorithm: 'argon2id' })
+    : ''
 
   return db.transaction(
     (tx) => {
@@ -1242,6 +1378,14 @@ export function importEntityEnvelope(
           }
           const items = extractEntityItems(envelope.items, envelope.data, 'companies')
           details.companies = importCompanyItemsInTx(tx, items, nowIso)
+          break
+        }
+        case 'lecturers': {
+          if (actor.role !== 'admin') {
+            throw new DaoError(403, 'FORBIDDEN', 'Only admins can import lecturers')
+          }
+          const items = extractEntityItems(envelope.items, envelope.data, 'lecturers')
+          details.lecturers = importLecturerItemsInTx(tx, items, fallbackPasswordHash, nowIso)
           break
         }
         case 'templates': {
@@ -1300,6 +1444,14 @@ export function importEntityEnvelope(
           const data = envelope.data
           if (actor.role === 'admin' && Array.isArray(data.companies)) {
             details.companies = importCompanyItemsInTx(tx, data.companies, nowIso)
+          }
+          if (actor.role === 'admin' && Array.isArray(data.lecturers)) {
+            details.lecturers = importLecturerItemsInTx(
+              tx,
+              data.lecturers,
+              fallbackPasswordHash,
+              nowIso,
+            )
           }
           if (actor.role === 'admin' && Array.isArray(data.wiki)) {
             details.wiki = importWikiItemsInTx(tx, data.wiki, nowIso)

@@ -155,8 +155,9 @@ function avgStars(list: number[]): number | null {
   return Math.round((list.reduce((a, b) => a + b, 0) / list.length) * 10) / 10
 }
 
-function utilizationPct(taughtDays: number): number {
-  return Math.min(100, Math.round((taughtDays / STANDARD_WORKING_DAYS_PER_YEAR) * 1000) / 10)
+function utilizationPct(taughtDays: number, yearSpan = 1): number {
+  const denom = STANDARD_WORKING_DAYS_PER_YEAR * Math.max(1, yearSpan)
+  return Math.min(100, Math.round((taughtDays / denom) * 1000) / 10)
 }
 
 function buildInvoiceDto(
@@ -692,7 +693,12 @@ export function getFinanceSummary(
         totalFeeCents,
         paidCents,
         openInvoicesCents,
-        utilizationPercent: utilizationPct(taughtDays),
+        utilizationPercent: utilizationPct(
+          taughtDays,
+          year === undefined
+            ? Math.max(1, new Set(lecCourses.map((c) => c.firstStartDate.slice(0, 4))).size)
+            : 1,
+        ),
         avgRating: avgStars(stars),
         ratingCount: stars.length,
       }
@@ -782,7 +788,12 @@ export function getFinanceSummary(
       openInvoicesCount: openInvs.length,
       totalCourses: billable.length,
       taughtDays,
-      utilizationPercent: utilizationPct(taughtDays),
+      utilizationPercent: utilizationPct(
+        taughtDays,
+        year === undefined
+          ? Math.max(1, new Set(billable.map((c) => c.firstStartDate.slice(0, 4))).size)
+          : 1,
+      ),
       avgRating: avgStars(ownStars),
       ratingCount: ownStars.length,
       coursesByStatus,

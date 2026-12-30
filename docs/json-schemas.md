@@ -145,7 +145,7 @@ Basiert auf `SAMPLE_COURSE_IMPORT_JSON` in `shared/schemas/import-export.ts` (er
 
 ### 3.3 `companies` (Export & Roundtrip-Import)
 
-Nur für `admin` und `company` (für `company` auf das eigene Unternehmen begrenzt; `lecturer` erhält `403 FORBIDDEN`):
+Export für `admin` und `company` (für `company` auf das eigene Unternehmen begrenzt; `lecturer` erhält `403 FORBIDDEN`). **Roundtrip-Import ausschließlich für `admin`** (`company` und `lecturer` erhalten `403 FORBIDDEN`):
 
 ```json
 {
@@ -171,9 +171,9 @@ Nur für `admin` und `company` (für `company` auf das eigene Unternehmen begren
 }
 ```
 
-### 3.4 `lecturers` (Export)
+### 3.4 `lecturers` (Export & Roundtrip-Import)
 
-Export-only (`GET /api/export/lecturers`, nicht für `lecturer` zugänglich; `403 FORBIDDEN`). Für `company` werden `payoutMode`, `payoutValue` und `blockedByCompanyIds` strikt entfernt:
+Export (`GET /api/export/lecturers`) für `admin` und `company` (nicht für `lecturer` zugänglich; `403 FORBIDDEN`). Für `company` werden `payoutMode`, `payoutValue` und `blockedByCompanyIds` strikt entfernt. **Roundtrip-Import (`POST /api/import/entity` sowie `bundle`-Import) ausschließlich für `admin`** (ohne `passwordHash` im Export; neu angelegte Dozenten-Konten erhalten ein temporäres Argon2id-Startpasswort):
 
 ```json
 {

@@ -167,7 +167,25 @@ async function changeStatus(nextStatus: TicketStatus) {
               {{ ticket.priority === 'high' ? (locale === 'en' ? 'High' : 'Hoch') : 'Normal' }}
             </UBadge>
             <UBadge color="info" variant="subtle" size="sm">
-              {{ ticket.category }}
+              {{
+                ticket.category === 'course'
+                  ? locale === 'en'
+                    ? 'Course'
+                    : 'Kurs'
+                  : ticket.category === 'billing'
+                    ? locale === 'en'
+                      ? 'Billing'
+                      : 'Abrechnung'
+                    : ticket.category === 'technical'
+                      ? locale === 'en'
+                        ? 'Technical'
+                        : 'Technik'
+                      : ticket.category === 'account'
+                        ? locale === 'en'
+                          ? 'Account'
+                          : 'Konto'
+                        : ticket.category
+              }}
             </UBadge>
           </div>
 
@@ -211,7 +229,13 @@ async function changeStatus(nextStatus: TicketStatus) {
               <div class="flex items-center gap-1.5 font-semibold text-[var(--lum-fg)]">
                 <span>{{ msg.authorName }}</span>
                 <UBadge color="neutral" variant="subtle" size="xs">
-                  {{ msg.authorRole }}
+                  {{
+                    msg.authorRole === 'admin' ||
+                    msg.authorRole === 'lecturer' ||
+                    msg.authorRole === 'company'
+                      ? t(`roles.${msg.authorRole}`)
+                      : msg.authorRole
+                  }}
                 </UBadge>
               </div>
               <span class="font-mono-num text-[11px] text-[var(--lum-muted)]">

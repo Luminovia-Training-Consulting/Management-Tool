@@ -52,6 +52,7 @@ const selectedArticle = ref<WikiArticle | null>(null)
 const articleModalOpen = ref(false)
 
 const articleFormOpen = ref(false)
+const editingArticle = ref(false)
 const savingArticle = ref(false)
 const deleteArticleOpen = ref(false)
 const deleteArticleTarget = ref<WikiArticle | null>(null)
@@ -201,6 +202,7 @@ function openCreateArticle() {
   articleForm.bodyDe = ''
   articleForm.bodyEn = ''
   articleForm.sortOrder = 10
+  editingArticle.value = false
   articleFormOpen.value = true
 }
 
@@ -216,6 +218,7 @@ function openEditArticle(article: WikiArticle) {
   articleForm.bodyDe = article.bodyDe
   articleForm.bodyEn = article.bodyEn
   articleForm.sortOrder = article.sortOrder
+  editingArticle.value = true
   articleFormOpen.value = true
 }
 
@@ -664,7 +667,13 @@ async function submitTicket() {
     <!-- Admin Create / Edit Wiki Article Modal -->
     <UModal
       v-model:open="articleFormOpen"
-      :title="t('support.newArticle')"
+      :title="
+        editingArticle
+          ? locale === 'en'
+            ? 'Edit wiki article'
+            : 'Wiki-Artikel bearbeiten'
+          : t('support.newArticle')
+      "
       :ui="{ content: 'sm:max-w-2xl' }"
     >
       <template #body>

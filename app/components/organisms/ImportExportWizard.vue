@@ -129,15 +129,35 @@ async function onFileSelected(event: Event) {
   try {
     const fd = new FormData()
     fd.append('file', file)
-    const res = await $fetch<{ items: ImportCourseItem[] }>('/api/import/parse', {
+    const res = await $fetch<{
+      items: ImportCourseItem[]
+      errors?: Array<{ file?: string; index?: number; message: string }>
+    }>('/api/import/parse', {
       method: 'POST',
       body: fd,
     })
-    hydrateRows(res.items ?? [])
-    toast.add({
-      color: 'success',
-      title: t('importExport.parsedSummary', { count: (res.items ?? []).length }),
-    })
+    const items = res.items ?? []
+    const parseErrors = res.errors ?? []
+    if (parseErrors.length > 0) {
+      errorMsg.value = parseErrors
+        .map((err) => `${err.file ?? `#${(err.index ?? 0) + 1}`}: ${err.message}`)
+        .join(' · ')
+    }
+    hydrateRows(items)
+    if (items.length === 0 && parseErrors.length > 0) {
+      toast.add({
+        color: 'error',
+        title:
+          locale.value === 'en'
+            ? `No valid courses found (${parseErrors.length} error(s)).`
+            : `Keine gültigen Kurse erkannt (${parseErrors.length} Fehler).`,
+      })
+    } else {
+      toast.add({
+        color: parseErrors.length > 0 ? 'warning' : 'success',
+        title: t('importExport.parsedSummary', { count: items.length }),
+      })
+    }
   } catch (err) {
     const e = err as { data?: { message?: string }; message?: string }
     errorMsg.value = e?.data?.message ?? e?.message ?? 'Failed to parse file'
@@ -154,14 +174,24 @@ async function loadSampleJson() {
   parsing.value = true
   parseSourceName.value = 'sample-luminovia-v1.json'
   try {
-    const res = await $fetch<{ items: ImportCourseItem[] }>('/api/import/parse', {
+    const res = await $fetch<{
+      items: ImportCourseItem[]
+      errors?: Array<{ file?: string; index?: number; message: string }>
+    }>('/api/import/parse', {
       method: 'POST',
       body: { json: SAMPLE_COURSE_IMPORT_JSON },
     })
-    hydrateRows(res.items ?? [])
+    const items = res.items ?? []
+    const parseErrors = res.errors ?? []
+    if (parseErrors.length > 0) {
+      errorMsg.value = parseErrors
+        .map((err) => `${err.file ?? `#${(err.index ?? 0) + 1}`}: ${err.message}`)
+        .join(' · ')
+    }
+    hydrateRows(items)
     toast.add({
-      color: 'success',
-      title: t('importExport.parsedSummary', { count: (res.items ?? []).length }),
+      color: parseErrors.length > 0 ? 'warning' : 'success',
+      title: t('importExport.parsedSummary', { count: items.length }),
     })
   } catch (err) {
     const e = err as { data?: { message?: string }; message?: string }

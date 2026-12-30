@@ -15,15 +15,24 @@ import {
   rejectLecturerFromCourse,
   updateCourse,
 } from '../../server/dao/courses.dao'
+import { createRating } from '../../server/dao/finance.dao'
 import { runMigrations } from '../../server/dao/migrate.dao'
+import {
+  createTemplate,
+  deleteTemplate,
+  publishTemplate,
+  updateTemplate,
+} from '../../server/dao/templates.dao'
 import {
   blockLecturerForCompany,
   createCompany,
   createUser,
   getCompanyById,
+  getLecturerDetail,
   listCompanies,
   listJobs,
   updateLecturerPayout,
+  updateLecturerProfile,
 } from '../../server/dao/users.dao'
 import { createDbClient } from '../../server/db/client'
 import { addBerlinDays, formatBerlinDate } from '../../shared/utils/dates'
@@ -1310,6 +1319,273 @@ describe('company-lecturer blocking, reminders & ordering', () => {
 
       const ordered = listCourses(w.admin, undefined, w.db)
       expect(ordered.map((c) => c.id)).toEqual([cNew.id, cMid.id, cOld.id])
+    } finally {
+      w.client.close()
+    }
+  })
+
+  test('template CRUD and publishTemplate enforce role isolation and propagate defaults', () => {
+    const w = setupTestWorld()
+    try {
+      const tpl = createTemplate(
+        w.companyActorA,
+        {
+          companyId: w.companyA.id,
+          title: 'Security Workshop Template',
+          description: 'Reusable security curriculum',
+          requiresExam: true,
+          requiresCertification: true,
+          accessType: 'meeting_link',
+          credentialsProvided: false,
+          meetingLink: 'https://meet.luminovia.example/sec',
+          companyPriceCents: 350000,
+          lecturerPayoutOverrideMode: 'fixed',
+          lecturerPayoutOverrideValue: 200000,
+          internalNotes: 'Should be ignored for company',
+          defaultSessions: [
+            {
+              startDate: '2027-08-01',
+              endDate: '2027-08-02',
+              startTime: '09:00',
+              endTime: '17:00',
+              label: 'Tag 1-2',
+            },
+          ],
+        },
+        w.db,
+      )
+      expect('internalNotes' in tpl).toBe(false)
+
+      // Cross-company update/delete forbidden
+      expectDaoError(
+        () => updateTemplate(w.companyActorB, tpl.id, { title: 'Hijack' }, w.db),
+        403,
+        'FORBIDDEN',
+      )
+      expectDaoError(() => deleteTemplate(w.companyActorB, tpl.id, w.db), 403, 'FORBIDDEN')
+
+      const updated = updateTemplate(
+        w.companyActorA,
+        tpl.id,
+        { title: 'Security Workshop Template v2', companyPriceCents: 380000 },
+        w.db,
+      )
+      expect(updated.title).toBe('Security Workshop Template v2')
+      expect(updated.companyPriceCents).toBe(380000)
+
+      const published = publishTemplate(
+        w.admin,
+        tpl.id,
+        {
+          status: 'published',
+          lecturerId: null,
+          sessions: [
+            {
+              startDate: '2027-09-10',
+              endDate: '2027-09-11',
+              startTime: '09:00',
+              endTime: '17:00',
+              label: 'Herbst',
+            },
+          ],
+        },
+        w.db,
+      )
+      expect(published.status).toBe('published')
+      expect(published.companyPriceCents).toBe(380000)
+      expect(published.accessType).toBe('meeting_link')
+      expect(deleteTemplate(w.admin, tpl.id, w.db)).toEqual({ deleted: true, id: tpl.id })
+    } finally {
+      w.client.close()
+    }
+  })
+
+  test('start-day notification fires on T-0d after T-5d reminder and is idempotent', () => {
+    const w = setupTestWorld()
+    try {
+      const course = createCourse(
+        w.admin,
+        {
+          companyId: w.companyA.id,
+          lecturerId: w.lecPercent.id,
+          title: 'Start Day Course',
+          description: 'Lifecycle test',
+          status: 'assigned',
+          requiresExam: false,
+          requiresCertification: false,
+          accessType: 'company_credentials',
+          credentialsProvided: true,
+          companyPriceCents: 250000,
+          lecturerPayoutMode: 'auto',
+          internalNotes: '',
+          sessions: [
+            {
+              startDate: '2027-05-15',
+              endDate: '2027-05-16',
+              startTime: '09:00',
+              endTime: '17:00',
+              label: '',
+            },
+          ],
+          saveAsTemplate: false,
+        },
+        w.db,
+      )
+
+      const fiveDaysPrior = enqueueDueCourseReminders('2027-05-10T08:00:00.000Z', w.db)
+      expect(fiveDaysPrior.enqueued).toBe(1)
+      expect(emailRecipients(w.db, 'Erinnerung: Kurs startet')).toHaveLength(1)
+      expect(emailRecipients(w.db, 'Kursstart heute')).toHaveLength(0)
+
+      const startDay = enqueueDueCourseReminders('2027-05-15T06:00:00.000Z', w.db)
+      expect(startDay.enqueued).toBe(1)
+      expect(startDay.courseIds).toEqual([course.id])
+      const startMails = emailRecipients(w.db, 'Kursstart heute')
+      expect(startMails).toHaveLength(1)
+      expect(startMails[0]?.to).toBe(w.lecPercent.email)
+      expect(startMails[0]?.to).not.toBe(w.companyA.contactEmail)
+
+      const startDayRepeat = enqueueDueCourseReminders('2027-05-15T12:00:00.000Z', w.db)
+      expect(startDayRepeat.enqueued).toBe(0)
+      expect(emailRecipients(w.db, 'Kursstart heute')).toHaveLength(1)
+    } finally {
+      w.client.close()
+    }
+  })
+
+  test('updateCourse force-assign emails, company <7d cancel guard, reject without block email, and assigned delete email', () => {
+    const w = setupTestWorld()
+    try {
+      const today = formatBerlinDate()
+      const draft = createCourse(
+        w.admin,
+        {
+          companyId: w.companyA.id,
+          title: 'Draft To Assign',
+          description: 'Transition email check',
+          status: 'draft',
+          requiresExam: false,
+          requiresCertification: false,
+          accessType: 'company_credentials',
+          credentialsProvided: false,
+          companyPriceCents: 200000,
+          lecturerPayoutMode: 'auto',
+          internalNotes: '',
+          sessions: [
+            {
+              startDate: addBerlinDays(today, 20),
+              endDate: addBerlinDays(today, 20),
+              startTime: '09:00',
+              endTime: '17:00',
+              label: '',
+            },
+          ],
+          saveAsTemplate: false,
+        },
+        w.db,
+      )
+
+      updateCourse(w.admin, draft.id, { status: 'assigned', lecturerId: w.lecPercent.id }, w.db)
+      expect(
+        emailRecipients(w.db, 'Kurs zugewiesen').some((e) => e.to === w.lecPercent.email),
+      ).toBe(true)
+      expect(
+        emailRecipients(w.db, 'Kurs angelegt & zugewiesen').some(
+          (e) => e.to === w.companyA.contactEmail,
+        ),
+      ).toBe(true)
+
+      // Reject WITHOUT block must still notify admin
+      rejectLecturerFromCourse(
+        w.companyActorA,
+        draft.id,
+        { reason: 'Schedule change', blockLecturer: false },
+        w.db,
+      )
+      expect(emailRecipients(w.db, 'Dozent abgelehnt:').some((e) => e.to === w.admin.email)).toBe(
+        true,
+      )
+
+      // Re-assign and delete as company (>= 7 days out) must email lecturer + admin
+      updateCourse(w.admin, draft.id, { status: 'assigned', lecturerId: w.lecFixed.id }, w.db)
+      deleteCourse(w.companyActorA, draft.id, w.db)
+      const deletedMails = emailRecipients(w.db, 'Kurs gelöscht').map((e) => e.to)
+      expect(deletedMails).toContain(w.lecFixed.email)
+      expect(deletedMails).toContain(w.admin.email)
+
+      // Company cannot cancel a non-draft course inside 7 days
+      const nearCourse = createCourse(
+        w.admin,
+        {
+          companyId: w.companyA.id,
+          title: 'Near Start Course',
+          description: 'Within 7 days',
+          status: 'published',
+          requiresExam: false,
+          requiresCertification: false,
+          accessType: 'company_credentials',
+          credentialsProvided: false,
+          companyPriceCents: 150000,
+          lecturerPayoutMode: 'auto',
+          internalNotes: '',
+          sessions: [
+            {
+              startDate: addBerlinDays(today, 3),
+              endDate: addBerlinDays(today, 3),
+              startTime: '09:00',
+              endTime: '17:00',
+              label: '',
+            },
+          ],
+          saveAsTemplate: false,
+        },
+        w.db,
+      )
+      expectDaoError(
+        () => updateCourse(w.companyActorA, nearCourse.id, { status: 'cancelled' }, w.db),
+        409,
+        'DELETE_DEADLINE_PASSED',
+      )
+    } finally {
+      w.client.close()
+    }
+  })
+
+  test('getLecturerDetail redacts cross-company ratings and admin can update lecturer profile', () => {
+    const w = setupTestWorld()
+    try {
+      createRating(
+        w.companyActorA,
+        { lecturerId: w.lecPercent.id, stars: 5, comment: 'Great workshop delivery!' },
+        w.db,
+      )
+
+      const detailForB = getLecturerDetail(w.companyActorB, w.lecPercent.id, w.db)
+      expect(detailForB.ratingCount).toBe(1)
+      expect(detailForB.ratings).toHaveLength(1)
+      expect(detailForB.ratings[0]?.companyId).toBeNull()
+      expect(detailForB.ratings[0]?.courseId).toBeNull()
+      expect(detailForB.ratings[0]?.authorName).toBe('Verifiziertes Unternehmen')
+      expect(detailForB.ratings[0]?.comment).toBe('Great workshop delivery!')
+
+      const updatedProfile = updateLecturerProfile(
+        w.admin,
+        {
+          name: 'Dr. Updated Trainer',
+          headline: 'Principal Cloud Architect',
+          bio: 'Updated by management',
+          qualificationsText: 'PhD CS',
+          skills: ['Nuxt 4', 'Bun', 'SQLite'],
+          phone: '+49 40 555000',
+          city: 'Hamburg',
+          website: 'https://updated.example',
+        },
+        w.lecPercent.id,
+        w.db,
+      )
+      expect(updatedProfile.name).toBe('Dr. Updated Trainer')
+      expect(updatedProfile.headline).toBe('Principal Cloud Architect')
+      expect(updatedProfile.skills).toEqual(['Nuxt 4', 'Bun', 'SQLite'])
     } finally {
       w.client.close()
     }

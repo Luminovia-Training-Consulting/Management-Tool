@@ -65,6 +65,8 @@ const open = defineModel<boolean>('open', { default: false })
 const props = withDefaults(
   defineProps<{
     editingCourse?: CourseItem | null
+    editingTemplate?: WizardTemplateOption | null
+    templateOnly?: boolean
     initialTemplate?: WizardTemplateOption | null
     companies: WizardCompanyOption[]
     lecturers: WizardLecturerOption[]
@@ -72,12 +74,15 @@ const props = withDefaults(
   }>(),
   {
     editingCourse: null,
+    editingTemplate: null,
+    templateOnly: false,
     initialTemplate: null,
   },
 )
 
 const emit = defineEmits<{
   saved: [course: CourseItem]
+  templateSaved: []
 }>()
 
 const { locale, t } = useLocale()
@@ -109,6 +114,7 @@ const saveAsTemplate = ref(false)
 const targetStatus = ref<CourseStatus>('published')
 
 const isEditing = computed(() => Boolean(props.editingCourse))
+const isTemplateMode = computed(() => props.templateOnly || Boolean(props.editingTemplate))
 
 function makeDefaultSession(): DraftSession {
   const start = addBerlinDays(formatBerlinDate(), 21)
@@ -203,6 +209,15 @@ function resetForm() {
     return
   }
 
+  if (props.editingTemplate) {
+    applyTemplate(props.editingTemplate)
+    companyId.value = props.editingTemplate.companyId
+    lecturerId.value = SENTINEL_NONE
+    saveAsTemplate.value = false
+    targetStatus.value = 'draft'
+    return
+  }
+
   title.value = ''
   description.value = ''
   companyId.value = isCompany.value ? (user.value?.companyId ?? '') : (props.companies[0]?.id ?? '')
@@ -236,8 +251,23 @@ watch(
   },
 )
 
+watch(companyId, (nextId) => {
+  if (
+    !open.value ||
+    isEditing.value ||
+    Boolean(props.editingTemplate) ||
+    selectedTemplateId.value !== SENTINEL_NONE
+  ) {
+    return
+  }
+  const matched = props.companies.find((co) => co.id === nextId)
+  if (matched && accessType.value === 'company_credentials') {
+    credentialsProvided.value = Boolean(matched.defaultHasCredentials)
+  }
+})
+
 watch(selectedTemplateId, (nextId) => {
-  if (!open.value || isEditing.value || nextId === SENTINEL_NONE) return
+  if (!open.value || isEditing.value || isTemplateMode.value || nextId === SENTINEL_NONE) return
   const tpl = props.templates.find((item) => item.id === nextId)
   if (tpl) applyTemplate(tpl)
 })
@@ -405,7 +435,11 @@ function validateStep(current: 1 | 2 | 3): string | null {
         ? 'Please enter a valid payout override value.'
         : 'Bitte gib einen gültigen Vergütungswert ein.'
     }
-    if (targetStatus.value === 'assigned' && lecturerId.value === SENTINEL_NONE) {
+    if (
+      !isTemplateMode.value &&
+      targetStatus.value === 'assigned' &&
+      lecturerId.value === SENTINEL_NONE
+    ) {
       return locale.value === 'en'
         ? 'Select a lecturer when assigning directly.'
         : 'Für eine direkte Zuweisung muss ein Dozent gewählt werden.'
@@ -442,6 +476,69 @@ async function handleSubmit() {
   errorMsg.value = null
   submitting.value = true
 
+  const normalizedSessions = sessions.value.map((s) => ({
+    startDate: s.startDate,
+    endDate: s.endDate,
+    startTime: s.startTime || '09:00',
+    endTime: s.endTime || '17:00',
+    label: s.label.trim(),
+  }))
+
+  if (isTemplateMode.value) {
+    const templatePayload: Record<string, unknown> = {
+      companyId: isAdmin.value ? companyId.value : undefined,
+      title: title.value.trim(),
+      description: description.value.trim(),
+      requiresExam: requiresExam.value,
+      requiresCertification: requiresCertification.value,
+      accessType: accessType.value,
+      credentialsProvided:
+        accessType.value === 'company_credentials' ? credentialsProvided.value : false,
+      meetingLink: accessType.value === 'meeting_link' ? meetingLink.value.trim() || null : null,
+      companyPriceCents: parsedPriceCents.value ?? 0,
+      defaultSessions: normalizedSessions,
+    }
+    if (isAdmin.value) {
+      templatePayload.lecturerPayoutOverrideMode = lecturerPayoutMode.value
+      templatePayload.lecturerPayoutOverrideValue =
+        lecturerPayoutMode.value === 'auto' ? null : parsedPayoutValue.value
+      templatePayload.internalNotes = internalNotes.value.trim()
+    }
+    try {
+      if (props.editingTemplate) {
+        await $fetch(`/api/templates/${props.editingTemplate.id}`, {
+          method: 'PUT',
+          body: templatePayload,
+        })
+      } else {
+        await $fetch('/api/templates', {
+          method: 'POST',
+          body: templatePayload,
+        })
+      }
+      toast.add({
+        color: 'success',
+        title: props.editingTemplate
+          ? locale.value === 'en'
+            ? 'Template updated.'
+            : 'Vorlage aktualisiert.'
+          : locale.value === 'en'
+            ? 'Template created.'
+            : 'Vorlage angelegt.',
+      })
+      emit('templateSaved')
+      open.value = false
+    } catch (err) {
+      const e = err as { data?: { message?: string; statusMessage?: string }; message?: string }
+      const msg = e?.data?.message ?? e?.data?.statusMessage ?? e?.message ?? 'Save failed'
+      errorMsg.value = msg
+      toast.add({ color: 'error', title: msg })
+    } finally {
+      submitting.value = false
+    }
+    return
+  }
+
   const resolvedLecturerId =
     targetStatus.value === 'published'
       ? null
@@ -462,13 +559,7 @@ async function handleSubmit() {
       accessType.value === 'company_credentials' ? credentialsProvided.value : false,
     meetingLink: accessType.value === 'meeting_link' ? meetingLink.value.trim() || null : null,
     companyPriceCents: parsedPriceCents.value ?? 0,
-    sessions: sessions.value.map((s) => ({
-      startDate: s.startDate,
-      endDate: s.endDate,
-      startTime: s.startTime || '09:00',
-      endTime: s.endTime || '17:00',
-      label: s.label.trim(),
-    })),
+    sessions: normalizedSessions,
   }
 
   if (isAdmin.value) {
@@ -529,7 +620,17 @@ const wizardSteps = computed(() => [
   <UModal
     v-model:open="open"
     :title="
-      isEditing ? t('common.edit') + ' — ' + editingCourse?.courseCode : t('courses.newCourse')
+      isTemplateMode
+        ? editingTemplate
+          ? locale === 'en'
+            ? `Edit template — ${editingTemplate.title}`
+            : `Vorlage bearbeiten — ${editingTemplate.title}`
+          : locale === 'en'
+            ? 'New template'
+            : 'Vorlage anlegen'
+        : isEditing
+          ? t('common.edit') + ' — ' + editingCourse?.courseCode
+          : t('courses.newCourse')
     "
     :description="wizardSteps[step - 1]?.label"
     :ui="{ content: 'sm:max-w-3xl' }"
@@ -580,7 +681,7 @@ const wizardSteps = computed(() => [
         <!-- Step 1: Basics & Template -->
         <div v-show="step === 1" class="space-y-4">
           <UFormField
-            v-if="!isEditing && templates.length > 0"
+            v-if="!isEditing && !isTemplateMode && templates.length > 0"
             :label="t('courses.createFromTemplate')"
           >
             <USelect
@@ -782,7 +883,7 @@ const wizardSteps = computed(() => [
             </div>
           </div>
 
-          <UFormField :label="t('common.status')">
+          <UFormField v-if="!isTemplateMode" :label="t('common.status')">
             <USelect
               v-model="targetStatus"
               :items="statusOptions"
@@ -792,7 +893,7 @@ const wizardSteps = computed(() => [
           </UFormField>
 
           <UFormField
-            v-if="targetStatus === 'assigned' || targetStatus === 'draft'"
+            v-if="!isTemplateMode && (targetStatus === 'assigned' || targetStatus === 'draft')"
             :label="t('courses.forceAssignLecturer')"
           >
             <USelect v-model="lecturerId" :items="lecturerItems" value-key="value" class="w-full" />
@@ -803,7 +904,7 @@ const wizardSteps = computed(() => [
           </UFormField>
 
           <UCheckbox
-            v-if="!isEditing"
+            v-if="!isEditing && !isTemplateMode"
             v-model="saveAsTemplate"
             :label="t('courses.saveAsTemplate')"
           />
@@ -828,7 +929,7 @@ const wizardSteps = computed(() => [
             :loading="submitting"
             @click="handleSubmit"
           >
-            {{ isEditing ? t('common.save') : t('common.create') }}
+            {{ isEditing || editingTemplate ? t('common.save') : t('common.create') }}
           </UButton>
         </div>
       </div>

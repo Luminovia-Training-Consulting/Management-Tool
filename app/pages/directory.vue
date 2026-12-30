@@ -298,14 +298,20 @@ async function submitCreateUser() {
     if (newUser.payoutMode === 'percent') {
       const n = Number(newUser.payoutRaw.replace(',', '.'))
       if (!Number.isFinite(n) || n < 0 || n > 100) {
-        toast.add({ color: 'error', title: 'Invalid percentage' })
+        toast.add({
+          color: 'error',
+          title: locale.value === 'en' ? 'Invalid percentage' : 'Ungültiger Prozentsatz',
+        })
         return
       }
       payoutValue = Math.round(n * 100)
     } else {
       const res = euroToCentsSchema.safeParse(newUser.payoutRaw)
       if (!res.success) {
-        toast.add({ color: 'error', title: 'Invalid euro amount' })
+        toast.add({
+          color: 'error',
+          title: locale.value === 'en' ? 'Invalid euro amount' : 'Ungültiger Euro-Betrag',
+        })
         return
       }
       payoutValue = res.data
@@ -757,7 +763,7 @@ async function submitCompany() {
               {{ t('directory.defaultCredentials') }}
             </UBadge>
             <UBadge v-else color="neutral" variant="subtle" size="sm" class="rounded-full">
-              {{ t('courses.accessMeetingLink') }}
+              {{ locale === 'en' ? 'Per-course access' : 'Zugangsdaten pro Kurs' }}
             </UBadge>
 
             <UButton

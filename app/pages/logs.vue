@@ -293,7 +293,15 @@ async function flushOutbox() {
             >
               <span class="truncate font-medium text-[var(--lum-fg)]">{{ entry.actorEmail }}</span>
               <UBadge color="neutral" variant="subtle" size="xs" class="rounded-full">
-                {{ entry.actorRole }}
+                {{
+                  entry.actorRole === 'system'
+                    ? 'System'
+                    : entry.actorRole === 'admin' ||
+                        entry.actorRole === 'lecturer' ||
+                        entry.actorRole === 'company'
+                      ? t(`roles.${entry.actorRole}`)
+                      : entry.actorRole
+                }}
               </UBadge>
             </div>
           </article>
@@ -343,7 +351,7 @@ async function flushOutbox() {
                 <th
                   class="px-4 py-2 text-right font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
                 >
-                  Attempts
+                  {{ locale === 'en' ? 'Attempts' : 'Versuche' }}
                 </th>
               </tr>
             </thead>
