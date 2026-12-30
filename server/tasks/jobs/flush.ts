@@ -1,4 +1,5 @@
 import nodemailer from 'nodemailer'
+import { enqueueDueCourseReminders } from '../../dao/courses.dao'
 import { claimDueJobs, markJobCompleted, markJobFailed } from '../../dao/jobs.dao'
 import { getDb } from '../../db/client'
 
@@ -37,18 +38,28 @@ function createMailer() {
 export default defineTask({
   meta: {
     name: 'jobs:flush',
-    description: 'Flush due outbox email and background jobs from SQLite',
+    description: 'Enqueue due course reminders and flush due outbox email jobs from SQLite',
   },
   async run() {
     const { db } = getDb()
     const now = new Date()
     const nowIso = now.toISOString()
-    const lockUntilIso = new Date(now.getTime() + LOCK_DURATION_MS).toISOString()
 
+    // Enqueue 7-day lecturer reminders before claiming due jobs.
+    const reminders = enqueueDueCourseReminders(nowIso, db)
+
+    const lockUntilIso = new Date(now.getTime() + LOCK_DURATION_MS).toISOString()
     // Claim batch synchronously inside an IMMEDIATE transaction.
     const dueJobs = claimDueJobs(db, { nowIso, lockUntilIso, limit: 25 })
     if (dueJobs.length === 0) {
-      return { result: { claimed: 0, completed: 0, failed: 0 } }
+      return {
+        result: {
+          remindersEnqueued: reminders.enqueued,
+          claimed: 0,
+          completed: 0,
+          failed: 0,
+        },
+      }
     }
 
     const mailer = createMailer()
@@ -59,17 +70,19 @@ export default defineTask({
       const doneAtIso = new Date().toISOString()
       try {
         if (job.type === 'email:send') {
-          if (!mailer) {
-            throw new Error('SMTP_HOST is not configured')
-          }
           const payload = JSON.parse(job.payloadJson) as EmailJobPayload
-          await mailer.transport.sendMail({
-            from: mailer.from,
-            to: payload.to,
-            subject: payload.subject,
-            text: payload.text,
-            html: payload.html,
-          })
+          if (!mailer) {
+            // Simulate delivery cleanly in dev/test when SMTP_HOST is unset.
+            console.info(`[outbox-dev] email:send -> ${payload.to} | ${payload.subject}`)
+          } else {
+            await mailer.transport.sendMail({
+              from: mailer.from,
+              to: payload.to,
+              subject: payload.subject,
+              text: payload.text,
+              html: payload.html,
+            })
+          }
         } else {
           throw new Error(`Unsupported job type: ${job.type}`)
         }
@@ -85,6 +98,13 @@ export default defineTask({
       }
     }
 
-    return { result: { claimed: dueJobs.length, completed, failed } }
+    return {
+      result: {
+        remindersEnqueued: reminders.enqueued,
+        claimed: dueJobs.length,
+        completed,
+        failed,
+      },
+    }
   },
 })

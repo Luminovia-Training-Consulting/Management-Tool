@@ -1,0 +1,137 @@
+PROPRIETARY SOURCE-AVAILABLE LICENSE ("OPEN CODE")
+Copyright (c) 2026 Luminovia Training & Consulting. All Rights Reserved.
+
+================================================================================
+ENGLISH VERSION
+================================================================================
+
+NOTICE: THIS REPOSITORY IS SOURCE-AVAILABLE ("OPEN CODE") ONLY.
+IT IS NOT OPEN SOURCE SOFTWARE.
+
+This software and all accompanying source code, documentation, database schemas,
+migrations, design tokens, assets, and configuration files (collectively, the
+"Software") are made publicly or privately viewable solely for inspection,
+transparency, and review purposes.
+
+This Software is NOT licensed under any Open Source Initiative (OSI) approved
+license or any permissive, copyleft, or public-domain license.
+
+1. NO LICENSE OR USAGE RIGHTS GRANTED
+Except for viewing and reading the Software as directly displayed in this
+repository, NO license, right, title, or interest of any kind is granted to you,
+whether expressly, by implication, by estoppel, or otherwise, under copyright,
+patent, trademark, trade secret, or any other intellectual property law.
+
+Without prior express written authorization signed by Luminovia Training &
+Consulting, you may NOT:
+  (a) use, run, execute, compile, or operate the Software in any environment
+      (including local, staging, testing, internal, or production use);
+  (b) copy, reproduce, mirror, download, archive, or store copies of the
+      Software beyond standard temporary caching required to view this
+      repository;
+  (c) modify, adapt, translate, merge, refactor, or create derivative works
+      based on the Software;
+  (d) fork this repository for commercial, business, competitive, or production
+      use, or use any portion of the Software to build a competing product or
+      service;
+  (e) distribute, publish, transmit, sell, rent, lease, lend, sublicense, or
+      otherwise transfer the Software or any derivative work to any third party;
+  (f) deploy, host, or make the Software available as a hosted application,
+      SaaS platform, managed service, or internal enterprise tool;
+  (g) remove, alter, or obscure any copyright, ownership, or confidentiality
+      notice contained in or associated with the Software.
+
+2. RESERVATION OF RIGHTS
+All right, title, and interest in and to the Software remain exclusively with
+Luminovia Training & Consulting. All rights not expressly granted herein are
+reserved.
+
+3. CONTRIBUTIONS
+No unauthorized submission of issues, pull requests, patches, or feedback grants
+any contributor any ownership interest or license to use the Software. Any
+authorized contribution requires prior written agreement with Luminovia Training
+& Consulting.
+
+4. NO WARRANTY & LIMITATION OF LIABILITY
+To the maximum extent permitted by applicable law, the Software is provided for
+viewing "AS IS" without warranty of any kind, express or implied, including
+without limitation warranties of merchantability, fitness for a particular
+purpose, accuracy, or non-infringement. In no event shall Luminovia Training &
+Consulting be liable for any direct, indirect, incidental, special, exemplary,
+or consequential damages arising out of or relating to access to or any
+unauthorized use of the Software.
+
+5. COMMERCIAL LICENSING & AUTHORIZATION
+To request written authorization, a commercial license, or deployment rights,
+please contact Luminovia Training & Consulting.
+
+================================================================================
+DEUTSCHE FASSUNG (GERMAN VERSION)
+================================================================================
+
+HINWEIS: DIESES REPOSITORY IST AUSSCHLIESSLICH SOURCE-AVAILABLE ("OPEN CODE").
+ES HANDELT SICH NICHT UM OPEN-SOURCE-SOFTWARE.
+
+Diese Software sowie sämtliche zugehörigen Quelltexte, Dokumentationen,
+Datenbankschemata, Migrationen, Design-Tokens, Assets und Konfigurationsdateien
+(nachfolgend gemeinsam die „Software“) werden ausschließlich zur Ansicht,
+Einsichtnahme und Prüfung (Inspection) bereitgestellt.
+
+Diese Software steht unter KEINER von der Open Source Initiative (OSI)
+anerkannten Lizenz und unter keiner freien, Copyleft- oder Public-Domain-Lizenz.
+
+1. KEINE LIZENZ- ODER NUTZUNGSRECHTE EINGERÄUMT
+Mit Ausnahme der bloßen Ansicht und Lektüre der Software direkt in diesem
+Repository werden Ihnen KEINERLEI Lizenz-, Nutzungs-, Eigentums- oder sonstige
+Rechte – weder ausdrücklich noch stillschweigend – nach Urheber-, Patent-,
+Marken-, Geschäftsgeheimnis- oder sonstigem Recht des geistigen Eigentums
+eingeräumt.
+
+Ohne vorherige ausdrückliche schriftliche Genehmigung von Luminovia Training &
+Consulting ist es Ihnen UNTERSAGT:
+  (a) die Software in irgendeiner Umgebung zu nutzen, auszuführen, zu
+      kompilieren oder zu betreiben (einschließlich lokaler Nutzung, Staging,
+      Testing, interner oder produktiver Nutzung);
+  (b) die Software zu kopieren, zu vervielfältigen, zu spiegeln, herunterzuladen,
+      zu archivieren oder dauerhaft zu speichern (über das technisch zwingend
+      erforderliche temporäre Caching zur reinen Ansicht hinaus);
+  (c) die Software zu verändern, anzupassen, zu übersetzen, zusammenzuführen,
+      umzustrukturieren oder abgeleitete Werke zu erstellen;
+  (d) dieses Repository für kommerzielle, geschäftliche, wettbewerbsbezogene
+      oder produktive Zwecke zu forken oder Teile der Software zur Entwicklung
+      eigener oder konkurrierender Produkte oder Dienste zu verwenden;
+  (e) die Software oder abgeleitete Werke zu verbreiten, zu veröffentlichen, zu
+      übertragen, zu verkaufen, zu vermieten, zu verpachten, zu verleihen,
+      unterzulizenzieren oder Dritten sonst wie zugänglich zu machen;
+  (f) die Software als gehostete Anwendung, SaaS-Plattform, Managed Service oder
+      internes Unternehmenstool zu deployen, zu hosten oder bereitzustellen;
+  (g) Urheberrechts-, Eigentums- oder Schutzrechtsvermerke in oder im
+      Zusammenhang mit der Software zu entfernen, zu verändern oder unkenntlich
+      zu machen.
+
+2. RECHTEVORBEHALT
+Sämtliche Eigentums-, Urheber- und Schutzrechte an der Software verbleiben
+ausschließlich bei Luminovia Training & Consulting. Alle hierin nicht
+ausdrücklich eingeräumten Rechte bleiben vorbehalten.
+
+3. BEITRÄGE (CONTRIBUTIONS)
+Durch die Einreichung von Issues, Pull Requests, Patches oder Feedback entstehen
+keinerlei Eigentums-, Lizenz- oder Nutzungsrechte an der Software. Jeder Beitrag
+setzt eine vorherige schriftliche Vereinbarung mit Luminovia Training &
+Consulting voraus.
+
+4. GEWÄHRLEISTUNGSAUSSCHLUSS & HAFTUNG
+Soweit gesetzlich zulässig, wird die Software ausschließlich zur Ansicht „WIE
+BESEHEN“ (AS IS) ohne jegliche ausdrückliche oder stillschweigende
+Gewährleistung bereitgestellt, insbesondere ohne Gewährleistung für
+Marktgängigkeit, Eignung für einen bestimmten Zweck, Fehlerfreiheit oder
+Nichtverletzung von Rechten Dritter. Luminovia Training & Consulting haftet –
+soweit gesetzlich zulässig – nicht für direkte, indirekte, zufällige,
+besondere oder Folgeschäden im Zusammenhang mit dem Zugriff auf die Software
+oder ihrer unbefugten Nutzung.
+
+5. LIZENZANFRAGEN & GENEHMIGUNGEN
+Für schriftliche Genehmigungen, kommerzielle Lizenzen oder Einsatzrechte wenden
+Sie sich bitte an Luminovia Training & Consulting.
+
+Copyright (c) 2026 Luminovia Training & Consulting. All Rights Reserved.

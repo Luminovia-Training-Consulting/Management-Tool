@@ -1,0 +1,66 @@
+import { z } from 'zod'
+import { luminoviaToneSchema, payoutModeSchema, userRoleSchema } from './common'
+
+export const loginSchema = z.object({
+  email: z.string().trim().email('Please enter a valid email address'),
+  password: z.string().min(1, 'Password is required'),
+})
+export type LoginInput = z.infer<typeof loginSchema>
+
+export const createUserSchema = z.object({
+  email: z.string().trim().email('Please enter a valid email address'),
+  name: z.string().trim().min(2).max(120),
+  role: userRoleSchema,
+  password: z.string().min(8, 'Password must be at least 8 characters').max(200),
+  companyId: z.string().trim().min(1).nullable().optional(),
+  headline: z.string().trim().max(200).optional(),
+  phone: z.string().trim().max(60).optional(),
+  payoutMode: payoutModeSchema.optional(),
+  payoutValue: z.number().int().min(0).optional(),
+})
+export type CreateUserInput = z.infer<typeof createUserSchema>
+
+export const updateLecturerProfileSchema = z.object({
+  name: z.string().trim().min(2).max(120).optional(),
+  headline: z.string().trim().max(200).default(''),
+  bio: z.string().trim().max(4000).default(''),
+  qualificationsText: z.string().trim().max(4000).default(''),
+  skills: z.array(z.string().trim().min(1).max(60)).max(40).default([]),
+  phone: z.string().trim().max(60).default(''),
+  city: z.string().trim().max(120).default(''),
+  website: z.string().trim().max(300).default(''),
+})
+export type UpdateLecturerProfileInput = z.infer<typeof updateLecturerProfileSchema>
+
+export const updateLecturerPayoutSchema = z.object({
+  payoutMode: payoutModeSchema,
+  payoutValue: z.number().int().min(0).max(100_000_000),
+})
+export type UpdateLecturerPayoutInput = z.infer<typeof updateLecturerPayoutSchema>
+
+export const createCompanySchema = z.object({
+  code: z
+    .string()
+    .trim()
+    .min(2)
+    .max(24)
+    .regex(/^[A-Za-z0-9-]+$/, 'Code may only contain letters, digits, and hyphens'),
+  name: z.string().trim().min(2).max(160),
+  labelTone: luminoviaToneSchema.default('blue'),
+  contactPerson: z.string().trim().min(2).max(120),
+  contactEmail: z.string().trim().email(),
+  phone: z.string().trim().max(60).default(''),
+  website: z.string().trim().max(300).nullable().optional(),
+  address: z.string().trim().max(300).nullable().optional(),
+  defaultHasCredentials: z.boolean().default(false),
+})
+export type CreateCompanyInput = z.infer<typeof createCompanySchema>
+
+export const updateCompanySchema = createCompanySchema.partial()
+export type UpdateCompanyInput = z.infer<typeof updateCompanySchema>
+
+export const blockLecturerSchema = z.object({
+  lecturerId: z.string().trim().min(1),
+  reason: z.string().trim().max(500).default(''),
+})
+export type BlockLecturerInput = z.infer<typeof blockLecturerSchema>

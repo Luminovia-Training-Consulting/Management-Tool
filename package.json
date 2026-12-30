@@ -1,6 +1,7 @@
 {
   "name": "luminovia-management-tool",
   "private": true,
+  "license": "UNLICENSED",
   "type": "module",
   "scripts": {
     "dev": "bun --bun nuxt dev",

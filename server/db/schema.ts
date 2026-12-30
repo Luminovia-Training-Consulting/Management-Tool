@@ -1,16 +1,347 @@
-import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 
-export const users = sqliteTable('users', {
+export const LABEL_TONES = [
+  'blue',
+  'sky',
+  'mint',
+  'yellow',
+  'peach',
+  'lilac',
+  'pink',
+  'slate',
+] as const
+
+export const companies = sqliteTable('companies', {
   id: text('id').primaryKey(),
-  email: text('email').notNull().unique(),
+  code: text('code').notNull().unique(),
   name: text('name').notNull(),
-  role: text('role', { enum: ['admin', 'lecturer', 'company'] }).notNull(),
-  passwordHash: text('password_hash').notNull(),
-  sessionVersion: integer('session_version').notNull().default(1),
-  icsToken: text('ics_token').unique(),
+  labelTone: text('label_tone', { enum: LABEL_TONES }).notNull().default('blue'),
+  contactPerson: text('contact_person').notNull(),
+  contactEmail: text('contact_email').notNull(),
+  phone: text('phone').notNull().default(''),
+  website: text('website'),
+  address: text('address'),
+  defaultHasCredentials: integer('default_has_credentials', { mode: 'boolean' })
+    .notNull()
+    .default(false),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 })
+
+export const users = sqliteTable(
+  'users',
+  {
+    id: text('id').primaryKey(),
+    email: text('email').notNull().unique(),
+    name: text('name').notNull(),
+    role: text('role', { enum: ['admin', 'lecturer', 'company'] }).notNull(),
+    companyId: text('company_id').references(() => companies.id, { onDelete: 'set null' }),
+    passwordHash: text('password_hash').notNull(),
+    isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),
+    sessionVersion: integer('session_version').notNull().default(1),
+    icsToken: text('ics_token').unique(),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    index('users_role_idx').on(table.role),
+    index('users_company_idx').on(table.companyId),
+  ],
+)
+
+export const lecturerProfiles = sqliteTable('lecturer_profiles', {
+  userId: text('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  headline: text('headline').notNull().default(''),
+  bio: text('bio').notNull().default(''),
+  qualificationsText: text('qualifications_text').notNull().default(''),
+  skillsJson: text('skills_json').notNull().default('[]'),
+  phone: text('phone').notNull().default(''),
+  city: text('city').notNull().default(''),
+  website: text('website').notNull().default(''),
+  payoutMode: text('payout_mode', { enum: ['percent', 'fixed', 'daily'] })
+    .notNull()
+    .default('percent'),
+  payoutValue: integer('payout_value').notNull().default(5000),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+})
+
+export const companyLecturerBlocks = sqliteTable(
+  'company_lecturer_blocks',
+  {
+    id: text('id').primaryKey(),
+    companyId: text('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    lecturerId: text('lecturer_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    reason: text('reason').notNull().default(''),
+    createdByUserId: text('created_by_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('company_lecturer_blocks_unique_idx').on(table.companyId, table.lecturerId),
+  ],
+)
+
+export const courseTemplates = sqliteTable(
+  'course_templates',
+  {
+    id: text('id').primaryKey(),
+    companyId: text('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    createdByUserId: text('created_by_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    title: text('title').notNull(),
+    description: text('description').notNull(),
+    requiresExam: integer('requires_exam', { mode: 'boolean' }).notNull().default(false),
+    requiresCertification: integer('requires_certification', { mode: 'boolean' })
+      .notNull()
+      .default(false),
+    accessType: text('access_type', { enum: ['company_credentials', 'meeting_link'] })
+      .notNull()
+      .default('company_credentials'),
+    credentialsProvided: integer('credentials_provided', { mode: 'boolean' })
+      .notNull()
+      .default(false),
+    meetingLink: text('meeting_link'),
+    companyPriceCents: integer('company_price_cents').notNull().default(0),
+    lecturerPayoutOverrideMode: text('lecturer_payout_override_mode', {
+      enum: ['auto', 'percent', 'fixed', 'daily'],
+    })
+      .notNull()
+      .default('auto'),
+    lecturerPayoutOverrideValue: integer('lecturer_payout_override_value'),
+    defaultSessionsJson: text('default_sessions_json').notNull().default('[]'),
+    internalNotes: text('internal_notes').notNull().default(''),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [index('course_templates_company_idx').on(table.companyId)],
+)
+
+export const courses = sqliteTable(
+  'courses',
+  {
+    id: text('id').primaryKey(),
+    courseCode: text('course_code').notNull().unique(),
+    companyId: text('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    lecturerId: text('lecturer_id').references(() => users.id, { onDelete: 'set null' }),
+    templateId: text('template_id').references(() => courseTemplates.id, { onDelete: 'set null' }),
+    title: text('title').notNull(),
+    description: text('description').notNull(),
+    status: text('status', {
+      enum: ['draft', 'published', 'assigned', 'completed', 'cancelled'],
+    })
+      .notNull()
+      .default('draft'),
+    requiresExam: integer('requires_exam', { mode: 'boolean' }).notNull().default(false),
+    requiresCertification: integer('requires_certification', { mode: 'boolean' })
+      .notNull()
+      .default(false),
+    accessType: text('access_type', { enum: ['company_credentials', 'meeting_link'] })
+      .notNull()
+      .default('company_credentials'),
+    credentialsProvided: integer('credentials_provided', { mode: 'boolean' })
+      .notNull()
+      .default(false),
+    meetingLink: text('meeting_link'),
+    companyPriceCents: integer('company_price_cents').notNull().default(0),
+    lecturerPayoutMode: text('lecturer_payout_mode', {
+      enum: ['auto', 'percent', 'fixed', 'daily'],
+    })
+      .notNull()
+      .default('auto'),
+    lecturerPayoutValue: integer('lecturer_payout_value'),
+    lecturerFeeCents: integer('lecturer_fee_cents').notNull().default(0),
+    internalNotes: text('internal_notes').notNull().default(''),
+    firstStartDate: text('first_start_date').notNull(),
+    lastEndDate: text('last_end_date').notNull(),
+    totalDays: integer('total_days').notNull().default(1),
+    termsConfirmedAt: text('terms_confirmed_at'),
+    reminderSentAt: text('reminder_sent_at'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    index('courses_company_start_idx').on(table.companyId, table.firstStartDate),
+    index('courses_lecturer_start_idx').on(table.lecturerId, table.firstStartDate),
+    index('courses_status_start_idx').on(table.status, table.firstStartDate),
+  ],
+)
+
+export const courseSessions = sqliteTable(
+  'course_sessions',
+  {
+    id: text('id').primaryKey(),
+    courseId: text('course_id')
+      .notNull()
+      .references(() => courses.id, { onDelete: 'cascade' }),
+    startDate: text('start_date').notNull(),
+    endDate: text('end_date').notNull(),
+    startTime: text('start_time').notNull().default('09:00'),
+    endTime: text('end_time').notNull().default('17:00'),
+    label: text('label').notNull().default(''),
+    sortOrder: integer('sort_order').notNull().default(0),
+  },
+  (table) => [index('course_sessions_course_start_idx').on(table.courseId, table.startDate)],
+)
+
+export const files = sqliteTable(
+  'files',
+  {
+    id: text('id').primaryKey(),
+    ownerUserId: text('owner_user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    companyId: text('company_id').references(() => companies.id, { onDelete: 'set null' }),
+    courseId: text('course_id').references(() => courses.id, { onDelete: 'set null' }),
+    category: text('category', { enum: ['cv', 'qualification', 'invoice', 'material'] }).notNull(),
+    label: text('label').notNull().default(''),
+    originalName: text('original_name').notNull(),
+    storedName: text('stored_name').notNull().unique(),
+    mimeType: text('mime_type').notNull(),
+    sizeBytes: integer('size_bytes').notNull(),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    index('files_owner_cat_idx').on(table.ownerUserId, table.category),
+    index('files_course_idx').on(table.courseId),
+  ],
+)
+
+export const invoices = sqliteTable(
+  'invoices',
+  {
+    id: text('id').primaryKey(),
+    invoiceNumber: text('invoice_number').notNull(),
+    lecturerId: text('lecturer_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    courseId: text('course_id').references(() => courses.id, { onDelete: 'set null' }),
+    fileId: text('file_id').references(() => files.id, { onDelete: 'set null' }),
+    amountCents: integer('amount_cents').notNull(),
+    status: text('status', { enum: ['open', 'paid', 'rejected'] })
+      .notNull()
+      .default('open'),
+    notes: text('notes').notNull().default(''),
+    paidAt: text('paid_at'),
+    paidByUserId: text('paid_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    index('invoices_lecturer_idx').on(table.lecturerId),
+    index('invoices_status_idx').on(table.status),
+  ],
+)
+
+export const ratings = sqliteTable(
+  'ratings',
+  {
+    id: text('id').primaryKey(),
+    lecturerId: text('lecturer_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    companyId: text('company_id').references(() => companies.id, { onDelete: 'set null' }),
+    courseId: text('course_id').references(() => courses.id, { onDelete: 'set null' }),
+    authorUserId: text('author_user_id').references(() => users.id, { onDelete: 'set null' }),
+    authorName: text('author_name').notNull(),
+    stars: integer('stars').notNull(),
+    comment: text('comment').notNull(),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    index('ratings_lecturer_idx').on(table.lecturerId),
+    index('ratings_company_idx').on(table.companyId),
+  ],
+)
+
+export const supportTickets = sqliteTable(
+  'support_tickets',
+  {
+    id: text('id').primaryKey(),
+    ticketCode: text('ticket_code').notNull().unique(),
+    authorUserId: text('author_user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    subject: text('subject').notNull(),
+    category: text('category', { enum: ['course', 'billing', 'technical', 'account'] })
+      .notNull()
+      .default('course'),
+    priority: text('priority', { enum: ['normal', 'high'] })
+      .notNull()
+      .default('normal'),
+    status: text('status', { enum: ['open', 'in_progress', 'resolved', 'closed'] })
+      .notNull()
+      .default('open'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    index('support_tickets_author_idx').on(table.authorUserId),
+    index('support_tickets_status_idx').on(table.status),
+  ],
+)
+
+export const supportMessages = sqliteTable(
+  'support_messages',
+  {
+    id: text('id').primaryKey(),
+    ticketId: text('ticket_id')
+      .notNull()
+      .references(() => supportTickets.id, { onDelete: 'cascade' }),
+    authorUserId: text('author_user_id').references(() => users.id, { onDelete: 'set null' }),
+    authorName: text('author_name').notNull(),
+    authorRole: text('author_role').notNull(),
+    body: text('body').notNull(),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [index('support_messages_ticket_idx').on(table.ticketId)],
+)
+
+export const wikiArticles = sqliteTable('wiki_articles', {
+  id: text('id').primaryKey(),
+  slug: text('slug').notNull().unique(),
+  category: text('category', {
+    enum: ['workflow', 'lecturers', 'companies', 'billing', 'import_export'],
+  }).notNull(),
+  tone: text('tone', { enum: LABEL_TONES }).notNull().default('blue'),
+  titleDe: text('title_de').notNull(),
+  titleEn: text('title_en').notNull(),
+  summaryDe: text('summary_de').notNull(),
+  summaryEn: text('summary_en').notNull(),
+  bodyDe: text('body_de').notNull(),
+  bodyEn: text('body_en').notNull(),
+  sortOrder: integer('sort_order').notNull().default(0),
+  updatedAt: text('updated_at').notNull(),
+})
+
+export const auditLogs = sqliteTable(
+  'audit_logs',
+  {
+    id: text('id').primaryKey(),
+    actorUserId: text('actor_user_id'),
+    actorEmail: text('actor_email').notNull(),
+    actorRole: text('actor_role').notNull(),
+    action: text('action').notNull(),
+    entityType: text('entity_type').notNull(),
+    entityId: text('entity_id').notNull(),
+    summary: text('summary').notNull(),
+    detailsJson: text('details_json').notNull().default('{}'),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [index('audit_logs_created_idx').on(table.createdAt)],
+)
 
 export const jobs = sqliteTable(
   'jobs',
@@ -32,7 +363,21 @@ export const jobs = sqliteTable(
   (table) => [index('jobs_due_idx').on(table.status, table.runAfter, table.lockedUntil)],
 )
 
+export type CompanyRow = typeof companies.$inferSelect
+export type NewCompanyRow = typeof companies.$inferInsert
 export type UserRow = typeof users.$inferSelect
 export type NewUserRow = typeof users.$inferInsert
+export type LecturerProfileRow = typeof lecturerProfiles.$inferSelect
+export type CompanyLecturerBlockRow = typeof companyLecturerBlocks.$inferSelect
+export type CourseTemplateRow = typeof courseTemplates.$inferSelect
+export type CourseRow = typeof courses.$inferSelect
+export type CourseSessionRow = typeof courseSessions.$inferSelect
+export type FileRow = typeof files.$inferSelect
+export type InvoiceRow = typeof invoices.$inferSelect
+export type RatingRow = typeof ratings.$inferSelect
+export type SupportTicketRow = typeof supportTickets.$inferSelect
+export type SupportMessageRow = typeof supportMessages.$inferSelect
+export type WikiArticleRow = typeof wikiArticles.$inferSelect
+export type AuditLogRow = typeof auditLogs.$inferSelect
 export type JobRow = typeof jobs.$inferSelect
 export type NewJobRow = typeof jobs.$inferInsert

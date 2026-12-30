@@ -1,0 +1,544 @@
+<script setup lang="ts">
+import {
+  LUMINOVIA_TONES,
+  type FileCategory,
+  type LuminoviaTone,
+  type PayoutModeType,
+} from '#shared/schemas/common'
+import { formatPayoutRule } from '#shared/utils/money'
+
+interface ProfileResponse {
+  user: {
+    id: string
+    email: string
+    name: string
+    role: 'admin' | 'lecturer' | 'company'
+    companyId: string | null
+    companyName: string | null
+    icsToken?: string | null
+    payoutMode?: PayoutModeType
+    payoutValue?: number
+  }
+  company: {
+    id: string
+    code: string
+    name: string
+    labelTone: LuminoviaTone
+    contactPerson: string
+    contactEmail: string
+    phone: string
+    website: string | null
+    address: string | null
+    defaultHasCredentials: boolean
+  } | null
+  lecturerProfile: {
+    headline: string
+    bio: string
+    qualificationsText: string
+    skills: string[]
+    phone: string
+    city: string
+    website: string
+    payoutMode: PayoutModeType
+    payoutValue: number
+  } | null
+}
+
+interface UserFile {
+  id: string
+  category: FileCategory
+  label: string
+  originalName: string
+  sizeBytes: number
+  createdAt: string
+}
+
+const { locale, t } = useLocale()
+const { isAdmin, isLecturer, isCompany, refreshSession } = useAuthSession()
+const toast = useToast()
+const config = useRuntimeConfig()
+
+const loading = ref(true)
+const saving = ref(false)
+const rotatingIcs = ref(false)
+const profileData = ref<ProfileResponse | null>(null)
+const myFiles = ref<UserFile[]>([])
+
+// Lecturer fields
+const lecForm = reactive({
+  name: '',
+  headline: '',
+  bio: '',
+  qualificationsText: '',
+  skillsCsv: '',
+  phone: '',
+  city: '',
+  website: '',
+})
+
+// Company fields
+const compForm = reactive({
+  name: '',
+  labelTone: 'blue' as LuminoviaTone,
+  contactPerson: '',
+  contactEmail: '',
+  phone: '',
+  website: '',
+  address: '',
+  defaultHasCredentials: false,
+})
+
+// Upload file
+const uploadCategory = ref<FileCategory>('cv')
+const uploadLabel = ref('')
+const uploadFileObj = ref<File | null>(null)
+const uploadingFile = ref(false)
+
+const toneItems = computed(() =>
+  LUMINOVIA_TONES.map((tone) => ({
+    label: tone.charAt(0).toUpperCase() + tone.slice(1),
+    value: tone,
+  })),
+)
+
+const fileCategoryItems = computed(() => [
+  { label: t('profile.catCv'), value: 'cv' },
+  { label: t('profile.catQualification'), value: 'qualification' },
+  { label: t('profile.catMaterial'), value: 'material' },
+])
+
+const icsFeedUrl = computed(() => {
+  const token = profileData.value?.user.icsToken
+  if (!token) return ''
+  const origin = typeof window !== 'undefined' ? window.location.origin : config.public.appUrl || ''
+  return `${origin}/api/calendar/ics?token=${token}`
+})
+
+async function loadProfile() {
+  loading.value = true
+  try {
+    const res = await $fetch<ProfileResponse>('/api/profile')
+    profileData.value = res
+    if (res.lecturerProfile) {
+      lecForm.name = res.user.name
+      lecForm.headline = res.lecturerProfile.headline
+      lecForm.bio = res.lecturerProfile.bio
+      lecForm.qualificationsText = res.lecturerProfile.qualificationsText
+      lecForm.skillsCsv = res.lecturerProfile.skills.join(', ')
+      lecForm.phone = res.lecturerProfile.phone
+      lecForm.city = res.lecturerProfile.city
+      lecForm.website = res.lecturerProfile.website
+    }
+    if (res.company) {
+      compForm.name = res.company.name
+      compForm.labelTone = res.company.labelTone
+      compForm.contactPerson = res.company.contactPerson
+      compForm.contactEmail = res.company.contactEmail
+      compForm.phone = res.company.phone
+      compForm.website = res.company.website ?? ''
+      compForm.address = res.company.address ?? ''
+      compForm.defaultHasCredentials = res.company.defaultHasCredentials
+    }
+    if (isLecturer.value) {
+      const filesRes = await $fetch<UserFile[]>('/api/files', {
+        query: { ownerUserId: res.user.id },
+      }).catch(() => [])
+      myFiles.value = Array.isArray(filesRes) ? filesRes : []
+    }
+  } finally {
+    loading.value = false
+  }
+}
+
+onMounted(loadProfile)
+
+async function saveProfile() {
+  saving.value = true
+  try {
+    if (isLecturer.value) {
+      const skills = lecForm.skillsCsv
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+      await $fetch('/api/profile', {
+        method: 'PUT',
+        body: {
+          name: lecForm.name.trim(),
+          headline: lecForm.headline.trim(),
+          bio: lecForm.bio.trim(),
+          qualificationsText: lecForm.qualificationsText.trim(),
+          skills,
+          phone: lecForm.phone.trim(),
+          city: lecForm.city.trim(),
+          website: lecForm.website.trim(),
+        },
+      })
+      await refreshSession()
+    } else if (isCompany.value) {
+      await $fetch('/api/profile', {
+        method: 'PUT',
+        body: {
+          contactPerson: compForm.contactPerson.trim(),
+          contactEmail: compForm.contactEmail.trim(),
+          phone: compForm.phone.trim(),
+          website: compForm.website.trim() || null,
+          address: compForm.address.trim() || null,
+          defaultHasCredentials: compForm.defaultHasCredentials,
+        },
+      })
+    }
+    toast.add({ color: 'success', title: t('profile.savedSuccess') })
+    await loadProfile()
+  } catch (err) {
+    const e = err as { data?: { message?: string }; message?: string }
+    toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Save failed' })
+  } finally {
+    saving.value = false
+  }
+}
+
+function onFileChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  uploadFileObj.value = input.files?.[0] ?? null
+}
+
+async function uploadDocument() {
+  if (!uploadFileObj.value) return
+  uploadingFile.value = true
+  try {
+    const fd = new FormData()
+    fd.append('file', uploadFileObj.value)
+    fd.append('category', uploadCategory.value)
+    fd.append('label', uploadLabel.value.trim())
+    await $fetch('/api/files/upload', { method: 'POST', body: fd })
+    uploadLabel.value = ''
+    uploadFileObj.value = null
+    toast.add({ color: 'success', title: t('profile.fileUploaded') })
+    await loadProfile()
+  } catch (err) {
+    const e = err as { data?: { message?: string }; message?: string }
+    toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Upload failed' })
+  } finally {
+    uploadingFile.value = false
+  }
+}
+
+async function removeFile(id: string) {
+  try {
+    await $fetch(`/api/files/${id}`, { method: 'DELETE' })
+    toast.add({ color: 'success', title: t('profile.fileDeleted') })
+    await loadProfile()
+  } catch (err) {
+    const e = err as { data?: { message?: string }; message?: string }
+    toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Delete failed' })
+  }
+}
+
+async function copyIcsUrl() {
+  if (!icsFeedUrl.value) return
+  try {
+    await navigator.clipboard.writeText(icsFeedUrl.value)
+    toast.add({
+      color: 'success',
+      title: locale.value === 'en' ? 'ICS link copied.' : 'ICS-Link kopiert.',
+    })
+  } catch {
+    toast.add({ color: 'error', title: 'Clipboard unavailable' })
+  }
+}
+
+async function rotateIcs() {
+  rotatingIcs.value = true
+  try {
+    await $fetch('/api/calendar/ics-token', { method: 'POST' })
+    toast.add({
+      color: 'success',
+      title: locale.value === 'en' ? 'ICS token rotated.' : 'ICS-Token erneuert.',
+    })
+    await loadProfile()
+  } catch (err) {
+    const e = err as { data?: { message?: string }; message?: string }
+    toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Rotation failed' })
+  } finally {
+    rotatingIcs.value = false
+  }
+}
+
+function formatSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+</script>
+
+<template>
+  <div class="space-y-6">
+    <PageHeroBanner
+      :eyebrow="t('profile.eyebrow')"
+      :title="t('profile.title')"
+      :subtitle="t('profile.subtitle')"
+      tone="lilac"
+    >
+      <template v-if="isLecturer || isCompany" #actions>
+        <UButton
+          class="btn-brand-gradient"
+          icon="i-lucide-check"
+          :loading="saving"
+          @click="saveProfile"
+        >
+          {{ t('profile.saveProfile') }}
+        </UButton>
+      </template>
+    </PageHeroBanner>
+
+    <div v-if="loading" class="lum-card space-y-4 p-6">
+      <div class="shimmer-bar h-10 w-1/3 rounded-xl" />
+      <div class="shimmer-bar h-24 rounded-xl" />
+    </div>
+
+    <div v-else-if="profileData" class="grid grid-cols-1 gap-6 lg:grid-cols-3">
+      <!-- Left: Editable Profile Form -->
+      <div class="space-y-6 lg:col-span-2">
+        <!-- Admin Overview -->
+        <div v-if="isAdmin" class="lum-card space-y-3 p-6">
+          <h2 class="font-display text-lg font-bold text-[var(--lum-fg)]">
+            {{ profileData.user.name }}
+          </h2>
+          <p class="font-mono-num text-sm text-[var(--lum-muted)]">{{ profileData.user.email }}</p>
+          <UBadge color="primary" variant="subtle">{{ t('roles.admin') }}</UBadge>
+        </div>
+
+        <!-- Lecturer Profile Form -->
+        <div v-if="isLecturer" class="lum-card space-y-4 p-6">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="font-display text-lg font-bold text-[var(--lum-fg)]">
+              {{ t('directory.tabLecturers') }}
+            </h2>
+            <UBadge
+              v-if="profileData.lecturerProfile"
+              color="primary"
+              variant="subtle"
+              class="font-mono-num"
+            >
+              {{
+                formatPayoutRule(
+                  profileData.lecturerProfile.payoutMode,
+                  profileData.lecturerProfile.payoutValue,
+                  locale,
+                )
+              }}
+            </UBadge>
+          </div>
+
+          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <UFormField :label="t('common.name')">
+              <UInput v-model="lecForm.name" class="w-full" />
+            </UFormField>
+            <UFormField :label="t('directory.headline')">
+              <UInput v-model="lecForm.headline" class="w-full" />
+            </UFormField>
+          </div>
+          <UFormField :label="locale === 'en' ? 'Biography' : 'Kurzprofil / Bio'">
+            <UTextarea v-model="lecForm.bio" :rows="3" class="w-full" />
+          </UFormField>
+          <UFormField :label="t('directory.qualifications')">
+            <UTextarea v-model="lecForm.qualificationsText" :rows="3" class="w-full" />
+          </UFormField>
+          <UFormField :label="t('directory.skills')">
+            <UInput
+              v-model="lecForm.skillsCsv"
+              class="w-full"
+              placeholder="TypeScript, Nuxt 4, Cloud"
+            />
+          </UFormField>
+          <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <UFormField :label="t('common.phone')">
+              <UInput v-model="lecForm.phone" class="font-mono-num w-full" />
+            </UFormField>
+            <UFormField :label="t('directory.city')">
+              <UInput v-model="lecForm.city" class="w-full" />
+            </UFormField>
+            <UFormField :label="t('common.website')">
+              <UInput v-model="lecForm.website" type="url" class="w-full" />
+            </UFormField>
+          </div>
+        </div>
+
+        <!-- Company Profile Form -->
+        <div v-if="isCompany && profileData.company" class="lum-card space-y-4 p-6">
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="font-display text-lg font-bold text-[var(--lum-fg)]">
+              {{ profileData.company.name }}
+            </h2>
+            <CompanyToneBadge
+              :name="profileData.company.name"
+              :code="profileData.company.code"
+              :tone="profileData.company.labelTone"
+            />
+          </div>
+
+          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <UFormField :label="t('directory.contactPerson')">
+              <UInput v-model="compForm.contactPerson" class="w-full" />
+            </UFormField>
+            <UFormField :label="t('common.email')">
+              <UInput v-model="compForm.contactEmail" type="email" class="w-full" />
+            </UFormField>
+          </div>
+          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <UFormField :label="t('common.phone')">
+              <UInput v-model="compForm.phone" class="font-mono-num w-full" />
+            </UFormField>
+            <UFormField :label="t('common.website')">
+              <UInput v-model="compForm.website" type="url" class="w-full" />
+            </UFormField>
+          </div>
+          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <UFormField :label="t('common.address')">
+              <UInput v-model="compForm.address" class="w-full" />
+            </UFormField>
+            <UFormField :label="t('directory.labelTone')">
+              <USelect
+                v-model="compForm.labelTone"
+                :items="toneItems"
+                value-key="value"
+                disabled
+                class="w-full"
+              />
+            </UFormField>
+          </div>
+          <UCheckbox
+            v-model="compForm.defaultHasCredentials"
+            :label="t('directory.defaultCredentials')"
+          />
+        </div>
+
+        <!-- Lecturer Document Uploads -->
+        <div v-if="isLecturer" class="lum-card space-y-4 p-6">
+          <h2 class="font-display text-base font-bold text-[var(--lum-fg)]">
+            {{ t('directory.filesHeading') }}
+          </h2>
+
+          <div
+            class="grid grid-cols-1 gap-3 rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)] p-4 sm:grid-cols-3"
+          >
+            <UFormField :label="t('profile.fileCategory')">
+              <USelect
+                v-model="uploadCategory"
+                :items="fileCategoryItems"
+                value-key="value"
+                class="w-full"
+              />
+            </UFormField>
+            <UFormField :label="t('profile.fileLabel')">
+              <UInput v-model="uploadLabel" class="w-full" />
+            </UFormField>
+            <UFormField :label="t('common.upload')">
+              <input
+                type="file"
+                class="block w-full rounded-xl border border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-2.5 py-2 text-xs text-[var(--lum-fg)]"
+                @change="onFileChange"
+              />
+            </UFormField>
+          </div>
+          <div class="flex justify-end">
+            <UButton
+              color="primary"
+              variant="soft"
+              icon="i-lucide-upload"
+              :disabled="!uploadFileObj"
+              :loading="uploadingFile"
+              @click="uploadDocument"
+            >
+              {{ t('profile.uploadFile') }}
+            </UButton>
+          </div>
+
+          <p v-if="myFiles.length === 0" class="text-xs text-[var(--lum-muted)]">
+            {{ t('directory.noFiles') }}
+          </p>
+          <div v-else class="space-y-2">
+            <div
+              v-for="file in myFiles"
+              :key="file.id"
+              class="flex items-center justify-between gap-2 rounded-xl border border-[var(--lum-hairline)] px-3.5 py-2.5"
+            >
+              <div class="flex min-w-0 items-center gap-2.5">
+                <UIcon
+                  name="i-lucide-file-text"
+                  class="size-4 shrink-0 text-[var(--lum-primary)]"
+                />
+                <div class="min-w-0">
+                  <div class="truncate text-xs font-semibold text-[var(--lum-fg)]">
+                    {{ file.label || file.originalName }}
+                  </div>
+                  <div class="font-mono-num text-[11px] text-[var(--lum-muted)]">
+                    {{ file.category.toUpperCase() }} · {{ formatSize(file.sizeBytes) }}
+                  </div>
+                </div>
+              </div>
+              <div class="flex shrink-0 items-center gap-1">
+                <UButton
+                  :to="`/api/files/${file.id}`"
+                  external
+                  color="neutral"
+                  variant="ghost"
+                  size="xs"
+                  icon="i-lucide-download"
+                />
+                <UButton
+                  color="error"
+                  variant="ghost"
+                  size="xs"
+                  icon="i-lucide-trash-2"
+                  @click="removeFile(file.id)"
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right: ICS Calendar Feed Card -->
+      <aside class="space-y-4">
+        <div class="lum-card space-y-3 p-5">
+          <div class="flex items-center gap-2">
+            <UIcon name="i-lucide-calendar-days" class="size-5 text-[var(--lum-primary)]" />
+            <h2 class="font-display text-base font-bold text-[var(--lum-fg)]">
+              {{ t('calendar.icsExport') }}
+            </h2>
+          </div>
+          <p class="text-xs leading-relaxed text-[var(--lum-muted)]">
+            {{
+              locale === 'en'
+                ? 'Subscribe to your personal Luminovia schedule in Apple Calendar, Google Calendar, or Outlook.'
+                : 'Abonniere deinen persönlichen Luminovia-Kalender direkt in Apple Calendar, Google Calendar oder Outlook.'
+            }}
+          </p>
+          <UInput :model-value="icsFeedUrl" readonly class="font-mono-num w-full text-xs" />
+          <div class="flex flex-wrap gap-2">
+            <UButton
+              color="primary"
+              variant="soft"
+              size="sm"
+              icon="i-lucide-copy"
+              @click="copyIcsUrl"
+            >
+              {{ t('common.copy') }}
+            </UButton>
+            <UButton
+              color="neutral"
+              variant="outline"
+              size="sm"
+              icon="i-lucide-refresh-cw"
+              :loading="rotatingIcs"
+              @click="rotateIcs"
+            >
+              {{ locale === 'en' ? 'Rotate token' : 'Token erneuern' }}
+            </UButton>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </div>
+</template>

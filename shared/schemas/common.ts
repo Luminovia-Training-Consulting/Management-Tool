@@ -5,6 +5,39 @@ export type UserRole = (typeof USER_ROLES)[number]
 
 export const userRoleSchema = z.enum(USER_ROLES)
 
+export const LUMINOVIA_TONES = [
+  'blue',
+  'sky',
+  'mint',
+  'yellow',
+  'peach',
+  'lilac',
+  'pink',
+  'slate',
+] as const
+export type LuminoviaTone = (typeof LUMINOVIA_TONES)[number]
+export const luminoviaToneSchema = z.enum(LUMINOVIA_TONES)
+
+export const PAYOUT_MODES = ['percent', 'fixed', 'daily'] as const
+export type PayoutModeType = (typeof PAYOUT_MODES)[number]
+export const payoutModeSchema = z.enum(PAYOUT_MODES)
+
+export const COURSE_PAYOUT_MODES = ['auto', 'percent', 'fixed', 'daily'] as const
+export type CoursePayoutMode = (typeof COURSE_PAYOUT_MODES)[number]
+export const coursePayoutModeSchema = z.enum(COURSE_PAYOUT_MODES)
+
+export const COURSE_STATUSES = ['draft', 'published', 'assigned', 'completed', 'cancelled'] as const
+export type CourseStatus = (typeof COURSE_STATUSES)[number]
+export const courseStatusSchema = z.enum(COURSE_STATUSES)
+
+export const ACCESS_TYPES = ['company_credentials', 'meeting_link'] as const
+export type AccessType = (typeof ACCESS_TYPES)[number]
+export const accessTypeSchema = z.enum(ACCESS_TYPES)
+
+export const FILE_CATEGORIES = ['cv', 'qualification', 'invoice', 'material'] as const
+export type FileCategory = (typeof FILE_CATEGORIES)[number]
+export const fileCategorySchema = z.enum(FILE_CATEGORIES)
+
 /**
  * Coerces a euro form input (number or localized string such as "1.450,50", "1450,50", "1450.50")
  * into a safe non-negative integer cent amount (e.g. 145050).
@@ -35,10 +68,8 @@ export const euroToCentsSchema = z.union([z.number(), z.string()]).transform((ra
   let normalized = trimmed
   if (trimmed.includes(',') && trimmed.includes('.')) {
     if (trimmed.lastIndexOf(',') > trimmed.lastIndexOf('.')) {
-      // German format: 1.450,50
       normalized = trimmed.replaceAll('.', '').replace(',', '.')
     } else {
-      // US/international format: 1,450.50
       normalized = trimmed.replaceAll(',', '')
     }
   } else if (trimmed.includes(',')) {
@@ -80,6 +111,10 @@ export const isoDateSchema = z
       probe.getUTCDate() === day
     )
   }, 'Date must be a valid calendar date')
+
+export const timeHhMmSchema = z
+  .string()
+  .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Time must be formatted as HH:mm')
 
 export const utcTimestampSchema = z.iso.datetime()
 

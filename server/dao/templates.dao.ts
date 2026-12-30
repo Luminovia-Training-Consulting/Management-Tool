@@ -1,0 +1,386 @@
+import { randomUUID } from 'node:crypto'
+import { desc, eq } from 'drizzle-orm'
+import { getDb } from '../db/client'
+import type { AppDatabase } from '../db/client'
+import { companies, courseTemplates } from '../db/schema'
+import type { CompanyRow, CourseTemplateRow } from '../db/schema'
+import type {
+  CourseSessionInput,
+  CourseTemplateInput,
+  PublishTemplateInput,
+} from '../../shared/schemas/courses'
+import type { AccessType, CoursePayoutMode, LuminoviaTone } from '../../shared/schemas/common'
+import { nowUtcIso } from '../../shared/utils/dates'
+import { DaoError, insertAuditLogInTx, safeJsonParse } from './audit.dao'
+import type { DbOrTx, SessionActor } from './audit.dao'
+import { createCourseInTx } from './courses.dao'
+import type { CourseDto } from './courses.dao'
+
+export interface CourseTemplateDto {
+  id: string
+  companyId: string
+  companyName: string
+  companyCode: string
+  companyTone: LuminoviaTone
+  createdByUserId: string | null
+  title: string
+  description: string
+  requiresExam: boolean
+  requiresCertification: boolean
+  accessType: AccessType
+  credentialsProvided: boolean
+  meetingLink: string | null
+  companyPriceCents: number
+  defaultSessions: CourseSessionInput[]
+  createdAt: string
+  updatedAt: string
+  // Admin-only fields (omitted strictly for company role)
+  lecturerPayoutOverrideMode?: CoursePayoutMode
+  lecturerPayoutOverrideValue?: number | null
+  internalNotes?: string
+}
+
+function mapTemplateDto(
+  actor: SessionActor,
+  row: CourseTemplateRow,
+  company: CompanyRow | undefined,
+): CourseTemplateDto {
+  const dto: CourseTemplateDto = {
+    id: row.id,
+    companyId: row.companyId,
+    companyName: company?.name ?? 'Unknown',
+    companyCode: company?.code ?? 'UNK',
+    companyTone: company?.labelTone ?? 'slate',
+    createdByUserId: row.createdByUserId,
+    title: row.title,
+    description: row.description,
+    requiresExam: row.requiresExam,
+    requiresCertification: row.requiresCertification,
+    accessType: row.accessType,
+    credentialsProvided: row.credentialsProvided,
+    meetingLink: row.meetingLink,
+    companyPriceCents: row.companyPriceCents,
+    defaultSessions: safeJsonParse<CourseSessionInput[]>(row.defaultSessionsJson, []),
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  }
+
+  if (actor.role === 'admin') {
+    dto.lecturerPayoutOverrideMode = row.lecturerPayoutOverrideMode
+    dto.lecturerPayoutOverrideValue = row.lecturerPayoutOverrideValue
+    dto.internalNotes = row.internalNotes
+  }
+
+  return dto
+}
+
+export function listTemplates(
+  actor: SessionActor,
+  db: AppDatabase = getDb().db,
+): CourseTemplateDto[] {
+  if (actor.role === 'lecturer') {
+    throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot access course templates')
+  }
+
+  const rows =
+    actor.role === 'company'
+      ? actor.companyId
+        ? db
+            .select()
+            .from(courseTemplates)
+            .where(eq(courseTemplates.companyId, actor.companyId))
+            .orderBy(desc(courseTemplates.updatedAt))
+            .all()
+        : []
+      : db.select().from(courseTemplates).orderBy(desc(courseTemplates.updatedAt)).all()
+
+  const companyMap = new Map(
+    db
+      .select()
+      .from(companies)
+      .all()
+      .map((c) => [c.id, c]),
+  )
+
+  return rows.map((row) => mapTemplateDto(actor, row, companyMap.get(row.companyId)))
+}
+
+export function getTemplateById(
+  actor: SessionActor,
+  templateId: string,
+  db: AppDatabase = getDb().db,
+): CourseTemplateDto {
+  if (actor.role === 'lecturer') {
+    throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot access course templates')
+  }
+  const row = db.select().from(courseTemplates).where(eq(courseTemplates.id, templateId)).get()
+  if (!row) {
+    throw new DaoError(404, 'TEMPLATE_NOT_FOUND', 'Course template not found')
+  }
+  if (actor.role === 'company' && row.companyId !== actor.companyId) {
+    throw new DaoError(403, 'FORBIDDEN', 'You can only view your own company templates')
+  }
+  const company = db.select().from(companies).where(eq(companies.id, row.companyId)).get()
+  return mapTemplateDto(actor, row, company)
+}
+
+export function createTemplateInTx(
+  tx: DbOrTx,
+  actor: SessionActor,
+  input: CourseTemplateInput,
+): CourseTemplateDto {
+  if (actor.role === 'lecturer') {
+    throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot create course templates')
+  }
+  const companyId = actor.role === 'company' ? actor.companyId : input.companyId
+  if (!companyId) {
+    throw new DaoError(400, 'COMPANY_REQUIRED', 'A company must be specified for the template')
+  }
+  const company = tx.select().from(companies).where(eq(companies.id, companyId)).get()
+  if (!company) {
+    throw new DaoError(404, 'COMPANY_NOT_FOUND', 'Company not found')
+  }
+
+  const id = randomUUID()
+  const nowIso = nowUtcIso()
+  const created = tx
+    .insert(courseTemplates)
+    .values({
+      id,
+      companyId,
+      createdByUserId: actor.id,
+      title: input.title.trim(),
+      description: input.description.trim(),
+      requiresExam: input.requiresExam,
+      requiresCertification: input.requiresCertification,
+      accessType: input.accessType,
+      credentialsProvided: input.credentialsProvided,
+      meetingLink: input.meetingLink?.trim() || null,
+      companyPriceCents: input.companyPriceCents,
+      lecturerPayoutOverrideMode:
+        actor.role === 'admin' ? input.lecturerPayoutOverrideMode : 'auto',
+      lecturerPayoutOverrideValue:
+        actor.role === 'admin' ? (input.lecturerPayoutOverrideValue ?? null) : null,
+      defaultSessionsJson: JSON.stringify(input.defaultSessions),
+      internalNotes: actor.role === 'admin' ? input.internalNotes.trim() : '',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    })
+    .returning()
+    .get()
+
+  if (!created) {
+    throw new DaoError(500, 'TEMPLATE_CREATE_FAILED', 'Failed to create course template')
+  }
+
+  insertAuditLogInTx(tx, {
+    actor,
+    action: 'template.created',
+    entityType: 'course_template',
+    entityId: id,
+    summary: `Created course template "${created.title}"`,
+    details: { companyId },
+    nowIso,
+  })
+
+  return mapTemplateDto(actor, created, company)
+}
+
+export function createTemplate(
+  actor: SessionActor,
+  input: CourseTemplateInput,
+  db: AppDatabase = getDb().db,
+): CourseTemplateDto {
+  return db.transaction((tx) => createTemplateInTx(tx, actor, input), { behavior: 'immediate' })
+}
+
+export function updateTemplate(
+  actor: SessionActor,
+  templateId: string,
+  input: Partial<CourseTemplateInput>,
+  db: AppDatabase = getDb().db,
+): CourseTemplateDto {
+  if (actor.role === 'lecturer') {
+    throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot edit course templates')
+  }
+
+  return db.transaction(
+    (tx) => {
+      const existing = tx
+        .select()
+        .from(courseTemplates)
+        .where(eq(courseTemplates.id, templateId))
+        .get()
+      if (!existing) {
+        throw new DaoError(404, 'TEMPLATE_NOT_FOUND', 'Course template not found')
+      }
+      if (actor.role === 'company' && existing.companyId !== actor.companyId) {
+        throw new DaoError(403, 'FORBIDDEN', 'You can only edit your own company templates')
+      }
+
+      const nextCompanyId =
+        actor.role === 'admin' && input.companyId ? input.companyId : existing.companyId
+      const company = tx.select().from(companies).where(eq(companies.id, nextCompanyId)).get()
+      if (!company) {
+        throw new DaoError(404, 'COMPANY_NOT_FOUND', 'Company not found')
+      }
+
+      const nowIso = nowUtcIso()
+      const updated = tx
+        .update(courseTemplates)
+        .set({
+          companyId: nextCompanyId,
+          title: input.title !== undefined ? input.title.trim() : existing.title,
+          description:
+            input.description !== undefined ? input.description.trim() : existing.description,
+          requiresExam:
+            input.requiresExam !== undefined ? input.requiresExam : existing.requiresExam,
+          requiresCertification:
+            input.requiresCertification !== undefined
+              ? input.requiresCertification
+              : existing.requiresCertification,
+          accessType: input.accessType !== undefined ? input.accessType : existing.accessType,
+          credentialsProvided:
+            input.credentialsProvided !== undefined
+              ? input.credentialsProvided
+              : existing.credentialsProvided,
+          meetingLink:
+            input.meetingLink !== undefined
+              ? input.meetingLink?.trim() || null
+              : existing.meetingLink,
+          companyPriceCents:
+            input.companyPriceCents !== undefined
+              ? input.companyPriceCents
+              : existing.companyPriceCents,
+          lecturerPayoutOverrideMode:
+            actor.role === 'admin' && input.lecturerPayoutOverrideMode !== undefined
+              ? input.lecturerPayoutOverrideMode
+              : existing.lecturerPayoutOverrideMode,
+          lecturerPayoutOverrideValue:
+            actor.role === 'admin' && input.lecturerPayoutOverrideValue !== undefined
+              ? input.lecturerPayoutOverrideValue
+              : existing.lecturerPayoutOverrideValue,
+          defaultSessionsJson:
+            input.defaultSessions !== undefined
+              ? JSON.stringify(input.defaultSessions)
+              : existing.defaultSessionsJson,
+          internalNotes:
+            actor.role === 'admin' && input.internalNotes !== undefined
+              ? input.internalNotes.trim()
+              : existing.internalNotes,
+          updatedAt: nowIso,
+        })
+        .where(eq(courseTemplates.id, templateId))
+        .returning()
+        .get()
+
+      if (!updated) {
+        throw new DaoError(500, 'TEMPLATE_UPDATE_FAILED', 'Failed to update course template')
+      }
+
+      insertAuditLogInTx(tx, {
+        actor,
+        action: 'template.updated',
+        entityType: 'course_template',
+        entityId: templateId,
+        summary: `Updated course template "${updated.title}"`,
+        details: { fields: Object.keys(input) },
+        nowIso,
+      })
+
+      return mapTemplateDto(actor, updated, company)
+    },
+    { behavior: 'immediate' },
+  )
+}
+
+export function deleteTemplate(
+  actor: SessionActor,
+  templateId: string,
+  db: AppDatabase = getDb().db,
+): { deleted: true; id: string } {
+  if (actor.role === 'lecturer') {
+    throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot delete course templates')
+  }
+
+  return db.transaction(
+    (tx) => {
+      const existing = tx
+        .select()
+        .from(courseTemplates)
+        .where(eq(courseTemplates.id, templateId))
+        .get()
+      if (!existing) {
+        throw new DaoError(404, 'TEMPLATE_NOT_FOUND', 'Course template not found')
+      }
+      if (actor.role === 'company' && existing.companyId !== actor.companyId) {
+        throw new DaoError(403, 'FORBIDDEN', 'You can only delete your own company templates')
+      }
+
+      tx.delete(courseTemplates).where(eq(courseTemplates.id, templateId)).run()
+      insertAuditLogInTx(tx, {
+        actor,
+        action: 'template.deleted',
+        entityType: 'course_template',
+        entityId: templateId,
+        summary: `Deleted course template "${existing.title}"`,
+      })
+
+      return { deleted: true as const, id: templateId }
+    },
+    { behavior: 'immediate' },
+  )
+}
+
+export function publishTemplate(
+  actor: SessionActor,
+  templateId: string,
+  input: PublishTemplateInput,
+  db: AppDatabase = getDb().db,
+): CourseDto {
+  if (actor.role === 'lecturer') {
+    throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot publish course templates')
+  }
+
+  return db.transaction(
+    (tx) => {
+      const tpl = tx.select().from(courseTemplates).where(eq(courseTemplates.id, templateId)).get()
+      if (!tpl) {
+        throw new DaoError(404, 'TEMPLATE_NOT_FOUND', 'Course template not found')
+      }
+      if (actor.role === 'company' && tpl.companyId !== actor.companyId) {
+        throw new DaoError(403, 'FORBIDDEN', 'You can only publish your own company templates')
+      }
+
+      return createCourseInTx(
+        tx,
+        actor,
+        {
+          companyId: tpl.companyId,
+          lecturerId: input.lecturerId ?? null,
+          templateId: tpl.id,
+          title: tpl.title,
+          description: tpl.description,
+          status: input.status,
+          requiresExam: tpl.requiresExam,
+          requiresCertification: tpl.requiresCertification,
+          accessType: tpl.accessType,
+          credentialsProvided: tpl.credentialsProvided,
+          meetingLink: tpl.meetingLink,
+          companyPriceCents: tpl.companyPriceCents,
+          lecturerPayoutMode: tpl.lecturerPayoutOverrideMode,
+          lecturerPayoutValue: tpl.lecturerPayoutOverrideValue,
+          internalNotes: tpl.internalNotes,
+          sessions: input.sessions,
+          saveAsTemplate: false,
+        },
+        {
+          lecturerPayoutMode: tpl.lecturerPayoutOverrideMode,
+          lecturerPayoutValue: tpl.lecturerPayoutOverrideValue,
+          internalNotes: tpl.internalNotes,
+        },
+      )
+    },
+    { behavior: 'immediate' },
+  )
+}

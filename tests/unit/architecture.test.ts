@@ -17,11 +17,17 @@ function collectFiles(dir: string): string[] {
 }
 
 describe('AGENTS.md Invariant #2: strict DAO boundary', () => {
-  test('server/api and server/plugins do not import server/db/client or server/db/schema', () => {
-    const files = [...collectFiles('server/api'), ...collectFiles('server/plugins')]
-    expect(files.length).toBeGreaterThan(0)
+  test('server/api, server/plugins, and server/utils do not import server/db/client or server/db/schema', () => {
+    const apiFiles = collectFiles('server/api')
+    const pluginFiles = collectFiles('server/plugins')
+    const utilFiles = collectFiles('server/utils')
 
-    const forbidden = /from\s+['"][^'"]*db\/(?:client|schema)(?:\.ts)?['"]/
+    expect(apiFiles.length).toBeGreaterThan(0)
+    expect(utilFiles.length).toBeGreaterThan(0)
+
+    const files = [...apiFiles, ...pluginFiles, ...utilFiles]
+    const forbidden =
+      /from\s+['"][^'"]*db\/(?:client|schema)(?:\.ts)?['"]|import\s*\(\s*['"][^'"]*db\/(?:client|schema)(?:\.ts)?['"]\s*\)/
     for (const file of files) {
       const source = readFileSync(file, 'utf8')
       expect(forbidden.test(source), `Forbidden DB import found in ${file}`).toBe(false)

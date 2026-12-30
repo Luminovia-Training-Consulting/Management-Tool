@@ -1,2 +1,302 @@
 @import 'tailwindcss';
 @import '@nuxt/ui';
+
+/* ==========================================================================
+   LUMINOVIA 2027 DESIGN TOKENS
+   Porcelain Canvas · Signature Navy Rail · Optical Cobalt · 8 Editorial Tones
+   ========================================================================== */
+:root {
+  color-scheme: light;
+  --lum-canvas: #f6f8fb;
+  --lum-bg: #f9fafc;
+  --lum-surface: #ffffff;
+  --lum-surface-muted: #f1f4f9;
+  --lum-elevated: #ffffff;
+  --lum-hairline: #dce3ee;
+  --lum-fg: #14233b;
+  --lum-muted: #4a5870;
+  --lum-primary: #1749b5;
+  --lum-primary-fg: #ffffff;
+  --lum-secondary: #ebf1fa;
+  --lum-accent: #dfe9ff;
+  --lum-success: #066647;
+  --lum-warning: #855000;
+  --lum-info: #0b6288;
+  --lum-danger: #a8293c;
+
+  --lum-brand: #0758ff;
+  --lum-brand-deep: #0648d8;
+  --lum-sidebar-from: #0c2047;
+  --lum-sidebar-to: #102345;
+  --lum-blob-blue: #4264ec;
+  --lum-blob-mint: #b8edd9;
+  --lum-blob-yellow: #ffdb76;
+  --lum-blob-coral: #ffae9a;
+
+  --tone-blue: #1749b5;
+  --tone-sky: #0e5e96;
+  --tone-mint: #08664e;
+  --tone-yellow: #805100;
+  --tone-peach: #9b4519;
+  --tone-lilac: #6643ac;
+  --tone-pink: #9c364b;
+  --tone-slate: #485972;
+
+  --hero-wash: 12%;
+  --tint-wash: 6%;
+  --tint-wash-strong: 10%;
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+
+  --font-display:
+    'Space Grotesk', 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --ui-bg: var(--lum-surface);
+  --ui-bg-muted: var(--lum-surface-muted);
+  --ui-bg-elevated: var(--lum-elevated);
+  --ui-border: var(--lum-hairline);
+  --ui-text: var(--lum-fg);
+  --ui-text-muted: var(--lum-muted);
+}
+
+.dark {
+  color-scheme: dark;
+  --lum-canvas: #0f141f;
+  --lum-bg: #131926;
+  --lum-surface: #1a2233;
+  --lum-surface-muted: #202a3d;
+  --lum-elevated: #243047;
+  --lum-hairline: #2e3a52;
+  --lum-fg: #f1f4fb;
+  --lum-muted: #b6c3d8;
+  --lum-primary: #a8c6ff;
+  --lum-primary-fg: #122341;
+  --lum-secondary: #2a3448;
+  --lum-accent: #30446d;
+  --lum-success: #72eac6;
+  --lum-warning: #ffd57b;
+  --lum-info: #78c8f5;
+  --lum-danger: #ffa5b7;
+
+  --tone-blue: #a8c6ff;
+  --tone-sky: #70c1ff;
+  --tone-mint: #72eac6;
+  --tone-yellow: #ffd57b;
+  --tone-peach: #ffb985;
+  --tone-lilac: #cfb6ff;
+  --tone-pink: #ffa5b7;
+  --tone-slate: #b4c2d8;
+
+  --hero-wash: 16%;
+  --tint-wash: 10%;
+  --tint-wash-strong: 15%;
+}
+
+html,
+body {
+  background-color: var(--lum-canvas);
+  color: var(--lum-fg);
+  font-family: var(--font-sans);
+  font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3,
+.font-display {
+  font-family: var(--font-display);
+  letter-spacing: -0.025em;
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 8 Editorial Tone Scopes */
+.tone-blue {
+  --tone: var(--tone-blue);
+}
+.tone-sky {
+  --tone: var(--tone-sky);
+}
+.tone-mint {
+  --tone: var(--tone-mint);
+}
+.tone-yellow {
+  --tone: var(--tone-yellow);
+}
+.tone-peach {
+  --tone: var(--tone-peach);
+}
+.tone-lilac {
+  --tone: var(--tone-lilac);
+}
+.tone-pink {
+  --tone: var(--tone-pink);
+}
+.tone-slate {
+  --tone: var(--tone-slate);
+}
+
+/* Signature Luminovia Navy Sidebar with 4 brand color drops */
+.sidebar-surface {
+  background:
+    radial-gradient(ellipse 4.5rem 4.5rem at 100% 103%, var(--lum-blob-blue) 98%, transparent),
+    radial-gradient(ellipse 4rem 4rem at 34% 105%, var(--lum-blob-mint) 98%, transparent),
+    radial-gradient(ellipse 5rem 4.5rem at 72% 106%, var(--lum-blob-yellow) 98%, transparent),
+    radial-gradient(ellipse 4.5rem 4.5rem at 2% 105%, var(--lum-blob-coral) 98%, transparent),
+    linear-gradient(160deg, var(--lum-sidebar-from), var(--lum-sidebar-to));
+}
+
+/* Single Brand Gradient CTA per page */
+.btn-brand-gradient {
+  background-color: var(--lum-brand);
+  background-image: linear-gradient(135deg, var(--lum-brand), var(--lum-brand-deep));
+  color: #ffffff !important;
+  box-shadow:
+    0 6px 18px -4px rgba(7, 88, 255, 0.38),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  transition:
+    filter 150ms var(--ease-spring),
+    transform 150ms var(--ease-spring),
+    box-shadow 150ms var(--ease-spring);
+}
+.btn-brand-gradient:hover:not(:disabled) {
+  filter: brightness(1.07);
+  transform: translateY(-1px);
+  box-shadow:
+    0 10px 24px -6px rgba(7, 88, 255, 0.48),
+    inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+/* Semantic Surface Recipes */
+.lum-card {
+  background-color: var(--lum-surface);
+  border: 1px solid color-mix(in oklab, var(--lum-hairline) 85%, transparent);
+  border-radius: 1.125rem;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  transition:
+    background-color 180ms var(--ease-spring),
+    border-color 180ms var(--ease-spring),
+    box-shadow 180ms var(--ease-spring),
+    transform 180ms var(--ease-spring);
+}
+
+.lum-card-interactive:hover {
+  border-color: color-mix(in oklab, var(--lum-primary) 35%, var(--lum-hairline));
+  box-shadow: 0 12px 28px -12px rgba(15, 23, 42, 0.14);
+  transform: translateY(-2px);
+}
+
+.surface-hero {
+  background-color: var(--lum-surface);
+  background-image:
+    radial-gradient(
+      110% 130% at 8% 0%,
+      color-mix(in oklab, var(--tone, var(--lum-primary)) var(--hero-wash), transparent),
+      transparent 68%
+    ),
+    linear-gradient(
+      135deg,
+      color-mix(
+        in oklab,
+        var(--tone, var(--lum-primary)) calc(var(--hero-wash) * 0.55),
+        var(--lum-surface)
+      ),
+      var(--lum-surface) 72%
+    );
+  border: 1px solid color-mix(in oklab, var(--tone, var(--lum-primary)) 32%, var(--lum-hairline));
+}
+
+.surface-tile {
+  background-color: color-mix(
+    in oklab,
+    var(--tone, var(--lum-primary)) var(--tint-wash-strong),
+    var(--lum-surface)
+  );
+  background-image: radial-gradient(
+    120% 140% at 10% 0%,
+    color-mix(in oklab, var(--tone, var(--lum-primary)) 8%, transparent),
+    transparent 65%
+  );
+  border: 1px solid color-mix(in oklab, var(--tone, var(--lum-primary)) 36%, var(--lum-hairline));
+}
+
+.lum-pill-tone {
+  background-color: color-mix(in oklab, var(--tone, var(--lum-primary)) 14%, transparent);
+  color: var(--tone, var(--lum-primary));
+  border: 1px solid color-mix(in oklab, var(--tone, var(--lum-primary)) 26%, transparent);
+}
+
+.lum-event-pill {
+  background-color: color-mix(in oklab, var(--tone, var(--lum-primary)) 14%, var(--lum-surface));
+  color: color-mix(in oklab, var(--tone, var(--lum-primary)) 88%, var(--lum-fg));
+  border-left: 3px solid var(--tone, var(--lum-primary));
+}
+
+.lum-table-region {
+  overflow: auto;
+  max-inline-size: 100%;
+  container-type: inline-size;
+}
+
+.lum-table-region thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+}
+
+@keyframes portal-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.shimmer-bar {
+  position: relative;
+  overflow: hidden;
+  background-color: var(--lum-surface-muted);
+}
+
+.shimmer-bar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in oklab, var(--tone-sky) 55%, transparent) 50%,
+    transparent 100%
+  );
+  animation: portal-shimmer 1.3s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes lum-page-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.anim-page {
+  animation: lum-page-in 180ms var(--ease-spring);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

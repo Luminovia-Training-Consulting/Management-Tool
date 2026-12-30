@@ -1,47 +1,161 @@
-# Luminovia Management Tool
+# Luminovia Management Tool 2027
 
-Full-stack single-VPS management application built on Nuxt 4, Bun, SQLite (`bun:sqlite` in WAL mode), Drizzle ORM, `@nuxt/ui` v4, Tailwind CSS v4, Zod, `nuxt-auth-utils`, `nodemailer`, `date-fns` (`@date-fns/tz`), `ical-generator`, Oxc (`oxlint`/`oxfmt`), `bun test`, and Playwright.
+> **Lizenzhinweis / License Notice:** Dieses Repository ist **Source-Available („Open Code“)** ausschließlich zur Ansicht/Prüfung und ausdrücklich **keine Open-Source-Software**. Es werden **keine Nutzungs-, Ausführungs-, Kopier-, Änderungs-, Verbreitungs- oder Deployment-Rechte** ohne vorherige schriftliche Genehmigung von **Luminovia Training & Consulting** eingeräumt. Details siehe [LICENSE](./LICENSE).
 
-See [AGENTS.md](./AGENTS.md) for the architectural invariants enforced across the codebase.
+Zentrale Full-Stack-Plattform auf einem einzelnen VPS zur Steuerung von Weiterbildungskursen, Dozenten, Partnerunternehmen, Abrechnungen, Dokumenten und Support – entwickelt für **Luminovia Training & Consulting**.
 
-## Quick Start
+- **Sprache / Locale:** Deutsch & Englisch (`DE`/`EN`) mit `Europe/Berlin`-Zeitzone
+- **Design:** Luminovia 2027 („Porcelain Canvas · Signature Navy Rail · Optical Cobalt“) in Hell & Dunkel (`Light`/`Dark`)
+- **Architektur:** Siehe [AGENTS.md](./AGENTS.md) und [`docs/`](./docs/architecture.md)
+
+---
+
+## Kernfunktionen (Core Features)
+
+- **Multi-Role Login & RBAC:** Rollenbasierte Anmeldung für **Management (`admin`)**, **Dozent (`lecturer`)** und **Unternehmen (`company`)** mit Argon2id-Passwörtern und `sessionVersion`-Widerruf.
+- **Profile & Dokumenten-Uploads:** Dozentenprofile mit Spezialisierung, Bio, Skills, Qualifikationen sowie geschützten CV- und Zertifikats-Uploads unter `/data/files`.
+- **Stellenbörse (`Job Board`):** Offene Ausschreibungen mit automatischer Kalender-Überschneidungsprüfung (`sessionsOverlap`), Sperrlisten-Filterung und verbindlicher Konditionsbestätigung vor Übernahme.
+- **Kursvorlagen & 3-Schritt-Wizard:** Wiederverwendbare `course_templates` und geführter Kursanlage-Wizard (`Grunddaten & Vorlage` → `Termine & Zugang` → `Vergütung & Veröffentlichung`).
+- **Monats-/Wochenkalender & Day Inspector:** Interaktive Terminansicht mit Tagesinspektor sowie persönlichem, token-geschütztem **ICS-Feed** (`ical-generator`).
+- **Bewertungen (1–5 Sterne):** Dozentenbewertungen nach Kursen mit asynchroner E-Mail-Benachrichtigung über die Outbox.
+- **Margen-geschützte Finanzen & Auslastung:** Rollengetrennte Umsatz-, Honorar-, Margen- und Auslastungsanalysen (Basis: 220 Arbeitstage/Jahr). `companyPriceCents`, `marginCents` und `internalNotes` werden strikt auf DAO-Ebene gefiltert.
+- **Rechnungs-PDF-Upload & „Bezahlt“-Workflow:** Dozenten laden Rechnungs-PDFs hoch (`open`); Management prüft, markiert als `paid` („Bezahlt“) oder `rejected` mit Audit-Log und E-Mail-Statusinfo.
+- **Individuelle Vergütungsmodelle:** Pro Dozent konfigurierbar als `percent` (Basispunkte, z. B. `5000` = 50 %), `fixed` (Festbetrag in Cent) oder `daily` (Tagessatz in Cent × Tage), pro Kurs optional überschreibbar (`auto` als Standard).
+- **Unternehmens-Dozenten-Sperren:** Unternehmen/Management können Dozenten für einzelne Firmen sperren (`company_lecturer_blocks`); gesperrte Kurse erscheinen nicht in der Stellenbörse.
+- **Geführter JSON- & ZIP-Import/Export (`luminovia.v1`):** Vorschau, Validierung, Konflikt-/Zielmodus-Überschreibung (`draft`, `published`, `assigned`, `template`) und Batch-ZIP-Archive mit Sicherheitsschranken.
+- **7-Tage-Vorab-Erinnerungen:** Automatische E-Mail-Erinnerung an Dozenten 7 Tage vor Kursstart über die persistente Job-Queue (`reminderSentAt`).
+- **Support-Tickets & zweisprachiges Wiki:** Internes Ticketsystem (`open`, `in_progress`, `resolved`, `closed`) plus DE/EN-Wissensdatenbank.
+- **Unveränderliche Audit-Logs:** Nachvollziehbare Protokollierung sicherheits- und geschäftsrelevanter Aktionen (`audit_logs`).
+- **Light/Dark & DE/EN:** Vollständig umschaltbares Theme und zweisprachige Benutzeroberfläche.
+
+---
+
+## Tech Stack
+
+| Schicht                | Technologie                                          | Details                                                                                                                                  |
+| ---------------------- | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| **Runtime & DB**       | Bun + `bun:sqlite`                                   | SQLite im `WAL`-Modus (`foreign_keys = ON`, `busy_timeout = 5000`), Passwort-Hashing über `Bun.password` (**Argon2id**)                  |
+| **Framework**          | Nuxt 4 (`ssr: false`)                                | Nitro `bun`-Preset, SPA-Frontend mit `@nuxt/ui` v4 & Tailwind CSS v4                                                                     |
+| **ORM & Validierung**  | Drizzle ORM + Zod v4                                 | `0 Raw SQL` in Anwendungs-DAOs; gemeinsame Schemas unter `shared/schemas/`                                                               |
+| **Authentifizierung**  | `nuxt-auth-utils` v0.6+                              | Verschlüsselte Session-Cookies via `NUXT_APP_SECRET` (kein `NUXT_SESSION_PASSWORD`)                                                      |
+| **E-Mail & Scheduler** | `nodemailer` Outbox + 30s Scheduler                  | Transaktionale `jobs`-Tabelle, Nitro-Task `jobs:flush` (Cron `* * * * *`) & 30s-Intervall-Laufzeitprüfung für Outbox/7-Tage-Erinnerungen |
+| **Kalender & Datum**   | `date-fns`, `@date-fns/tz`, `ical-generator`         | Kalendertage als `YYYY-MM-DD` in `Europe/Berlin`, Zeitstempel in UTC ISO-8601                                                            |
+| **Dateispeicher**      | Privates `/data/files`                               | Kein öffentliches Static-Serving; RBAC-geprüftes Streaming über API-Routen                                                               |
+| **Deployment**         | Docker Compose + Caddy 2                             | Reverse Proxy (zstd/gzip, HTTPS, Security Headers) + App-Container mit **1 Volume (`/data`)**                                            |
+| **Qualität & Tests**   | `oxfmt`, `oxlint`, `vue-tsc`, `bun test`, Playwright | Strikte Architektur-Tests, DAO-Integrationstests und E2E-Tests                                                                           |
+
+---
+
+## Demo-Zugänge (Seeded Demo Accounts)
+
+> **Hinweis:** Nur für autorisierte Entwicklungs-, Test- und Demo-Umgebungen. In Produktion müssen sämtliche Passwörter sofort ersetzt bzw. Demo-Accounts deaktiviert werden.
+
+| Rolle                       | E-Mail                   | Passwort         | Kontext                                                      |
+| --------------------------- | ------------------------ | ---------------- | ------------------------------------------------------------ |
+| **Management (`admin`)**    | `admin@luminovia.de`     | `Luminovia2027!` | Vollzugriff inkl. Margen, Audit-Logs & Import/Export         |
+| **Dozent (`lecturer`)**     | `dozent@luminovia.de`    | `Luminovia2027!` | Dozentin (Profil, Stellenbörse, Kalender, Rechnungen)        |
+| **Dozent (`lecturer`)**     | `marcus@luminovia.de`    | `Luminovia2027!` | Weiterer Dozent für Überschneidungs- & Sperrlisten-Szenarien |
+| **Unternehmen (`company`)** | `cbw@luminovia.de`       | `Luminovia2027!` | Partnerunternehmen CBW Hamburg                               |
+| **Unternehmen (`company`)** | `nordlicht@luminovia.de` | `Luminovia2027!` | Zweites Partnerunternehmen (mandantengetrennte Sicht)        |
+
+---
+
+## Lokale Einrichtung (Setup)
+
+Voraussetzung: **Bun >= 1.3** (wird bei Bedarf durch `scripts/env-setup.sh` eingerichtet).
 
 ```bash
 bash scripts/env-setup.sh
 cp .env.example .env
-# Generate NUXT_APP_SECRET with: openssl rand -base64 32
+# NUXT_APP_SECRET generieren (mind. 32 Zeichen in Produktion):
+openssl rand -base64 32
+# Wert in .env unter NUXT_APP_SECRET eintragen
 bun run dev
 ```
 
-## Scripts
+### Wichtiger Hinweis zu `nuxt-auth-utils` v0.6+
 
-| Command                             | Description                                                              |
-| ----------------------------------- | ------------------------------------------------------------------------ |
-| `bun run dev`                       | Start Nuxt 4 dev server on Bun (`bun --bun nuxt dev`)                    |
-| `bun run build`                     | Build production bundle (`.output/server/index.mjs`, Nitro `bun` preset) |
-| `bun run preview`                   | Run built server (`bun .output/server/index.mjs`)                        |
-| `bun run typecheck`                 | Run TypeScript typechecking (`bun --bun nuxt typecheck`)                 |
-| `bun run lint`                      | Lint TS/JS/Vue files with `oxlint`                                       |
-| `bun run fmt` / `bun run fmt:check` | Format / check formatting with `oxfmt`                                   |
-| `bun test`                          | Run SQLite unit/DAO/architecture tests under `tests/unit/`               |
-| `bun run test:e2e`                  | Run Playwright E2E tests under `tests/e2e/`                              |
-| `bun run db:generate`               | Generate Drizzle SQLite migrations into `drizzle/`                       |
-| `bun run db:migrate`                | Apply Drizzle migrations                                                 |
+Session-Cookies werden mit einem Schlüssel aus **`NUXT_APP_SECRET`** (mindestens 32 Zeichen in Produktion) versiegelt. Setze **nicht** `NUXT_SESSION_PASSWORD` – diese Variable wurde in `nuxt-auth-utils` v0.6 entfernt.
 
-## Important Environment Note (`nuxt-auth-utils` v0.6+)
+---
 
-Session cookies are encrypted with a key derived from `NUXT_APP_SECRET` (minimum 32 characters in production). Do **not** set `NUXT_SESSION_PASSWORD` (removed in `nuxt-auth-utils` v0.6).
+## Verfügbare Skripte (Scripts)
 
-## Production Deployment (Docker Compose + Caddy + Backup)
+| Befehl                              | Beschreibung                                                                             |
+| ----------------------------------- | ---------------------------------------------------------------------------------------- |
+| `bun run dev`                       | Startet den Nuxt-4-Entwicklungsserver unter Bun (`bun --bun nuxt dev`)                   |
+| `bun run build`                     | Baut das Produktions-Bundle (`.output/server/index.mjs`, Nitro `bun`-Preset)             |
+| `bun run preview`                   | Startet den gebauten Produktionsserver (`bun .output/server/index.mjs`)                  |
+| `bun run prepare`                   | Generiert Nuxt-Typen und `.nuxt/` (`bun --bun nuxt prepare`)                             |
+| `bun run typecheck`                 | Führt TypeScript-/Vue-Typprüfung aus (`bun --bun nuxt typecheck`)                        |
+| `bun run lint`                      | Prüft TS/JS/Vue-Dateien mit `oxlint` (`lint:fix` korrigiert automatisch)                 |
+| `bun run fmt` / `bun run fmt:check` | Formatiert bzw. prüft Formatierung mit `oxfmt`                                           |
+| `bun test`                          | Führt Unit-, DAO- und Architektur-Tests unter `tests/unit/` aus                          |
+| `bun run test:e2e`                  | Führt Playwright-E2E-Tests unter `tests/e2e/` aus (eigene E2E-DB unter `./.data/e2e.db`) |
+| `bun run db:generate`               | Generiert Drizzle-SQLite-Migrationen nach `drizzle/`                                     |
+| `bun run db:migrate`                | Wendet Drizzle-Migrationen an                                                            |
+| `bun run db:push`                   | Synchronisiert das Schema direkt (nur Entwicklung)                                       |
+| `bun run db:studio`                 | Öffnet Drizzle Studio für lokale Inspektion                                              |
+
+---
+
+## Tests
+
+```bash
+# Unit-, DAO- und Architektur-Tests (In-Memory / Temp-SQLite)
+bun test
+
+# End-to-End-Tests mit Playwright (gebündeltes Chromium)
+bunx playwright install --with-deps chromium
+PLAYWRIGHT_USE_BUNDLED=1 bun run test:e2e
+```
+
+Die CI-Pipeline in [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) prüft bei jedem Push auf `main` und jedem Pull Request alle Qualitätsgates (`fmt:check`, `lint`, `typecheck`, `bun test`, `build`, `test:e2e`).
+
+---
+
+## Produktions-Deployment (Docker Compose + Caddy)
+
+Die Produktion besteht aus genau zwei Containern (`app` und `caddy`) und **einem persistenten Applikations-Volume** (`./data:/data` für `/data/luminovia.db` und `/data/files`). Zusätzlich nutzt Caddy die eigenen TLS-Volumes `caddy_data` und `caddy_config`.
 
 ```bash
 cp .env.example .env
-# Configure NUXT_APP_SECRET, SITE_DOMAIN, and SMTP_* variables
+# In .env setzen: NUXT_APP_SECRET, SITE_DOMAIN, APP_URL, SMTP_*
 docker compose up -d --build
 ```
 
-Nightly backups use SQLite `VACUUM INTO` plus encrypted `restic` snapshots:
+- Der App-Container führt beim Start automatisch ausstehende Drizzle-Migrationen aus (`server/plugins/01.migrate.ts`).
+- Healthcheck: `GET /api/health` (prüft SQLite-Status, `journalMode`, `foreignKeys` und Zeitzone `Europe/Berlin`).
+- Caddy setzt `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` und `Referrer-Policy: strict-origin-when-cross-origin`.
+
+---
+
+## Nächtliche Backups (`VACUUM INTO` + `restic`)
+
+[`scripts/backup.sh`](./scripts/backup.sh) erstellt ohne Downtime einen konsistenten SQLite-Snapshot per `VACUUM INTO` und sichert Datenbank + `/data/files` verschlüsselt in `restic`:
 
 ```bash
 RESTIC_REPOSITORY=... RESTIC_PASSWORD=... ./scripts/backup.sh
 ```
+
+Aufbewahrungsrichtlinie im Skript: `--keep-daily 14 --keep-weekly 4 --keep-monthly 6`.
+
+---
+
+## Dokumentation
+
+- [AGENTS.md](./AGENTS.md) — Verbindliche Architektur-Invarianten & 3-Rollen-Datenschutzmatrix
+- [docs/architecture.md](./docs/architecture.md) — Systemarchitektur, Scheduler & ER-Diagramm
+- [docs/workflows.md](./docs/workflows.md) — End-to-End-Prozesse, Fristen (14/7 Tage) & Vergütung
+- [docs/json-schemas.md](./docs/json-schemas.md) — `luminovia.v1` JSON- & ZIP-Import/Export-Spezifikation
+- [docs/design-system-2027.md](./docs/design-system-2027.md) — Farben, 8 Töne, Typografie & 3 Layout-Archetypen
+- [SECURITY.md](./SECURITY.md) — Sicherheitsarchitektur & Schwachstellenmeldung
+- [CONTRIBUTING.md](./CONTRIBUTING.md) — Richtlinien für autorisierte Mitwirkende
+
+---
+
+## Lizenz (Proprietary Source-Available)
+
+**Copyright (c) 2026 Luminovia Training & Consulting. All Rights Reserved.**
+
+Dieses Repository ist **Source-Available („Open Code“)** und ausdrücklich **keine Open-Source-Software**. Ohne vorherige schriftliche Genehmigung von **Luminovia Training & Consulting** wird keinerlei Recht zur Nutzung, Ausführung, Kopie, Veränderung, Verbreitung, Unterlizenzierung, zum kommerziellen Fork oder zum Deployment eingeräumt. Vollständige Bedingungen in [LICENSE](./LICENSE) (Englisch & Deutsch).

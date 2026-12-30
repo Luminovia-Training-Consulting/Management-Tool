@@ -1,0 +1,134 @@
+# End-to-End Operational Workflows
+
+Dieses Dokument beschreibt den vollständigen operativen Lebenszyklus im **Luminovia Management Tool 2027** – von der Dozentenbewerbung über Buchung und Erinnerung bis zur Rechnungszahlung, Support-Abwicklung und Auditierung.
+
+---
+
+## Überblick (Lifecycle Flowchart)
+
+```mermaid
+flowchart TD
+  A["1. Dozenten-Bewerbung\n(Profil, CV & Qualifikationen)"] --> B["2. Account & Vergütung\n(percent / fixed / daily)"]
+  B --> C["3. Kurs anlegen / Vorlage /\nJSON- oder ZIP-Import"]
+  C --> D{"Status"}
+  D -->|"draft"| C
+  D -->|"published (Stellenbörse)"| E["4. Überschneidungs- &\nSperrlisten-Prüfung"]
+  D -->|"assigned (direkt)"| G["6. 7-Tage-Erinnerung\n(reminderSentAt · Outbox)"]
+  E -->|"confirmTerms = true"| F["5. Atomare Buchung\n(IMMEDIATE Tx + E-Mail)"]
+  F --> G
+  F -.->|"Storno ≥ 14 Tage vor Start"| D
+  E -.->|"Firmen-Löschung ≥ 7 Tage vor Start"| X["Gelöscht / Storniert"]
+  G --> H["7. Durchführung & Abschluss\n(status = completed)"]
+  H --> I["8. Bewertung (1–5 Sterne)\n+ E-Mail via Outbox"]
+  H --> J["9. Rechnungs-PDF-Upload\n(status = open)"]
+  J --> K{"Management-Prüfung"}
+  K -->|"Bezahlt"| L["status = paid\n(paidAt · Audit-Log · E-Mail)"]
+  K -->|"Abgelehnt"| M["status = rejected\n(Begründung · E-Mail)"]
+```
+
+---
+
+## 1. Dozenten-Bewerbung & Account-Erstellung
+
+1. **Bewerbungs- & Profilpflege:** Dozenten reichen Unterlagen ein; das Management legt den Benutzeraccount (`role: 'lecturer'`) an (inkl. Passwort-Hashing via **Argon2id** außerhalb der SQLite-Transaktion).
+2. **Stammdaten & Dateien:** Im Bereich **Mein Profil** bzw. **Dozenten & Firmen** pflegen Dozenten `headline`, `bio`, `qualificationsText`, `skills`, `phone`, `city` und `website` und laden Lebenslauf (`category: 'cv'`) sowie Zertifikate (`category: 'qualification'`) in den privaten Speicher `/data/files` hoch.
+3. **Individuelle Vergütungsregel:** Das Management legt je Dozent die Standardvergütung in `lecturer_profiles` fest:
+   - `percent`: Prozentanteil am Kurspreis in **Basispunkten** (`5000` = `50,00 %`, gerundet auf ganze Cent).
+   - `fixed`: Fester Betrag in **Cent** pro Kurs (z. B. `120000` = `1.200,00 €`).
+   - `daily`: Tagessatz in **Cent** × inklusive Kurstage (`totalDays`, z. B. `65000` × 3 = `1.950,00 €`).
+
+Auf Kursebene kann `lecturerPayoutMode` auf `auto` (nutzt Dozenten-Standard) oder explizit auf `percent`, `fixed` bzw. `daily` überschrieben werden.
+
+---
+
+## 2. Kursanlage, Vorlagen & Import
+
+Kurse (`courses`) bestehen aus mindestens einer Terminsession (`course_sessions` mit `startDate`, `endDate`, `startTime`, `endTime`, `label`).
+
+- **3-Schritt-Wizard:**
+  1. _Grunddaten & Vorlage:_ Titel, Beschreibung, Unternehmen, Klausur-/Zertifizierungspflicht oder Übernahme einer `course_templates`-Vorlage.
+  2. _Termine & Zugang:_ Ein oder mehrere Terminzeiträume (`YYYY-MM-DD`, `Europe/Berlin`) sowie Zugangsart (`company_credentials` oder `meeting_link`).
+  3. _Vergütung & Veröffentlichung:_ Kurspreis (Cent, nur `admin`/`company`), optionale Vergütungs-Überschreibung, interne Notizen (nur `admin`) und Zielstatus (`draft`, `published` oder direkt `assigned`). Optional kann der Kurs direkt als Vorlage gespeichert werden (`saveAsTemplate: true`).
+- **Geführter JSON-/ZIP-Import (`luminovia.v1`):** Vorschau, Validierung, Zuordnung zu Unternehmen/Dozent und globaler/individueller Zielmodus (`draft`, `published`, `assigned`, `template`). Details siehe [json-schemas.md](./json-schemas.md).
+
+---
+
+## 3. Stellenbörse, Überschneidungs- & Sperrlisten-Prüfung
+
+1. **Sichtbarkeit:** Veröffentlichte Kurse (`status = 'published'`) erscheinen in der Stellenbörse.
+2. **Unternehmens-Dozenten-Sperre:** Einträge in `company_lecturer_blocks` (`companyId`, `lecturerId`) blenden sämtliche offenen Kurse dieses Unternehmens für den gesperrten Dozenten aus und verhindern eine Buchung serverseitig.
+3. **Kalender-Überschneidungsprüfung (`sessionsOverlap`):**
+   - Mehrtägige Sessions kollidieren, sobald sich ihre Datumsbereiche (`YYYY-MM-DD`) überschneiden.
+   - Eintägige Sessions am selben Tag vergleichen zusätzlich ihre Uhrzeitintervalle (`HH:mm`).
+4. **Verbindliche Übernahme (`claimCourseSchema`):**
+   - Der Dozent muss explizit **`confirmTerms: true`** setzen.
+   - Die Zuweisung läuft in einer **synchronen `IMMEDIATE`-SQLite-Transaktion**: Status wechselt auf `assigned`, `lecturerId` und `termsConfirmedAt` werden gesetzt, `lecturerFeeCents` wird in Cent berechnet, ein `audit_logs`-Eintrag sowie Outbox-E-Mails (`jobs`) für Management, Unternehmen und Dozent werden atomar erzeugt.
+
+---
+
+## 4. Fristen: Stornierung, Löschung & Ablehnung
+
+Die Fristen sind zentral in [`shared/utils/dates.ts`](../shared/utils/dates.ts) definiert und werden relativ zum aktuellen Datum in **`Europe/Berlin`** gegen `courses.firstStartDate` berechnet:
+
+| Aktion                          | Frist / Konstante                                                    | Regel                                                                                                                                                                   |
+| ------------------------------- | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Dozent sagt Kurs ab**         | **`14 Tage`** vor Kursstart (`LECTURER_CANCEL_MIN_DAYS_BEFORE = 14`) | Dozenten können zugewiesene Kurse nur bis mindestens 14 Kalendertage vor `firstStartDate` stornieren/freigeben.                                                         |
+| **Unternehmen löscht Kurs**     | **`7 Tage`** vor Kursstart (`COMPANY_DELETE_MIN_DAYS_BEFORE = 7`)    | Unternehmen können veröffentlichte Kurse nur bis mindestens 7 Kalendertage vor `firstStartDate` löschen.                                                                |
+| **Dozent ablehnen (& sperren)** | Jederzeit durch `admin` / berechtigtes `company`                     | Über `rejectLecturerSchema` mit optionaler Begründung (`reason`) und Schalter `blockLecturer: true`, der automatisch einen Eintrag in `company_lecturer_blocks` anlegt. |
+
+---
+
+## 5. Automatische 7-Tage-Vorab-Erinnerung
+
+Der Scheduler (`jobs:flush` / 30s-Laufzeitprüfung) identifiziert zugewiesene Kurse (`status = 'assigned'`), deren `firstStartDate` innerhalb der nächsten **7 Tage** liegt und bei denen `reminderSentAt` noch `null` ist:
+
+1. In einer `IMMEDIATE`-Transaktion wird eine E-Mail (`email:send`) für den Dozenten (inkl. Terminen, Zugangsart/Meeting-Link und Kursdetails) in `jobs` eingestellt und `courses.reminderSentAt` auf den UTC-Zeitstempel gesetzt (Idempotenz gegen Doppelversand).
+2. Die Zustellung erfolgt asynchron via `nodemailer` mit exponentiellem Backoff bei temporären SMTP-Fehlern.
+
+---
+
+## 6. Abschluss & Bewertung (1–5 Sterne)
+
+1. Nach Kursende wird der Kurs auf `status = 'completed'` gesetzt (sichtbar in Auslastungs- und Finanzkennzahlen).
+2. Berechtigte Rollen geben eine **Bewertung** (`ratings`: `stars` 1–5, `comment`, zugehöriger `lecturerId`, optional `courseId`) ab.
+3. Jede neue Bewertung löst atomar eine E-Mail-Benachrichtigung an den Dozenten über die Outbox (`jobs`) sowie einen Audit-Log-Eintrag aus.
+
+---
+
+## 7. Rechnungs-PDF-Upload & „Bezahlt“-Workflow
+
+1. **Einreichung (Dozent):** Im Bereich **Finanzen & Rechnungen** lädt der Dozent eine Rechnungs-PDF (`files.category = 'invoice'`) hoch und verknüpft sie mit `invoiceNumber`, `amountCents`, optional `courseId` und `notes`. Der Startstatus ist **`open`**.
+2. **Prüfung (Management / `admin`):**
+   - **Bezahlt markieren (`status = 'paid'`):** Setzt `paidAt` (UTC ISO-8601) und `paidByUserId`, protokolliert den Vorgang in `audit_logs` und reiht eine Bestätigungs-E-Mail an den Dozenten in `jobs` ein.
+   - **Ablehnen (`status = 'rejected'`):** Speichert Prüfnotiz (`notes`), protokolliert im Audit-Log und informiert den Dozenten asynchron per E-Mail.
+3. **Datenschutz:** Unternehmen sehen weder Dozentenrechnungen noch `lecturerFeeCents` oder die Luminovia-Marge (`marginCents`).
+
+---
+
+## 8. Support-Tickets, zweisprachiges Wiki & Audit-Logs
+
+- **Support-Tickets (`support_tickets` / `support_messages`):**
+  - Kategorien: `course`, `billing`, `technical`, `account`.
+  - Prioritäten: `normal`, `high`.
+  - Status-Workflow: `open` → `in_progress` → `resolved` → `closed`.
+  - Rückmeldungen und Statuswechsel laufen im Thread und benachrichtigen per Outbox-E-Mail.
+- **Zweisprachiges Wiki (`wiki_articles`):** Artikel besitzen parallele `DE`/`EN`-Felder (`titleDe`/`titleEn`, `summaryDe`/`summaryEn`, `bodyDe`/`bodyEn`) in den Kategorien `workflow`, `lecturers`, `companies`, `billing` und `import_export`.
+- **Unveränderliche Audit-Logs (`audit_logs`):** Alle Buchungen, Stornos, Sperren, Vergütungsänderungen, Rechnungsstatuswechsel, Importe/Exporte und Benutzerverwaltungsaktionen werden append-only mit Akteur, Rolle, Entität, Zusammenfassung und UTC-Zeitstempel gespeichert.
+
+---
+
+## Rollen × Aktionen (Kurzmatrix)
+
+| Aktion                                         |       `admin`        |          `company`          |                `lecturer`                |
+| ---------------------------------------------- | :------------------: | :-------------------------: | :--------------------------------------: |
+| Kurse anlegen / Vorlagen verwalten             |   Ja (alle Firmen)   |      Ja (eigene Firma)      |                   Nein                   |
+| Stellenbörse einsehen & Kurs übernehmen        |          —           |            Nein             | Ja (nicht gesperrt, überschneidungsfrei) |
+| Kurs absagen (≥ 14 Tage vorher)                |          Ja          |              —              |            Ja (eigene Kurse)             |
+| Kurs löschen (≥ 7 Tage vorher)                 |          Ja          | Ja (eigene veröffentlichte) |                   Nein                   |
+| Dozent für Firma sperren                       |          Ja          |      Ja (eigene Firma)      |                   Nein                   |
+| Individuelle Vergütung pflegen                 |          Ja          |            Nein             |            Nur lesen (eigene)            |
+| Bewertungen abgeben (1–5 Sterne)               |          Ja          |             Ja              |                   Nein                   |
+| Rechnungs-PDF hochladen                        |          —           |            Nein             |                    Ja                    |
+| Rechnung als „Bezahlt“ / „Abgelehnt“ markieren |          Ja          |            Nein             |                   Nein                   |
+| JSON/ZIP Import & Audit-Logs                   |          Ja          |  Rollengefilterter Export   |         Rollengefilterter Export         |
+| Support-Tickets & Wiki lesen                   | Ja (Wiki editierbar) |     Ja (eigene Tickets)     |           Ja (eigene Tickets)            |
