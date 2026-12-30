@@ -129,18 +129,7 @@ docker compose up -d --build
 - Der App-Container synchronisiert beim Start deklarativ das Drizzle-Schema (`server/plugins/01.bootstrap.ts`, 0 Migrationsdateien) und stellt den Standard-Admin (`DEFAULT_ADMIN_EMAIL`, Standard `info@luminovia.org`) sicher.
 - Healthcheck: `GET /api/health` (prüft SQLite-Status, `journalMode`, `foreignKeys` und Zeitzone `Europe/Berlin`).
 - Caddy setzt `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` und `Referrer-Policy: strict-origin-when-cross-origin`.
-
----
-
-## Nächtliche Backups (`VACUUM INTO` + `restic`)
-
-[`scripts/backup.sh`](./scripts/backup.sh) erstellt ohne Downtime einen konsistenten SQLite-Snapshot per `VACUUM INTO` und sichert Datenbank + `/data/files` verschlüsselt in `restic`:
-
-```bash
-RESTIC_REPOSITORY=... RESTIC_PASSWORD=... ./scripts/backup.sh
-```
-
-Aufbewahrungsrichtlinie im Skript: `--keep-daily 14 --keep-weekly 4 --keep-monthly 6`.
+- Backups und Snapshots der VM sowie des Volumes `/data` werden direkt über **Hostinger** verwaltet (keine separaten Backup-Skripte im Repository).
 
 ---
 

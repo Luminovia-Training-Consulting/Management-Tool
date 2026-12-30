@@ -25,10 +25,25 @@ export default defineEventHandler(async (event) => {
       })
     }
 
+    const query = getQuery(event)
+    const wantInline = query.inline === '1' || query.inline === 'true'
+    const INLINE_SAFE_MIMES = new Set([
+      'application/pdf',
+      'image/png',
+      'image/jpeg',
+      'image/webp',
+      'text/plain',
+      'text/markdown',
+      'text/csv',
+    ])
+    const mimeType = record.mimeType || 'application/octet-stream'
+    const disposition = wantInline && INLINE_SAFE_MIMES.has(mimeType) ? 'inline' : 'attachment'
+
     const downloadName = safeFilename(record.originalName)
-    setResponseHeader(event, 'Content-Type', record.mimeType || 'application/octet-stream')
+    setResponseHeader(event, 'Content-Type', mimeType)
     setResponseHeader(event, 'X-Content-Type-Options', 'nosniff')
-    setResponseHeader(event, 'Content-Disposition', `attachment; filename="${downloadName}"`)
+    setResponseHeader(event, 'Cache-Control', 'private, max-age=60')
+    setResponseHeader(event, 'Content-Disposition', `${disposition}; filename="${downloadName}"`)
     return readFileSync(fullPath)
   } catch (error) {
     handleApiError(error)

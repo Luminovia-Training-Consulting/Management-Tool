@@ -52,11 +52,17 @@ async function submitLogin() {
     await refreshSession()
     await navigateTo('/')
   } catch (err) {
-    const e = err as { statusCode?: number; data?: { message?: string } }
-    errorMsg.value =
-      e?.statusCode === 401
-        ? t('auth.invalidCredentials')
-        : (e?.data?.message ?? t('auth.invalidCredentials'))
+    const e = err as {
+      statusCode?: number
+      data?: { message?: string; statusMessage?: string; data?: { code?: string } }
+    }
+    if (e?.statusCode === 403 || e?.data?.data?.code === 'ACCOUNT_LOCKED') {
+      errorMsg.value = t('auth.accountLocked')
+    } else if (e?.statusCode === 401) {
+      errorMsg.value = t('auth.invalidCredentials')
+    } else {
+      errorMsg.value = e?.data?.message ?? e?.data?.statusMessage ?? t('auth.invalidCredentials')
+    }
   } finally {
     loading.value = false
   }

@@ -1,4 +1,4 @@
-import { listCompanies } from '../../dao/users.dao'
+import { listCompanies } from '../../dao/companies.dao'
 import { handleApiError, requireActor } from '../../utils/api'
 
 export default defineEventHandler(async (event) => {

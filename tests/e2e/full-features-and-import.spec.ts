@@ -798,6 +798,63 @@ test('full feature coverage across OpenAPI, wizard, templates, ZIP/JSON import, 
     await signOut(page)
   })
 
+  await test.step('Phase 9: Profile bio, /materials upload & preview, and account lock/cascading delete', async () => {
+    await signIn(page, 'admin@luminovia.de')
+
+    // Admin profile bio save
+    await navigateViaSidebar(page, 'Mein Profil', /\/profile$/)
+    await expect(page.getByRole('heading', { name: 'Mein Profil' })).toBeVisible()
+    await page.getByLabel(/Kurzbeschreibung/).fill('E2E Management Bio 2027')
+    await page.getByRole('button', { name: 'Profil speichern' }).click()
+    await expect(page.getByText('Profil wurde aktualisiert.').first()).toBeVisible()
+
+    // Upload and preview a course material on /materials
+    await navigateViaSidebar(page, 'Unterlagen & Skripte', /\/materials$/)
+    await expect(page.getByRole('heading', { name: 'Unterlagen & Skripte' })).toBeVisible()
+    await page.getByLabel(/^Bezeichnung/).fill('E2E Skript Leitfaden')
+    await page.locator('input[type="file"]').setInputFiles({
+      name: 'e2e-script.pdf',
+      mimeType: 'application/pdf',
+      buffer: MINIMAL_PDF_BUFFER,
+    })
+    await page.getByRole('button', { name: 'Dokument hochladen' }).click()
+    await expect(page.getByText('Kursunterlage hochgeladen.').first()).toBeVisible()
+    const matCard = page.locator('article').filter({ hasText: 'E2E Skript Leitfaden' }).first()
+    await expect(matCard).toBeVisible()
+    await matCard.getByRole('button', { name: 'Vorschau' }).click()
+    const previewDialog = page.getByRole('dialog', { name: /E2E Skript Leitfaden/ })
+    await expect(previewDialog).toBeVisible()
+    await expect(previewDialog.locator('iframe')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(previewDialog).toBeHidden()
+
+    // Create temporary user, lock, unlock, and cascadingly delete on /directory Accounts tab
+    const tempEmail = 'e2e-temp-lock@luminovia.de'
+    const createRes = await page.request.post('/api/users', {
+      data: {
+        name: 'E2E Temp Account',
+        email: tempEmail,
+        role: 'lecturer',
+        password: DEMO_PASSWORD,
+      },
+    })
+    expect(createRes.status()).toBe(201)
+
+    await navigateViaSidebar(page, 'Dozenten & Firmen', /\/directory$/)
+    await page.getByRole('button', { name: /^Konten \(/ }).click()
+    const accCard = page.locator('article').filter({ hasText: tempEmail }).first()
+    await expect(accCard).toBeVisible()
+    await accCard.getByRole('button', { name: 'Sperren' }).click()
+    await expect(accCard.getByText('Gesperrt')).toBeVisible()
+    await accCard.getByRole('button', { name: 'Löschen' }).click()
+    const delDialog = page.getByRole('dialog', { name: 'Eintrag wirklich löschen?' })
+    await expect(delDialog).toBeVisible()
+    await delDialog.getByRole('button', { name: 'Endgültig löschen' }).click()
+    await expect(page.locator('article').filter({ hasText: tempEmail })).toHaveCount(0)
+
+    await signOut(page)
+  })
+
   expect(consoleErrors).toEqual([])
   expect(pageErrors).toEqual([])
 })

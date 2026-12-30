@@ -5,6 +5,7 @@ on:
     branches:
       - main
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -14,8 +15,8 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
 
 jobs:
-  verify:
-    name: Format, Lint, Typecheck, Tests & Build
+  quality:
+    name: Format, Lint, Typecheck & Unit Tests
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -44,6 +45,24 @@ jobs:
       - name: Run unit & DAO tests
         run: bun test
 
+  e2e:
+    name: Production Build & Playwright E2E
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Prepare Nuxt
+        run: bun --bun nuxt prepare
+
       - name: Build production bundle
         run: bun run build
 
@@ -67,7 +86,7 @@ jobs:
 
   deploy:
     name: Deploy to Hostinger KVM 2 (cms.luminovia.org)
-    needs: [verify]
+    needs: [quality, e2e]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     concurrency:
@@ -106,10 +125,8 @@ jobs:
           ssh -o BatchMode=yes -o ConnectTimeout=20 "${VPS_USER}@${VPS_HOST}" "REMOTE_ENV_B64='${REMOTE_ENV_B64}' bash -s" << 'REMOTE_SCRIPT'
           set -euo pipefail
 
-          # Decode injected deployment secrets into current shell only
           eval "$(printf '%s' "$REMOTE_ENV_B64" | base64 -d)"
 
-          # Install Docker & Compose plugin idempotently (Ubuntu 26.10 safe fallback)
           if ! command -v docker >/dev/null 2>&1 || ! docker compose version >/dev/null 2>&1; then
             rm -f /etc/apt/sources.list.d/docker.list
             DEBIAN_FRONTEND=noninteractive apt-get update -y
@@ -120,20 +137,17 @@ jobs:
           fi
           systemctl start docker
 
-          # Ensure curl and git are present
           if ! command -v git >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then
             DEBIAN_FRONTEND=noninteractive apt-get update -y
             DEBIAN_FRONTEND=noninteractive apt-get install -y git curl
           fi
 
-          # Stop conflicting host web servers on ports 80/443 if any
           for svc in apache2 nginx caddy; do
             if systemctl is-active --quiet "$svc" 2>/dev/null; then
               systemctl disable --now "$svc" || true
             fi
           done
 
-          # Open firewall ports if ufw is active
           if command -v ufw >/dev/null 2>&1 && ufw status | grep -q "Status: active"; then
             ufw allow 22/tcp || true
             ufw allow 80/tcp || true
@@ -141,7 +155,6 @@ jobs:
             ufw allow 443/udp || true
           fi
 
-          # Clone or update repository without touching /opt/luminovia/data or .env
           if [ -d /opt/luminovia/.git ]; then
             git -C /opt/luminovia fetch origin main
             git -C /opt/luminovia reset --hard origin/main
@@ -156,7 +169,6 @@ jobs:
 
           mkdir -p /opt/luminovia/data/files
 
-          # Preserve existing NUXT_APP_SECRET across redeployments so active sessions remain valid
           EFFECTIVE_SECRET="$NUXT_APP_SECRET"
           if [ -f /opt/luminovia/.env ]; then
             EXISTING_SECRET="$(grep -E '^NUXT_APP_SECRET=' /opt/luminovia/.env | head -n1 | cut -d= -f2- || true)"
@@ -165,7 +177,6 @@ jobs:
             fi
           fi
 
-          # Write production .env safely (chmod 600, never echoing secrets)
           umask 077
           {
             printf 'NUXT_APP_SECRET=%s\n' "$EFFECTIVE_SECRET"
@@ -183,7 +194,6 @@ jobs:
           cd /opt/luminovia
           docker compose up -d --build --remove-orphans
 
-          # Wait up to 90s for app container health
           APP_OK=0
           for attempt in $(seq 1 18); do
             if docker compose exec -T app bun -e "const r = await fetch('http://127.0.0.1:3000/api/health'); if (!r.ok) process.exit(1);" >/dev/null 2>&1; then
@@ -201,7 +211,7 @@ jobs:
           fi
           REMOTE_SCRIPT
 
-      - name: Verify live HTTPS endpoints and default admin login
+      - name: Verify live HTTPS endpoints, PWA assets, and default admin login
         env:
           DEFAULT_ADMIN_EMAIL: ${{ secrets.DEFAULT_ADMIN_EMAIL }}
           DEFAULT_ADMIN_PASSWORD: ${{ secrets.DEFAULT_ADMIN_PASSWORD }}
@@ -220,6 +230,11 @@ jobs:
             sleep 5
           done
           printf '%s\n' "$CMS_HEALTH" | jq -e '.ok == true and .database.journalMode == "wal"' >/dev/null
+
+          echo "Checking PWA manifest and Service Worker on https://cms.luminovia.org ..."
+          curl -fsS --max-time 10 https://cms.luminovia.org/manifest.webmanifest | jq -e '.name and .display == "standalone" and (.icons | length >= 3)' >/dev/null
+          SW_BODY="$(curl -fsS --max-time 10 https://cms.luminovia.org/sw.js)"
+          printf '%s' "$SW_BODY" | grep -q "luminovia-pwa"
 
           echo "Checking https://portal.luminovia.org/api/health ..."
           PORTAL_HEALTH=""

@@ -2,6 +2,15 @@ import { existsSync } from 'node:fs'
 import { defineConfig, devices } from '@playwright/test'
 
 const useSystemChrome = !process.env.PLAYWRIGHT_USE_BUNDLED && existsSync('/usr/bin/google-chrome')
+const useBuiltServer =
+  process.env.PLAYWRIGHT_DEV !== '1' && existsSync('./.output/server/index.mjs')
+
+const serverEnv =
+  'PLAYWRIGHT=1 SEED_DEMO_DATA=true DEMO_PASSWORD=Luminovia2027! NUXT_PUBLIC_SHOW_DEMO_ACCOUNTS=true NUXT_SESSION_COOKIE_SECURE=false NUXT_APP_SECRET=luminovia-e2e-secret-key-minimum-32-chars-2027 DATABASE_PATH=./.data/e2e.db FILES_DIR=./.data/e2e-files APP_URL=http://127.0.0.1:3100 PORT=3100 HOST=127.0.0.1'
+
+const webCommand = useBuiltServer
+  ? `rm -f ./.data/e2e.db ./.data/e2e.db-wal ./.data/e2e.db-shm && ${serverEnv} bun .output/server/index.mjs`
+  : `rm -f ./.data/e2e.db ./.data/e2e.db-wal ./.data/e2e.db-shm && ${serverEnv} bun --bun nuxt dev --port 3100 --host 127.0.0.1`
 
 export default defineConfig({
   testDir: './tests/e2e',
@@ -26,8 +35,7 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command:
-      'rm -f ./.data/e2e.db ./.data/e2e.db-wal ./.data/e2e.db-shm && PLAYWRIGHT=1 NUXT_APP_SECRET=luminovia-e2e-secret-key-minimum-32-chars-2027 DATABASE_PATH=./.data/e2e.db FILES_DIR=./.data/e2e-files PORT=3100 HOST=127.0.0.1 bun --bun nuxt dev --port 3100 --host 127.0.0.1',
+    command: webCommand,
     url: 'http://127.0.0.1:3100/api/health',
     reuseExistingServer: false,
     timeout: 120_000,

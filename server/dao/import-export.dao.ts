@@ -52,7 +52,9 @@ import { getFinanceSummary, listInvoices, listRatings } from './finance.dao'
 import { listTickets, listWikiArticles } from './support.dao'
 import { createTemplateInTx, listTemplates } from './templates.dao'
 import type { CourseTemplateDto } from './templates.dao'
-import { listCompanies, listJobs, listLecturers } from './users.dao'
+import { listCompanies } from './companies.dao'
+import { listLecturers } from './lecturers.dao'
+import { listJobs } from './users.dao'
 
 export interface ExportEnvelope<T = unknown> {
   schemaVersion: typeof IMPORT_EXPORT_SCHEMA_VERSION

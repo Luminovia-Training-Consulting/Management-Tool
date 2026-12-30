@@ -15,6 +15,8 @@ interface ProfileResponse {
     role: 'admin' | 'lecturer' | 'company'
     companyId: string | null
     companyName: string | null
+    bio?: string
+    avatarFileId?: string | null
     icsToken?: string | null
     payoutMode?: PayoutModeType
     payoutValue?: number
@@ -29,6 +31,8 @@ interface ProfileResponse {
     phone: string
     website: string | null
     address: string | null
+    description?: string
+    logoFileId?: string | null
     defaultHasCredentials: boolean
   } | null
   lecturerProfile: {
@@ -42,6 +46,7 @@ interface ProfileResponse {
     payoutMode: PayoutModeType
     payoutValue: number
   } | null
+  files?: UserFile[]
 }
 
 interface UserFile {
@@ -49,6 +54,7 @@ interface UserFile {
   category: FileCategory
   label: string
   originalName: string
+  mimeType: string
   sizeBytes: number
   createdAt: string
 }
@@ -76,6 +82,16 @@ const profileData = ref<ProfileResponse | null>(null)
 const myFiles = ref<UserFile[]>([])
 const myRatings = ref<ReceivedRating[]>([])
 const docFileInputRef = ref<HTMLInputElement | null>(null)
+const avatarInputRef = ref<HTMLInputElement | null>(null)
+const uploadingAvatar = ref(false)
+const previewOpen = ref(false)
+const previewFile = ref<UserFile | null>(null)
+
+// Admin / shared basic profile fields
+const adminForm = reactive({
+  name: '',
+  bio: '',
+})
 
 // Lecturer fields
 const lecForm = reactive({
@@ -92,6 +108,9 @@ const lecForm = reactive({
 // Company fields
 const compForm = reactive({
   name: '',
+  userName: '',
+  userBio: '',
+  description: '',
   labelTone: 'blue' as LuminoviaTone,
   contactPerson: '',
   contactEmail: '',
@@ -142,6 +161,8 @@ async function loadProfile() {
   try {
     const res = await $fetch<ProfileResponse>('/api/profile')
     profileData.value = res
+    adminForm.name = res.user.name
+    adminForm.bio = res.user.bio ?? ''
     if (res.lecturerProfile) {
       lecForm.name = res.user.name
       lecForm.headline = res.lecturerProfile.headline
@@ -154,6 +175,9 @@ async function loadProfile() {
     }
     if (res.company) {
       compForm.name = res.company.name
+      compForm.userName = res.user.name
+      compForm.userBio = res.user.bio ?? ''
+      compForm.description = res.company.description ?? ''
       compForm.labelTone = res.company.labelTone
       compForm.contactPerson = res.company.contactPerson
       compForm.contactEmail = res.company.contactEmail
@@ -163,20 +187,11 @@ async function loadProfile() {
       compForm.defaultHasCredentials = res.company.defaultHasCredentials
       uploadCategory.value = 'material'
     }
+    myFiles.value = Array.isArray(res.files) ? res.files.filter((f) => f.category !== 'avatar') : []
     if (isLecturer.value) {
-      const [filesRes, ratingsRes] = await Promise.all([
-        $fetch<UserFile[]>('/api/files', {
-          query: { ownerUserId: res.user.id },
-        }).catch(() => []),
-        $fetch<ReceivedRating[]>('/api/ratings').catch(() => []),
-      ])
-      myFiles.value = Array.isArray(filesRes) ? filesRes : []
+      const ratingsRes = await $fetch<ReceivedRating[]>('/api/ratings').catch(() => [])
       myRatings.value = Array.isArray(ratingsRes) ? ratingsRes : []
-    } else if (isCompany.value) {
-      const filesRes = await $fetch<UserFile[]>('/api/files', {
-        query: { ownerUserId: res.user.id },
-      }).catch(() => [])
-      myFiles.value = Array.isArray(filesRes) ? filesRes : []
+    } else {
       myRatings.value = []
     }
   } finally {
@@ -207,11 +222,13 @@ async function saveProfile() {
           website: lecForm.website.trim(),
         },
       })
-      await refreshSession()
     } else if (isCompany.value) {
       await $fetch('/api/profile', {
         method: 'PUT',
         body: {
+          userName: compForm.userName.trim(),
+          userBio: compForm.userBio.trim(),
+          description: compForm.description.trim(),
           contactPerson: compForm.contactPerson.trim(),
           contactEmail: compForm.contactEmail.trim(),
           phone: compForm.phone.trim(),
@@ -220,7 +237,16 @@ async function saveProfile() {
           defaultHasCredentials: compForm.defaultHasCredentials,
         },
       })
+    } else {
+      await $fetch('/api/profile', {
+        method: 'PUT',
+        body: {
+          name: adminForm.name.trim(),
+          bio: adminForm.bio.trim(),
+        },
+      })
     }
+    await refreshSession()
     toast.add({ color: 'success', title: t('profile.savedSuccess') })
     await loadProfile()
   } catch (err) {
@@ -229,6 +255,60 @@ async function saveProfile() {
   } finally {
     saving.value = false
   }
+}
+
+async function onAvatarSelected(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  uploadingAvatar.value = true
+  try {
+    const fd = new FormData()
+    fd.append('file', file)
+    fd.append('category', 'avatar')
+    fd.append('label', locale.value === 'en' ? 'Profile picture' : 'Profilbild')
+    await $fetch('/api/files/upload', { method: 'POST', body: fd })
+    await refreshSession()
+    toast.add({
+      color: 'success',
+      title: locale.value === 'en' ? 'Avatar updated.' : 'Profilbild aktualisiert.',
+    })
+    await loadProfile()
+  } catch (err) {
+    const e = err as { data?: { message?: string; statusMessage?: string }; message?: string }
+    toast.add({
+      color: 'error',
+      title: e?.data?.message ?? e?.data?.statusMessage ?? e?.message ?? 'Upload failed',
+    })
+  } finally {
+    uploadingAvatar.value = false
+    if (avatarInputRef.value) avatarInputRef.value.value = ''
+  }
+}
+
+async function removeAvatar() {
+  const avatarId = profileData.value?.user.avatarFileId
+  if (!avatarId) return
+  uploadingAvatar.value = true
+  try {
+    await $fetch(`/api/files/${avatarId}`, { method: 'DELETE' })
+    await refreshSession()
+    toast.add({
+      color: 'success',
+      title: locale.value === 'en' ? 'Avatar removed.' : 'Profilbild entfernt.',
+    })
+    await loadProfile()
+  } catch (err) {
+    const e = err as { data?: { message?: string }; message?: string }
+    toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Delete failed' })
+  } finally {
+    uploadingAvatar.value = false
+  }
+}
+
+function openPreview(file: UserFile) {
+  previewFile.value = file
+  previewOpen.value = true
 }
 
 function onFileChange(event: Event) {
@@ -359,7 +439,7 @@ function fileCategoryTone(category: FileCategory): LuminoviaTone {
       :subtitle="t('profile.subtitle')"
       tone="lilac"
     >
-      <template v-if="isLecturer || isCompany" #actions>
+      <template #actions>
         <UButton
           class="btn-brand-gradient"
           icon="i-lucide-check"
@@ -391,12 +471,23 @@ function fileCategoryTone(category: FileCategory): LuminoviaTone {
           />
           <div class="relative flex flex-wrap items-center justify-between gap-4">
             <div class="flex min-w-0 items-center gap-4">
-              <ToneAvatarOrb
-                :name="profileData.user.name"
-                :code="isCompany ? profileData.company?.code : undefined"
-                :tone="identityTone"
-                size="lg"
-              />
+              <div class="relative shrink-0">
+                <ToneAvatarOrb
+                  :name="profileData.user.name"
+                  :code="isCompany ? profileData.company?.code : undefined"
+                  :avatar-file-id="profileData.user.avatarFileId ?? null"
+                  :tone="identityTone"
+                  size="lg"
+                />
+                <input
+                  ref="avatarInputRef"
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  class="hidden"
+                  :aria-label="locale === 'en' ? 'Upload avatar' : 'Profilbild hochladen'"
+                  @change="onAvatarSelected"
+                />
+              </div>
               <div class="min-w-0 space-y-1">
                 <h2 class="font-display truncate text-xl font-bold text-[var(--lum-fg)]">
                   {{
@@ -408,6 +499,39 @@ function fileCategoryTone(category: FileCategory): LuminoviaTone {
                 <p class="font-mono-num truncate text-sm text-[var(--lum-muted)]">
                   {{ profileData.user.email }}
                 </p>
+                <div class="flex flex-wrap items-center gap-1.5 pt-1">
+                  <UButton
+                    color="neutral"
+                    variant="soft"
+                    size="xs"
+                    icon="i-lucide-camera"
+                    class="rounded-full"
+                    :loading="uploadingAvatar"
+                    @click="avatarInputRef?.click()"
+                  >
+                    {{
+                      profileData.user.avatarFileId
+                        ? locale === 'en'
+                          ? 'Change photo'
+                          : 'Foto ändern'
+                        : locale === 'en'
+                          ? 'Upload photo'
+                          : 'Foto hochladen'
+                    }}
+                  </UButton>
+                  <UButton
+                    v-if="profileData.user.avatarFileId"
+                    color="error"
+                    variant="ghost"
+                    size="xs"
+                    icon="i-lucide-trash-2"
+                    class="rounded-full"
+                    :loading="uploadingAvatar"
+                    @click="removeAvatar"
+                  >
+                    {{ locale === 'en' ? 'Remove' : 'Entfernen' }}
+                  </UButton>
+                </div>
               </div>
             </div>
             <div class="flex flex-wrap items-center gap-2">
@@ -438,6 +562,19 @@ function fileCategoryTone(category: FileCategory): LuminoviaTone {
               />
             </div>
           </div>
+        </div>
+
+        <!-- Admin Profile Form -->
+        <div v-if="isAdmin" class="lum-card space-y-4 rounded-3xl p-6">
+          <h2 class="font-display text-lg font-bold text-[var(--lum-fg)]">
+            {{ locale === 'en' ? 'Management Profile' : 'Management-Profil' }}
+          </h2>
+          <UFormField :label="t('common.name')" required>
+            <UInput v-model="adminForm.name" class="w-full" />
+          </UFormField>
+          <UFormField :label="locale === 'en' ? 'Short bio' : 'Kurzbeschreibung / Bio'">
+            <UTextarea v-model="adminForm.bio" :rows="3" class="w-full" />
+          </UFormField>
         </div>
 
         <!-- Lecturer Profile Form -->
@@ -508,25 +645,38 @@ function fileCategoryTone(category: FileCategory): LuminoviaTone {
           </div>
 
           <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <UFormField :label="locale === 'en' ? 'Your name' : 'Ihr Name'">
+              <UInput v-model="compForm.userName" class="w-full" />
+            </UFormField>
             <UFormField :label="t('directory.contactPerson')">
               <UInput v-model="compForm.contactPerson" class="w-full" />
             </UFormField>
+          </div>
+          <UFormField
+            :label="locale === 'en' ? 'Personal short bio' : 'Persönliche Kurzbeschreibung'"
+          >
+            <UTextarea v-model="compForm.userBio" :rows="2" class="w-full" />
+          </UFormField>
+          <UFormField :label="locale === 'en' ? 'Company description' : 'Unternehmensbeschreibung'">
+            <UTextarea v-model="compForm.description" :rows="3" class="w-full" />
+          </UFormField>
+          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <UFormField :label="t('common.email')">
               <UInput v-model="compForm.contactEmail" type="email" class="w-full" />
             </UFormField>
-          </div>
-          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <UFormField :label="t('common.phone')">
               <UInput v-model="compForm.phone" class="font-mono-num w-full" />
             </UFormField>
+          </div>
+          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <UFormField :label="t('common.website')">
               <UInput v-model="compForm.website" type="url" class="w-full" />
             </UFormField>
-          </div>
-          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <UFormField :label="t('common.address')">
               <UInput v-model="compForm.address" class="w-full" />
             </UFormField>
+          </div>
+          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <UFormField :label="t('directory.labelTone')">
               <USelect
                 v-model="compForm.labelTone"
@@ -543,8 +693,8 @@ function fileCategoryTone(category: FileCategory): LuminoviaTone {
           />
         </div>
 
-        <!-- Document Uploads (Lecturers: CV/Qual/Material, Companies: Material only) -->
-        <div v-if="isLecturer || isCompany" class="lum-card space-y-4 rounded-3xl p-6">
+        <!-- Document Uploads (Admin/Lecturers: CV/Qual/Material, Companies: Material only) -->
+        <div class="lum-card space-y-4 rounded-3xl p-6">
           <h2 class="font-display text-base font-bold text-[var(--lum-fg)]">
             {{ isCompany ? t('profile.catMaterial') : t('directory.filesHeading') }}
           </h2>
@@ -614,6 +764,15 @@ function fileCategoryTone(category: FileCategory): LuminoviaTone {
               </div>
               <div class="flex shrink-0 items-center gap-1">
                 <UButton
+                  color="primary"
+                  variant="ghost"
+                  size="xs"
+                  icon="i-lucide-eye"
+                  class="rounded-full"
+                  :aria-label="t('materials.preview')"
+                  @click="openPreview(file)"
+                />
+                <UButton
                   :to="`/api/files/${file.id}`"
                   external
                   color="neutral"
@@ -636,6 +795,8 @@ function fileCategoryTone(category: FileCategory): LuminoviaTone {
             </article>
           </div>
         </div>
+
+        <FilePreviewModal v-model:open="previewOpen" :file="previewFile" />
 
         <!-- Lecturer Received Ratings -->
         <div v-if="isLecturer" class="lum-card space-y-4 rounded-3xl p-6">

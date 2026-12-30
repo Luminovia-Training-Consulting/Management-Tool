@@ -1,9 +1,7 @@
-import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { describe, expect, test } from 'bun:test'
 import { DaoError } from '../../server/dao/audit.dao'
 import type { SessionActor } from '../../server/dao/audit.dao'
+import { createCompany } from '../../server/dao/companies.dao'
 import { createCourse } from '../../server/dao/courses.dao'
 import type { CourseDto } from '../../server/dao/courses.dao'
 import {
@@ -12,17 +10,14 @@ import {
   exportEntityData,
 } from '../../server/dao/import-export.dao'
 import { syncDatabaseSchema } from '../../server/dao/schema-sync.dao'
-import { createCompany, createUser } from '../../server/dao/users.dao'
+import { createUser } from '../../server/dao/users.dao'
 import { createDbClient } from '../../server/db/client'
 import { createZipArchive, extractJsonFilesFromZip } from '../../shared/utils/zip'
 
-const tempDirs: string[] = []
 const DUMMY_HASH = '$argon2id$v=19$m=65536,t=2,p=1$dummy$dummyhashvalue'
 
 async function setupTestWorld() {
-  const dir = mkdtempSync(join(tmpdir(), 'luminovia-io-test-'))
-  tempDirs.push(dir)
-  const client = createDbClient(join(dir, 'test.db'))
+  const client = createDbClient(':memory:')
   await syncDatabaseSchema(client.db)
 
   const bootstrapAdmin: SessionActor = {
@@ -164,15 +159,6 @@ function expectDaoError(fn: () => unknown, expectedStatus: number, expectedCode:
     expect(daoError.code).toBe(expectedCode)
   }
 }
-
-afterEach(() => {
-  while (tempDirs.length > 0) {
-    const dir = tempDirs.pop()
-    if (dir) {
-      rmSync(dir, { recursive: true, force: true })
-    }
-  }
-})
 
 describe('ZIP archive creator & extractor', () => {
   test('roundtrips multiple course JSON files and ignores __MACOSX, dotfiles, non-JSON & traversal entries', () => {

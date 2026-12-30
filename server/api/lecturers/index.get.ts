@@ -1,4 +1,4 @@
-import { listLecturers } from '../../dao/users.dao'
+import { listLecturers } from '../../dao/lecturers.dao'
 import { handleApiError, requireActor } from '../../utils/api'
 
 export default defineEventHandler(async (event) => {

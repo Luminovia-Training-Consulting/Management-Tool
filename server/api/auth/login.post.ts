@@ -8,7 +8,7 @@ export default defineEventHandler(async (event) => {
     const input = parseWithSchema(loginSchema, rawBody)
 
     const record = findUserForLogin(input.email)
-    if (!record || !record.isActive) {
+    if (!record) {
       throw createError({
         statusCode: 401,
         statusMessage: 'Invalid email or password',
@@ -23,12 +23,22 @@ export default defineEventHandler(async (event) => {
       })
     }
 
+    if (!record.isActive || !record.companyIsActive) {
+      throw createError({
+        statusCode: 403,
+        statusMessage: 'Account is locked',
+        data: { code: 'ACCOUNT_LOCKED' },
+      })
+    }
+
     const user = {
       id: record.id,
       email: record.email,
       name: record.name,
       role: record.role,
       companyId: record.companyId,
+      bio: record.bio,
+      avatarFileId: record.avatarFileId,
       sessionVersion: record.sessionVersion,
     }
 

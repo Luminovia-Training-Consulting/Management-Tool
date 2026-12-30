@@ -1,4 +1,4 @@
-import { listCompanyBlocks } from '../../../dao/users.dao'
+import { listCompanyBlocks } from '../../../dao/companies.dao'
 import { handleApiError, requireActor, requireRouteParam } from '../../../utils/api'
 
 export default defineEventHandler(async (event) => {

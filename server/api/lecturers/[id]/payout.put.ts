@@ -1,5 +1,5 @@
 import { updateLecturerPayoutSchema } from '../../../../shared/schemas/auth'
-import { updateLecturerPayout } from '../../../dao/users.dao'
+import { updateLecturerPayout } from '../../../dao/lecturers.dao'
 import {
   handleApiError,
   parseWithSchema,

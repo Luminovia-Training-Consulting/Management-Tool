@@ -77,4 +77,57 @@ describe('AGENTS.md Invariant #2: strict DAO boundary', () => {
       )
     }
   })
+
+  test('enforces <=30 SQLite tables, no repo backup scripts, 100% TS sources, and compact files', () => {
+    expect(existsSync('scripts/backup.sh')).toBe(false)
+
+    const schemaSource = readFileSync('server/db/schema.ts', 'utf8')
+    const tableDefs = schemaSource.match(/sqliteTable\s*\(/g) ?? []
+    expect(tableDefs.length).toBeGreaterThan(0)
+    expect(tableDefs.length).toBeLessThanOrEqual(30)
+
+    const skip = new Set([
+      'node_modules',
+      '.git',
+      '.nuxt',
+      '.output',
+      '.data',
+      'data',
+      'playwright-report',
+      'test-results',
+    ])
+    const findJsFiles = (dir: string): string[] => {
+      if (!existsSync(dir)) return []
+      const out: string[] = []
+      for (const entry of readdirSync(dir)) {
+        if (skip.has(entry)) continue
+        const fullPath = join(dir, entry)
+        if (statSync(fullPath).isDirectory()) {
+          out.push(...findJsFiles(fullPath))
+        } else if (/\.(?:js|mjs|cjs)$/.test(fullPath)) {
+          out.push(fullPath)
+        }
+      }
+      return out
+    }
+    expect(findJsFiles('.')).toEqual([])
+
+    const checkMaxLines = (dir: string) => {
+      if (!existsSync(dir)) return
+      for (const entry of readdirSync(dir)) {
+        const fullPath = join(dir, entry)
+        if (statSync(fullPath).isDirectory()) {
+          checkMaxLines(fullPath)
+        } else if (fullPath.endsWith('.ts') || fullPath.endsWith('.vue')) {
+          const lineCount = readFileSync(fullPath, 'utf8').split('\n').length
+          expect(
+            lineCount,
+            `File ${fullPath} exceeds 1,800 lines (${lineCount}); split into focused modules`,
+          ).toBeLessThanOrEqual(1800)
+        }
+      }
+    }
+    checkMaxLines('server')
+    checkMaxLines('app')
+  })
 })

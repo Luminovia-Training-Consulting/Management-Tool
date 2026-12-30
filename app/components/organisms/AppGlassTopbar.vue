@@ -30,6 +30,12 @@ const ROUTES: RouteEntry[] = [
     icon: 'i-lucide-book-open',
   },
   {
+    to: '/materials',
+    labelKey: 'nav.materials',
+    groupKey: 'nav.groupWork',
+    icon: 'i-lucide-folder-open',
+  },
+  {
     to: '/calendar',
     labelKey: 'nav.calendar',
     groupKey: 'nav.groupWork',
@@ -73,6 +79,7 @@ const emit = defineEmits<{
 const route = useRoute()
 const { locale, toggleLocale, t } = useLocale()
 const { user, roleLabel, logout } = useAuthSession()
+const { canInstall, promptInstall } = usePwaInstall()
 const colorMode = useColorMode()
 
 const paletteOpen = ref(false)
@@ -234,9 +241,23 @@ onBeforeUnmount(() => {
         :aria-label="colorModeAriaLabel"
       />
 
+      <UButton
+        v-if="canInstall"
+        color="primary"
+        variant="soft"
+        size="sm"
+        icon="i-lucide-smartphone"
+        class="hidden rounded-full sm:inline-flex"
+        @click="promptInstall"
+      >
+        <span class="text-xs font-semibold">
+          {{ locale === 'en' ? 'Install app' : 'App installieren' }}
+        </span>
+      </UButton>
+
       <div
         v-if="user"
-        class="hidden items-center gap-2 border-l border-[var(--lum-hairline)] pl-2.5 md:flex"
+        class="hidden items-center gap-2.5 border-l border-[var(--lum-hairline)] pl-2.5 md:flex"
       >
         <div class="min-w-0 text-right">
           <div class="max-w-36 truncate text-xs leading-tight font-semibold text-[var(--lum-fg)]">
@@ -246,6 +267,12 @@ onBeforeUnmount(() => {
             {{ roleLabel }}
           </UBadge>
         </div>
+        <NuxtLink
+          to="/profile"
+          class="shrink-0 rounded-full focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)] focus-visible:outline-none"
+        >
+          <ToneAvatarOrb :name="user.name" :avatar-file-id="user.avatarFileId ?? null" size="sm" />
+        </NuxtLink>
       </div>
 
       <UButton

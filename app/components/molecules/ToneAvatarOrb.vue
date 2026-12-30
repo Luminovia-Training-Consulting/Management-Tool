@@ -8,6 +8,7 @@ const props = withDefaults(
     icon?: string
     tone?: LuminoviaTone
     size?: 'sm' | 'md' | 'lg'
+    avatarFileId?: string | null
   }>(),
   {
     name: undefined,
@@ -15,6 +16,15 @@ const props = withDefaults(
     icon: undefined,
     tone: undefined,
     size: 'md',
+    avatarFileId: null,
+  },
+)
+
+const imgFailed = ref(false)
+watch(
+  () => props.avatarFileId,
+  () => {
+    imgFailed.value = false
   },
 )
 
@@ -75,10 +85,18 @@ const sizeClasses = computed(() => {
 <template>
   <span
     :class="[`tone-${resolvedTone}`, sizeClasses.box]"
-    class="lum-orb font-display inline-grid shrink-0 place-items-center rounded-full font-bold tracking-tight ring-2 ring-[var(--lum-surface)]"
+    class="lum-orb font-display inline-grid shrink-0 place-items-center overflow-hidden rounded-full font-bold tracking-tight ring-2 ring-[var(--lum-surface)]"
     aria-hidden="true"
   >
-    <UIcon v-if="icon" :name="icon" :class="sizeClasses.icon" />
+    <img
+      v-if="avatarFileId && !imgFailed"
+      :src="`/api/files/${encodeURIComponent(avatarFileId)}?inline=1`"
+      :alt="name || code || 'Avatar'"
+      class="size-full object-cover"
+      loading="lazy"
+      @error="imgFailed = true"
+    />
+    <UIcon v-else-if="icon" :name="icon" :class="sizeClasses.icon" />
     <span v-else>{{ initials }}</span>
   </span>
 </template>

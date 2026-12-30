@@ -1,5 +1,5 @@
 import { createCompanySchema } from '../../../shared/schemas/auth'
-import { createCompany } from '../../dao/users.dao'
+import { createCompany } from '../../dao/companies.dao'
 import { handleApiError, parseWithSchema, requireAdminActor } from '../../utils/api'
 
 export default defineEventHandler(async (event) => {

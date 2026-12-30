@@ -1,9 +1,7 @@
-import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { describe, expect, test } from 'bun:test'
 import { DaoError, listAuditLogs } from '../../server/dao/audit.dao'
 import type { SessionActor } from '../../server/dao/audit.dao'
+import { createCompany } from '../../server/dao/companies.dao'
 import { createCourse } from '../../server/dao/courses.dao'
 import {
   createFileRecord,
@@ -25,6 +23,7 @@ import type {
   CompanyFinanceSummaryDto,
   LecturerFinanceSummaryDto,
 } from '../../server/dao/finance.dao'
+import { getLecturerDetail } from '../../server/dao/lecturers.dao'
 import { syncDatabaseSchema } from '../../server/dao/schema-sync.dao'
 import {
   createTicket,
@@ -37,16 +36,13 @@ import {
   updateTicketStatus,
   upsertWikiArticle,
 } from '../../server/dao/support.dao'
-import { createCompany, createUser, getLecturerDetail, listJobs } from '../../server/dao/users.dao'
+import { createUser, listJobs } from '../../server/dao/users.dao'
 import { createDbClient } from '../../server/db/client'
 
-const tempDirs: string[] = []
 const DUMMY_HASH = '$argon2id$v=19$m=65536,t=2,p=1$dummy$dummyhashvalue'
 
 async function setupTestWorld() {
-  const dir = mkdtempSync(join(tmpdir(), 'luminovia-ffs-test-'))
-  tempDirs.push(dir)
-  const client = createDbClient(join(dir, 'test.db'))
+  const client = createDbClient(':memory:')
   await syncDatabaseSchema(client.db)
 
   const bootstrapAdmin: SessionActor = {
@@ -216,15 +212,6 @@ function emails(db: Awaited<ReturnType<typeof setupTestWorld>>['db'], subjectCon
     .map((job) => job.payload as { to: string; subject: string; text: string })
     .filter((p) => !subjectContains || p.subject.includes(subjectContains))
 }
-
-afterEach(() => {
-  while (tempDirs.length > 0) {
-    const dir = tempDirs.pop()
-    if (dir) {
-      rmSync(dir, { recursive: true, force: true })
-    }
-  }
-})
 
 describe('file metadata RBAC', () => {
   test('enforces access control for cv, qualification, invoice, and material files', async () => {

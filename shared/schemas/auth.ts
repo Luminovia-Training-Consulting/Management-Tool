@@ -13,12 +13,24 @@ export const createUserSchema = z.object({
   role: userRoleSchema,
   password: z.string().min(8, 'Password must be at least 8 characters').max(200),
   companyId: z.string().trim().min(1).nullable().optional(),
+  bio: z.string().trim().max(1000).optional(),
   headline: z.string().trim().max(200).optional(),
   phone: z.string().trim().max(60).optional(),
   payoutMode: payoutModeSchema.optional(),
   payoutValue: z.number().int().min(0).optional(),
 })
 export type CreateUserInput = z.infer<typeof createUserSchema>
+
+export const updateAccountStatusSchema = z.object({
+  isActive: z.boolean(),
+})
+export type UpdateAccountStatusInput = z.infer<typeof updateAccountStatusSchema>
+
+export const updateBasicProfileSchema = z.object({
+  name: z.string().trim().min(2).max(120).optional(),
+  bio: z.string().trim().max(1000).optional(),
+})
+export type UpdateBasicProfileInput = z.infer<typeof updateBasicProfileSchema>
 
 export const updateLecturerProfileSchema = z.object({
   name: z.string().trim().min(2).max(120).optional(),
@@ -52,6 +64,7 @@ export const createCompanySchema = z.object({
   phone: z.string().trim().max(60).default(''),
   website: z.string().trim().max(300).nullable().optional(),
   address: z.string().trim().max(300).nullable().optional(),
+  description: z.string().trim().max(2000).default(''),
   defaultHasCredentials: z.boolean().default(false),
 })
 export type CreateCompanyInput = z.infer<typeof createCompanySchema>

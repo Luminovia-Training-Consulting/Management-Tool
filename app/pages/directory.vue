@@ -9,10 +9,14 @@ import {
 } from '#shared/schemas/common'
 import { formatPayoutRule } from '#shared/utils/money'
 
+import type { AccountUserRow } from '~/components/organisms/DirectoryAccountsGrid.vue'
+import type { PreviewableFile } from '~/components/molecules/FilePreviewModal.vue'
+
 interface LecturerRow {
   id: string
   email: string
   name: string
+  avatarFileId?: string | null
   isActive: boolean
   headline: string
   city: string
@@ -35,6 +39,9 @@ interface CompanyRow {
   phone: string
   website: string | null
   address: string | null
+  description?: string
+  logoFileId?: string | null
+  isActive?: boolean
   defaultHasCredentials: boolean
   courseCount: number
 }
@@ -54,21 +61,32 @@ interface DirectoryFileRow {
 }
 
 const { locale, t } = useLocale()
-const { isAdmin } = useAuthSession()
+const { user, isAdmin } = useAuthSession()
 const toast = useToast()
 
 const SENTINEL_NONE = '__none__'
 
-const activeTab = ref<'lecturers' | 'companies' | 'files'>('lecturers')
+const activeTab = ref<'lecturers' | 'companies' | 'users' | 'files'>('lecturers')
 const search = ref('')
 const loading = ref(true)
 const lecturers = ref<LecturerRow[]>([])
 const companies = ref<CompanyRow[]>([])
+const allUsers = ref<AccountUserRow[]>([])
 const allFiles = ref<DirectoryFileRow[]>([])
 
 const fileToDelete = ref<DirectoryFileRow | null>(null)
 const deleteFileConfirmOpen = ref(false)
 const deletingFile = ref(false)
+const previewOpen = ref(false)
+const previewFile = ref<PreviewableFile | null>(null)
+
+const userToDelete = ref<AccountUserRow | null>(null)
+const deleteUserConfirmOpen = ref(false)
+const deletingUser = ref(false)
+
+const companyToDelete = ref<CompanyRow | null>(null)
+const deleteCompanyConfirmOpen = ref(false)
+const deletingCompany = ref(false)
 
 const selectedLecturerId = ref<string | null>(null)
 const slideoverOpen = ref(false)
@@ -95,6 +113,7 @@ const savingCompany = ref(false)
 const companyForm = reactive({
   code: '',
   name: '',
+  description: '',
   labelTone: 'blue' as LuminoviaTone,
   contactPerson: '',
   contactEmail: '',
@@ -134,20 +153,23 @@ const companySelectItems = computed(() => [
 async function loadDirectory() {
   loading.value = true
   try {
-    const [lecRes, compRes, filesRes] = await Promise.all([
+    const [lecRes, compRes, filesRes, usersRes] = await Promise.all([
       $fetch<LecturerRow[]>('/api/lecturers'),
       $fetch<CompanyRow[]>('/api/companies'),
       isAdmin.value
         ? $fetch<DirectoryFileRow[]>('/api/files').catch(() => [])
         : Promise.resolve([]),
+      isAdmin.value ? $fetch<AccountUserRow[]>('/api/users').catch(() => []) : Promise.resolve([]),
     ])
     lecturers.value = Array.isArray(lecRes) ? lecRes : []
     companies.value = Array.isArray(compRes) ? compRes : []
-    allFiles.value = Array.isArray(filesRes) ? filesRes : []
+    allFiles.value = Array.isArray(filesRes) ? filesRes.filter((f) => f.category !== 'avatar') : []
+    allUsers.value = Array.isArray(usersRes) ? usersRes : []
   } catch {
     lecturers.value = []
     companies.value = []
     allFiles.value = []
+    allUsers.value = []
   } finally {
     loading.value = false
   }
@@ -179,6 +201,18 @@ const filteredCompanies = computed(() => {
   )
 })
 
+const filteredUsers = computed(() => {
+  const q = search.value.trim().toLowerCase()
+  if (!q) return allUsers.value
+  return allUsers.value.filter(
+    (u) =>
+      u.name.toLowerCase().includes(q) ||
+      u.email.toLowerCase().includes(q) ||
+      u.role.toLowerCase().includes(q) ||
+      (u.companyName ?? '').toLowerCase().includes(q),
+  )
+})
+
 const filteredFiles = computed(() => {
   const q = search.value.trim().toLowerCase()
   if (!q) return allFiles.value
@@ -190,6 +224,108 @@ const filteredFiles = computed(() => {
       f.category.toLowerCase().includes(q),
   )
 })
+
+async function toggleUserStatus(acc: AccountUserRow) {
+  try {
+    await $fetch(`/api/users/${acc.id}/status`, {
+      method: 'PATCH',
+      body: { isActive: !acc.isActive },
+    })
+    toast.add({
+      color: 'success',
+      title: acc.isActive
+        ? locale.value === 'en'
+          ? 'Account locked.'
+          : 'Konto gesperrt.'
+        : locale.value === 'en'
+          ? 'Account unlocked.'
+          : 'Konto entsperrt.',
+    })
+    await loadDirectory()
+  } catch (err) {
+    const e = err as { data?: { message?: string }; message?: string }
+    toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Update failed' })
+  }
+}
+
+function promptDeleteUser(acc: AccountUserRow) {
+  userToDelete.value = acc
+  deleteUserConfirmOpen.value = true
+}
+
+async function confirmDeleteUser() {
+  if (!userToDelete.value) return
+  deletingUser.value = true
+  try {
+    await $fetch(`/api/users/${userToDelete.value.id}`, { method: 'DELETE' })
+    toast.add({
+      color: 'success',
+      title: locale.value === 'en' ? 'Account deleted.' : 'Konto gelöscht.',
+    })
+    deleteUserConfirmOpen.value = false
+    userToDelete.value = null
+    await loadDirectory()
+  } catch (err) {
+    const e = err as { data?: { message?: string }; message?: string }
+    toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Delete failed' })
+  } finally {
+    deletingUser.value = false
+  }
+}
+
+async function toggleCompanyStatus(comp: CompanyRow) {
+  const currentlyActive = comp.isActive !== false
+  try {
+    await $fetch(`/api/companies/${comp.id}/status`, {
+      method: 'PATCH',
+      body: { isActive: !currentlyActive },
+    })
+    toast.add({
+      color: 'success',
+      title: currentlyActive
+        ? locale.value === 'en'
+          ? 'Company locked.'
+          : 'Unternehmen gesperrt.'
+        : locale.value === 'en'
+          ? 'Company unlocked.'
+          : 'Unternehmen entsperrt.',
+    })
+    await loadDirectory()
+  } catch (err) {
+    const e = err as { data?: { message?: string }; message?: string }
+    toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Update failed' })
+  }
+}
+
+function promptDeleteCompany(comp: CompanyRow) {
+  companyToDelete.value = comp
+  deleteCompanyConfirmOpen.value = true
+}
+
+async function confirmDeleteCompany() {
+  if (!companyToDelete.value) return
+  deletingCompany.value = true
+  try {
+    await $fetch(`/api/companies/${companyToDelete.value.id}`, { method: 'DELETE' })
+    toast.add({
+      color: 'success',
+      title: locale.value === 'en' ? 'Company deleted.' : 'Unternehmen gelöscht.',
+    })
+    deleteCompanyConfirmOpen.value = false
+    companyToDelete.value = null
+    await loadDirectory()
+  } catch (err) {
+    const e = err as { data?: { message?: string }; message?: string }
+    toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Delete failed' })
+  } finally {
+    deletingCompany.value = false
+  }
+}
+
+function openFilePreview(file: DirectoryFileRow) {
+  previewFile.value = file
+  previewOpen.value = true
+}
 
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
@@ -249,6 +385,8 @@ function fileCategoryLabel(category: FileCategory): string {
       return locale.value === 'en' ? 'Invoice' : 'Rechnung'
     case 'material':
       return locale.value === 'en' ? 'Material' : 'Material'
+    case 'avatar':
+      return 'Avatar'
   }
 }
 
@@ -355,6 +493,7 @@ function openCreateCompany() {
   editingCompanyId.value = null
   companyForm.code = ''
   companyForm.name = ''
+  companyForm.description = ''
   companyForm.labelTone = 'blue'
   companyForm.contactPerson = ''
   companyForm.contactEmail = ''
@@ -369,6 +508,7 @@ function openEditCompany(comp: CompanyRow) {
   editingCompanyId.value = comp.id
   companyForm.code = comp.code
   companyForm.name = comp.name
+  companyForm.description = comp.description ?? ''
   companyForm.labelTone = comp.labelTone
   companyForm.contactPerson = comp.contactPerson
   companyForm.contactEmail = comp.contactEmail
@@ -385,6 +525,7 @@ async function submitCompany() {
     const payload = {
       code: companyForm.code.trim().toUpperCase(),
       name: companyForm.name.trim(),
+      description: companyForm.description.trim(),
       labelTone: companyForm.labelTone,
       contactPerson: companyForm.contactPerson.trim(),
       contactEmail: companyForm.contactEmail.trim(),
@@ -477,6 +618,19 @@ async function submitCompany() {
           type="button"
           class="cursor-pointer rounded-full border px-4 py-2 text-xs font-semibold transition-all"
           :class="
+            activeTab === 'users'
+              ? 'tone-lilac lum-pill-tone shadow-xs'
+              : 'border-transparent text-[var(--lum-muted)] hover:bg-[var(--lum-surface-muted)] hover:text-[var(--lum-fg)]'
+          "
+          @click="activeTab = 'users'"
+        >
+          {{ locale === 'en' ? 'Accounts' : 'Konten' }} ({{ allUsers.length }})
+        </button>
+        <button
+          v-if="isAdmin"
+          type="button"
+          class="cursor-pointer rounded-full border px-4 py-2 text-xs font-semibold transition-all"
+          :class="
             activeTab === 'files'
               ? 'tone-yellow lum-pill-tone shadow-xs'
               : 'border-transparent text-[var(--lum-muted)] hover:bg-[var(--lum-surface-muted)] hover:text-[var(--lum-fg)]'
@@ -544,7 +698,12 @@ async function submitCompany() {
           <div class="relative space-y-3">
             <div class="flex items-start justify-between gap-3">
               <div class="flex min-w-0 items-center gap-3">
-                <ToneAvatarOrb :name="lec.name" :tone="lecturerTone(idx)" size="lg" />
+                <ToneAvatarOrb
+                  :name="lec.name"
+                  :avatar-file-id="lec.avatarFileId ?? null"
+                  :tone="lecturerTone(idx)"
+                  size="lg"
+                />
                 <div class="min-w-0">
                   <div
                     class="font-display truncate text-base font-bold text-[var(--lum-fg)] transition-colors group-hover:text-[var(--tone)]"
@@ -557,7 +716,17 @@ async function submitCompany() {
                 </div>
               </div>
               <UBadge
-                v-if="lec.isBlockedByCompany || (lec.blockedByCompanyIds?.length ?? 0) > 0"
+                v-if="!lec.isActive"
+                color="error"
+                variant="subtle"
+                size="sm"
+                icon="i-lucide-lock"
+                class="shrink-0 rounded-full"
+              >
+                {{ locale === 'en' ? 'Locked' : 'Gesperrt' }}
+              </UBadge>
+              <UBadge
+                v-else-if="lec.isBlockedByCompany || (lec.blockedByCompanyIds?.length ?? 0) > 0"
                 color="error"
                 variant="subtle"
                 size="sm"
@@ -683,7 +852,12 @@ async function submitCompany() {
 
           <div class="relative flex items-start justify-between gap-3">
             <div class="flex min-w-0 items-center gap-3">
-              <ToneAvatarOrb :code="comp.code" :tone="safeTone(comp.labelTone)" size="lg" />
+              <ToneAvatarOrb
+                :code="comp.code"
+                :avatar-file-id="comp.logoFileId ?? null"
+                :tone="safeTone(comp.labelTone)"
+                size="lg"
+              />
               <div class="min-w-0 space-y-1.5">
                 <CompanyToneBadge
                   :name="comp.name"
@@ -695,12 +869,31 @@ async function submitCompany() {
                 </div>
               </div>
             </div>
-            <span
-              class="lum-pill-tone font-mono-num shrink-0 rounded-full px-2.5 py-1 text-xs font-bold whitespace-nowrap"
-            >
-              {{ comp.courseCount }} {{ t('finance.coursesCount') }}
-            </span>
+            <div class="flex shrink-0 flex-col items-end gap-1.5">
+              <span
+                class="lum-pill-tone font-mono-num shrink-0 rounded-full px-2.5 py-1 text-xs font-bold whitespace-nowrap"
+              >
+                {{ comp.courseCount }} {{ t('finance.coursesCount') }}
+              </span>
+              <UBadge
+                v-if="comp.isActive === false"
+                color="error"
+                variant="subtle"
+                size="xs"
+                icon="i-lucide-lock"
+                class="rounded-full"
+              >
+                {{ locale === 'en' ? 'Locked' : 'Gesperrt' }}
+              </UBadge>
+            </div>
           </div>
+
+          <p
+            v-if="comp.description"
+            class="relative line-clamp-2 text-xs leading-relaxed text-[var(--lum-muted)]"
+          >
+            {{ comp.description }}
+          </p>
 
           <div class="relative grid grid-cols-1 gap-2 sm:grid-cols-2">
             <div class="lum-subtile rounded-2xl p-2.5">
@@ -766,20 +959,57 @@ async function submitCompany() {
               {{ locale === 'en' ? 'Per-course access' : 'Zugangsdaten pro Kurs' }}
             </UBadge>
 
-            <UButton
-              v-if="isAdmin"
-              color="neutral"
-              variant="soft"
-              size="xs"
-              icon="i-lucide-pencil"
-              class="rounded-full"
-              @click="openEditCompany(comp)"
-            >
-              {{ t('common.edit') }}
-            </UButton>
+            <div v-if="isAdmin" class="flex items-center gap-1.5">
+              <UButton
+                :color="comp.isActive === false ? 'success' : 'warning'"
+                variant="soft"
+                size="xs"
+                :icon="comp.isActive === false ? 'i-lucide-lock-open' : 'i-lucide-lock'"
+                class="rounded-full"
+                :aria-label="
+                  comp.isActive === false
+                    ? locale === 'en'
+                      ? 'Unlock'
+                      : 'Entsperren'
+                    : locale === 'en'
+                      ? 'Lock'
+                      : 'Sperren'
+                "
+                @click="toggleCompanyStatus(comp)"
+              />
+              <UButton
+                color="neutral"
+                variant="soft"
+                size="xs"
+                icon="i-lucide-pencil"
+                class="rounded-full"
+                :aria-label="t('common.edit')"
+                @click="openEditCompany(comp)"
+              />
+              <UButton
+                color="error"
+                variant="soft"
+                size="xs"
+                icon="i-lucide-trash-2"
+                class="rounded-full"
+                :aria-label="t('common.delete')"
+                @click="promptDeleteCompany(comp)"
+              />
+            </div>
           </div>
         </article>
       </div>
+    </template>
+
+    <!-- Admin Accounts Tab -->
+    <template v-else-if="activeTab === 'users' && isAdmin">
+      <DirectoryAccountsGrid
+        :users="filteredUsers"
+        :loading="loading"
+        :current-user-id="user?.id ?? ''"
+        @toggle-status="toggleUserStatus"
+        @delete-user="promptDeleteUser"
+      />
     </template>
 
     <!-- Admin All Files Bento Grid -->
@@ -889,6 +1119,15 @@ async function submitCompany() {
 
           <div class="relative flex items-center justify-end gap-1.5 pt-0.5">
             <UButton
+              color="primary"
+              variant="soft"
+              size="sm"
+              icon="i-lucide-eye"
+              class="rounded-full"
+              :aria-label="t('materials.preview')"
+              @click="openFilePreview(file)"
+            />
+            <UButton
               :to="`/api/files/${file.id}`"
               external
               color="neutral"
@@ -912,6 +1151,8 @@ async function submitCompany() {
       </div>
     </template>
 
+    <FilePreviewModal v-model:open="previewOpen" :file="previewFile" />
+
     <ConfirmActionModal
       v-model:open="deleteFileConfirmOpen"
       :title="t('common.confirmDeleteTitle')"
@@ -923,6 +1164,32 @@ async function submitCompany() {
       danger
       :loading="deletingFile"
       @confirm="confirmDeleteFile"
+    />
+
+    <ConfirmActionModal
+      v-model:open="deleteUserConfirmOpen"
+      :title="t('common.confirmDeleteTitle')"
+      :description="
+        userToDelete
+          ? `${userToDelete.name} (${userToDelete.email}) — ${t('common.confirmDeleteDesc')}`
+          : t('common.confirmDeleteDesc')
+      "
+      danger
+      :loading="deletingUser"
+      @confirm="confirmDeleteUser"
+    />
+
+    <ConfirmActionModal
+      v-model:open="deleteCompanyConfirmOpen"
+      :title="t('common.confirmDeleteTitle')"
+      :description="
+        companyToDelete
+          ? `${companyToDelete.name} (${companyToDelete.code}) — ${t('common.confirmDeleteDesc')}`
+          : t('common.confirmDeleteDesc')
+      "
+      danger
+      :loading="deletingCompany"
+      @confirm="confirmDeleteCompany"
     />
 
     <LecturerDirectorySlideover
@@ -1033,6 +1300,9 @@ async function submitCompany() {
               <UInput v-model="companyForm.name" class="w-full" required />
             </UFormField>
           </div>
+          <UFormField :label="t('common.description')">
+            <UTextarea v-model="companyForm.description" :rows="2" class="w-full" />
+          </UFormField>
           <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <UFormField :label="t('directory.labelTone')">
               <USelect

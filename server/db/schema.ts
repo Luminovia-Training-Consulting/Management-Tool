@@ -22,6 +22,9 @@ export const companies = sqliteTable('companies', {
   phone: text('phone').notNull().default(''),
   website: text('website'),
   address: text('address'),
+  description: text('description').notNull().default(''),
+  logoFileId: text('logo_file_id'),
+  isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),
   defaultHasCredentials: integer('default_has_credentials', { mode: 'boolean' })
     .notNull()
     .default(false),
@@ -38,6 +41,8 @@ export const users = sqliteTable(
     role: text('role', { enum: ['admin', 'lecturer', 'company'] }).notNull(),
     companyId: text('company_id').references(() => companies.id, { onDelete: 'set null' }),
     passwordHash: text('password_hash').notNull(),
+    bio: text('bio').notNull().default(''),
+    avatarFileId: text('avatar_file_id'),
     isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),
     sessionVersion: integer('session_version').notNull().default(1),
     icsToken: text('ics_token').unique(),
@@ -206,7 +211,9 @@ export const files = sqliteTable(
       .references(() => users.id, { onDelete: 'cascade' }),
     companyId: text('company_id').references(() => companies.id, { onDelete: 'set null' }),
     courseId: text('course_id').references(() => courses.id, { onDelete: 'set null' }),
-    category: text('category', { enum: ['cv', 'qualification', 'invoice', 'material'] }).notNull(),
+    category: text('category', {
+      enum: ['cv', 'qualification', 'invoice', 'material', 'avatar'],
+    }).notNull(),
     label: text('label').notNull().default(''),
     originalName: text('original_name').notNull(),
     storedName: text('stored_name').notNull().unique(),

@@ -1,9 +1,12 @@
-import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { describe, expect, test } from 'bun:test'
 import { DaoError, listAuditLogs } from '../../server/dao/audit.dao'
 import type { SessionActor } from '../../server/dao/audit.dao'
+import {
+  blockLecturerForCompany,
+  createCompany,
+  getCompanyById,
+  listCompanies,
+} from '../../server/dao/companies.dao'
 import {
   cancelCourseByLecturer,
   claimCourse,
@@ -16,6 +19,11 @@ import {
   updateCourse,
 } from '../../server/dao/courses.dao'
 import { createRating } from '../../server/dao/finance.dao'
+import {
+  getLecturerDetail,
+  updateLecturerPayout,
+  updateLecturerProfile,
+} from '../../server/dao/lecturers.dao'
 import { syncDatabaseSchema } from '../../server/dao/schema-sync.dao'
 import {
   createTemplate,
@@ -23,27 +31,14 @@ import {
   publishTemplate,
   updateTemplate,
 } from '../../server/dao/templates.dao'
-import {
-  blockLecturerForCompany,
-  createCompany,
-  createUser,
-  getCompanyById,
-  getLecturerDetail,
-  listCompanies,
-  listJobs,
-  updateLecturerPayout,
-  updateLecturerProfile,
-} from '../../server/dao/users.dao'
+import { createUser, listJobs } from '../../server/dao/users.dao'
 import { createDbClient } from '../../server/db/client'
 import { addBerlinDays, formatBerlinDate } from '../../shared/utils/dates'
 
-const tempDirs: string[] = []
 const DUMMY_HASH = '$argon2id$v=19$m=65536,t=2,p=1$dummy$dummyhashvalue'
 
 async function setupTestWorld() {
-  const dir = mkdtempSync(join(tmpdir(), 'luminovia-courses-test-'))
-  tempDirs.push(dir)
-  const client = createDbClient(join(dir, 'test.db'))
+  const client = createDbClient(':memory:')
   await syncDatabaseSchema(client.db)
 
   // Bootstrap an admin directly via DAO helper requires an existing admin actor role
@@ -240,15 +235,6 @@ function emailRecipients(
     .map((job) => job.payload as { to: string; subject: string; text: string })
     .filter((p) => !subjectContains || p.subject.includes(subjectContains))
 }
-
-afterEach(() => {
-  while (tempDirs.length > 0) {
-    const dir = tempDirs.pop()
-    if (dir) {
-      rmSync(dir, { recursive: true, force: true })
-    }
-  }
-})
 
 describe('3-role privacy & margin stripping matrix', () => {
   test('enforces strict field stripping across admin, company, and lecturer roles', async () => {

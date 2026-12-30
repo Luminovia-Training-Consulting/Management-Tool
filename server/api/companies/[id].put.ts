@@ -1,5 +1,5 @@
 import { updateCompanySchema } from '../../../shared/schemas/auth'
-import { updateCompany } from '../../dao/users.dao'
+import { updateCompany } from '../../dao/companies.dao'
 import { handleApiError, parseWithSchema, requireActor, requireRouteParam } from '../../utils/api'
 
 export default defineEventHandler(async (event) => {

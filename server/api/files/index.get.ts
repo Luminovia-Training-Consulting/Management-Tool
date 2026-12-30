@@ -26,6 +26,9 @@ export default defineEventHandler(async (event) => {
     const courseId = queryStringParam(query.courseId)
     if (courseId) filters.courseId = courseId
 
+    const sameCourseForId = queryStringParam(query.sameCourseForId)
+    if (sameCourseForId) filters.sameCourseForId = sameCourseForId
+
     return listFiles(actor, filters)
   } catch (error) {
     handleApiError(error)

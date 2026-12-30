@@ -1,5 +1,5 @@
 import { blockLecturerSchema } from '../../../../shared/schemas/auth'
-import { blockLecturerForCompany } from '../../../dao/users.dao'
+import { blockLecturerForCompany } from '../../../dao/companies.dao'
 import {
   handleApiError,
   parseWithSchema,

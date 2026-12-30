@@ -39,6 +39,12 @@ const NAV_GROUPS: NavGroup[] = [
         iconBg: 'bg-sky-400/20 text-sky-300',
       },
       {
+        to: '/materials',
+        labelKey: 'nav.materials',
+        icon: 'i-lucide-folder-open',
+        iconBg: 'bg-cyan-400/20 text-cyan-300',
+      },
+      {
         to: '/calendar',
         labelKey: 'nav.calendar',
         icon: 'i-lucide-calendar-days',

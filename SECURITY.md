@@ -80,5 +80,5 @@ The pure TypeScript ZIP extractor defends against archive bombs and traversal pa
 
 - Generate a strong unique `NUXT_APP_SECRET` (`openssl rand -base64 32`) per environment.
 - Replace or disable all seeded demo accounts (`Luminovia2027!`) before production launch.
-- Protect `RESTIC_REPOSITORY` credentials and test restore drills from `scripts/backup.sh`.
+- Rely on Hostinger-managed VM backups/snapshots for disaster recovery of `/opt/luminovia/data`.
 - Keep `./data` mounted with restrictive filesystem permissions and never expose SQLite or `/data/files` directly via Caddy.

@@ -7,11 +7,23 @@ import * as schema from './schema'
 
 export type AppDatabase = BunSQLiteDatabase<typeof schema>
 
+export interface DbSchemaSyncAdapter {
+  listUserTableNames: () => string[]
+  dropObsoleteTables: (allowedTableNames: ReadonlySet<string>) => string[]
+  applyStatements: (statements: string[]) => void
+}
+
 export interface DbClient {
   sqlite: Database
   db: AppDatabase
   readHealth: () => { journalMode: string; foreignKeys: number; sqliteVersion: string }
   close: () => void
+}
+
+const schemaSyncAdapters = new WeakMap<AppDatabase, DbSchemaSyncAdapter>()
+
+export function getDbSchemaSyncAdapter(db: AppDatabase): DbSchemaSyncAdapter | undefined {
+  return schemaSyncAdapters.get(db)
 }
 
 export function createDbClient(dbPath: string): DbClient {
@@ -33,6 +45,37 @@ export function createDbClient(dbPath: string): DbClient {
   `)
 
   const db = drizzle(sqlite, { schema })
+
+  schemaSyncAdapters.set(db, {
+    listUserTableNames: () => {
+      const rows = sqlite
+        .query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+        .all() as Array<{ name: string }>
+      return rows.map((r) => r.name)
+    },
+    dropObsoleteTables: (allowedTableNames) => {
+      const rows = sqlite
+        .query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+        .all() as Array<{ name: string }>
+      const obsolete = rows.map((r) => r.name).filter((name) => !allowedTableNames.has(name))
+      if (obsolete.length === 0) return []
+      sqlite.exec('PRAGMA foreign_keys = OFF;')
+      try {
+        for (const tableName of obsolete) {
+          const escaped = tableName.replaceAll('"', '""')
+          sqlite.exec(`DROP TABLE IF EXISTS "${escaped}";`)
+        }
+      } finally {
+        sqlite.exec('PRAGMA foreign_keys = ON;')
+      }
+      return obsolete
+    },
+    applyStatements: (statements) => {
+      for (const stmt of statements) {
+        sqlite.exec(stmt)
+      }
+    },
+  })
 
   return {
     sqlite,

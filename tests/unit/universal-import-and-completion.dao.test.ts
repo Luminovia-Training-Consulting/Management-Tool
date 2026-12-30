@@ -1,10 +1,8 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { eq } from 'drizzle-orm'
 import { DaoError, listAuditLogs } from '../../server/dao/audit.dao'
 import type { SessionActor } from '../../server/dao/audit.dao'
+import { createCompany, listCompanies } from '../../server/dao/companies.dao'
 import { completeCourse, createCourse, listCourses } from '../../server/dao/courses.dao'
 import { createFileRecord } from '../../server/dao/files.dao'
 import {
@@ -26,19 +24,16 @@ import {
   upsertWikiArticle,
 } from '../../server/dao/support.dao'
 import { createTemplate, listTemplates } from '../../server/dao/templates.dao'
-import { createCompany, createUser, listCompanies, listJobs } from '../../server/dao/users.dao'
+import { createUser, listJobs } from '../../server/dao/users.dao'
 import { createDbClient } from '../../server/db/client'
 import type { DbClient } from '../../server/db/client'
 import { users } from '../../server/db/schema'
 
-const tempDirs: string[] = []
 const openClients: DbClient[] = []
 const DUMMY_HASH = '$argon2id$v=19$m=65536,t=2,p=1$dummy$dummyhashvalue'
 
 async function createIsolatedDb() {
-  const dir = mkdtempSync(join(tmpdir(), 'luminovia-uic-test-'))
-  tempDirs.push(dir)
-  const client = createDbClient(join(dir, 'test.db'))
+  const client = createDbClient(':memory:')
   openClients.push(client)
   await syncDatabaseSchema(client.db)
 
@@ -486,12 +481,6 @@ afterEach(() => {
   while (openClients.length > 0) {
     const client = openClients.pop()
     client?.close()
-  }
-  while (tempDirs.length > 0) {
-    const dir = tempDirs.pop()
-    if (dir) {
-      rmSync(dir, { recursive: true, force: true })
-    }
   }
 })
 

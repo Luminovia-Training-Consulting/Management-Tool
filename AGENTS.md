@@ -13,7 +13,7 @@
 6. **Outbox Emails Only:** Do not `await` SMTP calls directly inside user-facing HTTP mutations. Insert a row into the `jobs` table inside the database transaction and let `jobs:flush` / the 30s scheduler deliver it asynchronously.
 7. **3-Tier Light Atomic UI:** Use `@nuxt/ui` v4 primitives directly as Atoms. Place small domain wrappers in `app/components/molecules/` and business widgets in `app/components/organisms/`.
 8. **Code Hygiene:** Format with `oxfmt` and lint with `oxlint`. Write `bun test` integration tests against an in-memory or temp-file SQLite instance for every new DAO method.
-9. **Zero Migrations & Zero Legacy Code (Latest-Only Policy):** Never create or keep `.sql` migration files or incremental migration histories — `syncDatabaseSchema` (`pushSQLiteSchema`) always aligns SQLite directly to the latest `server/db/schema.ts` + `relations(...)`. Never keep legacy code, backwards-compatibility shims, deprecated fallbacks, or dead code paths; always delete superseded code immediately and recode cleanly to the latest target architecture.
+9. **Zero Migrations, Zero Legacy & Compact TypeScript Architecture:** Keep the declarative Drizzle schema lean (`<= 30` tables, currently `15`); `syncDatabaseSchema` aligns SQLite to the latest `server/db/schema.ts` + `relations(...)` and drops retired tables automatically (`0` `.sql` migration files, `0` raw `sql` tags in DAOs). Write 100% TypeScript (`0` `.js`/`.mjs`/`.cjs` source files), avoid monolithic God files, delete superseded code immediately, and rely on Hostinger for VM backups rather than repo backup scripts.
 
 ## References
 

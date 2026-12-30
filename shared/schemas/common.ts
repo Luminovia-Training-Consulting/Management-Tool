@@ -34,7 +34,7 @@ export const ACCESS_TYPES = ['company_credentials', 'meeting_link'] as const
 export type AccessType = (typeof ACCESS_TYPES)[number]
 export const accessTypeSchema = z.enum(ACCESS_TYPES)
 
-export const FILE_CATEGORIES = ['cv', 'qualification', 'invoice', 'material'] as const
+export const FILE_CATEGORIES = ['cv', 'qualification', 'invoice', 'material', 'avatar'] as const
 export type FileCategory = (typeof FILE_CATEGORIES)[number]
 export const fileCategorySchema = z.enum(FILE_CATEGORIES)
 

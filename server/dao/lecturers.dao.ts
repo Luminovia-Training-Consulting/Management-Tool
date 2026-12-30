@@ -1,0 +1,492 @@
+import { and, asc, count, desc, eq, inArray, ne } from 'drizzle-orm'
+import { getDb } from '../db/client'
+import type { AppDatabase } from '../db/client'
+import {
+  companies,
+  companyLecturerBlocks,
+  courses,
+  files,
+  lecturerProfiles,
+  ratings,
+  users,
+} from '../db/schema'
+import type { FileRow, LecturerProfileRow } from '../db/schema'
+import type {
+  UpdateLecturerPayoutInput,
+  UpdateLecturerProfileInput,
+} from '../../shared/schemas/auth'
+import type { PayoutModeType } from '../../shared/schemas/common'
+import { nowUtcIso } from '../../shared/utils/dates'
+import { DaoError, insertAuditLogInTx, requireAdmin, safeJsonParse } from './audit.dao'
+import type { SessionActor } from './audit.dao'
+import type { CompanyBlockDto } from './companies.dao'
+
+export interface LecturerListItemDto {
+  id: string
+  email: string
+  name: string
+  isActive: boolean
+  avatarFileId: string | null
+  headline: string
+  bio: string
+  qualificationsText: string
+  skills: string[]
+  phone: string
+  city: string
+  website: string
+  payoutMode?: PayoutModeType
+  payoutValue?: number
+  avgRating: number | null
+  ratingCount: number
+  assignedCoursesCount: number
+  isBlockedByCompany?: boolean
+  blockReason?: string | null
+  blockedByCompanyIds?: string[]
+  createdAt: string
+}
+
+export interface LecturerDetailRatingDto {
+  id: string
+  companyId: string | null
+  courseId: string | null
+  authorName: string
+  stars: number
+  comment: string
+  createdAt: string
+}
+
+export interface LecturerDetailFileDto {
+  id: string
+  category: FileRow['category']
+  label: string
+  originalName: string
+  mimeType: string
+  sizeBytes: number
+  courseId: string | null
+  createdAt: string
+}
+
+export interface LecturerDetailDto extends LecturerListItemDto {
+  ratings: LecturerDetailRatingDto[]
+  files: LecturerDetailFileDto[]
+  blocks?: CompanyBlockDto[]
+}
+
+function computeAvgRating(starsList: number[]): number | null {
+  if (starsList.length === 0) return null
+  const sum = starsList.reduce((acc, s) => acc + s, 0)
+  return Math.round((sum / starsList.length) * 10) / 10
+}
+
+function mapLecturerItem(
+  actor: SessionActor,
+  user: typeof users.$inferSelect,
+  profile: LecturerProfileRow | undefined,
+  stats: {
+    avgRating: number | null
+    ratingCount: number
+    assignedCoursesCount: number
+    blockedByCompanyIds: string[]
+    blockForCompany?: { reason: string } | undefined
+  },
+): LecturerListItemDto {
+  const base: LecturerListItemDto = {
+    id: user.id,
+    email: user.email,
+    name: user.name,
+    isActive: user.isActive,
+    avatarFileId: user.avatarFileId,
+    headline: profile?.headline ?? '',
+    bio: profile?.bio || user.bio || '',
+    qualificationsText: profile?.qualificationsText ?? '',
+    skills: safeJsonParse<string[]>(profile?.skillsJson ?? '[]', []),
+    phone: profile?.phone ?? '',
+    city: profile?.city ?? '',
+    website: profile?.website ?? '',
+    avgRating: stats.avgRating,
+    ratingCount: stats.ratingCount,
+    assignedCoursesCount: stats.assignedCoursesCount,
+    createdAt: user.createdAt,
+  }
+
+  if (actor.role === 'admin') {
+    base.payoutMode = profile?.payoutMode ?? 'percent'
+    base.payoutValue = profile?.payoutValue ?? 5000
+    base.blockedByCompanyIds = stats.blockedByCompanyIds
+  } else if (actor.role === 'lecturer') {
+    base.payoutMode = profile?.payoutMode ?? 'percent'
+    base.payoutValue = profile?.payoutValue ?? 5000
+  } else if (actor.role === 'company') {
+    base.isBlockedByCompany = Boolean(stats.blockForCompany)
+    base.blockReason = stats.blockForCompany?.reason ?? null
+  }
+
+  return base
+}
+
+export function listLecturers(
+  actor: SessionActor,
+  db: AppDatabase = getDb().db,
+): LecturerListItemDto[] {
+  const lecturerRows =
+    actor.role === 'lecturer'
+      ? db
+          .select()
+          .from(users)
+          .where(and(eq(users.id, actor.id), eq(users.role, 'lecturer')))
+          .all()
+      : actor.role === 'company'
+        ? db
+            .select()
+            .from(users)
+            .where(and(eq(users.role, 'lecturer'), eq(users.isActive, true)))
+            .orderBy(asc(users.name))
+            .all()
+        : db.select().from(users).where(eq(users.role, 'lecturer')).orderBy(asc(users.name)).all()
+
+  if (lecturerRows.length === 0) return []
+
+  const profileMap = new Map(
+    db
+      .select()
+      .from(lecturerProfiles)
+      .all()
+      .map((p) => [p.userId, p]),
+  )
+
+  const ratingsByLecturer = new Map<string, number[]>()
+  for (const r of db
+    .select({ lecturerId: ratings.lecturerId, stars: ratings.stars })
+    .from(ratings)
+    .all()) {
+    const arr = ratingsByLecturer.get(r.lecturerId) ?? []
+    arr.push(r.stars)
+    ratingsByLecturer.set(r.lecturerId, arr)
+  }
+
+  const assignedCounts = new Map<string, number>()
+  for (const c of db
+    .select({ lecturerId: courses.lecturerId })
+    .from(courses)
+    .where(inArray(courses.status, ['assigned', 'completed']))
+    .all()) {
+    if (!c.lecturerId) continue
+    assignedCounts.set(c.lecturerId, (assignedCounts.get(c.lecturerId) ?? 0) + 1)
+  }
+
+  const blockedCompanyIdsByLecturer = new Map<string, string[]>()
+  const companyBlockByLecturer = new Map<string, { reason: string }>()
+  for (const b of db.select().from(companyLecturerBlocks).all()) {
+    const list = blockedCompanyIdsByLecturer.get(b.lecturerId) ?? []
+    list.push(b.companyId)
+    blockedCompanyIdsByLecturer.set(b.lecturerId, list)
+    if (actor.role === 'company' && actor.companyId && b.companyId === actor.companyId) {
+      companyBlockByLecturer.set(b.lecturerId, { reason: b.reason })
+    }
+  }
+
+  return lecturerRows.map((user) => {
+    const starsList = ratingsByLecturer.get(user.id) ?? []
+    return mapLecturerItem(actor, user, profileMap.get(user.id), {
+      avgRating: computeAvgRating(starsList),
+      ratingCount: starsList.length,
+      assignedCoursesCount: assignedCounts.get(user.id) ?? 0,
+      blockedByCompanyIds: blockedCompanyIdsByLecturer.get(user.id) ?? [],
+      blockForCompany: companyBlockByLecturer.get(user.id),
+    })
+  })
+}
+
+export function getLecturerDetail(
+  actor: SessionActor,
+  lecturerId: string,
+  db: AppDatabase = getDb().db,
+): LecturerDetailDto {
+  if (actor.role === 'lecturer' && actor.id !== lecturerId) {
+    throw new DaoError(403, 'FORBIDDEN', 'You can only view your own lecturer profile')
+  }
+
+  const user = db
+    .select()
+    .from(users)
+    .where(and(eq(users.id, lecturerId), eq(users.role, 'lecturer')))
+    .get()
+  if (!user) {
+    throw new DaoError(404, 'LECTURER_NOT_FOUND', 'Lecturer not found')
+  }
+
+  const profile = db
+    .select()
+    .from(lecturerProfiles)
+    .where(eq(lecturerProfiles.userId, lecturerId))
+    .get()
+
+  const ratingRows = db
+    .select()
+    .from(ratings)
+    .where(eq(ratings.lecturerId, lecturerId))
+    .orderBy(desc(ratings.createdAt))
+    .all()
+
+  const allStars = ratingRows.map((r) => r.stars)
+  const courseCount =
+    db
+      .select({ count: count() })
+      .from(courses)
+      .where(
+        and(eq(courses.lecturerId, lecturerId), inArray(courses.status, ['assigned', 'completed'])),
+      )
+      .get()?.count ?? 0
+
+  const blockRows = db
+    .select()
+    .from(companyLecturerBlocks)
+    .where(eq(companyLecturerBlocks.lecturerId, lecturerId))
+    .all()
+
+  const companyBlock =
+    actor.role === 'company' && actor.companyId
+      ? blockRows.find((b) => b.companyId === actor.companyId)
+      : undefined
+
+  const item = mapLecturerItem(actor, user, profile, {
+    avgRating: computeAvgRating(allStars),
+    ratingCount: allStars.length,
+    assignedCoursesCount: Number(courseCount),
+    blockedByCompanyIds: blockRows.map((b) => b.companyId),
+    blockForCompany: companyBlock ? { reason: companyBlock.reason } : undefined,
+  })
+
+  // Exclude avatars from document lists; companies only see cv & qualification.
+  const fileQueryRows =
+    actor.role === 'company'
+      ? db
+          .select()
+          .from(files)
+          .where(
+            and(
+              eq(files.ownerUserId, lecturerId),
+              inArray(files.category, ['cv', 'qualification']),
+            ),
+          )
+          .orderBy(desc(files.createdAt))
+          .all()
+      : db
+          .select()
+          .from(files)
+          .where(and(eq(files.ownerUserId, lecturerId), ne(files.category, 'avatar')))
+          .orderBy(desc(files.createdAt))
+          .all()
+
+  const detail: LecturerDetailDto = {
+    ...item,
+    ratings: ratingRows.map((r) => {
+      const redactForCompany =
+        actor.role === 'company' && (!actor.companyId || r.companyId !== actor.companyId)
+      return {
+        id: r.id,
+        companyId: redactForCompany ? null : r.companyId,
+        courseId: redactForCompany ? null : r.courseId,
+        authorName: redactForCompany ? 'Verifiziertes Unternehmen' : r.authorName,
+        stars: r.stars,
+        comment: r.comment,
+        createdAt: r.createdAt,
+      }
+    }),
+    files: fileQueryRows.map((f) => ({
+      id: f.id,
+      category: f.category,
+      label: f.label,
+      originalName: f.originalName,
+      mimeType: f.mimeType,
+      sizeBytes: f.sizeBytes,
+      courseId: f.courseId,
+      createdAt: f.createdAt,
+    })),
+  }
+
+  if (actor.role === 'admin') {
+    const compMap = new Map(
+      db
+        .select({ id: companies.id, name: companies.name })
+        .from(companies)
+        .all()
+        .map((c) => [c.id, c.name]),
+    )
+    detail.blocks = blockRows.map((b) => ({
+      id: b.id,
+      companyId: b.companyId,
+      companyName: compMap.get(b.companyId) ?? 'Unknown',
+      lecturerId: b.lecturerId,
+      lecturerName: user.name,
+      lecturerEmail: user.email,
+      reason: b.reason,
+      createdByUserId: b.createdByUserId,
+      createdAt: b.createdAt,
+    }))
+  }
+
+  return detail
+}
+
+export function updateLecturerProfile(
+  actor: SessionActor,
+  input: UpdateLecturerProfileInput,
+  targetLecturerId?: string,
+  db: AppDatabase = getDb().db,
+): LecturerDetailDto {
+  const lecturerId = targetLecturerId ?? actor.id
+  if (actor.role === 'company') {
+    throw new DaoError(403, 'FORBIDDEN', 'Companies cannot edit lecturer profiles')
+  }
+  if (actor.role === 'lecturer' && lecturerId !== actor.id) {
+    throw new DaoError(403, 'FORBIDDEN', 'You can only edit your own profile')
+  }
+
+  db.transaction(
+    (tx) => {
+      const user = tx
+        .select()
+        .from(users)
+        .where(and(eq(users.id, lecturerId), eq(users.role, 'lecturer')))
+        .get()
+      if (!user) {
+        throw new DaoError(404, 'LECTURER_NOT_FOUND', 'Lecturer not found')
+      }
+      const nowIso = nowUtcIso()
+
+      tx.update(users)
+        .set({
+          name: input.name && input.name.trim() ? input.name.trim() : user.name,
+          bio: input.bio.trim().slice(0, 1000),
+          updatedAt: nowIso,
+        })
+        .where(eq(users.id, lecturerId))
+        .run()
+
+      const existingProfile = tx
+        .select()
+        .from(lecturerProfiles)
+        .where(eq(lecturerProfiles.userId, lecturerId))
+        .get()
+
+      if (existingProfile) {
+        tx.update(lecturerProfiles)
+          .set({
+            headline: input.headline,
+            bio: input.bio,
+            qualificationsText: input.qualificationsText,
+            skillsJson: JSON.stringify(input.skills),
+            phone: input.phone,
+            city: input.city,
+            website: input.website,
+            updatedAt: nowIso,
+          })
+          .where(eq(lecturerProfiles.userId, lecturerId))
+          .run()
+      } else {
+        tx.insert(lecturerProfiles)
+          .values({
+            userId: lecturerId,
+            headline: input.headline,
+            bio: input.bio,
+            qualificationsText: input.qualificationsText,
+            skillsJson: JSON.stringify(input.skills),
+            phone: input.phone,
+            city: input.city,
+            website: input.website,
+            payoutMode: 'percent',
+            payoutValue: 5000,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          })
+          .run()
+      }
+
+      insertAuditLogInTx(tx, {
+        actor,
+        action: 'lecturer.profile_updated',
+        entityType: 'user',
+        entityId: lecturerId,
+        summary: `Updated profile for ${user.email}`,
+        details: { skillsCount: input.skills.length },
+        nowIso,
+      })
+    },
+    { behavior: 'immediate' },
+  )
+
+  return getLecturerDetail(actor, lecturerId, db)
+}
+
+export function updateLecturerPayout(
+  actor: SessionActor,
+  lecturerId: string,
+  input: UpdateLecturerPayoutInput,
+  db: AppDatabase = getDb().db,
+): LecturerDetailDto {
+  requireAdmin(actor)
+  if (input.payoutMode === 'percent' && input.payoutValue > 10000) {
+    throw new DaoError(400, 'INVALID_PAYOUT', 'Percent payout cannot exceed 100% (10000 bps)')
+  }
+
+  db.transaction(
+    (tx) => {
+      const user = tx
+        .select()
+        .from(users)
+        .where(and(eq(users.id, lecturerId), eq(users.role, 'lecturer')))
+        .get()
+      if (!user) {
+        throw new DaoError(404, 'LECTURER_NOT_FOUND', 'Lecturer not found')
+      }
+      const nowIso = nowUtcIso()
+      const existing = tx
+        .select()
+        .from(lecturerProfiles)
+        .where(eq(lecturerProfiles.userId, lecturerId))
+        .get()
+
+      if (existing) {
+        tx.update(lecturerProfiles)
+          .set({
+            payoutMode: input.payoutMode,
+            payoutValue: input.payoutValue,
+            updatedAt: nowIso,
+          })
+          .where(eq(lecturerProfiles.userId, lecturerId))
+          .run()
+      } else {
+        tx.insert(lecturerProfiles)
+          .values({
+            userId: lecturerId,
+            headline: '',
+            bio: '',
+            qualificationsText: '',
+            skillsJson: '[]',
+            phone: '',
+            city: '',
+            website: '',
+            payoutMode: input.payoutMode,
+            payoutValue: input.payoutValue,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          })
+          .run()
+      }
+
+      insertAuditLogInTx(tx, {
+        actor,
+        action: 'lecturer.payout_updated',
+        entityType: 'user',
+        entityId: lecturerId,
+        summary: `Updated payout rule for ${user.email} to ${input.payoutMode}:${input.payoutValue}`,
+        details: { payoutMode: input.payoutMode, payoutValue: input.payoutValue },
+        nowIso,
+      })
+    },
+    { behavior: 'immediate' },
+  )
+
+  return getLecturerDetail(actor, lecturerId, db)
+}

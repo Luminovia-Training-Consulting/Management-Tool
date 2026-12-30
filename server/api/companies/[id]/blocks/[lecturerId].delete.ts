@@ -1,4 +1,4 @@
-import { unblockLecturerForCompany } from '../../../../dao/users.dao'
+import { unblockLecturerForCompany } from '../../../../dao/companies.dao'
 import { handleApiError, requireActor, requireRouteParam } from '../../../../utils/api'
 
 export default defineEventHandler(async (event) => {

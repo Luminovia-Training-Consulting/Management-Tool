@@ -1,0 +1,79 @@
+const SERVICE_WORKER_SOURCE = `const CACHE_NAME = 'luminovia-pwa-v1';
+const STATIC_ASSETS = [
+  '/manifest.webmanifest',
+  '/favicon.svg',
+  '/pwa-192x192.png',
+  '/pwa-512x512.png',
+  '/apple-touch-icon.png',
+];
+
+const OFFLINE_HTML = '<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Luminovia — Offline</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;font-family:system-ui,-apple-system,sans-serif;background:#0c2047;color:#f8fafc;padding:24px;text-align:center}.card{max-width:420px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.16);border-radius:20px;padding:32px}h1{margin:0 0 10px;font-size:22px}p{margin:0;color:#cbd5e1;line-height:1.5;font-size:14px}button{margin-top:20px;background:#0758ff;color:#fff;border:0;border-radius:12px;padding:10px 18px;font-weight:600;cursor:pointer}</style></head><body><div class="card"><h1>Offline</h1><p>Keine Verbindung zu Luminovia. Bitte Internetverbindung prüfen und erneut laden.</p><button onclick="location.reload()">Neu laden</button></div></body></html>';
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(STATIC_ASSETS)).catch(() => undefined),
+  );
+  self.skipWaiting();
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches.keys().then((keys) =>
+      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))),
+    ),
+  );
+  self.clients.claim();
+});
+
+self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  if (req.method !== 'GET') return;
+
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith('/api/')) return;
+  if (url.pathname === '/sw.js') return;
+
+  if (req.mode === 'navigate') {
+    event.respondWith(
+      fetch(req).catch(() =>
+        new Response(OFFLINE_HTML, {
+          status: 503,
+          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        }),
+      ),
+    );
+    return;
+  }
+
+  const isStaticAsset =
+    url.pathname.startsWith('/_nuxt/') ||
+    url.pathname.endsWith('.png') ||
+    url.pathname.endsWith('.svg') ||
+    url.pathname.endsWith('.webmanifest');
+
+  if (isStaticAsset) {
+    event.respondWith(
+      caches.open(CACHE_NAME).then(async (cache) => {
+        const cached = await cache.match(req);
+        const networkPromise = fetch(req)
+          .then((res) => {
+            if (res && res.ok && res.type === 'basic') {
+              cache.put(req, res.clone()).catch(() => undefined);
+            }
+            return res;
+          })
+          .catch(() => cached);
+        return cached || networkPromise;
+      }),
+    );
+  }
+});
+`
+
+export default defineEventHandler((event) => {
+  setResponseHeader(event, 'Content-Type', 'application/javascript; charset=utf-8')
+  setResponseHeader(event, 'Service-Worker-Allowed', '/')
+  setResponseHeader(event, 'Cache-Control', 'no-cache, no-store, must-revalidate')
+  return SERVICE_WORKER_SOURCE
+})

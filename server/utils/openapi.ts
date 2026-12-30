@@ -21,60 +21,106 @@ import {
   WIKI_CATEGORIES,
 } from '../../shared/schemas/support'
 
+type JsonObj = Record<string, unknown>
+
 const SESSION_SECURITY = [{ sessionCookie: [] }]
-const JSON_CONTENT = (schema: Record<string, unknown>) => ({
-  'application/json': { schema },
-})
+const JSON_CONTENT = (schema: JsonObj) => ({ 'application/json': { schema } })
+const ID_PARAM = { name: 'id', in: 'path', required: true, schema: { type: 'string' } }
+const ref = (name: string): JsonObj => ({ $ref: `#/components/schemas/${name}` })
+const arrOf = (name: string): JsonObj => ({ type: 'array', items: ref(name) })
+const err = (description: string) => ({ description, content: JSON_CONTENT(ref('ApiError')) })
 
-const ID_PARAM = {
-  name: 'id',
-  in: 'path',
+const ERR = {
+  400: err('Validation or bad request error'),
+  401: err('Authentication required'),
+  403: err('Insufficient role or tenant permissions'),
+  404: err('Resource not found'),
+  409: err('Domain state conflict (e.g., overlap, deadline, or uniqueness violation)'),
+} as const
+
+type ErrCode = keyof typeof ERR
+
+function q(name: string, schema: JsonObj, required = false, inLoc: 'query' | 'path' = 'query') {
+  return { name, in: inLoc, ...(required ? { required: true } : {}), schema }
+}
+
+function body(
+  properties: JsonObj,
+  opts: { required?: string[]; optional?: boolean } = {},
+): JsonObj {
+  return {
+    required: !opts.optional,
+    content: JSON_CONTENT({
+      type: 'object',
+      properties,
+      ...(opts.required ? { required: opts.required } : {}),
+    }),
+  }
+}
+
+function op(
+  tag: string,
+  summary: string,
+  opts: {
+    auth?: boolean | JsonObj[]
+    params?: JsonObj[]
+    req?: JsonObj
+    ok?: [string, string, JsonObj?]
+    errs?: ErrCode[]
+  } = {},
+): JsonObj {
+  const [okCode = '200', okDesc = 'Success', okSchema] = opts.ok ?? ['200', 'Success']
+  const responses: JsonObj = {
+    [okCode]: okSchema
+      ? { description: okDesc, content: JSON_CONTENT(okSchema) }
+      : { description: okDesc },
+  }
+  for (const code of opts.errs ?? []) {
+    responses[String(code)] = ERR[code]
+  }
+  const security =
+    opts.auth === false ? undefined : Array.isArray(opts.auth) ? opts.auth : SESSION_SECURITY
+  return {
+    tags: [tag],
+    summary,
+    ...(security ? { security } : {}),
+    ...(opts.params ? { parameters: opts.params } : {}),
+    ...(opts.req ? { requestBody: opts.req } : {}),
+    responses,
+  }
+}
+
+const multipartFile = {
   required: true,
-  schema: { type: 'string' },
+  content: {
+    'multipart/form-data': {
+      schema: {
+        type: 'object',
+        properties: { file: { type: 'string', format: 'binary' } },
+        required: ['file'],
+      },
+    },
+  },
 }
 
-const ERR_400 = {
-  description: 'Validation or bad request error',
-  content: JSON_CONTENT({ $ref: '#/components/schemas/ApiError' }),
-}
-const ERR_401 = {
-  description: 'Authentication required',
-  content: JSON_CONTENT({ $ref: '#/components/schemas/ApiError' }),
-}
-const ERR_403 = {
-  description: 'Insufficient role or tenant permissions',
-  content: JSON_CONTENT({ $ref: '#/components/schemas/ApiError' }),
-}
-const ERR_404 = {
-  description: 'Resource not found',
-  content: JSON_CONTENT({ $ref: '#/components/schemas/ApiError' }),
-}
-const ERR_409 = {
-  description: 'Domain state conflict (e.g., overlap, deadline, or uniqueness violation)',
-  content: JSON_CONTENT({ $ref: '#/components/schemas/ApiError' }),
-}
+const statusPatchBody = body({ isActive: { type: 'boolean' } }, { required: ['isActive'] })
 
-export function buildOpenApiSpec(): Record<string, unknown> {
+export function buildOpenApiSpec(): JsonObj {
   return {
     openapi: '3.1.0',
     info: {
       title: 'Luminovia Management Tool API',
-      version: '1.0.0',
+      version: '1.1.0',
       description:
-        'Role-aware REST API for the Luminovia Training & Consulting course, lecturer, finance, support, wiki, and luminovia.v1 import/export platform. All monetary values are integer cents; calendar dates use YYYY-MM-DD in Europe/Berlin; timestamps use UTC ISO-8601.',
+        'Role-aware REST API for the Luminovia Training & Consulting course, lecturer, materials, finance, support, wiki, and luminovia.v1 import/export platform. All monetary values are integer cents; calendar dates use YYYY-MM-DD in Europe/Berlin; timestamps use UTC ISO-8601.',
     },
-    servers: [
-      {
-        url: '/',
-        description: 'Current Luminovia server origin',
-      },
-    ],
+    servers: [{ url: '/', description: 'Current Luminovia server origin' }],
     tags: [
       { name: 'System', description: 'Health check and OpenAPI specification' },
       { name: 'Auth', description: 'Session login and logout' },
-      { name: 'Profile', description: 'Current authenticated user profile' },
-      { name: 'Users', description: 'Admin user management' },
-      { name: 'Companies', description: 'Client companies and lecturer blocks' },
+      { name: 'Profile', description: 'Current authenticated user profile, bio, and avatar' },
+      { name: 'Users', description: 'Admin user management, locking, and cascading delete' },
+      { name: 'Companies', description: 'Client companies, locks, deletes, and lecturer blocks' },
       { name: 'Lecturers', description: 'Lecturer directory, profiles, and payout rules' },
       {
         name: 'Courses',
@@ -82,7 +128,10 @@ export function buildOpenApiSpec(): Record<string, unknown> {
       },
       { name: 'Templates', description: 'Reusable course templates' },
       { name: 'Calendar', description: 'iCalendar (ICS) feed and token rotation' },
-      { name: 'Files', description: 'CV, qualification, invoice, and course material files' },
+      {
+        name: 'Files',
+        description: 'CV, qualification, invoice, avatar, and shared course script files',
+      },
       { name: 'Finance', description: 'Role-scoped financial KPI summaries' },
       { name: 'Invoices', description: 'Lecturer payout invoice submission and settlement' },
       { name: 'Ratings', description: 'Lecturer ratings with cross-tenant redaction on profiles' },
@@ -133,7 +182,7 @@ export function buildOpenApiSpec(): Record<string, unknown> {
         CourseDto: {
           type: 'object',
           description:
-            'Role-scoped course representation. Company responses omit lecturer fee, payout rule, margin, and internalNotes. Lecturer responses omit companyPriceCents, marginCents, payout rule, and internalNotes.',
+            'Role-scoped course representation. Company omits lecturer fee/payout/margin/internalNotes. Lecturer omits companyPriceCents/marginCents/payout rule/internalNotes.',
           properties: {
             id: { type: 'string' },
             courseCode: { type: 'string' },
@@ -158,7 +207,7 @@ export function buildOpenApiSpec(): Record<string, unknown> {
             termsConfirmedAt: { type: ['string', 'null'], format: 'date-time' },
             reminderSentAt: { type: ['string', 'null'], format: 'date-time' },
             timeline: { type: 'string', enum: ['current', 'upcoming', 'past'] },
-            sessions: { type: 'array', items: { $ref: '#/components/schemas/CourseSession' } },
+            sessions: arrOf('CourseSession'),
             companyPriceCents: { type: 'integer' },
             lecturerPayoutMode: { type: 'string', enum: [...COURSE_PAYOUT_MODES] },
             lecturerPayoutValue: { type: ['integer', 'null'] },
@@ -184,11 +233,34 @@ export function buildOpenApiSpec(): Record<string, unknown> {
             phone: { type: 'string' },
             website: { type: ['string', 'null'] },
             address: { type: ['string', 'null'] },
+            description: { type: 'string' },
+            logoFileId: { type: ['string', 'null'] },
+            isActive: { type: 'boolean' },
             defaultHasCredentials: { type: 'boolean' },
             courseCount: { type: 'integer' },
             blockedLecturerIds: { type: 'array', items: { type: 'string' } },
             createdAt: { type: 'string', format: 'date-time' },
             updatedAt: { type: 'string', format: 'date-time' },
+          },
+        },
+        FileDto: {
+          type: 'object',
+          properties: {
+            id: { type: 'string' },
+            ownerUserId: { type: 'string' },
+            ownerName: { type: 'string' },
+            courseId: { type: ['string', 'null'] },
+            courseCode: { type: ['string', 'null'] },
+            courseTitle: { type: ['string', 'null'] },
+            companyId: { type: ['string', 'null'] },
+            companyName: { type: ['string', 'null'] },
+            category: { type: 'string', enum: [...FILE_CATEGORIES] },
+            label: { type: 'string' },
+            originalName: { type: 'string' },
+            mimeType: { type: 'string' },
+            sizeBytes: { type: 'integer' },
+            canDelete: { type: 'boolean' },
+            createdAt: { type: 'string', format: 'date-time' },
           },
         },
         InvoiceDto: {
@@ -274,761 +346,404 @@ export function buildOpenApiSpec(): Record<string, unknown> {
     },
     paths: {
       '/api/health': {
-        get: {
-          tags: ['System'],
-          summary: 'Check SQLite WAL/FK health and server timestamp',
-          responses: {
-            '200': {
-              description: 'Healthy status response',
-              content: JSON_CONTENT({
-                type: 'object',
-                properties: {
-                  ok: { type: 'boolean' },
-                  database: {
-                    type: 'object',
-                    properties: {
-                      journalMode: { type: 'string' },
-                      foreignKeys: { type: 'integer' },
-                      sqliteVersion: { type: 'string' },
-                    },
+        get: op('System', 'Check SQLite WAL/FK health and server timestamp', {
+          auth: false,
+          ok: [
+            '200',
+            'Healthy status response',
+            {
+              type: 'object',
+              properties: {
+                ok: { type: 'boolean' },
+                database: {
+                  type: 'object',
+                  properties: {
+                    journalMode: { type: 'string' },
+                    foreignKeys: { type: 'integer' },
+                    sqliteVersion: { type: 'string' },
                   },
-                  timezone: { type: 'string', const: 'Europe/Berlin' },
-                  timestamp: { type: 'string', format: 'date-time' },
                 },
-              }),
+                timezone: { type: 'string', const: 'Europe/Berlin' },
+                timestamp: { type: 'string', format: 'date-time' },
+              },
             },
-          },
-        },
+          ],
+        }),
       },
       '/api/openapi.json': {
-        get: {
-          tags: ['System'],
-          summary: 'Retrieve OpenAPI 3.1.0 specification',
-          responses: {
-            '200': {
-              description: 'OpenAPI 3.1.0 JSON document',
-              content: JSON_CONTENT({ type: 'object' }),
-            },
-          },
-        },
+        get: op('System', 'Retrieve OpenAPI 3.1.0 specification', {
+          auth: false,
+          ok: ['200', 'OpenAPI 3.1.0 JSON document', { type: 'object' }],
+        }),
       },
       '/api/auth/login': {
-        post: {
-          tags: ['Auth'],
-          summary: 'Authenticate with email and password and issue session cookie',
-          requestBody: {
-            required: true,
-            content: JSON_CONTENT({
-              type: 'object',
-              properties: {
-                email: { type: 'string', format: 'email' },
-                password: { type: 'string' },
-              },
-              required: ['email', 'password'],
-            }),
-          },
-          responses: {
-            '200': { description: 'Authenticated user session' },
-            '400': ERR_400,
-            '401': ERR_401,
-          },
-        },
+        post: op('Auth', 'Authenticate with email and password and issue session cookie', {
+          auth: false,
+          req: body(
+            { email: { type: 'string', format: 'email' }, password: { type: 'string' } },
+            { required: ['email', 'password'] },
+          ),
+          ok: ['200', 'Authenticated user session'],
+          errs: [400, 401, 403],
+        }),
       },
       '/api/auth/logout': {
-        post: {
-          tags: ['Auth'],
-          summary: 'Clear the current user session cookie',
-          responses: {
-            '200': { description: 'Logged out' },
-          },
-        },
+        post: op('Auth', 'Clear the current user session cookie', {
+          auth: false,
+          ok: ['200', 'Logged out'],
+        }),
       },
       '/api/profile': {
-        get: {
-          tags: ['Profile'],
-          summary: 'Get authenticated user profile, linked company, and lecturer profile',
-          security: SESSION_SECURITY,
-          responses: {
-            '200': { description: 'Current user profile payload' },
-            '401': ERR_401,
+        get: op(
+          'Profile',
+          'Get authenticated user profile, bio, avatar, and own non-avatar files',
+          {
+            ok: ['200', 'Current user profile payload'],
+            errs: [401],
           },
-        },
-        put: {
-          tags: ['Profile'],
-          summary: 'Update authenticated lecturer profile',
-          security: SESSION_SECURITY,
-          requestBody: {
-            required: true,
-            content: JSON_CONTENT({
-              type: 'object',
-              properties: {
-                name: { type: 'string' },
-                headline: { type: 'string' },
-                bio: { type: 'string' },
-                qualificationsText: { type: 'string' },
-                skills: { type: 'array', items: { type: 'string' } },
-                phone: { type: 'string' },
-                city: { type: 'string' },
-                website: { type: 'string' },
-              },
-            }),
-          },
-          responses: {
-            '200': { description: 'Updated profile' },
-            '400': ERR_400,
-            '401': ERR_401,
-            '403': ERR_403,
-          },
-        },
+        ),
+        put: op('Profile', 'Update authenticated user profile (admin, lecturer, or company)', {
+          req: body({
+            name: { type: 'string' },
+            bio: { type: 'string' },
+            userName: { type: 'string' },
+            userBio: { type: 'string' },
+            headline: { type: 'string' },
+            qualificationsText: { type: 'string' },
+            skills: { type: 'array', items: { type: 'string' } },
+            phone: { type: 'string' },
+            city: { type: 'string' },
+            website: { type: 'string' },
+            description: { type: 'string' },
+          }),
+          ok: ['200', 'Updated profile'],
+          errs: [400, 401, 403],
+        }),
       },
       '/api/users': {
-        get: {
-          tags: ['Users'],
-          summary: 'List all user accounts (admin only)',
-          security: SESSION_SECURITY,
-          responses: {
-            '200': { description: 'Array of user DTOs' },
-            '401': ERR_401,
-            '403': ERR_403,
-          },
-        },
-        post: {
-          tags: ['Users'],
-          summary: 'Create a new admin, lecturer, or company user account (admin only)',
-          security: SESSION_SECURITY,
-          requestBody: {
-            required: true,
-            content: JSON_CONTENT({
-              type: 'object',
-              properties: {
-                email: { type: 'string', format: 'email' },
-                name: { type: 'string' },
-                role: { type: 'string', enum: [...USER_ROLES] },
-                password: { type: 'string', minLength: 8 },
-                companyId: { type: ['string', 'null'] },
-                headline: { type: 'string' },
-                phone: { type: 'string' },
-                payoutMode: { type: 'string', enum: [...PAYOUT_MODES] },
-                payoutValue: { type: 'integer' },
-              },
-              required: ['email', 'name', 'role', 'password'],
-            }),
-          },
-          responses: {
-            '201': { description: 'Created user' },
-            '400': ERR_400,
-            '401': ERR_401,
-            '403': ERR_403,
-            '409': ERR_409,
-          },
-        },
+        get: op('Users', 'List all user accounts (admin only)', {
+          ok: ['200', 'Array of user DTOs'],
+          errs: [401, 403],
+        }),
+        post: op('Users', 'Create a new admin, lecturer, or company user account (admin only)', {
+          req: body(
+            {
+              email: { type: 'string', format: 'email' },
+              name: { type: 'string' },
+              role: { type: 'string', enum: [...USER_ROLES] },
+              password: { type: 'string', minLength: 8 },
+              companyId: { type: ['string', 'null'] },
+              bio: { type: 'string' },
+              headline: { type: 'string' },
+              phone: { type: 'string' },
+              payoutMode: { type: 'string', enum: [...PAYOUT_MODES] },
+              payoutValue: { type: 'integer' },
+            },
+            { required: ['email', 'name', 'role', 'password'] },
+          ),
+          ok: ['201', 'Created user'],
+          errs: [400, 401, 403, 409],
+        }),
+      },
+      '/api/users/{id}': {
+        delete: op('Users', 'Cascadingly delete a user account and owned files (admin only)', {
+          params: [ID_PARAM],
+          ok: ['200', 'Deletion confirmation'],
+          errs: [401, 403, 404, 409],
+        }),
+      },
+      '/api/users/{id}/status': {
+        patch: op('Users', 'Lock or unlock a user account and revoke sessions (admin only)', {
+          params: [ID_PARAM],
+          req: statusPatchBody,
+          ok: ['200', 'Updated user status DTO'],
+          errs: [400, 401, 403, 404, 409],
+        }),
       },
       '/api/companies': {
-        get: {
-          tags: ['Companies'],
-          summary: 'List companies visible to the actor role',
-          security: SESSION_SECURITY,
-          responses: {
-            '200': {
-              description: 'Array of companies',
-              content: JSON_CONTENT({
-                type: 'array',
-                items: { $ref: '#/components/schemas/CompanyDto' },
-              }),
+        get: op('Companies', 'List companies visible to the actor role', {
+          ok: ['200', 'Array of companies', arrOf('CompanyDto')],
+          errs: [401],
+        }),
+        post: op('Companies', 'Create a client company (admin only)', {
+          req: body(
+            {
+              code: { type: 'string' },
+              name: { type: 'string' },
+              labelTone: { type: 'string', enum: [...LUMINOVIA_TONES] },
+              contactPerson: { type: 'string' },
+              contactEmail: { type: 'string', format: 'email' },
+              phone: { type: 'string' },
+              website: { type: ['string', 'null'] },
+              address: { type: ['string', 'null'] },
+              description: { type: 'string' },
+              defaultHasCredentials: { type: 'boolean' },
             },
-            '401': ERR_401,
-          },
-        },
-        post: {
-          tags: ['Companies'],
-          summary: 'Create a client company (admin only)',
-          security: SESSION_SECURITY,
-          requestBody: {
-            required: true,
-            content: JSON_CONTENT({
-              type: 'object',
-              properties: {
-                code: { type: 'string' },
-                name: { type: 'string' },
-                labelTone: { type: 'string', enum: [...LUMINOVIA_TONES] },
-                contactPerson: { type: 'string' },
-                contactEmail: { type: 'string', format: 'email' },
-                phone: { type: 'string' },
-                website: { type: ['string', 'null'] },
-                address: { type: ['string', 'null'] },
-                defaultHasCredentials: { type: 'boolean' },
-              },
-              required: ['code', 'name', 'contactPerson', 'contactEmail'],
-            }),
-          },
-          responses: {
-            '201': {
-              description: 'Created company',
-              content: JSON_CONTENT({ $ref: '#/components/schemas/CompanyDto' }),
-            },
-            '400': ERR_400,
-            '401': ERR_401,
-            '403': ERR_403,
-            '409': ERR_409,
-          },
-        },
+            { required: ['code', 'name', 'contactPerson', 'contactEmail'] },
+          ),
+          ok: ['201', 'Created company', ref('CompanyDto')],
+          errs: [400, 401, 403, 409],
+        }),
       },
       '/api/companies/{id}': {
-        put: {
-          tags: ['Companies'],
-          summary: 'Update company metadata (admin or owning company)',
-          security: SESSION_SECURITY,
-          parameters: [ID_PARAM],
-          requestBody: {
-            required: true,
-            content: JSON_CONTENT({ type: 'object' }),
-          },
-          responses: {
-            '200': {
-              description: 'Updated company',
-              content: JSON_CONTENT({ $ref: '#/components/schemas/CompanyDto' }),
-            },
-            '400': ERR_400,
-            '401': ERR_401,
-            '403': ERR_403,
-            '404': ERR_404,
-            '409': ERR_409,
-          },
-        },
+        put: op('Companies', 'Update company metadata (admin or owning company)', {
+          params: [ID_PARAM],
+          req: body({}),
+          ok: ['200', 'Updated company', ref('CompanyDto')],
+          errs: [400, 401, 403, 404, 409],
+        }),
+        delete: op('Companies', 'Cascadingly delete a company and dependent rows/files (admin)', {
+          params: [ID_PARAM],
+          ok: ['200', 'Deletion confirmation'],
+          errs: [401, 403, 404],
+        }),
+      },
+      '/api/companies/{id}/status': {
+        patch: op('Companies', 'Lock or unlock a company and revoke its users sessions (admin)', {
+          params: [ID_PARAM],
+          req: statusPatchBody,
+          ok: ['200', 'Updated company', ref('CompanyDto')],
+          errs: [400, 401, 403, 404],
+        }),
       },
       '/api/companies/{id}/blocks': {
-        get: {
-          tags: ['Companies'],
-          summary: 'List blocked lecturers for a company',
-          security: SESSION_SECURITY,
-          parameters: [ID_PARAM],
-          responses: {
-            '200': { description: 'Array of company lecturer block records' },
-            '401': ERR_401,
-            '403': ERR_403,
-          },
-        },
-        post: {
-          tags: ['Companies'],
-          summary: 'Block a lecturer for a company',
-          security: SESSION_SECURITY,
-          parameters: [ID_PARAM],
-          requestBody: {
-            required: true,
-            content: JSON_CONTENT({
-              type: 'object',
-              properties: {
-                lecturerId: { type: 'string' },
-                reason: { type: 'string' },
-              },
-              required: ['lecturerId'],
-            }),
-          },
-          responses: {
-            '201': { description: 'Lecturer blocked' },
-            '400': ERR_400,
-            '401': ERR_401,
-            '403': ERR_403,
-            '404': ERR_404,
-          },
-        },
+        get: op('Companies', 'List blocked lecturers for a company', {
+          params: [ID_PARAM],
+          ok: ['200', 'Array of company lecturer block records'],
+          errs: [401, 403],
+        }),
+        post: op('Companies', 'Block a lecturer for a company', {
+          params: [ID_PARAM],
+          req: body(
+            { lecturerId: { type: 'string' }, reason: { type: 'string' } },
+            { required: ['lecturerId'] },
+          ),
+          ok: ['201', 'Lecturer blocked'],
+          errs: [400, 401, 403, 404],
+        }),
       },
       '/api/companies/{id}/blocks/{lecturerId}': {
-        delete: {
-          tags: ['Companies'],
-          summary: 'Remove a lecturer block for a company',
-          security: SESSION_SECURITY,
-          parameters: [
-            ID_PARAM,
-            {
-              name: 'lecturerId',
-              in: 'path',
-              required: true,
-              schema: { type: 'string' },
-            },
-          ],
-          responses: {
-            '200': { description: 'Unblock result' },
-            '401': ERR_401,
-            '403': ERR_403,
-          },
-        },
+        delete: op('Companies', 'Remove a lecturer block for a company', {
+          params: [ID_PARAM, q('lecturerId', { type: 'string' }, true, 'path')],
+          ok: ['200', 'Unblock result'],
+          errs: [401, 403],
+        }),
       },
       '/api/lecturers': {
-        get: {
-          tags: ['Lecturers'],
-          summary: 'List lecturers (payout fields stripped for company role)',
-          security: SESSION_SECURITY,
-          responses: {
-            '200': { description: 'Array of lecturers' },
-            '401': ERR_401,
-          },
-        },
+        get: op('Lecturers', 'List lecturers (payout fields stripped for company role)', {
+          ok: ['200', 'Array of lecturers'],
+          errs: [401],
+        }),
       },
       '/api/lecturers/{id}': {
-        get: {
-          tags: ['Lecturers'],
-          summary: 'Get lecturer profile detail, files, and ratings',
-          security: SESSION_SECURITY,
-          parameters: [ID_PARAM],
-          responses: {
-            '200': { description: 'Lecturer detail DTO' },
-            '401': ERR_401,
-            '403': ERR_403,
-            '404': ERR_404,
-          },
-        },
-        put: {
-          tags: ['Lecturers'],
-          summary: 'Update lecturer profile fields (admin only)',
-          security: SESSION_SECURITY,
-          parameters: [ID_PARAM],
-          requestBody: {
-            required: true,
-            content: JSON_CONTENT({
-              type: 'object',
-              properties: {
-                name: { type: 'string' },
-                headline: { type: 'string' },
-                bio: { type: 'string' },
-                qualificationsText: { type: 'string' },
-                skills: { type: 'array', items: { type: 'string' } },
-                phone: { type: 'string' },
-                city: { type: 'string' },
-                website: { type: 'string' },
-              },
-            }),
-          },
-          responses: {
-            '200': { description: 'Updated lecturer detail DTO' },
-            '400': ERR_400,
-            '401': ERR_401,
-            '403': ERR_403,
-            '404': ERR_404,
-          },
-        },
+        get: op('Lecturers', 'Get lecturer profile detail, non-avatar files, and ratings', {
+          params: [ID_PARAM],
+          ok: ['200', 'Lecturer detail DTO'],
+          errs: [401, 403, 404],
+        }),
+        put: op('Lecturers', 'Update lecturer profile fields (admin only)', {
+          params: [ID_PARAM],
+          req: body({
+            name: { type: 'string' },
+            headline: { type: 'string' },
+            bio: { type: 'string' },
+            qualificationsText: { type: 'string' },
+            skills: { type: 'array', items: { type: 'string' } },
+            phone: { type: 'string' },
+            city: { type: 'string' },
+            website: { type: 'string' },
+          }),
+          ok: ['200', 'Updated lecturer detail DTO'],
+          errs: [400, 401, 403, 404],
+        }),
       },
       '/api/lecturers/{id}/payout': {
-        put: {
-          tags: ['Lecturers'],
-          summary: 'Update lecturer default payout rule (admin only)',
-          security: SESSION_SECURITY,
-          parameters: [ID_PARAM],
-          requestBody: {
-            required: true,
-            content: JSON_CONTENT({
-              type: 'object',
-              properties: {
-                payoutMode: { type: 'string', enum: [...PAYOUT_MODES] },
-                payoutValue: { type: 'integer', minimum: 0 },
-              },
-              required: ['payoutMode', 'payoutValue'],
-            }),
-          },
-          responses: {
-            '200': { description: 'Updated lecturer detail' },
-            '400': ERR_400,
-            '401': ERR_401,
-            '403': ERR_403,
-            '404': ERR_404,
-          },
-        },
+        put: op('Lecturers', 'Update lecturer default payout rule (admin only)', {
+          params: [ID_PARAM],
+          req: body(
+            {
+              payoutMode: { type: 'string', enum: [...PAYOUT_MODES] },
+              payoutValue: { type: 'integer', minimum: 0 },
+            },
+            { required: ['payoutMode', 'payoutValue'] },
+          ),
+          ok: ['200', 'Updated lecturer detail'],
+          errs: [400, 401, 403, 404],
+        }),
       },
       '/api/courses': {
-        get: {
-          tags: ['Courses'],
-          summary: 'List courses filtered by role visibility and optional query parameters',
-          security: SESSION_SECURITY,
-          parameters: [
-            { name: 'status', in: 'query', schema: { type: 'string', enum: [...COURSE_STATUSES] } },
-            { name: 'companyId', in: 'query', schema: { type: 'string' } },
-            { name: 'lecturerId', in: 'query', schema: { type: 'string' } },
-            {
-              name: 'timeline',
-              in: 'query',
-              schema: { type: 'string', enum: ['current', 'upcoming', 'past'] },
-            },
-            {
-              name: 'scope',
-              in: 'query',
-              schema: { type: 'string', enum: ['all', 'job_board', 'mine'] },
-            },
-            { name: 'search', in: 'query', schema: { type: 'string' } },
-            { name: 'fromDate', in: 'query', schema: { type: 'string', format: 'date' } },
-            { name: 'toDate', in: 'query', schema: { type: 'string', format: 'date' } },
+        get: op('Courses', 'List courses filtered by role visibility and query params', {
+          params: [
+            q('status', { type: 'string', enum: [...COURSE_STATUSES] }),
+            q('companyId', { type: 'string' }),
+            q('lecturerId', { type: 'string' }),
+            q('timeline', { type: 'string', enum: ['current', 'upcoming', 'past'] }),
+            q('scope', { type: 'string', enum: ['all', 'job_board', 'mine'] }),
+            q('search', { type: 'string' }),
+            q('fromDate', { type: 'string', format: 'date' }),
+            q('toDate', { type: 'string', format: 'date' }),
           ],
-          responses: {
-            '200': {
-              description: 'Role-scoped list of courses',
-              content: JSON_CONTENT({
-                type: 'array',
-                items: { $ref: '#/components/schemas/CourseDto' },
-              }),
+          ok: ['200', 'Role-scoped list of courses', arrOf('CourseDto')],
+          errs: [401],
+        }),
+        post: op('Courses', 'Create a course (admin or company)', {
+          req: body(
+            {
+              courseCode: { type: 'string' },
+              companyId: { type: 'string' },
+              lecturerId: { type: ['string', 'null'] },
+              title: { type: 'string' },
+              description: { type: 'string' },
+              status: { type: 'string', enum: [...COURSE_STATUSES] },
+              requiresExam: { type: 'boolean' },
+              requiresCertification: { type: 'boolean' },
+              accessType: { type: 'string', enum: [...ACCESS_TYPES] },
+              credentialsProvided: { type: 'boolean' },
+              meetingLink: { type: ['string', 'null'] },
+              companyPriceCents: { type: 'integer', minimum: 0 },
+              lecturerPayoutMode: { type: 'string', enum: [...COURSE_PAYOUT_MODES] },
+              lecturerPayoutValue: { type: ['integer', 'null'] },
+              internalNotes: { type: 'string' },
+              sessions: { ...arrOf('CourseSession'), minItems: 1 },
+              saveAsTemplate: { type: 'boolean' },
             },
-            '401': ERR_401,
-          },
-        },
-        post: {
-          tags: ['Courses'],
-          summary: 'Create a course (admin or company)',
-          security: SESSION_SECURITY,
-          requestBody: {
-            required: true,
-            content: JSON_CONTENT({
-              type: 'object',
-              properties: {
-                courseCode: { type: 'string' },
-                companyId: { type: 'string' },
-                lecturerId: { type: ['string', 'null'] },
-                title: { type: 'string' },
-                description: { type: 'string' },
-                status: { type: 'string', enum: [...COURSE_STATUSES] },
-                requiresExam: { type: 'boolean' },
-                requiresCertification: { type: 'boolean' },
-                accessType: { type: 'string', enum: [...ACCESS_TYPES] },
-                credentialsProvided: { type: 'boolean' },
-                meetingLink: { type: ['string', 'null'] },
-                companyPriceCents: { type: 'integer', minimum: 0 },
-                lecturerPayoutMode: { type: 'string', enum: [...COURSE_PAYOUT_MODES] },
-                lecturerPayoutValue: { type: ['integer', 'null'] },
-                internalNotes: { type: 'string' },
-                sessions: {
-                  type: 'array',
-                  items: { $ref: '#/components/schemas/CourseSession' },
-                  minItems: 1,
-                },
-                saveAsTemplate: { type: 'boolean' },
-              },
-              required: ['title', 'description', 'sessions'],
-            }),
-          },
-          responses: {
-            '201': {
-              description: 'Created course',
-              content: JSON_CONTENT({ $ref: '#/components/schemas/CourseDto' }),
-            },
-            '400': ERR_400,
-            '401': ERR_401,
-            '403': ERR_403,
-            '409': ERR_409,
-          },
-        },
+            { required: ['title', 'description', 'sessions'] },
+          ),
+          ok: ['201', 'Created course', ref('CourseDto')],
+          errs: [400, 401, 403, 409],
+        }),
       },
       '/api/courses/{id}': {
-        get: {
-          tags: ['Courses'],
-          summary: 'Get a single role-scoped course by ID',
-          security: SESSION_SECURITY,
-          parameters: [ID_PARAM],
-          responses: {
-            '200': {
-              description: 'Course DTO',
-              content: JSON_CONTENT({ $ref: '#/components/schemas/CourseDto' }),
-            },
-            '401': ERR_401,
-            '403': ERR_403,
-            '404': ERR_404,
-          },
-        },
-        put: {
-          tags: ['Courses'],
-          summary: 'Update a course (admin or owning company)',
-          security: SESSION_SECURITY,
-          parameters: [ID_PARAM],
-          requestBody: {
-            required: true,
-            content: JSON_CONTENT({ type: 'object' }),
-          },
-          responses: {
-            '200': {
-              description: 'Updated course',
-              content: JSON_CONTENT({ $ref: '#/components/schemas/CourseDto' }),
-            },
-            '400': ERR_400,
-            '401': ERR_401,
-            '403': ERR_403,
-            '404': ERR_404,
-            '409': ERR_409,
-          },
-        },
-        delete: {
-          tags: ['Courses'],
-          summary: 'Delete a course (company non-draft courses require >= 7 days notice)',
-          security: SESSION_SECURITY,
-          parameters: [ID_PARAM],
-          responses: {
-            '200': { description: 'Deleted confirmation' },
-            '401': ERR_401,
-            '403': ERR_403,
-            '404': ERR_404,
-            '409': ERR_409,
-          },
-        },
+        get: op('Courses', 'Get a single role-scoped course by ID', {
+          params: [ID_PARAM],
+          ok: ['200', 'Course DTO', ref('CourseDto')],
+          errs: [401, 403, 404],
+        }),
+        put: op('Courses', 'Update a course (admin or owning company)', {
+          params: [ID_PARAM],
+          req: body({}),
+          ok: ['200', 'Updated course', ref('CourseDto')],
+          errs: [400, 401, 403, 404, 409],
+        }),
+        delete: op('Courses', 'Delete a course (company non-draft requires >= 7 days notice)', {
+          params: [ID_PARAM],
+          ok: ['200', 'Deleted confirmation'],
+          errs: [401, 403, 404, 409],
+        }),
       },
       '/api/courses/{id}/claim': {
-        post: {
-          tags: ['Courses'],
-          summary: 'Claim a published course from the Job Board (lecturer only)',
-          security: SESSION_SECURITY,
-          parameters: [ID_PARAM],
-          requestBody: {
-            required: true,
-            content: JSON_CONTENT({
-              type: 'object',
-              properties: { confirmTerms: { type: 'boolean', const: true } },
-              required: ['confirmTerms'],
-            }),
-          },
-          responses: {
-            '200': {
-              description: 'Assigned course',
-              content: JSON_CONTENT({ $ref: '#/components/schemas/CourseDto' }),
-            },
-            '400': ERR_400,
-            '401': ERR_401,
-            '403': ERR_403,
-            '404': ERR_404,
-            '409': ERR_409,
-          },
-        },
+        post: op('Courses', 'Claim a published course from the Job Board (lecturer only)', {
+          params: [ID_PARAM],
+          req: body(
+            { confirmTerms: { type: 'boolean', const: true } },
+            { required: ['confirmTerms'] },
+          ),
+          ok: ['200', 'Assigned course', ref('CourseDto')],
+          errs: [400, 401, 403, 404, 409],
+        }),
       },
       '/api/courses/{id}/cancel': {
-        post: {
-          tags: ['Courses'],
-          summary: 'Cancel an assigned course (lecturer only, >= 14 days before start)',
-          security: SESSION_SECURITY,
-          parameters: [ID_PARAM],
-          requestBody: {
-            required: false,
-            content: JSON_CONTENT({
-              type: 'object',
-              properties: { reason: { type: 'string' } },
-            }),
-          },
-          responses: {
-            '200': {
-              description: 'Re-published course',
-              content: JSON_CONTENT({ $ref: '#/components/schemas/CourseDto' }),
-            },
-            '401': ERR_401,
-            '403': ERR_403,
-            '404': ERR_404,
-            '409': ERR_409,
-          },
-        },
+        post: op('Courses', 'Cancel an assigned course (lecturer only, >= 14 days before start)', {
+          params: [ID_PARAM],
+          req: body({ reason: { type: 'string' } }, { optional: true }),
+          ok: ['200', 'Re-published course', ref('CourseDto')],
+          errs: [401, 403, 404, 409],
+        }),
       },
       '/api/courses/{id}/complete': {
-        post: {
-          tags: ['Courses'],
-          summary:
-            'Mark an assigned course as completed (admin, owning company, or assigned lecturer)',
-          security: SESSION_SECURITY,
-          parameters: [ID_PARAM],
-          responses: {
-            '200': {
-              description: 'Completed course DTO',
-              content: JSON_CONTENT({ $ref: '#/components/schemas/CourseDto' }),
-            },
-            '401': ERR_401,
-            '403': ERR_403,
-            '404': ERR_404,
-            '409': ERR_409,
-          },
-        },
+        post: op('Courses', 'Mark an assigned course as completed', {
+          params: [ID_PARAM],
+          ok: ['200', 'Completed course DTO', ref('CourseDto')],
+          errs: [401, 403, 404, 409],
+        }),
       },
       '/api/courses/{id}/reject-lecturer': {
-        post: {
-          tags: ['Courses'],
-          summary: 'Unassign and optionally block the currently assigned lecturer',
-          security: SESSION_SECURITY,
-          parameters: [ID_PARAM],
-          requestBody: {
-            required: true,
-            content: JSON_CONTENT({
-              type: 'object',
-              properties: {
-                reason: { type: 'string' },
-                blockLecturer: { type: 'boolean' },
-              },
-            }),
-          },
-          responses: {
-            '200': {
-              description: 'Re-published course',
-              content: JSON_CONTENT({ $ref: '#/components/schemas/CourseDto' }),
-            },
-            '401': ERR_401,
-            '403': ERR_403,
-            '404': ERR_404,
-            '409': ERR_409,
-          },
-        },
+        post: op('Courses', 'Unassign and optionally block the currently assigned lecturer', {
+          params: [ID_PARAM],
+          req: body({ reason: { type: 'string' }, blockLecturer: { type: 'boolean' } }),
+          ok: ['200', 'Re-published course', ref('CourseDto')],
+          errs: [401, 403, 404, 409],
+        }),
       },
       '/api/courses/{id}/save-template': {
-        post: {
-          tags: ['Courses'],
-          summary: 'Save an existing course as a reusable course template',
-          security: SESSION_SECURITY,
-          parameters: [ID_PARAM],
-          responses: {
-            '201': { description: 'Created course template' },
-            '401': ERR_401,
-            '403': ERR_403,
-            '404': ERR_404,
-          },
-        },
+        post: op('Courses', 'Save an existing course as a reusable course template', {
+          params: [ID_PARAM],
+          ok: ['201', 'Created course template'],
+          errs: [401, 403, 404],
+        }),
       },
       '/api/templates': {
-        get: {
-          tags: ['Templates'],
-          summary: 'List course templates (admin or company)',
-          security: SESSION_SECURITY,
-          responses: {
-            '200': { description: 'Array of course templates' },
-            '401': ERR_401,
-            '403': ERR_403,
-          },
-        },
-        post: {
-          tags: ['Templates'],
-          summary: 'Create a course template (admin or company)',
-          security: SESSION_SECURITY,
-          requestBody: {
-            required: true,
-            content: JSON_CONTENT({ type: 'object' }),
-          },
-          responses: {
-            '201': { description: 'Created template' },
-            '400': ERR_400,
-            '401': ERR_401,
-            '403': ERR_403,
-          },
-        },
+        get: op('Templates', 'List course templates (admin or company)', {
+          ok: ['200', 'Array of course templates'],
+          errs: [401, 403],
+        }),
+        post: op('Templates', 'Create a course template (admin or company)', {
+          req: body({}),
+          ok: ['201', 'Created template'],
+          errs: [400, 401, 403],
+        }),
       },
       '/api/templates/{id}': {
-        put: {
-          tags: ['Templates'],
-          summary: 'Update a course template',
-          security: SESSION_SECURITY,
-          parameters: [ID_PARAM],
-          requestBody: {
-            required: true,
-            content: JSON_CONTENT({ type: 'object' }),
-          },
-          responses: {
-            '200': { description: 'Updated template' },
-            '400': ERR_400,
-            '401': ERR_401,
-            '403': ERR_403,
-            '404': ERR_404,
-          },
-        },
-        delete: {
-          tags: ['Templates'],
-          summary: 'Delete a course template',
-          security: SESSION_SECURITY,
-          parameters: [ID_PARAM],
-          responses: {
-            '200': { description: 'Deleted confirmation' },
-            '401': ERR_401,
-            '403': ERR_403,
-            '404': ERR_404,
-          },
-        },
+        put: op('Templates', 'Update a course template', {
+          params: [ID_PARAM],
+          req: body({}),
+          ok: ['200', 'Updated template'],
+          errs: [400, 401, 403, 404],
+        }),
+        delete: op('Templates', 'Delete a course template', {
+          params: [ID_PARAM],
+          ok: ['200', 'Deleted confirmation'],
+          errs: [401, 403, 404],
+        }),
       },
       '/api/templates/{id}/publish': {
-        post: {
-          tags: ['Templates'],
-          summary: 'Instantiate and publish a course from a template',
-          security: SESSION_SECURITY,
-          parameters: [ID_PARAM],
-          requestBody: {
-            required: true,
-            content: JSON_CONTENT({
-              type: 'object',
-              properties: {
-                status: { type: 'string', enum: ['draft', 'published', 'assigned'] },
-                lecturerId: { type: ['string', 'null'] },
-                sessions: {
-                  type: 'array',
-                  items: { $ref: '#/components/schemas/CourseSession' },
-                  minItems: 1,
-                },
-              },
-              required: ['sessions'],
-            }),
-          },
-          responses: {
-            '201': {
-              description: 'Published course',
-              content: JSON_CONTENT({ $ref: '#/components/schemas/CourseDto' }),
+        post: op('Templates', 'Instantiate and publish a course from a template', {
+          params: [ID_PARAM],
+          req: body(
+            {
+              status: { type: 'string', enum: ['draft', 'published', 'assigned'] },
+              lecturerId: { type: ['string', 'null'] },
+              sessions: { ...arrOf('CourseSession'), minItems: 1 },
             },
-            '400': ERR_400,
-            '401': ERR_401,
-            '403': ERR_403,
-            '404': ERR_404,
-            '409': ERR_409,
-          },
-        },
+            { required: ['sessions'] },
+          ),
+          ok: ['201', 'Published course', ref('CourseDto')],
+          errs: [400, 401, 403, 404, 409],
+        }),
       },
       '/api/calendar/ics': {
-        get: {
-          tags: ['Calendar'],
-          summary: 'Download iCalendar (ICS) feed authenticated via session cookie or ?token=',
-          security: [{ sessionCookie: [] }, { icsTokenQuery: [] }],
-          parameters: [{ name: 'token', in: 'query', schema: { type: 'string' } }],
-          responses: {
-            '200': {
-              description: 'iCalendar schedule feed',
-              content: { 'text/calendar': { schema: { type: 'string' } } },
-            },
-            '401': ERR_401,
-          },
-        },
+        get: op('Calendar', 'Download iCalendar (ICS) feed via session cookie or ?token=', {
+          auth: [{ sessionCookie: [] }, { icsTokenQuery: [] }],
+          params: [q('token', { type: 'string' })],
+          ok: ['200', 'iCalendar schedule feed'],
+          errs: [401],
+        }),
       },
       '/api/calendar/ics-token': {
-        post: {
-          tags: ['Calendar'],
-          summary: 'Rotate the authenticated user ICS calendar token',
-          security: SESSION_SECURITY,
-          responses: {
-            '200': {
-              description: 'New ICS token',
-              content: JSON_CONTENT({
-                type: 'object',
-                properties: { icsToken: { type: 'string' } },
-              }),
-            },
-            '401': ERR_401,
-          },
-        },
+        post: op('Calendar', 'Rotate the authenticated user ICS calendar token', {
+          ok: [
+            '200',
+            'New ICS token',
+            { type: 'object', properties: { icsToken: { type: 'string' } } },
+          ],
+          errs: [401],
+        }),
       },
       '/api/files': {
-        get: {
-          tags: ['Files'],
-          summary: 'List visible uploaded files',
-          security: SESSION_SECURITY,
-          parameters: [
-            {
-              name: 'category',
-              in: 'query',
-              schema: { type: 'string', enum: [...FILE_CATEGORIES] },
-            },
-            { name: 'courseId', in: 'query', schema: { type: 'string' } },
-            { name: 'ownerUserId', in: 'query', schema: { type: 'string' } },
+        get: op('Files', 'List visible uploaded files (supports same-course material sharing)', {
+          params: [
+            q('category', { type: 'string', enum: [...FILE_CATEGORIES] }),
+            q('courseId', { type: 'string' }),
+            q('sameCourseForId', { type: 'string' }),
+            q('ownerUserId', { type: 'string' }),
           ],
-          responses: {
-            '200': { description: 'Array of file metadata DTOs' },
-            '401': ERR_401,
-          },
-        },
+          ok: ['200', 'Array of file metadata DTOs', arrOf('FileDto')],
+          errs: [401, 403, 404],
+        }),
       },
       '/api/files/upload': {
-        post: {
-          tags: ['Files'],
-          summary: 'Upload a CV, qualification, invoice, or course material file',
-          security: SESSION_SECURITY,
-          requestBody: {
+        post: op('Files', 'Upload a CV, qualification, invoice, avatar, or course material file', {
+          req: {
             required: true,
             content: {
               'multipart/form-data': {
@@ -1039,376 +754,166 @@ export function buildOpenApiSpec(): Record<string, unknown> {
                     category: { type: 'string', enum: [...FILE_CATEGORIES] },
                     label: { type: 'string' },
                     courseId: { type: 'string' },
+                    ownerUserId: { type: 'string' },
                   },
                   required: ['file', 'category'],
                 },
               },
             },
           },
-          responses: {
-            '201': { description: 'Uploaded file metadata' },
-            '400': ERR_400,
-            '401': ERR_401,
-            '403': ERR_403,
-          },
-        },
+          ok: ['201', 'Uploaded file metadata', ref('FileDto')],
+          errs: [400, 401, 403],
+        }),
       },
       '/api/files/{id}': {
-        get: {
-          tags: ['Files'],
-          summary: 'Download a file if authorized',
-          security: SESSION_SECURITY,
-          parameters: [ID_PARAM],
-          responses: {
-            '200': { description: 'Binary file download' },
-            '401': ERR_401,
-            '403': ERR_403,
-            '404': ERR_404,
-          },
-        },
-        delete: {
-          tags: ['Files'],
-          summary: 'Delete an uploaded file if authorized',
-          security: SESSION_SECURITY,
-          parameters: [ID_PARAM],
-          responses: {
-            '200': { description: 'Deletion confirmation' },
-            '401': ERR_401,
-            '403': ERR_403,
-            '404': ERR_404,
-          },
-        },
+        get: op('Files', 'Download or inline-preview (?inline=1) a file if authorized', {
+          params: [ID_PARAM, q('inline', { type: 'string', enum: ['0', '1', 'true', 'false'] })],
+          ok: ['200', 'Binary file content'],
+          errs: [401, 403, 404],
+        }),
+        delete: op('Files', 'Delete an uploaded file if authorized', {
+          params: [ID_PARAM],
+          ok: ['200', 'Deletion confirmation'],
+          errs: [401, 403, 404],
+        }),
       },
       '/api/finance/summary': {
-        get: {
-          tags: ['Finance'],
-          summary: 'Get role-scoped financial KPIs and monthly series',
-          security: SESSION_SECURITY,
-          parameters: [
-            {
-              name: 'year',
-              in: 'query',
-              schema: { type: 'integer', minimum: 2020, maximum: 2100 },
-            },
-          ],
-          responses: {
-            '200': { description: 'Role-scoped finance summary DTO' },
-            '401': ERR_401,
-          },
-        },
+        get: op('Finance', 'Get role-scoped financial KPIs and monthly series', {
+          params: [q('year', { type: 'integer', minimum: 2020, maximum: 2100 })],
+          ok: ['200', 'Role-scoped finance summary DTO'],
+          errs: [401],
+        }),
       },
       '/api/invoices': {
-        get: {
-          tags: ['Invoices'],
-          summary:
-            'List lecturer payout invoices (admin sees all, lecturer sees own, company forbidden)',
-          security: SESSION_SECURITY,
-          responses: {
-            '200': {
-              description: 'Array of invoices',
-              content: JSON_CONTENT({
-                type: 'array',
-                items: { $ref: '#/components/schemas/InvoiceDto' },
-              }),
+        get: op('Invoices', 'List lecturer payout invoices (company forbidden)', {
+          ok: ['200', 'Array of invoices', arrOf('InvoiceDto')],
+          errs: [401, 403],
+        }),
+        post: op('Invoices', 'Submit a lecturer payout invoice', {
+          req: body(
+            {
+              invoiceNumber: { type: 'string' },
+              courseId: { type: ['string', 'null'] },
+              fileId: { type: ['string', 'null'] },
+              amountCents: { type: 'integer', minimum: 1 },
+              notes: { type: 'string' },
             },
-            '401': ERR_401,
-            '403': ERR_403,
-          },
-        },
-        post: {
-          tags: ['Invoices'],
-          summary: 'Submit a lecturer payout invoice',
-          security: SESSION_SECURITY,
-          requestBody: {
-            required: true,
-            content: JSON_CONTENT({
-              type: 'object',
-              properties: {
-                invoiceNumber: { type: 'string' },
-                courseId: { type: ['string', 'null'] },
-                fileId: { type: ['string', 'null'] },
-                amountCents: { type: 'integer', minimum: 1 },
-                notes: { type: 'string' },
-              },
-              required: ['invoiceNumber', 'amountCents'],
-            }),
-          },
-          responses: {
-            '201': {
-              description: 'Created invoice',
-              content: JSON_CONTENT({ $ref: '#/components/schemas/InvoiceDto' }),
-            },
-            '400': ERR_400,
-            '401': ERR_401,
-            '403': ERR_403,
-          },
-        },
+            { required: ['invoiceNumber', 'amountCents'] },
+          ),
+          ok: ['201', 'Created invoice', ref('InvoiceDto')],
+          errs: [400, 401, 403],
+        }),
       },
       '/api/invoices/{id}/pay': {
-        post: {
-          tags: ['Invoices'],
-          summary: 'Mark an invoice as paid (admin only)',
-          security: SESSION_SECURITY,
-          parameters: [ID_PARAM],
-          requestBody: {
-            required: false,
-            content: JSON_CONTENT({
-              type: 'object',
-              properties: { notes: { type: 'string' } },
-            }),
-          },
-          responses: {
-            '200': {
-              description: 'Updated paid invoice',
-              content: JSON_CONTENT({ $ref: '#/components/schemas/InvoiceDto' }),
-            },
-            '401': ERR_401,
-            '403': ERR_403,
-            '404': ERR_404,
-          },
-        },
+        post: op('Invoices', 'Mark an invoice as paid (admin only)', {
+          params: [ID_PARAM],
+          req: body({ notes: { type: 'string' } }, { optional: true }),
+          ok: ['200', 'Updated paid invoice', ref('InvoiceDto')],
+          errs: [401, 403, 404],
+        }),
       },
       '/api/invoices/{id}/status': {
-        patch: {
-          tags: ['Invoices'],
-          summary: 'Update invoice status (admin only)',
-          security: SESSION_SECURITY,
-          parameters: [ID_PARAM],
-          requestBody: {
-            required: true,
-            content: JSON_CONTENT({
-              type: 'object',
-              properties: {
-                status: { type: 'string', enum: [...INVOICE_STATUSES] },
-                notes: { type: 'string' },
-              },
-              required: ['status'],
-            }),
-          },
-          responses: {
-            '200': {
-              description: 'Updated invoice',
-              content: JSON_CONTENT({ $ref: '#/components/schemas/InvoiceDto' }),
-            },
-            '400': ERR_400,
-            '401': ERR_401,
-            '403': ERR_403,
-            '404': ERR_404,
-          },
-        },
+        patch: op('Invoices', 'Update invoice status (admin only)', {
+          params: [ID_PARAM],
+          req: body(
+            { status: { type: 'string', enum: [...INVOICE_STATUSES] }, notes: { type: 'string' } },
+            { required: ['status'] },
+          ),
+          ok: ['200', 'Updated invoice', ref('InvoiceDto')],
+          errs: [400, 401, 403, 404],
+        }),
       },
       '/api/ratings': {
-        get: {
-          tags: ['Ratings'],
-          summary:
-            'List ratings. Without lecturerId, companies see only their own ratings; with lecturerId, companies see full rating history with other tenants redacted as "Verifiziertes Unternehmen".',
-          security: SESSION_SECURITY,
-          parameters: [{ name: 'lecturerId', in: 'query', schema: { type: 'string' } }],
-          responses: {
-            '200': {
-              description: 'Array of rating DTOs',
-              content: JSON_CONTENT({
-                type: 'array',
-                items: { $ref: '#/components/schemas/RatingDto' },
-              }),
+        get: op('Ratings', 'List ratings (cross-tenant redaction on lecturer profile queries)', {
+          params: [q('lecturerId', { type: 'string' })],
+          ok: ['200', 'Array of rating DTOs', arrOf('RatingDto')],
+          errs: [401],
+        }),
+        post: op('Ratings', 'Create a lecturer rating (admin or company)', {
+          req: body(
+            {
+              lecturerId: { type: 'string' },
+              courseId: { type: ['string', 'null'] },
+              stars: { type: 'integer', minimum: 1, maximum: 5 },
+              comment: { type: 'string' },
             },
-            '401': ERR_401,
-          },
-        },
-        post: {
-          tags: ['Ratings'],
-          summary: 'Create a lecturer rating (admin or company)',
-          security: SESSION_SECURITY,
-          requestBody: {
-            required: true,
-            content: JSON_CONTENT({
-              type: 'object',
-              properties: {
-                lecturerId: { type: 'string' },
-                courseId: { type: ['string', 'null'] },
-                stars: { type: 'integer', minimum: 1, maximum: 5 },
-                comment: { type: 'string' },
-              },
-              required: ['lecturerId', 'stars', 'comment'],
-            }),
-          },
-          responses: {
-            '201': {
-              description: 'Created rating',
-              content: JSON_CONTENT({ $ref: '#/components/schemas/RatingDto' }),
-            },
-            '400': ERR_400,
-            '401': ERR_401,
-            '403': ERR_403,
-          },
-        },
+            { required: ['lecturerId', 'stars', 'comment'] },
+          ),
+          ok: ['201', 'Created rating', ref('RatingDto')],
+          errs: [400, 401, 403],
+        }),
       },
       '/api/ratings/{id}': {
-        delete: {
-          tags: ['Ratings'],
-          summary: 'Delete a rating (admin or owning company)',
-          security: SESSION_SECURITY,
-          parameters: [ID_PARAM],
-          responses: {
-            '200': { description: 'Deletion confirmation' },
-            '401': ERR_401,
-            '403': ERR_403,
-            '404': ERR_404,
-          },
-        },
+        delete: op('Ratings', 'Delete a rating (admin or owning company)', {
+          params: [ID_PARAM],
+          ok: ['200', 'Deletion confirmation'],
+          errs: [401, 403, 404],
+        }),
       },
       '/api/support/tickets': {
-        get: {
-          tags: ['Support'],
-          summary: 'List support tickets visible to the actor',
-          security: SESSION_SECURITY,
-          responses: {
-            '200': {
-              description: 'Array of support tickets',
-              content: JSON_CONTENT({
-                type: 'array',
-                items: { $ref: '#/components/schemas/SupportTicketDto' },
-              }),
+        get: op('Support', 'List support tickets visible to the actor', {
+          ok: ['200', 'Array of support tickets', arrOf('SupportTicketDto')],
+          errs: [401],
+        }),
+        post: op('Support', 'Create a new support ticket', {
+          req: body(
+            {
+              subject: { type: 'string' },
+              category: { type: 'string', enum: [...TICKET_CATEGORIES] },
+              priority: { type: 'string', enum: [...TICKET_PRIORITIES] },
+              body: { type: 'string' },
             },
-            '401': ERR_401,
-          },
-        },
-        post: {
-          tags: ['Support'],
-          summary: 'Create a new support ticket',
-          security: SESSION_SECURITY,
-          requestBody: {
-            required: true,
-            content: JSON_CONTENT({
-              type: 'object',
-              properties: {
-                subject: { type: 'string' },
-                category: { type: 'string', enum: [...TICKET_CATEGORIES] },
-                priority: { type: 'string', enum: [...TICKET_PRIORITIES] },
-                body: { type: 'string' },
-              },
-              required: ['subject', 'body'],
-            }),
-          },
-          responses: {
-            '201': {
-              description: 'Created ticket',
-              content: JSON_CONTENT({ $ref: '#/components/schemas/SupportTicketDto' }),
-            },
-            '400': ERR_400,
-            '401': ERR_401,
-          },
-        },
+            { required: ['subject', 'body'] },
+          ),
+          ok: ['201', 'Created ticket', ref('SupportTicketDto')],
+          errs: [400, 401],
+        }),
       },
       '/api/support/tickets/{id}': {
-        get: {
-          tags: ['Support'],
-          summary: 'Get a single support ticket with full message thread',
-          security: SESSION_SECURITY,
-          parameters: [ID_PARAM],
-          responses: {
-            '200': {
-              description: 'Ticket detail with messages',
-              content: JSON_CONTENT({ $ref: '#/components/schemas/SupportTicketDto' }),
-            },
-            '401': ERR_401,
-            '403': ERR_403,
-            '404': ERR_404,
-          },
-        },
-        patch: {
-          tags: ['Support'],
-          summary: 'Update support ticket status',
-          security: SESSION_SECURITY,
-          parameters: [ID_PARAM],
-          requestBody: {
-            required: true,
-            content: JSON_CONTENT({
-              type: 'object',
-              properties: {
-                status: { type: 'string', enum: [...TICKET_STATUSES] },
-              },
-              required: ['status'],
-            }),
-          },
-          responses: {
-            '200': {
-              description: 'Updated ticket',
-              content: JSON_CONTENT({ $ref: '#/components/schemas/SupportTicketDto' }),
-            },
-            '400': ERR_400,
-            '401': ERR_401,
-            '403': ERR_403,
-            '404': ERR_404,
-          },
-        },
+        get: op('Support', 'Get a single support ticket with full message thread', {
+          params: [ID_PARAM],
+          ok: ['200', 'Ticket detail with messages', ref('SupportTicketDto')],
+          errs: [401, 403, 404],
+        }),
+        patch: op('Support', 'Update support ticket status', {
+          params: [ID_PARAM],
+          req: body(
+            { status: { type: 'string', enum: [...TICKET_STATUSES] } },
+            { required: ['status'] },
+          ),
+          ok: ['200', 'Updated ticket', ref('SupportTicketDto')],
+          errs: [400, 401, 403, 404],
+        }),
       },
       '/api/support/tickets/{id}/messages': {
-        post: {
-          tags: ['Support'],
-          summary: 'Post a reply message to a support ticket',
-          security: SESSION_SECURITY,
-          parameters: [ID_PARAM],
-          requestBody: {
-            required: true,
-            content: JSON_CONTENT({
-              type: 'object',
-              properties: { body: { type: 'string' } },
-              required: ['body'],
-            }),
-          },
-          responses: {
-            '201': { description: 'Updated ticket with new message' },
-            '400': ERR_400,
-            '401': ERR_401,
-            '403': ERR_403,
-            '404': ERR_404,
-          },
-        },
+        post: op('Support', 'Post a reply message to a support ticket', {
+          params: [ID_PARAM],
+          req: body({ body: { type: 'string' } }, { required: ['body'] }),
+          ok: ['201', 'Updated ticket with new message'],
+          errs: [400, 401, 403, 404],
+        }),
       },
       '/api/wiki': {
-        get: {
-          tags: ['Wiki'],
-          summary: 'List bilingual wiki knowledge base articles',
-          security: SESSION_SECURITY,
-          parameters: [
+        get: op('Wiki', 'List bilingual wiki knowledge base articles', {
+          params: [q('category', { type: 'string', enum: [...WIKI_CATEGORIES] })],
+          ok: ['200', 'Array of wiki articles', arrOf('WikiArticleDto')],
+          errs: [401],
+        }),
+        post: op('Wiki', 'Create or upsert a wiki article (admin only)', {
+          req: body(
             {
-              name: 'category',
-              in: 'query',
-              schema: { type: 'string', enum: [...WIKI_CATEGORIES] },
+              slug: { type: 'string' },
+              category: { type: 'string', enum: [...WIKI_CATEGORIES] },
+              tone: { type: 'string', enum: [...LUMINOVIA_TONES] },
+              titleDe: { type: 'string' },
+              titleEn: { type: 'string' },
+              summaryDe: { type: 'string' },
+              summaryEn: { type: 'string' },
+              bodyDe: { type: 'string' },
+              bodyEn: { type: 'string' },
+              sortOrder: { type: 'integer' },
             },
-          ],
-          responses: {
-            '200': {
-              description: 'Array of wiki articles',
-              content: JSON_CONTENT({
-                type: 'array',
-                items: { $ref: '#/components/schemas/WikiArticleDto' },
-              }),
-            },
-            '401': ERR_401,
-          },
-        },
-        post: {
-          tags: ['Wiki'],
-          summary: 'Create or upsert a wiki article (admin only)',
-          security: SESSION_SECURITY,
-          requestBody: {
-            required: true,
-            content: JSON_CONTENT({
-              type: 'object',
-              properties: {
-                slug: { type: 'string' },
-                category: { type: 'string', enum: [...WIKI_CATEGORIES] },
-                tone: { type: 'string', enum: [...LUMINOVIA_TONES] },
-                titleDe: { type: 'string' },
-                titleEn: { type: 'string' },
-                summaryDe: { type: 'string' },
-                summaryEn: { type: 'string' },
-                bodyDe: { type: 'string' },
-                bodyEn: { type: 'string' },
-                sortOrder: { type: 'integer' },
-              },
+            {
               required: [
                 'slug',
                 'titleDe',
@@ -1418,238 +923,110 @@ export function buildOpenApiSpec(): Record<string, unknown> {
                 'bodyDe',
                 'bodyEn',
               ],
-            }),
-          },
-          responses: {
-            '201': {
-              description: 'Created or updated wiki article',
-              content: JSON_CONTENT({ $ref: '#/components/schemas/WikiArticleDto' }),
             },
-            '400': ERR_400,
-            '401': ERR_401,
-            '403': ERR_403,
-          },
-        },
+          ),
+          ok: ['201', 'Created or updated wiki article', ref('WikiArticleDto')],
+          errs: [400, 401, 403],
+        }),
       },
       '/api/wiki/{id}': {
-        put: {
-          tags: ['Wiki'],
-          summary: 'Update a wiki article (admin only)',
-          security: SESSION_SECURITY,
-          parameters: [ID_PARAM],
-          requestBody: {
-            required: true,
-            content: JSON_CONTENT({ type: 'object' }),
-          },
-          responses: {
-            '200': {
-              description: 'Updated wiki article',
-              content: JSON_CONTENT({ $ref: '#/components/schemas/WikiArticleDto' }),
-            },
-            '400': ERR_400,
-            '401': ERR_401,
-            '403': ERR_403,
-            '404': ERR_404,
-          },
-        },
-        delete: {
-          tags: ['Wiki'],
-          summary: 'Delete a wiki article (admin only)',
-          security: SESSION_SECURITY,
-          parameters: [ID_PARAM],
-          responses: {
-            '200': { description: 'Deletion confirmation' },
-            '401': ERR_401,
-            '403': ERR_403,
-            '404': ERR_404,
-          },
-        },
+        put: op('Wiki', 'Update a wiki article (admin only)', {
+          params: [ID_PARAM],
+          req: body({}),
+          ok: ['200', 'Updated wiki article', ref('WikiArticleDto')],
+          errs: [400, 401, 403, 404],
+        }),
+        delete: op('Wiki', 'Delete a wiki article (admin only)', {
+          params: [ID_PARAM],
+          ok: ['200', 'Deletion confirmation'],
+          errs: [401, 403, 404],
+        }),
       },
       '/api/export/{entity}': {
-        get: {
-          tags: ['Import / Export'],
-          summary:
-            'Export role-scoped entity data as luminovia.v1 JSON (or ZIP for courses?format=zip)',
-          security: SESSION_SECURITY,
-          parameters: [
-            {
-              name: 'entity',
-              in: 'path',
-              required: true,
-              schema: { type: 'string', enum: [...EXPORT_ENTITIES] },
-            },
-            {
-              name: 'format',
-              in: 'query',
-              schema: { type: 'string', enum: ['json', 'zip'] },
-            },
+        get: op('Import / Export', 'Export role-scoped entity data as luminovia.v1 JSON or ZIP', {
+          params: [
+            q('entity', { type: 'string', enum: [...EXPORT_ENTITIES] }, true, 'path'),
+            q('format', { type: 'string', enum: ['json', 'zip'] }),
           ],
-          responses: {
-            '200': {
-              description: 'luminovia.v1 JSON envelope or application/zip archive',
-              content: {
-                'application/json': { schema: { type: 'object' } },
-                'application/zip': { schema: { type: 'string', format: 'binary' } },
-              },
-            },
-            '400': ERR_400,
-            '401': ERR_401,
-            '403': ERR_403,
-          },
-        },
+          ok: ['200', 'luminovia.v1 JSON envelope or application/zip archive'],
+          errs: [400, 401, 403],
+        }),
       },
       '/api/import/parse': {
-        post: {
-          tags: ['Import / Export'],
-          summary: 'Parse and validate course import payloads from ZIP, JSON file, or inline JSON',
-          security: SESSION_SECURITY,
-          requestBody: {
+        post: op('Import / Export', 'Parse and validate course import payloads from ZIP or JSON', {
+          req: {
             required: true,
             content: {
-              'multipart/form-data': {
-                schema: {
-                  type: 'object',
-                  properties: { file: { type: 'string', format: 'binary' } },
-                  required: ['file'],
-                },
-              },
-              'application/json': {
-                schema: {
-                  type: 'object',
-                  properties: { json: {} },
-                  required: ['json'],
-                },
-              },
+              ...multipartFile.content,
+              ...JSON_CONTENT({ type: 'object', properties: { json: {} }, required: ['json'] }),
             },
           },
-          responses: {
-            '200': { description: 'Validated candidates and per-item parse errors' },
-            '400': ERR_400,
-            '401': ERR_401,
-            '403': ERR_403,
-          },
-        },
+          ok: ['200', 'Validated candidates and per-item parse errors'],
+          errs: [400, 401, 403],
+        }),
       },
       '/api/import/execute': {
-        post: {
-          tags: ['Import / Export'],
-          summary: 'Atomically execute selected course/template imports from parsed preview',
-          security: SESSION_SECURITY,
-          requestBody: {
-            required: true,
-            content: JSON_CONTENT({
-              type: 'object',
-              properties: {
-                globalTargetMode: { type: 'string', enum: [...IMPORT_TARGET_MODES] },
-                globalCompanyId: { type: ['string', 'null'] },
-                globalLecturerId: { type: ['string', 'null'] },
-                items: { type: 'array', items: { type: 'object' }, minItems: 1 },
-              },
-              required: ['items'],
-            }),
-          },
-          responses: {
-            '201': { description: 'Imported courses and templates result' },
-            '400': ERR_400,
-            '401': ERR_401,
-            '403': ERR_403,
-            '409': ERR_409,
-          },
-        },
+        post: op('Import / Export', 'Atomically execute selected course/template imports', {
+          req: body(
+            {
+              globalTargetMode: { type: 'string', enum: [...IMPORT_TARGET_MODES] },
+              globalCompanyId: { type: ['string', 'null'] },
+              globalLecturerId: { type: ['string', 'null'] },
+              items: { type: 'array', items: { type: 'object' }, minItems: 1 },
+            },
+            { required: ['items'] },
+          ),
+          ok: ['201', 'Imported courses and templates result'],
+          errs: [400, 401, 403, 409],
+        }),
       },
       '/api/import/entity': {
-        post: {
-          tags: ['Import / Export'],
-          summary:
-            'Atomically import a universal luminovia.v1 JSON envelope for any supported entity or full bundle',
-          security: SESSION_SECURITY,
-          requestBody: {
+        post: op('Import / Export', 'Atomically import a universal luminovia.v1 JSON envelope', {
+          req: {
             required: true,
             content: {
-              'multipart/form-data': {
-                schema: {
-                  type: 'object',
-                  properties: { file: { type: 'string', format: 'binary' } },
-                  required: ['file'],
-                },
-              },
-              'application/json': {
-                schema: {
-                  oneOf: [
-                    { $ref: '#/components/schemas/UniversalImportEnvelope' },
-                    {
-                      type: 'object',
-                      properties: { json: {} },
-                      required: ['json'],
-                    },
-                  ],
-                },
-              },
-            },
-          },
-          responses: {
-            '201': {
-              description: 'Universal import result counts per entity slice',
-              content: JSON_CONTENT({
-                type: 'object',
-                properties: {
-                  entity: { type: 'string', enum: [...UNIVERSAL_IMPORT_ENTITIES] },
-                  importedCount: { type: 'integer' },
-                  details: {
-                    type: 'object',
-                    additionalProperties: { type: 'integer' },
-                  },
-                },
+              ...multipartFile.content,
+              ...JSON_CONTENT({
+                oneOf: [
+                  ref('UniversalImportEnvelope'),
+                  { type: 'object', properties: { json: {} }, required: ['json'] },
+                ],
               }),
             },
-            '400': ERR_400,
-            '401': ERR_401,
-            '403': ERR_403,
           },
-        },
-      },
-      '/api/import/sample-zip': {
-        get: {
-          tags: ['Import / Export'],
-          summary: 'Download a 3-course sample ZIP archive conforming to luminovia.v1',
-          security: SESSION_SECURITY,
-          responses: {
-            '200': {
-              description: 'luminovia-sample-courses.zip archive',
-              content: {
-                'application/zip': { schema: { type: 'string', format: 'binary' } },
+          ok: [
+            '201',
+            'Universal import result counts per entity slice',
+            {
+              type: 'object',
+              properties: {
+                entity: { type: 'string', enum: [...UNIVERSAL_IMPORT_ENTITIES] },
+                importedCount: { type: 'integer' },
+                details: { type: 'object', additionalProperties: { type: 'integer' } },
               },
             },
-            '401': ERR_401,
-          },
-        },
+          ],
+          errs: [400, 401, 403],
+        }),
+      },
+      '/api/import/sample-zip': {
+        get: op('Import / Export', 'Download a 3-course sample ZIP conforming to luminovia.v1', {
+          ok: ['200', 'luminovia-sample-courses.zip archive'],
+          errs: [401],
+        }),
       },
       '/api/admin/logs': {
-        get: {
-          tags: ['Admin'],
-          summary: 'List audit logs, outbox jobs, and job counts (admin only)',
-          security: SESSION_SECURITY,
-          parameters: [
-            { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 1000 } },
-          ],
-          responses: {
-            '200': { description: 'Audit logs and outbox job telemetry' },
-            '401': ERR_401,
-            '403': ERR_403,
-          },
-        },
+        get: op('Admin', 'List audit logs, outbox jobs, and job counts (admin only)', {
+          params: [q('limit', { type: 'integer', minimum: 1, maximum: 1000 })],
+          ok: ['200', 'Audit logs and outbox job telemetry'],
+          errs: [401, 403],
+        }),
       },
       '/api/admin/jobs-flush': {
-        post: {
-          tags: ['Admin'],
-          summary: 'Trigger immediate processing of due outbox jobs (admin only)',
-          security: SESSION_SECURITY,
-          responses: {
-            '200': { description: 'Flushed job processing summary' },
-            '401': ERR_401,
-            '403': ERR_403,
-          },
-        },
+        post: op('Admin', 'Trigger immediate processing of due outbox jobs (admin only)', {
+          ok: ['200', 'Flushed job processing summary'],
+          errs: [401, 403],
+        }),
       },
     },
   }

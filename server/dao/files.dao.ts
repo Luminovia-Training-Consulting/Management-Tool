@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { and, desc, eq } from 'drizzle-orm'
+import { and, desc, eq, inArray } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
-import { courses, files, users } from '../db/schema'
+import { companies, companyLecturerBlocks, courses, files, invoices, users } from '../db/schema'
 import type { FileRow } from '../db/schema'
 import type { FileCategory } from '../../shared/schemas/common'
 import { nowUtcIso } from '../../shared/utils/dates'
@@ -14,13 +14,17 @@ export interface FileDto {
   ownerUserId: string
   ownerName: string
   companyId: string | null
+  companyName: string | null
   courseId: string | null
+  courseCode: string | null
+  courseTitle: string | null
   category: FileCategory
   label: string
   originalName: string
   storedName: string
   mimeType: string
   sizeBytes: number
+  canDelete: boolean
   createdAt: string
 }
 
@@ -37,25 +41,57 @@ export interface CreateFileRecordInput {
   sizeBytes: number
 }
 
+export interface CreatedFileResult extends FileDto {
+  replacedStoredNames?: string[]
+}
+
 export interface FileFilters {
   category?: FileCategory
   ownerUserId?: string
   courseId?: string
+  sameCourseForId?: string
+}
+
+interface CourseRef {
+  id: string
+  courseCode: string
+  title: string
+  companyId: string
+  templateId: string | null
+  lecturerId: string | null
+  status: string
+}
+
+export function areCoursesEquivalent(
+  a: Pick<CourseRef, 'id' | 'companyId' | 'templateId' | 'title'>,
+  b: Pick<CourseRef, 'id' | 'companyId' | 'templateId' | 'title'>,
+): boolean {
+  if (a.id === b.id) return true
+  if (a.templateId !== null && a.templateId === b.templateId) return true
+  return (
+    a.companyId === b.companyId && a.title.trim().toLowerCase() === b.title.trim().toLowerCase()
+  )
 }
 
 function canActorViewFile(
   actor: SessionActor,
   row: FileRow,
   ownerRole: string | undefined,
-  courseLecturerId: string | null | undefined,
-  courseCompanyId: string | null | undefined,
+  fileCourse: CourseRef | undefined,
+  lecturerContext?: { blockedCompanyIds: Set<string>; takenCourses: CourseRef[] },
 ): boolean {
   if (actor.role === 'admin') return true
+  if (row.category === 'avatar') return true
+
   if (actor.role === 'lecturer') {
     if (row.ownerUserId === actor.id) return true
-    if (row.category === 'material' && row.courseId && courseLecturerId === actor.id) return true
+    if (row.category === 'material' && row.courseId && fileCourse && lecturerContext) {
+      if (lecturerContext.blockedCompanyIds.has(fileCourse.companyId)) return false
+      return lecturerContext.takenCourses.some((mine) => areCoursesEquivalent(mine, fileCourse))
+    }
     return false
   }
+
   // Company role: NEVER invoices, NEVER material of other companies
   if (row.category === 'invoice') return false
   if (row.category === 'cv' || row.category === 'qualification') {
@@ -63,24 +99,37 @@ function canActorViewFile(
   }
   if (row.category === 'material') {
     if (!actor.companyId) return false
-    return row.companyId === actor.companyId || courseCompanyId === actor.companyId
+    if (row.courseId) {
+      return fileCourse?.companyId === actor.companyId
+    }
+    return row.companyId === actor.companyId
   }
   return false
 }
 
-function mapFileDto(row: FileRow, ownerName: string): FileDto {
+function mapFileDto(
+  actor: SessionActor,
+  row: FileRow,
+  ownerName: string,
+  companyName: string | null,
+  course: CourseRef | undefined,
+): FileDto {
   return {
     id: row.id,
     ownerUserId: row.ownerUserId,
     ownerName,
     companyId: row.companyId,
+    companyName,
     courseId: row.courseId,
+    courseCode: course?.courseCode ?? null,
+    courseTitle: course?.title ?? null,
     category: row.category,
     label: row.label,
     originalName: row.originalName,
     storedName: row.storedName,
     mimeType: row.mimeType,
     sizeBytes: row.sizeBytes,
+    canDelete: actor.role === 'admin' || row.ownerUserId === actor.id,
     createdAt: row.createdAt,
   }
 }
@@ -98,24 +147,74 @@ export function listFiles(
       .all()
       .map((u) => [u.id, u]),
   )
-  const courseMap = new Map(
+  const companyMap = new Map(
     db
-      .select({ id: courses.id, lecturerId: courses.lecturerId, companyId: courses.companyId })
-      .from(courses)
+      .select({ id: companies.id, name: companies.name })
+      .from(companies)
       .all()
-      .map((c) => [c.id, c]),
+      .map((c) => [c.id, c.name]),
   )
+  const allCourses = db
+    .select({
+      id: courses.id,
+      courseCode: courses.courseCode,
+      title: courses.title,
+      companyId: courses.companyId,
+      templateId: courses.templateId,
+      lecturerId: courses.lecturerId,
+      status: courses.status,
+    })
+    .from(courses)
+    .all()
+  const courseMap = new Map(allCourses.map((c) => [c.id, c]))
+
+  const lecturerContext =
+    actor.role === 'lecturer'
+      ? {
+          blockedCompanyIds: new Set(
+            db
+              .select({ companyId: companyLecturerBlocks.companyId })
+              .from(companyLecturerBlocks)
+              .where(eq(companyLecturerBlocks.lecturerId, actor.id))
+              .all()
+              .map((b) => b.companyId),
+          ),
+          takenCourses: allCourses.filter(
+            (c) =>
+              c.lecturerId === actor.id && (c.status === 'assigned' || c.status === 'completed'),
+          ),
+        }
+      : undefined
+
+  const referenceCourse = filters?.sameCourseForId
+    ? courseMap.get(filters.sameCourseForId)
+    : undefined
 
   return allRows
     .filter((row) => {
       if (filters?.category && row.category !== filters.category) return false
       if (filters?.ownerUserId && row.ownerUserId !== filters.ownerUserId) return false
       if (filters?.courseId && row.courseId !== filters.courseId) return false
+      const fileCourse = row.courseId ? courseMap.get(row.courseId) : undefined
+      if (filters?.sameCourseForId) {
+        if (!referenceCourse || !fileCourse || !areCoursesEquivalent(referenceCourse, fileCourse)) {
+          return false
+        }
+      }
       const owner = userMap.get(row.ownerUserId)
-      const course = row.courseId ? courseMap.get(row.courseId) : undefined
-      return canActorViewFile(actor, row, owner?.role, course?.lecturerId, course?.companyId)
+      return canActorViewFile(actor, row, owner?.role, fileCourse, lecturerContext)
     })
-    .map((row) => mapFileDto(row, userMap.get(row.ownerUserId)?.name ?? 'Unknown'))
+    .map((row) => {
+      const course = row.courseId ? courseMap.get(row.courseId) : undefined
+      const companyId = course?.companyId ?? row.companyId
+      return mapFileDto(
+        actor,
+        row,
+        userMap.get(row.ownerUserId)?.name ?? 'Unknown',
+        companyId ? (companyMap.get(companyId) ?? null) : null,
+        course,
+      )
+    })
 }
 
 export function getFileRecordById(
@@ -132,28 +231,81 @@ export function getFileRecordById(
     .from(users)
     .where(eq(users.id, row.ownerUserId))
     .get()
-  const course = row.courseId
+  const fileCourse = row.courseId
     ? db
-        .select({ lecturerId: courses.lecturerId, companyId: courses.companyId })
+        .select({
+          id: courses.id,
+          courseCode: courses.courseCode,
+          title: courses.title,
+          companyId: courses.companyId,
+          templateId: courses.templateId,
+          lecturerId: courses.lecturerId,
+          status: courses.status,
+        })
         .from(courses)
         .where(eq(courses.id, row.courseId))
         .get()
     : undefined
 
-  if (!canActorViewFile(actor, row, owner?.role, course?.lecturerId, course?.companyId)) {
+  const lecturerContext =
+    actor.role === 'lecturer'
+      ? {
+          blockedCompanyIds: new Set(
+            db
+              .select({ companyId: companyLecturerBlocks.companyId })
+              .from(companyLecturerBlocks)
+              .where(eq(companyLecturerBlocks.lecturerId, actor.id))
+              .all()
+              .map((b) => b.companyId),
+          ),
+          takenCourses: db
+            .select({
+              id: courses.id,
+              courseCode: courses.courseCode,
+              title: courses.title,
+              companyId: courses.companyId,
+              templateId: courses.templateId,
+              lecturerId: courses.lecturerId,
+              status: courses.status,
+            })
+            .from(courses)
+            .where(
+              and(
+                eq(courses.lecturerId, actor.id),
+                inArray(courses.status, ['assigned', 'completed']),
+              ),
+            )
+            .all(),
+        }
+      : undefined
+
+  if (!canActorViewFile(actor, row, owner?.role, fileCourse, lecturerContext)) {
     throw new DaoError(403, 'FORBIDDEN', 'You do not have permission to access this file')
   }
 
-  return mapFileDto(row, owner?.name ?? 'Unknown')
+  const resolvedCompanyId = fileCourse?.companyId ?? row.companyId
+  const companyName = resolvedCompanyId
+    ? (db
+        .select({ name: companies.name })
+        .from(companies)
+        .where(eq(companies.id, resolvedCompanyId))
+        .get()?.name ?? null)
+    : null
+
+  return mapFileDto(actor, row, owner?.name ?? 'Unknown', companyName, fileCourse)
 }
 
 export function createFileRecord(
   actor: SessionActor,
   input: CreateFileRecordInput,
   db: AppDatabase = getDb().db,
-): FileDto {
-  if (actor.role === 'company' && input.category !== 'material') {
-    throw new DaoError(403, 'FORBIDDEN', 'Companies can only upload course material files')
+): CreatedFileResult {
+  if (actor.role === 'company' && input.category !== 'material' && input.category !== 'avatar') {
+    throw new DaoError(
+      403,
+      'FORBIDDEN',
+      'Companies can only upload course material or profile avatar files',
+    )
   }
 
   const ownerUserId = actor.role === 'admin' && input.ownerUserId ? input.ownerUserId : actor.id
@@ -169,25 +321,49 @@ export function createFileRecord(
         throw new DaoError(404, 'USER_NOT_FOUND', 'File owner does not exist')
       }
 
+      const isAvatar = input.category === 'avatar'
+      const targetCourseId = isAvatar ? null : (input.courseId ?? null)
       let resolvedCompanyId: string | null =
         actor.role === 'company' ? actor.companyId : (input.companyId ?? owner.companyId ?? null)
+      let courseRef: CourseRef | undefined
 
-      if (input.courseId) {
-        const course = tx
-          .select({ id: courses.id, companyId: courses.companyId, lecturerId: courses.lecturerId })
+      if (targetCourseId) {
+        courseRef = tx
+          .select({
+            id: courses.id,
+            courseCode: courses.courseCode,
+            title: courses.title,
+            companyId: courses.companyId,
+            templateId: courses.templateId,
+            lecturerId: courses.lecturerId,
+            status: courses.status,
+          })
           .from(courses)
-          .where(eq(courses.id, input.courseId))
+          .where(eq(courses.id, targetCourseId))
           .get()
-        if (!course) {
+        if (!courseRef) {
           throw new DaoError(404, 'COURSE_NOT_FOUND', 'Linked course does not exist')
         }
-        if (actor.role === 'company' && course.companyId !== actor.companyId) {
+        if (actor.role === 'company' && courseRef.companyId !== actor.companyId) {
           throw new DaoError(403, 'FORBIDDEN', 'Cannot attach file to another company course')
         }
-        if (actor.role === 'lecturer' && course.lecturerId !== actor.id) {
+        if (actor.role === 'lecturer' && courseRef.lecturerId !== actor.id) {
           throw new DaoError(403, 'FORBIDDEN', 'Cannot attach file to an unassigned course')
         }
-        resolvedCompanyId = course.companyId
+        resolvedCompanyId = courseRef.companyId
+      }
+
+      const replacedStoredNames: string[] = []
+      if (isAvatar) {
+        const previousAvatars = tx
+          .select()
+          .from(files)
+          .where(and(eq(files.ownerUserId, ownerUserId), eq(files.category, 'avatar')))
+          .all()
+        for (const prev of previousAvatars) {
+          replacedStoredNames.push(prev.storedName)
+          tx.delete(files).where(eq(files.id, prev.id)).run()
+        }
       }
 
       const id = input.id ?? randomUUID()
@@ -198,7 +374,7 @@ export function createFileRecord(
           id,
           ownerUserId,
           companyId: resolvedCompanyId,
-          courseId: input.courseId ?? null,
+          courseId: targetCourseId,
           category: input.category,
           label: input.label?.trim() ?? '',
           originalName: input.originalName.trim(),
@@ -214,9 +390,22 @@ export function createFileRecord(
         throw new DaoError(500, 'FILE_INSERT_FAILED', 'Failed to store file metadata')
       }
 
+      if (isAvatar) {
+        tx.update(users)
+          .set({ avatarFileId: id, updatedAt: nowIso })
+          .where(eq(users.id, ownerUserId))
+          .run()
+        if (owner.role === 'company' && owner.companyId) {
+          tx.update(companies)
+            .set({ logoFileId: id, updatedAt: nowIso })
+            .where(eq(companies.id, owner.companyId))
+            .run()
+        }
+      }
+
       insertAuditLogInTx(tx, {
         actor,
-        action: 'file.uploaded',
+        action: isAvatar ? 'user.avatar_updated' : 'file.uploaded',
         entityType: 'file',
         entityId: id,
         summary: `Uploaded ${input.category} file "${row.originalName}"`,
@@ -224,7 +413,18 @@ export function createFileRecord(
         nowIso,
       })
 
-      return mapFileDto(row, owner.name)
+      const companyName = resolvedCompanyId
+        ? (tx
+            .select({ name: companies.name })
+            .from(companies)
+            .where(eq(companies.id, resolvedCompanyId))
+            .get()?.name ?? null)
+        : null
+
+      return {
+        ...mapFileDto(actor, row, owner.name, companyName, courseRef),
+        ...(replacedStoredNames.length > 0 ? { replacedStoredNames } : {}),
+      }
     },
     { behavior: 'immediate' },
   )
@@ -245,11 +445,11 @@ export function deleteFileRecord(
         throw new DaoError(403, 'FORBIDDEN', 'You can only delete your own files')
       }
 
-      const deleted = tx
-        .delete(files)
-        .where(and(eq(files.id, fileId)))
-        .returning()
-        .get()
+      tx.update(users).set({ avatarFileId: null }).where(eq(users.avatarFileId, fileId)).run()
+      tx.update(companies).set({ logoFileId: null }).where(eq(companies.logoFileId, fileId)).run()
+      tx.update(invoices).set({ fileId: null }).where(eq(invoices.fileId, fileId)).run()
+
+      const deleted = tx.delete(files).where(eq(files.id, fileId)).returning().get()
       if (!deleted) {
         throw new DaoError(404, 'FILE_NOT_FOUND', 'File not found')
       }

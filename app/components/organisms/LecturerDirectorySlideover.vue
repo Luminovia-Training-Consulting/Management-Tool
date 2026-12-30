@@ -21,12 +21,13 @@ interface LecturerRating {
 
 interface LecturerFile {
   id: string
-  category: 'cv' | 'qualification' | 'invoice' | 'material'
+  category: 'cv' | 'qualification' | 'invoice' | 'material' | 'avatar'
   label: string
   originalName: string
   mimeType: string
   sizeBytes: number
   courseId: string | null
+  canDelete?: boolean
   createdAt: string
 }
 
@@ -43,6 +44,7 @@ interface LecturerDetail {
   id: string
   email: string
   name: string
+  avatarFileId?: string | null
   isActive: boolean
   headline: string
   bio: string
@@ -82,6 +84,11 @@ const toast = useToast()
 const detail = ref<LecturerDetail | null>(null)
 const loading = ref(false)
 const errorMsg = ref<string | null>(null)
+const previewOpen = ref(false)
+const previewFile = ref<LecturerFile | null>(null)
+const togglingStatus = ref(false)
+const deleteConfirmOpen = ref(false)
+const deletingAccount = ref(false)
 
 // Admin payout editor
 const payoutMode = ref<PayoutModeType>('percent')
@@ -111,6 +118,59 @@ const savingRating = ref(false)
 const blockCompanyId = ref<string>('')
 const blockReason = ref('')
 const savingBlock = ref(false)
+
+async function toggleAccountStatus() {
+  if (!detail.value || !isAdmin.value) return
+  togglingStatus.value = true
+  try {
+    await $fetch(`/api/users/${detail.value.id}/status`, {
+      method: 'PATCH',
+      body: { isActive: !detail.value.isActive },
+    })
+    toast.add({
+      color: 'success',
+      title: detail.value.isActive
+        ? locale.value === 'en'
+          ? 'Account locked.'
+          : 'Konto gesperrt.'
+        : locale.value === 'en'
+          ? 'Account unlocked.'
+          : 'Konto entsperrt.',
+    })
+    await fetchDetail()
+    emit('updated')
+  } catch (err) {
+    const e = err as { data?: { message?: string }; message?: string }
+    toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Update failed' })
+  } finally {
+    togglingStatus.value = false
+  }
+}
+
+async function confirmDeleteAccount() {
+  if (!detail.value || !isAdmin.value) return
+  deletingAccount.value = true
+  try {
+    await $fetch(`/api/users/${detail.value.id}`, { method: 'DELETE' })
+    toast.add({
+      color: 'success',
+      title: locale.value === 'en' ? 'Account deleted.' : 'Konto gelöscht.',
+    })
+    deleteConfirmOpen.value = false
+    open.value = false
+    emit('updated')
+  } catch (err) {
+    const e = err as { data?: { message?: string }; message?: string }
+    toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Delete failed' })
+  } finally {
+    deletingAccount.value = false
+  }
+}
+
+function openFilePreview(file: LecturerFile) {
+  previewFile.value = file
+  previewOpen.value = true
+}
 
 const safeWebsite = computed<string | null>(() => {
   const raw = detail.value?.website?.trim()
@@ -402,25 +462,76 @@ async function unblockForCompany(companyId: string) {
         <div
           class="space-y-3 rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)] p-4"
         >
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex items-center gap-2">
-              <StarRatingInput :model-value="detail.avgRating ?? 0" readonly size="sm" />
-              <span class="font-mono-num text-xs text-[var(--lum-muted)]">
-                ({{ detail.ratingCount }})
-              </span>
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="flex min-w-0 items-center gap-3">
+              <ToneAvatarOrb
+                :name="detail.name"
+                :avatar-file-id="detail.avatarFileId ?? null"
+                tone="mint"
+                size="lg"
+              />
+              <div class="min-w-0">
+                <div class="flex items-center gap-2">
+                  <StarRatingInput :model-value="detail.avgRating ?? 0" readonly size="sm" />
+                  <span class="font-mono-num text-xs text-[var(--lum-muted)]">
+                    ({{ detail.ratingCount }})
+                  </span>
+                </div>
+                <div class="mt-1 flex flex-wrap items-center gap-1.5">
+                  <UBadge
+                    v-if="!detail.isActive"
+                    color="error"
+                    variant="subtle"
+                    size="xs"
+                    icon="i-lucide-lock"
+                  >
+                    {{ locale === 'en' ? 'Account locked' : 'Konto gesperrt' }}
+                  </UBadge>
+                  <UBadge
+                    v-if="detail.isBlockedByCompany"
+                    color="error"
+                    variant="subtle"
+                    size="xs"
+                    icon="i-lucide-ban"
+                  >
+                    {{ t('directory.blockedBadge') }}
+                  </UBadge>
+                  <UBadge v-else color="success" variant="subtle" size="xs">
+                    {{ detail.assignedCoursesCount }} {{ t('finance.coursesCount') }}
+                  </UBadge>
+                </div>
+              </div>
             </div>
-            <UBadge
-              v-if="detail.isBlockedByCompany"
-              color="error"
-              variant="subtle"
-              size="sm"
-              icon="i-lucide-ban"
-            >
-              {{ t('directory.blockedBadge') }}
-            </UBadge>
-            <UBadge v-else color="success" variant="subtle" size="sm">
-              {{ detail.assignedCoursesCount }} {{ t('finance.coursesCount') }}
-            </UBadge>
+            <div v-if="isAdmin" class="flex flex-wrap items-center gap-1.5">
+              <UButton
+                :color="detail.isActive ? 'warning' : 'success'"
+                variant="soft"
+                size="xs"
+                :icon="detail.isActive ? 'i-lucide-lock' : 'i-lucide-lock-open'"
+                class="rounded-full"
+                :loading="togglingStatus"
+                @click="toggleAccountStatus"
+              >
+                {{
+                  detail.isActive
+                    ? locale === 'en'
+                      ? 'Lock'
+                      : 'Sperren'
+                    : locale === 'en'
+                      ? 'Unlock'
+                      : 'Entsperren'
+                }}
+              </UButton>
+              <UButton
+                color="error"
+                variant="soft"
+                size="xs"
+                icon="i-lucide-trash-2"
+                class="rounded-full"
+                :aria-label="t('common.delete')"
+                @click="deleteConfirmOpen = true"
+              />
+            </div>
           </div>
 
           <div class="space-y-1.5 text-sm text-[var(--lum-fg)]">
@@ -736,6 +847,14 @@ async function unblockForCompany(companyId: string) {
               </div>
               <div class="flex shrink-0 items-center gap-1">
                 <UButton
+                  color="primary"
+                  variant="ghost"
+                  size="xs"
+                  icon="i-lucide-eye"
+                  :aria-label="t('materials.preview')"
+                  @click="openFilePreview(file)"
+                />
+                <UButton
                   :to="`/api/files/${file.id}`"
                   external
                   color="neutral"
@@ -834,4 +953,19 @@ async function unblockForCompany(companyId: string) {
       </div>
     </template>
   </USlideover>
+
+  <FilePreviewModal v-model:open="previewOpen" :file="previewFile" />
+
+  <ConfirmActionModal
+    v-model:open="deleteConfirmOpen"
+    :title="t('common.confirmDeleteTitle')"
+    :description="
+      detail
+        ? `${detail.name} (${detail.email}) — ${t('common.confirmDeleteDesc')}`
+        : t('common.confirmDeleteDesc')
+    "
+    danger
+    :loading="deletingAccount"
+    @confirm="confirmDeleteAccount"
+  />
 </template>

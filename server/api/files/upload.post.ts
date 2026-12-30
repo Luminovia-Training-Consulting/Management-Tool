@@ -13,6 +13,9 @@ import {
 } from '../../utils/api'
 
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024
+const MAX_AVATAR_BYTES = 5 * 1024 * 1024
+
+const AVATAR_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp'])
 
 const ALLOWED_EXTENSION_MIMES: Record<string, string[]> = {
   '.pdf': ['application/pdf'],
@@ -23,9 +26,11 @@ const ALLOWED_EXTENSION_MIMES: Record<string, string[]> = {
   '.jpeg': ['image/jpeg'],
   '.webp': ['image/webp'],
   '.txt': ['text/plain'],
+  '.md': ['text/markdown', 'text/plain'],
   '.csv': ['text/csv', 'text/plain', 'application/csv'],
   '.xlsx': ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
   '.pptx': ['application/vnd.openxmlformats-officedocument.presentationml.presentation'],
+  '.zip': ['application/zip', 'application/x-zip-compressed'],
 }
 
 function readPartText(
@@ -74,10 +79,10 @@ export default defineEventHandler(async (event) => {
     }
 
     const category = parseWithSchema(fileCategorySchema, readPartText(parts, 'category'))
-    if (actor.role === 'company' && category !== 'material') {
+    if (actor.role === 'company' && category !== 'material' && category !== 'avatar') {
       throw createError({
         statusCode: 403,
-        statusMessage: 'Companies can only upload course material files',
+        statusMessage: 'Companies can only upload course material or avatar files',
       })
     }
 
@@ -99,10 +104,25 @@ export default defineEventHandler(async (event) => {
       })
     }
 
+    const resolvedMime = allowedMimes[0] ?? 'application/octet-stream'
+    if (category === 'avatar') {
+      if (!AVATAR_MIMES.has(resolvedMime)) {
+        throw createError({
+          statusCode: 400,
+          statusMessage: 'Avatar must be a PNG, JPEG, or WebP image',
+        })
+      }
+      if (filePart.data.byteLength > MAX_AVATAR_BYTES) {
+        throw createError({
+          statusCode: 400,
+          statusMessage: 'Avatar exceeds maximum allowed size of 5 MB',
+        })
+      }
+    }
+
     const label = readPartText(parts, 'label')?.slice(0, 160)
     const courseId = readPartText(parts, 'courseId')
     const ownerUserId = actor.role === 'admin' ? readPartText(parts, 'ownerUserId') : undefined
-    const resolvedMime = allowedMimes[0] ?? 'application/octet-stream'
 
     const filesDir = getSafeFilesDir()
     const storedName = `${randomUUID()}${safeExt}`
@@ -112,7 +132,7 @@ export default defineEventHandler(async (event) => {
     writeFileSync(fullPath, filePart.data)
     writtenPath = fullPath
 
-    const record = createFileRecord(actor, {
+    const created = createFileRecord(actor, {
       ownerUserId,
       courseId,
       category,
@@ -124,8 +144,20 @@ export default defineEventHandler(async (event) => {
     })
 
     writtenPath = null
+    const { replacedStoredNames, ...dto } = created
+    if (replacedStoredNames && replacedStoredNames.length > 0) {
+      for (const oldName of replacedStoredNames) {
+        try {
+          const oldPath = assertPathInsideDir(filesDir, join(filesDir, oldName))
+          if (existsSync(oldPath)) unlinkSync(oldPath)
+        } catch {
+          // Ignore cleanup errors for superseded avatar files.
+        }
+      }
+    }
+
     setResponseStatus(event, 201)
-    return record
+    return dto
   } catch (error) {
     if (writtenPath && existsSync(writtenPath)) {
       try {

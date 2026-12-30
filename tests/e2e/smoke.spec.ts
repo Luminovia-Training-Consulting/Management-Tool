@@ -10,6 +10,22 @@ test('health endpoint reports SQLite WAL mode and Berlin timezone', async ({ req
   expect(health.timezone).toBe('Europe/Berlin')
 })
 
+test('PWA manifest and Service Worker are served with valid headers', async ({ request }) => {
+  const manifestRes = await request.get('/manifest.webmanifest')
+  expect(manifestRes.ok()).toBeTruthy()
+  const manifest = await manifestRes.json()
+  expect(manifest.display).toBe('standalone')
+  expect(Array.isArray(manifest.icons)).toBe(true)
+  expect(manifest.icons.length).toBeGreaterThanOrEqual(3)
+
+  const swRes = await request.get('/sw.js')
+  expect(swRes.ok()).toBeTruthy()
+  expect(swRes.headers()['content-type'] ?? '').toContain('javascript')
+  expect(swRes.headers()['service-worker-allowed']).toBe('/')
+  const swText = await swRes.text()
+  expect(swText).toContain('luminovia-pwa')
+})
+
 test('unauthenticated users redirect to login with theme and locale toggles', async ({ page }) => {
   const consoleErrors: string[] = []
   const pageErrors: string[] = []

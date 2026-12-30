@@ -128,7 +128,7 @@ test('multi-role platform workflow from import through claim, rating, and invoic
     await page.getByRole('combobox', { name: /Kategorie/ }).click()
     await page.getByRole('option', { name: 'Qualifikation / Zertifikat' }).click()
     await page.getByLabel(/Bezeichnung/).fill('IHK E2E Zertifikat 2027')
-    await page.locator('input[type="file"]').setInputFiles({
+    await page.locator('#profile-doc-file').setInputFiles({
       name: 'ihk-zertifikat-2027.pdf',
       mimeType: 'application/pdf',
       buffer: MINIMAL_PDF_BUFFER,

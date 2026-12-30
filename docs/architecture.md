@@ -30,7 +30,6 @@ flowchart LR
   end
 
   SMTP["SMTP Relay\n(nodemailer Outbox)"]
-  Backup["scripts/backup.sh\nVACUUM INTO + restic"]
 
   UI -->|"HTTPS JSON / File Stream"| Caddy
   Caddy -->|"reverse_proxy app:3000"| API
@@ -41,8 +40,6 @@ flowchart LR
   Scheduler --> DAO
   Scheduler -->|"email:send (max 5 attempts)"| SMTP
   DAO --> DB
-  Backup -.->|"Snapshot"| DB
-  Backup -.->|"Archive"| Files
 ```
 
 ---
@@ -234,7 +231,7 @@ erDiagram
 ### 1. Strikte DAO-Grenze & 3-Rollen-Datenschutz
 
 - **Regel:** Nur Dateien in `server/dao/*.dao.ts` und `server/tasks/*` dürfen `server/db/client.ts` oder `server/db/schema.ts` importieren (automatisch geprüft via `tests/unit/architecture.test.ts`).
-- **Drizzle ORM:** Alle Anwendungsabfragen laufen typsicher über Drizzle (`0 Raw SQL` in `server/dao/*.dao.ts`). Einzige direkte SQLite-Engine-Befehle sind die Initialisierungs-`PRAGMA`s und `readHealth()` in `server/db/client.ts` sowie `VACUUM INTO` in `scripts/backup.sh`.
+- **Drizzle ORM:** Alle Anwendungsabfragen laufen typsicher über Drizzle (`0 Raw SQL` in `server/dao/*.dao.ts`). Einzige direkte SQLite-Engine-Befehle sind die Initialisierungs-`PRAGMA`s, der `schema-sync`-Adapter und `readHealth()` in `server/db/client.ts`.
 - **Rollen-Stripping im DAO-Mapper:**
   - `admin`: sieht alle Kurse, `companyPriceCents`, `lecturerFeeCents`, `marginCents` und `internalNotes`.
   - `company`: sieht nur eigene Kurse sowie `companyPriceCents`; entfernt `lecturerFeeCents`, `marginCents` und `internalNotes`.
@@ -272,7 +269,7 @@ Benutzer-HTTP-Mutationen senden niemals direkt per SMTP. Stattdessen wird innerh
 - **Caddy 2 (`Caddyfile`):** Terminiert HTTPS/TLS für `SITE_DOMAIN`, aktiviert `zstd`/`gzip` und setzt Security-Header (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`).
 - **App-Container (`Dockerfile`):** Multi-Stage-Build mit `oven/bun:1-slim`, führt `bun .output/server/index.mjs` auf Port `3000` aus. Healthcheck prüft `GET /api/health`.
 - **Persistenz:** `./data:/data` hält sowohl `/data/luminovia.db` (+ WAL/SHM) als auch `/data/files`.
-- **Backups (`scripts/backup.sh`):** Konsistenter Hot-Snapshot via `sqlite3 ... "VACUUM INTO ..."`, anschließend `restic backup` von DB-Snapshot + `/data/files` und Pruning (`14 daily / 4 weekly / 6 monthly`).
+- **Backups:** VM-Backups und Snapshots erfolgen direkt über **Hostinger** (kein separates Backup-Skript im Repository).
 
 ### 6. OpenAPI-Spezifikation & API-Übersicht (62 Endpunkte)
 

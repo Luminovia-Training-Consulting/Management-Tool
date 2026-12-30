@@ -1,5 +1,5 @@
 import { updateLecturerProfileSchema } from '../../../shared/schemas/auth'
-import { updateLecturerProfile } from '../../dao/users.dao'
+import { updateLecturerProfile } from '../../dao/lecturers.dao'
 import {
   handleApiError,
   parseWithSchema,
