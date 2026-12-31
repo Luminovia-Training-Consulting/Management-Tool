@@ -10,22 +10,22 @@ Die verbindlichen CSS-Tokens und Glas-Rezepte liegen in [`app/assets/css/main.cs
 
 ### Core & Frosted Glass Tokens (Light & Dark)
 
-| Token                        | Light (Aurora Porcelain)    | Dark (Midnight Obsidian)    | Verwendung                                              |
-| ---------------------------- | --------------------------- | --------------------------- | ------------------------------------------------------- |
-| `--lum-canvas`               | `#eef3fb`                   | `#080d1a`                   | Basis des `.lum-app-canvas` Aurora-Hintergrunds         |
-| `--lum-bg`                   | `#f6f9fe`                   | `#0c1324`                   | Weicher Arbeitsbereich                                  |
-| `--lum-surface`              | `#ffffff`                   | `#131c31`                   | Solide Referenzfläche                                   |
-| `--lum-surface-glass`        | `rgba(255, 255, 255, 0.72)` | `rgba(17, 25, 45, 0.66)`    | Transluzente Karten, Topbar & Bento-Flächen             |
-| `--lum-surface-glass-strong` | `rgba(255, 255, 255, 0.86)` | `rgba(20, 30, 54, 0.84)`    | Hover-Zustand & schwebende `.lum-glass-popover`-Flächen |
-| `--lum-surface-muted`        | `#ebf1fa`                   | `#1b2640`                   | Subtile Container & Shimmer-Basis                       |
-| `--lum-elevated`             | `#ffffff`                   | `#1f2d4b`                   | Abgehobene Modals / Slideovers                          |
-| `--lum-hairline`             | `rgba(20, 35, 59, 0.10)`    | `rgba(186, 206, 240, 0.14)` | Feine Haarlinien                                        |
-| `--lum-glass-border`         | `rgba(255, 255, 255, 0.82)` | `rgba(255, 255, 255, 0.12)` | Lichtbrechende Glaskante                                |
-| `--lum-glass-highlight`      | `rgba(255, 255, 255, 0.94)` | `rgba(255, 255, 255, 0.16)` | Oberer `inset`-Glanzlichtsaum                           |
-| `--lum-fg`                   | `#101e36`                   | `#f2f5fc`                   | Primärtext                                              |
-| `--lum-muted`                | `#42516b`                   | `#b2c1db`                   | Sekundärtext & Labels                                   |
-| `--lum-primary`              | `#0f4fe0`                   | `#9bc0ff`                   | Primäraktion & Fokusringe                               |
-| `--lum-primary-fg`           | `#ffffff`                   | `#0b1a36`                   | Text auf Primärfarbe                                    |
+| Token                        | Light (Aurora Porcelain)    | Dark (Midnight Obsidian)    | Verwendung                                                                                    |
+| ---------------------------- | --------------------------- | --------------------------- | --------------------------------------------------------------------------------------------- |
+| `--lum-canvas`               | `#eef3fb`                   | `#080d1a`                   | Basis des `.lum-app-canvas` Aurora-Hintergrunds                                               |
+| `--lum-bg`                   | `#f6f9fe`                   | `#0c1324`                   | Weicher Arbeitsbereich                                                                        |
+| `--lum-surface`              | `#ffffff`                   | `#131c31`                   | Solide Referenzfläche                                                                         |
+| `--lum-surface-glass`        | `rgba(255, 255, 255, 0.72)` | `rgba(17, 25, 45, 0.66)`    | Transluzente Karten, Topbar & Bento-Flächen                                                   |
+| `--lum-surface-glass-strong` | `rgba(255, 255, 255, 0.86)` | `rgba(20, 30, 54, 0.84)`    | Hover-Zustände & Auth-Flächen (schwebende Popovers sind 100 % deckend: `#ffffff` / `#111a2e`) |
+| `--lum-surface-muted`        | `#ebf1fa`                   | `#1b2640`                   | Subtile Container & Shimmer-Basis                                                             |
+| `--lum-elevated`             | `#ffffff`                   | `#1f2d4b`                   | Abgehobene Modals / Slideovers                                                                |
+| `--lum-hairline`             | `rgba(20, 35, 59, 0.10)`    | `rgba(186, 206, 240, 0.14)` | Feine Haarlinien                                                                              |
+| `--lum-glass-border`         | `rgba(255, 255, 255, 0.82)` | `rgba(255, 255, 255, 0.12)` | Lichtbrechende Glaskante                                                                      |
+| `--lum-glass-highlight`      | `rgba(255, 255, 255, 0.94)` | `rgba(255, 255, 255, 0.16)` | Oberer `inset`-Glanzlichtsaum                                                                 |
+| `--lum-fg`                   | `#101e36`                   | `#f2f5fc`                   | Primärtext                                                                                    |
+| `--lum-muted`                | `#42516b`                   | `#b2c1db`                   | Sekundärtext & Labels                                                                         |
+| `--lum-primary`              | `#0f4fe0`                   | `#9bc0ff`                   | Primäraktion & Fokusringe                                                                     |
+| `--lum-primary-fg`           | `#ffffff`                   | `#0b1a36`                   | Text auf Primärfarbe                                                                          |
 
 ### Brand, Floating Midnight Glass Rail & Semantische Statusfarben
 
@@ -75,13 +75,13 @@ Jedes Unternehmen (`companies.labelTone`), Themen-Label (`course_labels.tone`), 
 
 ## 4. 2027 Luminous Glassmorphism Rezepte & Scrollbars
 
-- **`.lum-app-canvas` (Ambient Aurora Mesh):** Fixiertes `::before`-Mehrpunkt-Radialgeflecht (Blau, Violett, Mint, Amber, Cyan), das den transluzenten Glasflächen reale Tiefen- und Lichtbrechung verleiht.
-- **Floating Midnight Glass Rail (`.sidebar-surface` + `.lum-glass-nav-active`):** Schwebende, abgerundete Navigation (`AppNavySidebar.vue`) mit mehrschichtiger Aurora-Lumineszenz, feinem `inset`-Glanzlicht und hinterleuchteter aktiver Glas-Pille (`backdrop-filter: blur(12px)`).
-- **Optical Glass Primitives:**
+- **`.lum-app-canvas` (Calm Aurora Mesh):** Dezentes, fixiertes `::before`-Verlaufsgeflecht in Luminovia-Blau & Slate für ruhige Tiefe ohne unruhigen Farbmix.
+- **Floating Midnight Glass Rail (`.sidebar-surface` + `.lum-glass-nav-active`):** Schwebende, abgerundete Navigation (`AppNavySidebar.vue`) mit den **4 spielerischen, weich gefederten Luminovia-Pastelltropfen** am unteren Rand, feinem `inset`-Glanzlicht, dezenten Pastell-Icon-Badges (ruhiges Slate für Protokolle/Einstellungen/Profil) und hinterleuchteter aktiver Glas-Pille (`backdrop-filter: blur(12px)`).
+- **Optical Glass Primitives & 100 % Deckkraft auf Popovers:**
   - `.lum-glass-topbar`: Schwebende Kopfzeile (`blur(22px) saturate(180%)`) mit Breadcrumb/Kontext, Benachrichtigungsglocke und Profile Glass Pill.
   - `.lum-glass-panel` & `.lum-card` / `.lum-card-interactive`: Gefrostete Karten (`blur(20px–22px)`, `border-radius: 1.5rem`) mit Lichtkante und sanftem Hover-Lift.
-  - `.lum-glass-popover` & `.lum-glass-pill`: Stark gefrostete Popover-Flächen (`blur(28px) saturate(190%)`) und interaktive Kapsel-Buttons.
-  - `.surface-hero` / `.surface-tile` / `.surface-bento` & `.lum-bento-glow`: Ton-gefärbte Glas-Bento-Flächen (`color-mix(in oklab, ...)`) mit radialem Top-Glow beim Hover.
+  - `.lum-glass-popover` & `.lum-glass-pill`: Schwebende Popovers sind **100 % deckend** (`#ffffff` Light / `#111a2e` Dark, `opacity: 1`, `z-[70]`) ohne Durchscheinen darunterliegender Inhalte und öffnen per sanftem Trigger-Origin-Pop; `.lum-glass-pill` und `.btn-brand-gradient` bieten taktiles `scale(0.98)` Press-Feedback.
+  - `.surface-hero` / `.surface-tile` / `.surface-bento` & `.lum-bento-glow`: Ausbalancierte Ton-Flächen (`color-mix(in oklab, ...)`, `4 %–12 %` Wash) — KPI-Kacheln & Hero-Banners setzen elegante Akzente, Inhaltslisten (`/logs`, `/support`) bleiben ruhiges Porcelain/Obsidian (`tone-slate`).
 - **Dünne High-Contrast-Scrollbars (`.lum-scrollbar` / `.lum-scrollbar-dark`):**
   - Nutzt standardkonformes `scrollbar-width: thin` und `scrollbar-color` mit `>= 3:1` Kontrast (`#64748b` Light / `#7f95bc` Dark) sowie `@media (prefers-contrast: more)` Maximal-Kontrast und einem gekapselten `@supports not (scrollbar-color: auto)` WebKit-Fallback (`6px` Pillen-Thumb).
   - **Scroll-State Edge Shadows:** `container-type: scroll-state` blendet über `@container scroll-state(scrollable: block-start | block-end)` (mit `animation-timeline: scroll()` Fallback) dezente, klebrige Schattenkanten oben und unten ein, sobald weiterer Inhalt scrollbar ist.

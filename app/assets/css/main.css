@@ -55,9 +55,9 @@
   --tone-pink: #a1254e;
   --tone-slate: #3f516c;
 
-  --hero-wash: 7%;
-  --tint-wash: 2.5%;
-  --tint-wash-strong: 4%;
+  --hero-wash: 10%;
+  --tint-wash: 4%;
+  --tint-wash-strong: 7%;
   --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
 
   --scrollbar-thumb: #64748b;
@@ -111,9 +111,9 @@
   --tone-pink: #ff9eb6;
   --tone-slate: #b4c4de;
 
-  --hero-wash: 9%;
-  --tint-wash: 3%;
-  --tint-wash-strong: 4.5%;
+  --hero-wash: 12%;
+  --tint-wash: 4.5%;
+  --tint-wash-strong: 7.5%;
 
   --scrollbar-thumb: #7f95bc;
   --scrollbar-track: transparent;
@@ -204,9 +204,27 @@ h3,
 .sidebar-surface {
   background-color: var(--lum-sidebar-from);
   background-image:
-    linear-gradient(145deg, rgba(255, 255, 255, 0.07) 0%, transparent 38%),
-    radial-gradient(18rem 16rem at 14% 6%, rgba(59, 130, 246, 0.24), transparent 68%),
-    radial-gradient(18rem 18rem at 88% 96%, rgba(29, 78, 216, 0.2), transparent 68%),
+    linear-gradient(150deg, rgba(255, 255, 255, 0.06) 0%, transparent 34%),
+    radial-gradient(
+      ellipse 4.75rem 4.25rem at 98% 103%,
+      rgba(66, 100, 236, 0.72) 0%,
+      rgba(66, 100, 236, 0) 74%
+    ),
+    radial-gradient(
+      ellipse 4.25rem 3.75rem at 34% 105%,
+      rgba(184, 237, 217, 0.58) 0%,
+      rgba(184, 237, 217, 0) 74%
+    ),
+    radial-gradient(
+      ellipse 4.75rem 4rem at 70% 106%,
+      rgba(255, 219, 118, 0.52) 0%,
+      rgba(255, 219, 118, 0) 74%
+    ),
+    radial-gradient(
+      ellipse 4.25rem 4rem at 4% 105%,
+      rgba(255, 174, 154, 0.55) 0%,
+      rgba(255, 174, 154, 0) 74%
+    ),
     linear-gradient(
       170deg,
       var(--lum-sidebar-from) 0%,
@@ -287,6 +305,25 @@ h3,
     inset 0 1px 0 var(--lum-glass-highlight) !important;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
+  transform-origin: top right;
+}
+
+@keyframes lum-popover-pop {
+  from {
+    scale: 0.97;
+    translate: 0 -3px;
+  }
+  to {
+    scale: 1;
+    translate: 0 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-radix-popper-content-wrapper] .lum-glass-popover,
+  [data-reka-popper-content-wrapper] .lum-glass-popover {
+    animation: lum-popover-pop 160ms var(--ease-spring) both;
+  }
 }
 
 .dark .lum-glass-popover {
@@ -321,6 +358,11 @@ h3,
     0 6px 18px -6px color-mix(in oklab, var(--lum-primary) 22%, transparent),
     0 0 0 1px color-mix(in oklab, var(--lum-primary) 18%, transparent),
     inset 0 1px 0 var(--lum-glass-highlight);
+}
+
+.btn-brand-gradient:active:not(:disabled),
+.lum-glass-pill:active:not(:disabled) {
+  transform: scale(0.98);
 }
 
 .lum-bento-glow {
@@ -742,10 +784,17 @@ dialog::backdrop {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    transition-duration: 0.01ms !important;
+  .anim-page,
+  .shimmer-bar::after {
+    animation: none;
+  }
+
+  .btn-brand-gradient:hover:not(:disabled),
+  .btn-brand-gradient:active:not(:disabled),
+  .lum-glass-pill:active:not(:disabled),
+  .lum-card-interactive:hover,
+  .surface-tile-interactive:hover,
+  .surface-bento-interactive:hover {
+    transform: none;
   }
 }

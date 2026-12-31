@@ -31,8 +31,8 @@ const safeTone = computed<LuminoviaTone>(() =>
       aria-hidden="true"
     />
     <span
-      class="pointer-events-none absolute -bottom-20 left-1/3 size-44 rounded-full opacity-14 blur-3xl"
-      style="background: var(--lum-blob-mint)"
+      class="pointer-events-none absolute -bottom-20 left-1/3 size-44 rounded-full opacity-10 blur-3xl"
+      style="background: color-mix(in oklab, var(--tone, var(--lum-primary)) 50%, var(--lum-brand))"
       aria-hidden="true"
     />
 

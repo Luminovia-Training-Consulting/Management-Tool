@@ -196,34 +196,34 @@ const quickLinks = computed(() => {
         to: '/directory',
         label: t('nav.directory'),
         icon: 'i-lucide-users',
-        tone: 'slate' as const,
+        tone: 'lilac' as const,
       },
-      { to: '/finance', label: t('nav.finance'), icon: 'i-lucide-wallet', tone: 'sky' as const },
+      { to: '/finance', label: t('nav.finance'), icon: 'i-lucide-wallet', tone: 'mint' as const },
       {
         to: '/import-export',
         label: t('nav.importExport'),
         icon: 'i-lucide-arrow-left-right',
-        tone: 'slate' as const,
+        tone: 'sky' as const,
       },
       { to: '/logs', label: t('nav.logs'), icon: 'i-lucide-scroll-text', tone: 'slate' as const },
     ]
   }
   if (isLecturer.value) {
     return [
-      { to: '/board', label: t('nav.board'), icon: 'i-lucide-briefcase', tone: 'blue' as const },
+      { to: '/board', label: t('nav.board'), icon: 'i-lucide-briefcase', tone: 'mint' as const },
       {
         to: '/calendar',
         label: t('nav.calendar'),
         icon: 'i-lucide-calendar-days',
         tone: 'sky' as const,
       },
-      { to: '/finance', label: t('nav.finance'), icon: 'i-lucide-wallet', tone: 'slate' as const },
-      { to: '/profile', label: t('nav.profile'), icon: 'i-lucide-user', tone: 'slate' as const },
+      { to: '/finance', label: t('nav.finance'), icon: 'i-lucide-wallet', tone: 'blue' as const },
+      { to: '/profile', label: t('nav.profile'), icon: 'i-lucide-user', tone: 'lilac' as const },
       {
         to: '/support',
         label: t('nav.support'),
         icon: 'i-lucide-life-buoy',
-        tone: 'blue' as const,
+        tone: 'slate' as const,
       },
     ]
   }
@@ -235,8 +235,8 @@ const quickLinks = computed(() => {
       icon: 'i-lucide-calendar-days',
       tone: 'sky' as const,
     },
-    { to: '/directory', label: t('nav.directory'), icon: 'i-lucide-users', tone: 'slate' as const },
-    { to: '/finance', label: t('nav.finance'), icon: 'i-lucide-wallet', tone: 'sky' as const },
+    { to: '/directory', label: t('nav.directory'), icon: 'i-lucide-users', tone: 'lilac' as const },
+    { to: '/finance', label: t('nav.finance'), icon: 'i-lucide-wallet', tone: 'mint' as const },
     { to: '/support', label: t('nav.support'), icon: 'i-lucide-life-buoy', tone: 'slate' as const },
   ]
 })
