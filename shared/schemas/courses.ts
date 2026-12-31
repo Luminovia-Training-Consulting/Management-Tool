@@ -109,7 +109,7 @@ export type PublishTemplateInput = z.infer<typeof publishTemplateSchema>
 
 export const createLabelSchema = z.object({
   name: z.string().trim().min(1, 'Label name is required').max(60),
-  tone: luminoviaToneSchema.default('blue'),
+  tone: luminoviaToneSchema.optional(),
   companyId: z.string().trim().min(1).nullable().optional(),
 })
 export type CreateLabelInput = z.infer<typeof createLabelSchema>
@@ -122,7 +122,7 @@ export const createCalendarEventSchema = z
     endDate: isoDateSchema,
     startTime: timeHhMmSchema.default('09:00'),
     endTime: timeHhMmSchema.default('10:00'),
-    tone: luminoviaToneSchema.default('sky'),
+    tone: luminoviaToneSchema.optional(),
   })
   .refine((event) => event.endDate >= event.startDate, {
     message: 'End date must be on or after start date',

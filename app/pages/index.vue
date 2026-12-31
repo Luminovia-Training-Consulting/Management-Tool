@@ -1,5 +1,10 @@
 <script setup lang="ts">
-import { formatDateBadge as sharedFormatDateBadge } from '#shared/utils/dates'
+import { resolveAutoTone } from '#shared/schemas/common'
+import {
+  daysBetweenBerlinDates,
+  formatBerlinDate,
+  formatDateBadge as sharedFormatDateBadge,
+} from '#shared/utils/dates'
 import { formatEuroCents } from '#shared/utils/money'
 import type { CourseItem } from '~/components/organisms/CourseCardGrid.vue'
 
@@ -21,11 +26,23 @@ interface FinanceSummary {
   totalSpendCents?: number
 }
 
-const { locale, t } = useLocale()
-const { user, isManagement, isLecturer, isCompany } = useAuthSession()
+const { locale, t, tr } = useLocale()
+const { user, isManagement, isLecturer, isCompany, isDualLecturer } = useAuthSession()
+
+interface PendingChangeRequest {
+  id: string
+  status: string
+}
+
+interface InvoiceMini {
+  courseId: string | null
+  status: string
+}
 
 const courses = ref<CourseItem[]>([])
 const openBoardCount = ref(0)
+const pendingChangeRequestsCount = ref(0)
+const invoicedCourseIds = ref<Set<string>>(new Set())
 const summary = ref<FinanceSummary | null>(null)
 const loading = ref(true)
 
@@ -37,19 +54,35 @@ async function loadDashboard() {
   try {
     const isPureLecturer = !isManagement.value && isLecturer.value
     const courseQuery = isPureLecturer ? { scope: 'mine' } : undefined
-    const [courseRes, summaryRes, boardRes] = await Promise.all([
+    const [courseRes, summaryRes, boardRes, invRes, crRes] = await Promise.all([
       $fetch<CourseItem[]>('/api/courses', { query: courseQuery }),
       $fetch<FinanceSummary>('/api/finance/summary'),
       isPureLecturer
         ? $fetch<CourseItem[]>('/api/courses', { query: { scope: 'job_board' } }).catch(() => [])
         : Promise.resolve([] as CourseItem[]),
+      isLecturer.value || isDualLecturer.value
+        ? $fetch<InvoiceMini[]>('/api/invoices').catch(() => [])
+        : Promise.resolve([] as InvoiceMini[]),
+      isManagement.value
+        ? $fetch<PendingChangeRequest[]>('/api/change-requests').catch(() => [])
+        : Promise.resolve([] as PendingChangeRequest[]),
     ])
     courses.value = Array.isArray(courseRes) ? courseRes : []
     summary.value = summaryRes
     openBoardCount.value = Array.isArray(boardRes) ? boardRes.length : 0
+    invoicedCourseIds.value = new Set(
+      (Array.isArray(invRes) ? invRes : [])
+        .filter((inv) => inv.status !== 'rejected' && inv.courseId)
+        .map((inv) => inv.courseId as string),
+    )
+    pendingChangeRequestsCount.value = (Array.isArray(crRes) ? crRes : []).filter(
+      (r) => r.status === 'pending',
+    ).length
   } catch {
     courses.value = []
     openBoardCount.value = 0
+    invoicedCourseIds.value = new Set()
+    pendingChangeRequestsCount.value = 0
     summary.value = null
   } finally {
     loading.value = false
@@ -74,6 +107,177 @@ const upcomingCourses = computed(() =>
     .sort((a, b) => a.firstStartDate.localeCompare(b.firstStartDate))
     .slice(0, 6),
 )
+
+interface WorkflowTask {
+  key: string
+  label: string
+  sub: string
+  icon: string
+  tone: 'blue' | 'sky' | 'mint' | 'yellow' | 'peach' | 'lilac' | 'pink'
+  to?: string
+  course?: CourseItem
+}
+
+const workflowTasks = computed<WorkflowTask[]>(() => {
+  const tasks: WorkflowTask[] = []
+  const today = formatBerlinDate()
+  const activeAssigned = courses.value.filter(
+    (c) => c.status === 'assigned' && (c.timeline === 'current' || c.timeline === 'upcoming'),
+  )
+  const missingAccess = activeAssigned.filter(
+    (c) =>
+      (c.accessType === 'company_credentials' && !c.credentialsProvided) ||
+      (c.accessType === 'meeting_link' && !c.meetingLink),
+  )
+
+  if (isManagement.value) {
+    const openCourses = courses.value.filter((c) => c.status === 'published' && !c.lecturerId)
+    if (openCourses.length > 0) {
+      tasks.push({
+        key: 'mgmt-open-board',
+        label: tr(
+          `${openCourses.length} offene Stellenbörse-Kurse`,
+          `${openCourses.length} open job-board courses`,
+        ),
+        sub: tr('Warten auf Übernahme oder Zuweisung', 'Awaiting claim or assignment'),
+        icon: 'i-lucide-briefcase',
+        tone: 'blue',
+        to: '/board',
+      })
+    }
+    if (missingAccess.length > 0) {
+      tasks.push({
+        key: 'mgmt-missing-access',
+        label: tr(
+          `${missingAccess.length}× Zugang / Link offen`,
+          `${missingAccess.length}× access / link missing`,
+        ),
+        sub: missingAccess[0]!.title,
+        icon: 'i-lucide-key-round',
+        tone: 'peach',
+        course: missingAccess[0],
+      })
+    }
+    const openInv = summary.value?.openInvoicesCount ?? 0
+    if (openInv > 0) {
+      tasks.push({
+        key: 'mgmt-open-invoices',
+        label: tr(`${openInv} offene Rechnungen`, `${openInv} open invoices`),
+        sub: tr('Prüfen, Fälligkeit setzen oder bezahlen', 'Review, set due date, or pay'),
+        icon: 'i-lucide-receipt',
+        tone: 'yellow',
+        to: '/finance',
+      })
+    }
+    if (pendingChangeRequestsCount.value > 0) {
+      tasks.push({
+        key: 'mgmt-change-requests',
+        label: tr(
+          `${pendingChangeRequestsCount.value} Änderungsanträge`,
+          `${pendingChangeRequestsCount.value} change requests`,
+        ),
+        sub: tr('Fristnahe Firmen-Anfragen entscheiden', 'Review near-term company requests'),
+        icon: 'i-lucide-git-pull-request',
+        tone: 'pink',
+        to: '/courses',
+      })
+    }
+    return tasks
+  }
+
+  if (isLecturer.value) {
+    const completedUninvoiced = courses.value.filter(
+      (c) => c.status === 'completed' && !invoicedCourseIds.value.has(c.id),
+    )
+    if (completedUninvoiced.length > 0) {
+      tasks.push({
+        key: 'lec-invoice-due',
+        label: tr(
+          `${completedUninvoiced.length} Rechnung einreichen`,
+          `${completedUninvoiced.length} invoice to submit`,
+        ),
+        sub: completedUninvoiced[0]!.title,
+        icon: 'i-lucide-file-up',
+        tone: 'mint',
+        to: `/finance?invoiceCourseId=${encodeURIComponent(completedUninvoiced[0]!.id)}`,
+      })
+    }
+    const startingSoon = activeAssigned.filter((c) => {
+      const diff = daysBetweenBerlinDates(today, c.firstStartDate)
+      return diff >= 0 && diff <= 7
+    })
+    if (startingSoon.length > 0) {
+      tasks.push({
+        key: 'lec-starting-soon',
+        label: tr(
+          `${startingSoon.length} Kursstart in ≤ 7 Tagen`,
+          `${startingSoon.length} starting in ≤ 7 days`,
+        ),
+        sub: tr('Unterlagen & Zugang prüfen', 'Check materials & access'),
+        icon: 'i-lucide-folder-open',
+        tone: 'sky',
+        to: '/materials',
+      })
+    }
+    if (openBoardCount.value > 0) {
+      tasks.push({
+        key: 'lec-open-board',
+        label: tr(
+          `${openBoardCount.value} neue Ausschreibungen`,
+          `${openBoardCount.value} open tenders`,
+        ),
+        sub: tr('In der Stellenbörse verfügbar', 'Available on the job board'),
+        icon: 'i-lucide-briefcase',
+        tone: 'blue',
+        to: '/board',
+      })
+    }
+    return tasks
+  }
+
+  if (missingAccess.length > 0) {
+    tasks.push({
+      key: 'comp-missing-access',
+      label: tr(
+        `${missingAccess.length}× Zugang / Link offen`,
+        `${missingAccess.length}× access / link missing`,
+      ),
+      sub: missingAccess[0]!.title,
+      icon: 'i-lucide-key-round',
+      tone: 'peach',
+      course: missingAccess[0],
+    })
+  }
+  const completedCourses = courses.value.filter((c) => c.status === 'completed')
+  if (completedCourses.length > 0) {
+    tasks.push({
+      key: 'comp-rate-lecturer',
+      label: tr(
+        `${completedCourses.length} abgeschlossene Kurse`,
+        `${completedCourses.length} completed courses`,
+      ),
+      sub: tr('Dozenten-Bewertung prüfen oder abgeben', 'Check or submit lecturer rating'),
+      icon: 'i-lucide-star',
+      tone: 'yellow',
+      course: completedCourses[0],
+    })
+  }
+  const waitingForLecturer = courses.value.filter((c) => c.status === 'published' && !c.lecturerId)
+  if (waitingForLecturer.length > 0) {
+    tasks.push({
+      key: 'comp-awaiting-lecturer',
+      label: tr(
+        `${waitingForLecturer.length} Kurse noch ohne Dozent`,
+        `${waitingForLecturer.length} courses awaiting lecturer`,
+      ),
+      sub: tr('Offen in der Stellenbörse', 'Live on the job board'),
+      icon: 'i-lucide-user-search',
+      tone: 'blue',
+      to: '/courses',
+    })
+  }
+  return tasks
+})
 
 const kpis = computed(() => {
   const s = summary.value
@@ -257,6 +461,11 @@ function openCourse(course: CourseItem) {
   detailOpen.value = true
 }
 
+function handleCourseUpdated(updated: CourseItem) {
+  selectedCourse.value = updated
+  loadDashboard()
+}
+
 function handleEditFromDetail() {
   const courseId = selectedCourse.value?.id
   detailOpen.value = false
@@ -309,6 +518,65 @@ function handleEditFromDetail() {
         :tone="kpi.tone"
         :mono="kpi.mono"
       />
+    </section>
+
+    <!-- Role-Aware Workflow & Action Strip -->
+    <section v-if="!loading && workflowTasks.length > 0" class="space-y-3">
+      <div class="flex items-center justify-between gap-2">
+        <h2 class="font-display text-base font-bold text-[var(--lum-fg)]">
+          {{ tr('Workflow & Handlungsbedarf', 'Workflow & Action Needed') }}
+        </h2>
+        <span class="font-mono-num text-xs font-semibold text-[var(--lum-muted)]">
+          {{ workflowTasks.length }}
+        </span>
+      </div>
+      <div class="grid grid-cols-1 gap-3.5 @xl:grid-cols-2 @5xl:grid-cols-3">
+        <template v-for="task in workflowTasks" :key="task.key">
+          <NuxtLink
+            v-if="task.to"
+            :to="task.to"
+            :class="`tone-${task.tone}`"
+            class="surface-tile surface-tile-interactive group flex items-center gap-3.5 rounded-2xl p-4 focus-visible:ring-3 focus-visible:ring-[var(--lum-primary)]/35 focus-visible:outline-none"
+          >
+            <ToneAvatarOrb :icon="task.icon" :tone="task.tone" size="md" />
+            <div class="min-w-0 flex-1">
+              <p class="font-display truncate text-base font-bold text-[var(--lum-fg)]">
+                {{ task.label }}
+              </p>
+              <p class="truncate text-sm text-[var(--lum-muted)]">
+                {{ task.sub }}
+              </p>
+            </div>
+            <UIcon
+              name="i-lucide-arrow-right"
+              class="size-4.5 shrink-0 text-[var(--tone)] transition-transform group-hover:translate-x-0.5"
+              aria-hidden="true"
+            />
+          </NuxtLink>
+          <button
+            v-else-if="task.course"
+            type="button"
+            :class="`tone-${task.tone}`"
+            class="surface-tile surface-tile-interactive group flex w-full cursor-pointer items-center gap-3.5 rounded-2xl p-4 text-left focus-visible:ring-3 focus-visible:ring-[var(--lum-primary)]/35 focus-visible:outline-none"
+            @click="openCourse(task.course)"
+          >
+            <ToneAvatarOrb :icon="task.icon" :tone="task.tone" size="md" />
+            <div class="min-w-0 flex-1">
+              <p class="font-display truncate text-base font-bold text-[var(--lum-fg)]">
+                {{ task.label }}
+              </p>
+              <p class="truncate text-sm text-[var(--lum-muted)]">
+                {{ task.sub }}
+              </p>
+            </div>
+            <UIcon
+              name="i-lucide-arrow-right"
+              class="size-4.5 shrink-0 text-[var(--tone)] transition-transform group-hover:translate-x-0.5"
+              aria-hidden="true"
+            />
+          </button>
+        </template>
+      </div>
     </section>
 
     <!-- 12-Column Bento Row: Upcoming Sessions + Action Tiles -->
@@ -376,7 +644,7 @@ function handleEditFromDetail() {
             v-for="c in upcomingCourses.slice(0, 3)"
             :key="c.id"
             type="button"
-            :class="`tone-${c.companyTone}`"
+            :class="`tone-${resolveAutoTone(c.labels?.[0] || c.templateId || c.title)}`"
             class="surface-tile surface-tile-interactive group flex w-full cursor-pointer items-center gap-3.5 rounded-2xl p-3.5 text-left focus-visible:ring-3 focus-visible:ring-[var(--lum-primary)]/35 focus-visible:outline-none"
             @click="openCourse(c)"
           >
@@ -497,7 +765,7 @@ function handleEditFromDetail() {
     <CourseDetailModal
       v-model:open="detailOpen"
       :course="selectedCourse"
-      @updated="loadDashboard"
+      @updated="handleCourseUpdated"
       @deleted="loadDashboard"
       @edit="handleEditFromDetail"
     />

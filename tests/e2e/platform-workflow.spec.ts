@@ -61,10 +61,10 @@ test('multi-role platform workflow from import through claim, rating, and invoic
     await expect(
       page.getByRole('heading', { name: /Guten Tag, Luminovia Management/ }),
     ).toBeVisible()
-    await expect(page.getByText('Umsatz gesamt')).toBeVisible()
-    await expect(page.getByText('Eigenanteil / Gewinn')).toBeVisible()
-    await expect(page.getByText('Aktive Kurse')).toBeVisible()
-    await expect(page.getByText('Offene Rechnungen')).toBeVisible()
+    await expect(page.getByText('Umsatz gesamt', { exact: true })).toBeVisible()
+    await expect(page.getByText('Eigenanteil / Gewinn', { exact: true })).toBeVisible()
+    await expect(page.getByText('Aktive Kurse', { exact: true })).toBeVisible()
+    await expect(page.getByText('Offene Rechnungen', { exact: true })).toBeVisible()
     await expect(page.getByText(/€/).first()).toBeVisible()
 
     // Courses page shows seeded courses

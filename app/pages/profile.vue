@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import {
-  TONE_SELECT_ITEMS,
   fileCategoryTone,
   type FileCategory,
   type LuminoviaTone,
@@ -111,7 +110,6 @@ const compForm = reactive({
   userName: '',
   userBio: '',
   description: '',
-  labelTone: 'blue' as LuminoviaTone,
   contactPerson: '',
   contactEmail: '',
   phone: '',
@@ -123,7 +121,6 @@ const uploadCategory = ref<FileCategory>(isCompany.value ? 'material' : 'cv')
 const uploadLabel = ref('')
 const uploadFileObj = ref<File | null>(null)
 const uploadingFile = ref(false)
-const toneItems = TONE_SELECT_ITEMS
 const fileCategoryItems = computed(() =>
   isCompany.value
     ? [{ label: t('profile.catMaterial'), value: 'material' }]
@@ -167,7 +164,7 @@ async function loadProfile() {
       Object.assign(lecForm, lp, { name: res.user.name, skillsCsv: skills.join(', ') })
     }
     if (res.company) {
-      const { id: _i, code: _c, logoFileId: _l, name: _n, ...co } = res.company
+      const { id: _i, code: _c, logoFileId: _l, name: _n, labelTone: _lt, ...co } = res.company
       Object.assign(compForm, co, {
         userName: res.user.name,
         userBio: res.user.bio ?? '',
@@ -211,7 +208,7 @@ async function saveProfile() {
   saving.value = true
   try {
     const { skillsCsv: _s, ...lecRest } = lecForm
-    const { labelTone: _t, defaultHasCredentials, website, address, ...compStr } = compForm
+    const { defaultHasCredentials, website, address, ...compStr } = compForm
     const body = isLecturer.value
       ? { ...trimFields(lecRest), skills: parsedSkills.value }
       : isCompany.value
@@ -605,23 +602,10 @@ const fileActions = (file: UserFile) => [
               ><UInput v-model="compForm.address" class="w-full"
             /></UFormField>
           </div>
-          <div class="grid grid-cols-1 items-end gap-4 sm:grid-cols-2">
-            <UFormField :label="t('directory.labelTone')">
-              <USelect
-                v-model="compForm.labelTone"
-                :items="toneItems"
-                value-key="value"
-                disabled
-                class="w-full"
-              />
-            </UFormField>
-            <div class="pb-2">
-              <UCheckbox
-                v-model="compForm.defaultHasCredentials"
-                :label="t('directory.defaultCredentials')"
-              />
-            </div>
-          </div>
+          <UCheckbox
+            v-model="compForm.defaultHasCredentials"
+            :label="t('directory.defaultCredentials')"
+          />
         </div>
 
         <!-- Document Uploads -->

@@ -50,13 +50,13 @@ Zentrale Full-Stack-Plattform auf einem einzelnen VPS zur Steuerung von Weiterbi
 
 > **Hinweis:** Nur für autorisierte Entwicklungs-, Test- und Demo-Umgebungen. In Produktion müssen sämtliche Passwörter sofort ersetzt bzw. Demo-Accounts deaktiviert werden.
 
-| Rolle                       | E-Mail                   | Passwort         | Kontext                                                      |
-| --------------------------- | ------------------------ | ---------------- | ------------------------------------------------------------ |
-| **Management (`admin`)**    | `admin@luminovia.de`     | `Luminovia2027!` | Vollzugriff inkl. Margen, Audit-Logs & Import/Export         |
-| **Dozent (`lecturer`)**     | `dozent@luminovia.de`    | `Luminovia2027!` | Dozentin (Profil, Stellenbörse, Kalender, Rechnungen)        |
-| **Dozent (`lecturer`)**     | `marcus@luminovia.de`    | `Luminovia2027!` | Weiterer Dozent für Überschneidungs- & Sperrlisten-Szenarien |
-| **Unternehmen (`company`)** | `cbw@luminovia.de`       | `Luminovia2027!` | Partnerunternehmen CBW Hamburg                               |
-| **Unternehmen (`company`)** | `nordlicht@luminovia.de` | `Luminovia2027!` | Zweites Partnerunternehmen (mandantengetrennte Sicht)        |
+| Rolle                       | E-Mail                     | Passwort         | Kontext                                                      |
+| --------------------------- | -------------------------- | ---------------- | ------------------------------------------------------------ |
+| **Management (`admin`)**    | `admin@luminovia.de`       | `Luminovia2027!` | Vollzugriff inkl. Margen, Audit-Logs & Import/Export         |
+| **Dozent (`lecturer`)**     | `dozent@luminovia.de`      | `Luminovia2027!` | Dozentin (Profil, Stellenbörse, Kalender, Rechnungen)        |
+| **Dozent (`lecturer`)**     | `marcus@luminovia.de`      | `Luminovia2027!` | Weiterer Dozent für Überschneidungs- & Sperrlisten-Szenarien |
+| **Unternehmen (`company`)** | `unternehmen@luminovia.de` | `Luminovia2027!` | Musterunternehmen GmbH (mandantengetrennte Sicht)            |
+| **Unternehmen (`company`)** | `nordlicht@luminovia.de`   | `Luminovia2027!` | Zweites Partnerunternehmen (mandantengetrennte Sicht)        |
 
 ---
 

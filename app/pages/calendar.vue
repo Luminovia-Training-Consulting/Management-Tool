@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { LUMINOVIA_TONES, type LuminoviaTone } from '#shared/schemas/common'
 import { formatBerlinDate } from '#shared/utils/dates'
 import type { PersonalCalendarEvent } from '~/components/organisms/CalendarView.vue'
 import type { CourseItem } from '~/components/organisms/CourseCardGrid.vue'
@@ -30,7 +29,6 @@ const eventForm = reactive({
   endDate: formatBerlinDate(),
   startTime: '09:00',
   endTime: '10:30',
-  tone: 'sky' as LuminoviaTone,
   description: '',
 })
 
@@ -96,7 +94,6 @@ function openCreatePersonalEvent(defaultDate?: string) {
   eventForm.endDate = ymd
   eventForm.startTime = '09:00'
   eventForm.endTime = '10:30'
-  eventForm.tone = 'sky'
   eventForm.description = ''
   eventModalOpen.value = true
 }
@@ -108,7 +105,6 @@ function openEditPersonalEvent(ev: PersonalCalendarEvent) {
   eventForm.endDate = ev.endDate
   eventForm.startTime = ev.startTime
   eventForm.endTime = ev.endTime
-  eventForm.tone = ev.tone
   eventForm.description = ev.description ?? ''
   eventModalOpen.value = true
 }
@@ -162,7 +158,6 @@ async function savePersonalEvent() {
       endDate: eventForm.endDate,
       startTime: eventForm.startTime || '09:00',
       endTime: eventForm.endTime || '10:00',
-      tone: eventForm.tone,
       description: eventForm.description.trim(),
     }
     if (editingEventId.value) {
@@ -387,30 +382,6 @@ async function confirmDeletePersonalEvent() {
             <UFormField :label="t('courses.endTime')">
               <UInput v-model="eventForm.endTime" type="time" class="font-mono-num w-full" />
             </UFormField>
-          </div>
-
-          <div class="space-y-1.5">
-            <span class="block text-sm font-medium text-[var(--lum-fg)]">
-              {{ t('directory.labelTone') }}
-            </span>
-            <div class="flex flex-wrap gap-2">
-              <button
-                v-for="tone in LUMINOVIA_TONES"
-                :key="tone"
-                type="button"
-                :class="[
-                  `tone-${tone}`,
-                  eventForm.tone === tone
-                    ? 'lum-pill-tone ring-2 ring-[var(--tone)]/45'
-                    : 'border-[var(--lum-hairline)] bg-[var(--lum-surface)] text-[var(--lum-muted)] hover:text-[var(--lum-fg)]',
-                ]"
-                class="inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold capitalize transition-all"
-                @click="eventForm.tone = tone"
-              >
-                <span class="size-2 rounded-full bg-[var(--tone)]" aria-hidden="true" />
-                {{ tone }}
-              </button>
-            </div>
           </div>
 
           <UFormField :label="t('common.description')">

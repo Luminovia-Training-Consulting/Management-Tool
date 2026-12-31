@@ -93,7 +93,7 @@ Alle JSON- und ZIP-Exporte durchlaufen exakt dieselbe serverseitige **4-Rollen-D
       "description": "Praxis-Workshop zu Nuxt 4, Tailwind CSS v4, Drizzle ORM und Bun SQLite.",
       "className": "TS-2027-A",
       "labels": ["TypeScript", "Nuxt 4", "SQLite"],
-      "companyCode": "CBW",
+      "companyCode": "MUSTER",
       "requiresExam": true,
       "requiresCertification": true,
       "accessType": "meeting_link",
@@ -125,7 +125,7 @@ Alle JSON- und ZIP-Exporte durchlaufen exakt dieselbe serverseitige **4-Rollen-D
   "items": [
     {
       "id": "tpl-ts-arch-01",
-      "companyId": "comp-cbw",
+      "companyId": "comp-muster",
       "title": "TypeScript & Nuxt 4 Architektur",
       "description": "Standard-Workshop (2 Tage) inkl. Architektur-Prüfung.",
       "className": "TS-CORE",
@@ -164,14 +164,14 @@ Export für `management` und `company` (für `company` auf das eigene Unternehme
   "exportedAt": "2027-03-01T09:00:00.000Z",
   "items": [
     {
-      "id": "comp-cbw",
-      "code": "CBW",
-      "name": "CBW Hamburg",
+      "id": "comp-muster",
+      "code": "MUSTER",
+      "name": "Musterunternehmen GmbH",
       "labelTone": "blue",
-      "contactPerson": "Laura Meyer",
-      "contactEmail": "cbw@luminovia.de",
+      "contactPerson": "Max Mustermann",
+      "contactEmail": "unternehmen@luminovia.de",
       "phone": "+49 40 123456",
-      "website": "https://cbw.example",
+      "website": "https://musterfirma.example",
       "address": "Hamburg",
       "defaultHasCredentials": true,
       "courseCount": 5,
@@ -304,7 +304,7 @@ Maximal **500 Items** pro Aufruf (`POST /api/import/execute`). Dreistufige Über
 ```json
 {
   "globalTargetMode": "draft",
-  "globalCompanyId": "comp-cbw",
+  "globalCompanyId": "comp-muster",
   "globalLecturerId": null,
   "items": [
     {

@@ -17,17 +17,17 @@
   --lum-glass-border: #d5ddea;
   --lum-glass-edge: rgba(20, 35, 59, 0.06);
   --lum-glass-highlight: rgba(255, 255, 255, 0.88);
-  --lum-wash: 8%;
-  --lum-wash-strong: 12%;
+  --lum-wash: 13.5%;
+  --lum-wash-strong: 19%;
 
   --lum-fg: #14233b;
   --lum-muted: #4a5870;
   --lum-primary: #1749b5;
   --lum-primary-fg: #ffffff;
   --lum-accent: #dfe9ff;
-  --lum-success: #066647;
-  --lum-warning: #855000;
-  --lum-danger: #a8293c;
+  --lum-success: #047857;
+  --lum-warning: #b45309;
+  --lum-danger: #be185d;
 
   --lum-brand: #0758ff;
   --lum-brand-deep: #0648d8;
@@ -36,15 +36,23 @@
   --lum-sidebar-mid: #0f172a;
   --lum-sidebar-to: #0b1324;
 
-  /* 8 Editorial Tones (authentic Luminovia 2027 pastel-tinted palette) */
-  --tone-blue: #1749b5;
-  --tone-sky: #0e5e96;
-  --tone-mint: #08664e;
-  --tone-yellow: #805100;
-  --tone-peach: #9b4519;
-  --tone-lilac: #6643ac;
-  --tone-pink: #9c364b;
-  --tone-slate: #485972;
+  /* 8 Editorial Tones: crisp ink (--tone-*) + high-chroma surface/border/glow (--tone-*-vivid) */
+  --tone-blue: #1447e6;
+  --tone-blue-vivid: #2563eb;
+  --tone-sky: #026aa2;
+  --tone-sky-vivid: #0ea5e9;
+  --tone-mint: #047857;
+  --tone-mint-vivid: #10b981;
+  --tone-yellow: #b45309;
+  --tone-yellow-vivid: #f59e0b;
+  --tone-peach: #c2410c;
+  --tone-peach-vivid: #f97316;
+  --tone-lilac: #6d28d9;
+  --tone-lilac-vivid: #8b5cf6;
+  --tone-pink: #be185d;
+  --tone-pink-vivid: #ec4899;
+  --tone-slate: #3f516c;
+  --tone-slate-vivid: #64748b;
 
   --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
 
@@ -81,8 +89,8 @@ html:not(.dark) {
   --lum-glass-border: #3a4660;
   --lum-glass-edge: rgba(0, 0, 0, 0.35);
   --lum-glass-highlight: rgba(255, 255, 255, 0.06);
-  --lum-wash: 12%;
-  --lum-wash-strong: 16%;
+  --lum-wash: 18%;
+  --lum-wash-strong: 25%;
 
   --lum-fg: #f1f4fb;
   --lum-muted: #b6c3d8;
@@ -90,18 +98,26 @@ html:not(.dark) {
   --lum-primary-fg: #122341;
   --lum-accent: #30446d;
   --lum-brand-glow: rgba(88, 140, 255, 0.45);
-  --lum-success: #72eac6;
-  --lum-warning: #ffd57b;
-  --lum-danger: #ffa5b7;
+  --lum-success: #6ee7b7;
+  --lum-warning: #fcd34d;
+  --lum-danger: #f9a8d4;
 
-  --tone-blue: #a8c6ff;
-  --tone-sky: #70c1ff;
-  --tone-mint: #72eac6;
-  --tone-yellow: #ffd57b;
-  --tone-peach: #ffb985;
-  --tone-lilac: #cfb6ff;
-  --tone-pink: #ffa5b7;
-  --tone-slate: #b4c2d8;
+  --tone-blue: #93c5fd;
+  --tone-blue-vivid: #3b82f6;
+  --tone-sky: #7dd3fc;
+  --tone-sky-vivid: #0ea5e9;
+  --tone-mint: #6ee7b7;
+  --tone-mint-vivid: #10b981;
+  --tone-yellow: #fcd34d;
+  --tone-yellow-vivid: #f59e0b;
+  --tone-peach: #fdba74;
+  --tone-peach-vivid: #f97316;
+  --tone-lilac: #d8b4fe;
+  --tone-lilac-vivid: #8b5cf6;
+  --tone-pink: #f9a8d4;
+  --tone-pink-vivid: #ec4899;
+  --tone-slate: #cbd5e1;
+  --tone-slate-vivid: #64748b;
 
   --scrollbar-thumb: #7f95bc;
   --scrollbar-track: transparent;
@@ -155,34 +171,42 @@ h3,
 /* 8 Editorial Tone Scopes */
 .tone-blue {
   --tone: var(--tone-blue);
+  --tone-vivid: var(--tone-blue-vivid);
 }
 .tone-sky {
   --tone: var(--tone-sky);
+  --tone-vivid: var(--tone-sky-vivid);
 }
 .tone-mint {
   --tone: var(--tone-mint);
+  --tone-vivid: var(--tone-mint-vivid);
 }
 .tone-yellow {
   --tone: var(--tone-yellow);
+  --tone-vivid: var(--tone-yellow-vivid);
 }
 .tone-peach {
   --tone: var(--tone-peach);
+  --tone-vivid: var(--tone-peach-vivid);
 }
 .tone-lilac {
   --tone: var(--tone-lilac);
+  --tone-vivid: var(--tone-lilac-vivid);
 }
 .tone-pink {
   --tone: var(--tone-pink);
+  --tone-vivid: var(--tone-pink-vivid);
 }
 .tone-slate {
   --tone: var(--tone-slate);
-  --lum-wash: 5%;
-  --lum-wash-strong: 8%;
+  --tone-vivid: var(--tone-slate-vivid);
+  --lum-wash: 7%;
+  --lum-wash-strong: 10%;
 }
 
 /* ==========================================================================
    SOFT AMBIENT APP CANVAS
-   Clean vertical gradient with whisper-subtle blue/mint top sheen (zero DOM blobs).
+   Clean vertical gradient with luminous blue/mint/lilac ambient corner sheen.
    ========================================================================== */
 .lum-app-canvas {
   position: relative;
@@ -197,15 +221,17 @@ h3,
   z-index: -1;
   pointer-events: none;
   background:
-    radial-gradient(48rem 32rem at 8% 0%, rgba(23, 73, 181, 0.065), transparent 65%),
-    radial-gradient(42rem 28rem at 92% 6%, rgba(8, 102, 78, 0.05), transparent 62%),
+    radial-gradient(50rem 34rem at 8% 0%, rgba(37, 99, 235, 0.085), transparent 65%),
+    radial-gradient(44rem 30rem at 92% 4%, rgba(16, 185, 129, 0.07), transparent 62%),
+    radial-gradient(40rem 28rem at 88% 96%, rgba(139, 92, 246, 0.05), transparent 65%),
     linear-gradient(180deg, #f6f8fc 0%, #eef2f8 100%);
 }
 
 .dark .lum-app-canvas::before {
   background:
-    radial-gradient(48rem 32rem at 8% 0%, rgba(88, 140, 255, 0.1), transparent 65%),
-    radial-gradient(42rem 28rem at 92% 6%, rgba(114, 234, 198, 0.06), transparent 62%),
+    radial-gradient(50rem 34rem at 8% 0%, rgba(59, 130, 246, 0.13), transparent 65%),
+    radial-gradient(44rem 30rem at 92% 4%, rgba(16, 185, 129, 0.09), transparent 62%),
+    radial-gradient(40rem 28rem at 88% 96%, rgba(139, 92, 246, 0.07), transparent 65%),
     linear-gradient(180deg, #1a2130 0%, #141923 100%);
 }
 
@@ -378,25 +404,31 @@ h3,
 .surface-tile {
   background-color: color-mix(
     in oklab,
-    var(--tone, var(--lum-primary)) var(--lum-wash-strong),
+    var(--tone-vivid, var(--tone, var(--lum-primary))) var(--lum-wash-strong),
     var(--lum-surface)
   );
   background-image:
     radial-gradient(
-      120% 140% at 10% 0%,
-      color-mix(in oklab, var(--tone, var(--lum-primary)) 12%, transparent),
-      transparent 65%
+      120% 140% at 8% 0%,
+      color-mix(in oklab, var(--tone-vivid, var(--tone, var(--lum-primary))) 24%, transparent),
+      transparent 64%
     ),
     radial-gradient(
-      90% 90% at 96% 100%,
-      color-mix(in oklab, var(--tone, var(--lum-primary)) 6%, transparent),
-      transparent 65%
+      95% 95% at 96% 100%,
+      color-mix(in oklab, var(--tone-vivid, var(--tone, var(--lum-primary))) 14%, transparent),
+      transparent 64%
     );
-  border: 1px solid color-mix(in oklab, var(--tone, var(--lum-primary)) 38%, var(--lum-hairline));
+  border: 1px solid
+    color-mix(in oklab, var(--tone-vivid, var(--tone, var(--lum-primary))) 48%, var(--lum-hairline));
   border-radius: 1.25rem;
   box-shadow:
-    0 1px 2px rgba(20, 35, 59, 0.06),
-    0 1px 1px rgba(20, 35, 59, 0.04),
+    0 2px 6px -1px
+      color-mix(
+        in oklab,
+        var(--tone-vivid, var(--tone, var(--lum-primary))) 10%,
+        rgba(20, 35, 59, 0.06)
+      ),
+    0 1px 2px rgba(20, 35, 59, 0.04),
     inset 0 1px 0 var(--lum-glass-highlight);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
@@ -409,25 +441,31 @@ h3,
 .surface-bento {
   background-color: color-mix(
     in oklab,
-    var(--tone, var(--lum-primary)) var(--lum-wash),
+    var(--tone-vivid, var(--tone, var(--lum-primary))) var(--lum-wash),
     var(--lum-surface)
   );
   background-image:
     radial-gradient(
       110% 130% at 8% 0%,
-      color-mix(in oklab, var(--tone, var(--lum-primary)) 11%, transparent),
-      transparent 66%
+      color-mix(in oklab, var(--tone-vivid, var(--tone, var(--lum-primary))) 20%, transparent),
+      transparent 65%
     ),
     radial-gradient(
       95% 95% at 96% 0%,
-      color-mix(in oklab, var(--tone, var(--lum-primary)) 9%, transparent),
-      transparent 64%
+      color-mix(in oklab, var(--tone-vivid, var(--tone, var(--lum-primary))) 14%, transparent),
+      transparent 62%
     );
-  border: 1px solid color-mix(in oklab, var(--tone, var(--lum-primary)) 32%, var(--lum-hairline));
+  border: 1px solid
+    color-mix(in oklab, var(--tone-vivid, var(--tone, var(--lum-primary))) 42%, var(--lum-hairline));
   border-radius: 1.25rem;
   box-shadow:
-    0 1px 2px rgba(20, 35, 59, 0.06),
-    0 1px 1px rgba(20, 35, 59, 0.04),
+    0 2px 6px -1px
+      color-mix(
+        in oklab,
+        var(--tone-vivid, var(--tone, var(--lum-primary))) 8%,
+        rgba(20, 35, 59, 0.05)
+      ),
+    0 1px 2px rgba(20, 35, 59, 0.04),
     inset 0 1px 0 var(--lum-glass-highlight);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
@@ -441,31 +479,37 @@ h3,
 .dark .surface-tile,
 .dark .surface-bento {
   box-shadow:
-    0 2px 10px rgba(0, 0, 0, 0.36),
+    0 3px 12px rgba(0, 0, 0, 0.38),
     inset 0 1px 0 var(--lum-glass-highlight);
 }
 
 .surface-hero {
   background-color: color-mix(
     in oklab,
-    var(--tone, var(--lum-primary)) var(--lum-wash),
+    var(--tone-vivid, var(--tone, var(--lum-primary))) 15%,
     var(--lum-surface)
   );
   background-image:
     radial-gradient(
       110% 135% at 8% 0%,
-      color-mix(in oklab, var(--tone, var(--lum-primary)) 18%, transparent),
-      transparent 68%
+      color-mix(in oklab, var(--tone-vivid, var(--tone, var(--lum-primary))) 28%, transparent),
+      transparent 66%
     ),
     radial-gradient(
-      75% 110% at 96% 100%,
-      color-mix(in oklab, var(--tone, var(--lum-primary)) 12%, transparent),
-      transparent 66%
+      80% 110% at 96% 100%,
+      color-mix(in oklab, var(--tone-vivid, var(--tone, var(--lum-primary))) 20%, transparent),
+      transparent 64%
     );
-  border: 1px solid color-mix(in oklab, var(--tone, var(--lum-primary)) 34%, var(--lum-hairline));
+  border: 1px solid
+    color-mix(in oklab, var(--tone-vivid, var(--tone, var(--lum-primary))) 46%, var(--lum-hairline));
   border-radius: 1.5rem;
   box-shadow:
-    0 2px 8px -2px rgba(20, 35, 59, 0.06),
+    0 4px 14px -4px
+      color-mix(
+        in oklab,
+        var(--tone-vivid, var(--tone, var(--lum-primary))) 14%,
+        rgba(20, 35, 59, 0.08)
+      ),
     0 1px 2px rgba(20, 35, 59, 0.04),
     inset 0 1px 0 var(--lum-glass-highlight);
   backdrop-filter: none;
@@ -473,17 +517,30 @@ h3,
 }
 
 .dark .surface-hero {
+  background-color: color-mix(
+    in oklab,
+    var(--tone-vivid, var(--tone, var(--lum-primary))) 20%,
+    var(--lum-surface)
+  );
   box-shadow:
-    0 4px 14px -2px rgba(0, 0, 0, 0.42),
+    0 6px 18px -4px rgba(0, 0, 0, 0.45),
     inset 0 1px 0 var(--lum-glass-highlight);
 }
 
 .surface-tile-interactive:hover,
 .surface-bento-interactive:hover {
-  border-color: color-mix(in oklab, var(--tone, var(--lum-primary)) 48%, var(--lum-hairline));
+  border-color: color-mix(
+    in oklab,
+    var(--tone-vivid, var(--tone, var(--lum-primary))) 62%,
+    var(--lum-hairline)
+  );
   box-shadow:
-    0 12px 28px -10px
-      color-mix(in oklab, var(--tone, var(--lum-primary)) 22%, rgba(20, 35, 59, 0.14)),
+    0 14px 30px -10px
+      color-mix(
+        in oklab,
+        var(--tone-vivid, var(--tone, var(--lum-primary))) 30%,
+        rgba(20, 35, 59, 0.14)
+      ),
     0 2px 6px rgba(20, 35, 59, 0.06);
   transform: translateY(-2px);
 }
@@ -491,14 +548,24 @@ h3,
 .dark .surface-tile-interactive:hover,
 .dark .surface-bento-interactive:hover {
   box-shadow:
-    0 14px 30px -10px color-mix(in oklab, var(--tone, var(--lum-primary)) 26%, rgba(0, 0, 0, 0.52)),
-    0 2px 6px rgba(0, 0, 0, 0.34);
+    0 16px 34px -10px
+      color-mix(
+        in oklab,
+        var(--tone-vivid, var(--tone, var(--lum-primary))) 34%,
+        rgba(0, 0, 0, 0.54)
+      ),
+    0 2px 6px rgba(0, 0, 0, 0.36);
 }
 
 .lum-orb {
-  background: color-mix(in oklab, var(--tone, var(--lum-primary)) 18%, var(--lum-surface));
+  background: linear-gradient(
+    145deg,
+    color-mix(in oklab, var(--tone-vivid, var(--tone, var(--lum-primary))) 28%, var(--lum-surface)),
+    color-mix(in oklab, var(--tone-vivid, var(--tone, var(--lum-primary))) 16%, var(--lum-surface))
+  );
   color: var(--tone, var(--lum-primary));
-  border: 1px solid color-mix(in oklab, var(--tone, var(--lum-primary)) 32%, transparent);
+  border: 1px solid
+    color-mix(in oklab, var(--tone-vivid, var(--tone, var(--lum-primary))) 42%, transparent);
   box-shadow: inset 0 1px 0 var(--lum-glass-highlight);
 }
 
@@ -513,27 +580,41 @@ h3,
 .surface-tile .lum-subtile,
 .surface-bento .lum-subtile,
 .surface-hero .lum-subtile {
-  background-color: color-mix(in oklab, var(--lum-surface) 84%, transparent);
-  border-color: color-mix(in oklab, var(--tone, var(--lum-primary)) 18%, var(--lum-hairline));
+  background-color: color-mix(in oklab, var(--lum-surface) 88%, transparent);
+  border-color: color-mix(
+    in oklab,
+    var(--tone-vivid, var(--tone, var(--lum-primary))) 22%,
+    var(--lum-hairline)
+  );
 }
 
 .dark .surface-tile .lum-subtile,
 .dark .surface-bento .lum-subtile,
 .dark .surface-hero .lum-subtile {
-  background-color: color-mix(in oklab, var(--lum-surface) 74%, transparent);
+  background-color: color-mix(in oklab, var(--lum-surface) 78%, transparent);
 }
 
 .lum-pill-tone {
-  background-color: color-mix(in oklab, var(--tone, var(--lum-primary)) 14%, var(--lum-surface));
+  background-color: color-mix(
+    in oklab,
+    var(--tone-vivid, var(--tone, var(--lum-primary))) 20%,
+    var(--lum-surface)
+  );
   color: var(--tone, var(--lum-primary));
-  border: 1px solid color-mix(in oklab, var(--tone, var(--lum-primary)) 30%, transparent);
+  border: 1px solid
+    color-mix(in oklab, var(--tone-vivid, var(--tone, var(--lum-primary))) 40%, transparent);
 }
 
 .lum-event-pill {
-  background-color: color-mix(in oklab, var(--tone, var(--lum-primary)) 14%, var(--lum-surface));
-  color: color-mix(in oklab, var(--tone, var(--lum-primary)) 88%, var(--lum-fg));
-  border: 1px solid color-mix(in oklab, var(--tone, var(--lum-primary)) 32%, transparent);
-  box-shadow: 0 1px 2px rgba(20, 35, 59, 0.05);
+  background-color: color-mix(
+    in oklab,
+    var(--tone-vivid, var(--tone, var(--lum-primary))) 22%,
+    var(--lum-surface)
+  );
+  color: color-mix(in oklab, var(--tone, var(--lum-primary)) 90%, var(--lum-fg));
+  border: 1px solid
+    color-mix(in oklab, var(--tone-vivid, var(--tone, var(--lum-primary))) 42%, transparent);
+  box-shadow: 0 1px 2px rgba(20, 35, 59, 0.06);
 }
 
 /* ==========================================================================

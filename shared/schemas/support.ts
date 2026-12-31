@@ -59,7 +59,7 @@ export const wikiArticleSchema = z.object({
     .max(120)
     .regex(/^[a-z0-9-]+$/, 'Slug must be lowercase letters, numbers, and hyphens'),
   category: z.enum(WIKI_CATEGORIES).default('workflow'),
-  tone: luminoviaToneSchema.default('blue'),
+  tone: luminoviaToneSchema.optional(),
   titleDe: z.string().trim().min(2).max(200),
   titleEn: z.string().trim().min(2).max(200),
   summaryDe: z.string().trim().min(1).max(500),

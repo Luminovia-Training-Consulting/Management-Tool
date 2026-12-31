@@ -17,7 +17,7 @@ import type {
   CreateCompanyInput,
   UpdateCompanyInput,
 } from '../../shared/schemas/auth'
-import { isManagementRole } from '../../shared/schemas/common'
+import { isManagementRole, resolveAutoTone } from '../../shared/schemas/common'
 import type { LuminoviaTone } from '../../shared/schemas/common'
 import {
   COMPANY_DELETE_MIN_DAYS_BEFORE,
@@ -230,13 +230,23 @@ export function createCompany(
 
         const nowIso = nowUtcIso()
         const id = randomUUID()
+        const labelTone =
+          input.labelTone ??
+          resolveAutoTone(
+            `${normalizedCode} ${input.name.trim()}`,
+            tx
+              .select({ labelTone: companies.labelTone })
+              .from(companies)
+              .all()
+              .map((r) => r.labelTone),
+          )
         const inserted = tx
           .insert(companies)
           .values({
             id,
             code: normalizedCode,
             name: input.name.trim(),
-            labelTone: input.labelTone,
+            labelTone,
             contactPerson: input.contactPerson.trim(),
             contactEmail: input.contactEmail.trim().toLowerCase(),
             phone: input.phone.trim(),

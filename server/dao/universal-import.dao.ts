@@ -22,6 +22,8 @@ import {
   isPlainObject,
   isoDateSchema,
   payoutModeSchema,
+  resolveAutoTone,
+  wikiCategoryTone,
 } from '../../shared/schemas/common'
 import { courseTemplateSchema } from '../../shared/schemas/courses'
 import { invoiceStatusSchema } from '../../shared/schemas/finance'
@@ -272,7 +274,7 @@ function importWikiItemsInTx(tx: DbOrTx, rawItems: unknown[], nowIso: string): n
     const slug = input.slug.trim().toLowerCase()
     const payload = {
       category: input.category,
-      tone: input.tone,
+      tone: input.tone ?? wikiCategoryTone(input.category),
       titleDe: input.titleDe.trim(),
       titleEn: input.titleEn.trim(),
       summaryDe: input.summaryDe.trim(),
@@ -310,9 +312,24 @@ function importCompanyItemsInTx(tx: DbOrTx, rawItems: unknown[], nowIso: string)
       `Company item #${i + 1}`,
     )
     const code = input.code.trim().toUpperCase()
+    const existing = tx
+      .select({ id: companies.id, labelTone: companies.labelTone })
+      .from(companies)
+      .where(eq(companies.code, code))
+      .get()
     const payload = {
       name: input.name.trim(),
-      labelTone: input.labelTone,
+      labelTone:
+        input.labelTone ??
+        existing?.labelTone ??
+        resolveAutoTone(
+          `${code} ${input.name.trim()}`,
+          tx
+            .select({ labelTone: companies.labelTone })
+            .from(companies)
+            .all()
+            .map((r) => r.labelTone),
+        ),
       contactPerson: input.contactPerson.trim(),
       contactEmail: input.contactEmail.trim().toLowerCase(),
       phone: input.phone.trim(),
@@ -321,11 +338,6 @@ function importCompanyItemsInTx(tx: DbOrTx, rawItems: unknown[], nowIso: string)
       defaultHasCredentials: input.defaultHasCredentials,
       updatedAt: nowIso,
     }
-    const existing = tx
-      .select({ id: companies.id })
-      .from(companies)
-      .where(eq(companies.code, code))
-      .get()
     if (existing) {
       tx.update(companies).set(payload).where(eq(companies.id, existing.id)).run()
     } else {

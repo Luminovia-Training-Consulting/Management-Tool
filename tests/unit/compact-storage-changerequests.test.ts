@@ -10,6 +10,7 @@ import {
   listChangeRequests,
   resolveChangeRequest,
 } from '../../server/dao/change-requests.dao'
+import { createCalendarEvent } from '../../server/dao/calendar.dao'
 import { blockLecturerForCompany, createCompany } from '../../server/dao/companies.dao'
 import {
   claimCourse,
@@ -19,8 +20,10 @@ import {
 } from '../../server/dao/courses.dao'
 import { createFileRecord, listFiles, updateFileRecord } from '../../server/dao/files.dao'
 import { listJobs, pruneOldJobsAndNotifications } from '../../server/dao/jobs.dao'
+import { createLabel } from '../../server/dao/labels.dao'
 import { syncDatabaseSchema, syncStorageDirectoryLayout } from '../../server/dao/schema-sync.dao'
 import { resetPlatformDataset } from '../../server/dao/settings.dao'
+import { upsertWikiArticle } from '../../server/dao/support.dao'
 import { createTemplate, deleteTemplate, publishTemplate } from '../../server/dao/templates.dao'
 import { importEntityEnvelope } from '../../server/dao/universal-import.dao'
 import { createUser } from '../../server/dao/users.dao'
@@ -31,6 +34,7 @@ import {
   removeStoredFiles,
   writeStoredFile,
 } from '../../server/utils/file-storage'
+import { CHROMATIC_TONES } from '../../shared/schemas/common'
 import { addBerlinDays, formatBerlinDate, nowUtcIso } from '../../shared/utils/dates'
 
 const tempDirs: string[] = []
@@ -756,6 +760,95 @@ describe('compact storage, per-lecturer folders, template materials & change req
       )
       expect(listChangeRequests(w.admin, w.client.db)).toEqual([])
       expect(existsSync(changeRequestsPath)).toBe(false)
+    } finally {
+      w.client.close()
+    }
+  })
+
+  test('auto-assigns balanced and semantic chromatic tones when tone is omitted', async () => {
+    const w = await setupWorld()
+    try {
+      const createdCompanies = [
+        { code: 'ALPHA', name: 'Alpha GmbH', email: 'a@test.de' },
+        { code: 'BETA', name: 'Beta AG', email: 'b@test.de' },
+        { code: 'GAMMA', name: 'Gamma KG', email: 'c@test.de' },
+        { code: 'DELTA', name: 'Delta SE', email: 'd@test.de' },
+      ].map((c) =>
+        createCompany(
+          w.admin,
+          {
+            code: c.code,
+            name: c.name,
+            contactPerson: 'Max Mustermann',
+            contactEmail: c.email,
+            phone: '040',
+            description: '',
+            defaultHasCredentials: false,
+          },
+          w.client.db,
+        ),
+      )
+      const companyTones = createdCompanies.map((c) => c.labelTone)
+      expect(new Set(companyTones).size).toBe(4)
+      for (const tone of companyTones) {
+        expect((CHROMATIC_TONES as readonly string[]).includes(tone)).toBe(true)
+      }
+
+      const cloudLabel = createLabel(w.admin, { name: 'Cloud Architektur' }, w.client.db)
+      const aiLabel = createLabel(w.admin, { name: 'Python & KI' }, w.client.db)
+      const financeLabel = createLabel(w.admin, { name: 'Finanzen & BWL' }, w.client.db)
+      expect(cloudLabel.tone).toBe('blue')
+      expect(aiLabel.tone).toBe('mint')
+      expect(financeLabel.tone).toBe('yellow')
+
+      const billingWiki = upsertWikiArticle(
+        w.admin,
+        {
+          slug: 'auto-tone-billing',
+          category: 'billing',
+          titleDe: 'Abrechnung',
+          titleEn: 'Billing',
+          summaryDe: 'Kurzinfo Abrechnung',
+          summaryEn: 'Billing summary',
+          bodyDe: 'Inhalt',
+          bodyEn: 'Content',
+          sortOrder: 90,
+        },
+        undefined,
+        w.client.db,
+      )
+      const lecturerWiki = upsertWikiArticle(
+        w.admin,
+        {
+          slug: 'auto-tone-lecturers',
+          category: 'lecturers',
+          titleDe: 'Dozenten',
+          titleEn: 'Lecturers',
+          summaryDe: 'Kurzinfo Dozenten',
+          summaryEn: 'Lecturers summary',
+          bodyDe: 'Inhalt',
+          bodyEn: 'Content',
+          sortOrder: 91,
+        },
+        undefined,
+        w.client.db,
+      )
+      expect(billingWiki.tone).toBe('yellow')
+      expect(lecturerWiki.tone).toBe('mint')
+
+      const event = createCalendarEvent(
+        w.admin,
+        {
+          title: 'Internes Planungstreffen',
+          description: '',
+          startDate: formatBerlinDate(),
+          endDate: formatBerlinDate(),
+          startTime: '10:00',
+          endTime: '11:00',
+        },
+        w.client.db,
+      )
+      expect((CHROMATIC_TONES as readonly string[]).includes(event.tone)).toBe(true)
     } finally {
       w.client.close()
     }

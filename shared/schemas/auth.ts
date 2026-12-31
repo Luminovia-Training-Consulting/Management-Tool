@@ -82,7 +82,7 @@ export const createCompanySchema = z.object({
     .max(24)
     .regex(/^[A-Za-z0-9-]+$/, 'Code may only contain letters, digits, and hyphens'),
   name: z.string().trim().min(2).max(160),
-  labelTone: luminoviaToneSchema.default('blue'),
+  labelTone: luminoviaToneSchema.optional(),
   contactPerson: z.string().trim().min(2).max(120),
   contactEmail: z.string().trim().email(),
   phone: z.string().trim().max(60).default(''),

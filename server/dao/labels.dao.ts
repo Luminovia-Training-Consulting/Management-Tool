@@ -2,14 +2,14 @@ import { randomUUID } from 'node:crypto'
 import { and, asc, eq, isNull, notInArray, or } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
-import { companyLecturerBlocks, courseLabels, LABEL_TONES } from '../db/schema'
+import { companyLecturerBlocks, courseLabels } from '../db/schema'
 import type { CourseLabelRow } from '../db/schema'
+import { isManagementRole, resolveAutoTone } from '../../shared/schemas/common'
 import type { LuminoviaTone } from '../../shared/schemas/common'
 import type { CreateLabelInput } from '../../shared/schemas/courses'
 import { nowUtcIso } from '../../shared/utils/dates'
 import { DaoError, insertAuditLogInTx, isSqliteUniqueError } from './audit.dao'
 import type { DbOrTx, SessionActor } from './audit.dao'
-import { isManagementRole } from '../../shared/schemas/common'
 
 export interface CourseLabelDto {
   id: string
@@ -29,14 +29,6 @@ function mapLabelDto(row: CourseLabelRow): CourseLabelDto {
     createdByUserId: row.createdByUserId,
     createdAt: row.createdAt,
   }
-}
-
-function pickToneForName(name: string, indexOffset = 0): LuminoviaTone {
-  let hash = indexOffset
-  for (let i = 0; i < name.length; i += 1) {
-    hash = (hash * 31 + name.charCodeAt(i)) >>> 0
-  }
-  return LABEL_TONES[hash % LABEL_TONES.length] ?? 'blue'
 }
 
 export function listLabels(actor: SessionActor, db: AppDatabase = getDb().db): CourseLabelDto[] {
@@ -115,12 +107,18 @@ export function createLabel(
 
         const nowIso = nowUtcIso()
         const id = randomUUID()
+        const resolvedTone =
+          input.tone ??
+          resolveAutoTone(
+            trimmedName,
+            existingAll.map((row) => row.tone),
+          )
         const inserted = tx
           .insert(courseLabels)
           .values({
             id,
             name: trimmedName,
-            tone: input.tone,
+            tone: resolvedTone,
             companyId: targetCompanyId,
             createdByUserId: actor.id,
             createdAt: nowIso,
@@ -228,12 +226,16 @@ export function ensureLabelsExistInTx(
   if (cleanedUnique.length === 0) return []
 
   const existingByKey = new Map<string, string>()
-  for (const row of tx.select({ name: courseLabels.name }).from(courseLabels).all()) {
+  const usedTones: string[] = []
+  for (const row of tx
+    .select({ name: courseLabels.name, tone: courseLabels.tone })
+    .from(courseLabels)
+    .all()) {
     existingByKey.set(row.name.toLowerCase(), row.name)
+    usedTones.push(row.tone)
   }
 
   const canonicalNames: string[] = []
-  let createdCount = 0
   for (const name of cleanedUnique) {
     const key = name.toLowerCase()
     const existingName = existingByKey.get(key)
@@ -242,7 +244,7 @@ export function ensureLabelsExistInTx(
       continue
     }
 
-    const tone = pickToneForName(name, existingByKey.size + createdCount)
+    const tone = resolveAutoTone(name, usedTones)
     tx.insert(courseLabels)
       .values({
         id: randomUUID(),
@@ -255,8 +257,8 @@ export function ensureLabelsExistInTx(
       .onConflictDoNothing()
       .run()
     existingByKey.set(key, name)
+    usedTones.push(tone)
     canonicalNames.push(name)
-    createdCount += 1
   }
 
   return canonicalNames

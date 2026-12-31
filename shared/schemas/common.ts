@@ -157,11 +157,100 @@ export function safeTone(
     : fallback
 }
 
-export const TONE_SELECT_ITEMS: Array<{ label: string; value: LuminoviaTone }> =
-  LUMINOVIA_TONES.map((tone) => ({
-    label: tone.charAt(0).toUpperCase() + tone.slice(1),
-    value: tone,
-  }))
+export const CHROMATIC_TONES = [
+  'blue',
+  'mint',
+  'lilac',
+  'sky',
+  'yellow',
+  'peach',
+  'pink',
+] as const satisfies readonly LuminoviaTone[]
+type ChromaticTone = (typeof CHROMATIC_TONES)[number]
+
+const SEMANTIC_TONE_RULES: ReadonlyArray<{ tone: ChromaticTone; pattern: RegExp }> = [
+  {
+    tone: 'blue',
+    pattern:
+      /cloud|web|typescript|javascript|nuxt|vue|react|node|bun|software|architektur|architecture|code|dev|it\b|programm/i,
+  },
+  {
+    tone: 'mint',
+    pattern:
+      /ki\b|ai\b|python|data|daten|security|cyber|sicherheit|wissenschaft|science|analyse|analytics|gesundheit/i,
+  },
+  {
+    tone: 'lilac',
+    pattern:
+      /management|leadership|führung|projekt|consulting|beratung|strategie|recht|legal|compliance|agile|scrum|hr\b|personal/i,
+  },
+  {
+    tone: 'sky',
+    pattern:
+      /kalender|calendar|onboarding|docker|kubernetes|linux|netzwerk|network|infra|devops|import|export|sql|datenbank/i,
+  },
+  {
+    tone: 'yellow',
+    pattern:
+      /finanz|finance|bwl|buchhaltung|steuer|rechnung|invoice|controlling|wirtschaft|budget|kosten/i,
+  },
+  {
+    tone: 'peach',
+    pattern:
+      /marketing|sales|vertrieb|kommunikation|workshop|training|praxis|seminar|coaching|kunden/i,
+  },
+  {
+    tone: 'pink',
+    pattern: /design|ux\b|ui\b|kreativ|medien|media|prüfung|exam|klausur|zertifikat|cert/i,
+  },
+]
+
+function hashToneSeed(input: string): number {
+  let hash = 0
+  const normalized = input.trim().toLowerCase()
+  for (let i = 0; i < normalized.length; i += 1) {
+    hash = (hash * 31 + normalized.charCodeAt(i)) >>> 0
+  }
+  return hash
+}
+
+export function resolveSemanticTone(text: string): ChromaticTone | null {
+  const normalized = text.trim()
+  if (!normalized) return null
+  for (const rule of SEMANTIC_TONE_RULES) {
+    if (rule.pattern.test(normalized)) return rule.tone
+  }
+  return null
+}
+
+export function resolveAutoTone(
+  seed: string,
+  existingTones?: readonly (string | null | undefined)[],
+): LuminoviaTone {
+  const hash = hashToneSeed(seed)
+  const semantic = resolveSemanticTone(seed)
+
+  if (existingTones && existingTones.length > 0) {
+    const counts = new Map<LuminoviaTone, number>()
+    for (const tone of CHROMATIC_TONES) counts.set(tone, 0)
+    for (const raw of existingTones) {
+      if (raw && (CHROMATIC_TONES as readonly string[]).includes(raw)) {
+        const key = raw as LuminoviaTone
+        counts.set(key, (counts.get(key) ?? 0) + 1)
+      }
+    }
+    let minCount = Number.POSITIVE_INFINITY
+    for (const count of counts.values()) {
+      if (count < minCount) minCount = count
+    }
+    const leastUsed = CHROMATIC_TONES.filter((t) => (counts.get(t) ?? 0) === minCount)
+    if (semantic && leastUsed.includes(semantic)) return semantic
+    return leastUsed[hash % leastUsed.length] ?? 'blue'
+  }
+
+  if (semantic) return semantic
+  return CHROMATIC_TONES[hash % CHROMATIC_TONES.length] ?? 'blue'
+}
 
 export function buildLabelToneMap(
   labels: ReadonlyArray<{ name: string; tone: LuminoviaTone }>,
@@ -180,9 +269,24 @@ export function resolveLabelTone(
 ): LuminoviaTone {
   const mapped = toneMap?.[name] ?? toneMap?.[name.toLowerCase()]
   if (mapped && (LUMINOVIA_TONES as readonly string[]).includes(mapped)) return mapped
-  let hash = 0
-  for (let i = 0; i < name.length; i += 1) hash = (hash * 31 + name.charCodeAt(i)) >>> 0
-  return LUMINOVIA_TONES[hash % LUMINOVIA_TONES.length] ?? 'blue'
+  return resolveAutoTone(name)
+}
+
+export function wikiCategoryTone(category?: string | null): LuminoviaTone {
+  switch (category) {
+    case 'workflow':
+      return 'blue'
+    case 'lecturers':
+      return 'mint'
+    case 'companies':
+      return 'lilac'
+    case 'billing':
+      return 'yellow'
+    case 'import_export':
+      return 'sky'
+    default:
+      return 'blue'
+  }
 }
 
 export function roleTone(role?: UserRole | string | null): LuminoviaTone {

@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import {
-  LUMINOVIA_TONES,
   buildLabelToneMap,
   resolveLabelTone as sharedResolveLabelTone,
   type LuminoviaTone,
@@ -71,7 +70,6 @@ const deletingTpl = ref(false)
 // Labels Manager Modal
 const labelsModalOpen = ref(false)
 const newLabelName = ref('')
-const newLabelTone = ref<LuminoviaTone>('blue')
 const creatingLabel = ref(false)
 const deletingLabelId = ref<string | null>(null)
 
@@ -426,7 +424,7 @@ async function handleCreateLabel() {
   try {
     await $fetch('/api/labels', {
       method: 'POST',
-      body: { name, tone: newLabelTone.value },
+      body: { name },
     })
     newLabelName.value = ''
     toast.add({
@@ -624,7 +622,7 @@ async function handleDeleteLabel(id: string) {
         <article
           v-for="tpl in filteredTemplates"
           :key="tpl.id"
-          :class="`tone-${tpl.companyTone}`"
+          :class="`tone-${resolveLabelTone(tpl.labels?.[0] || tpl.title)}`"
           class="surface-tile surface-tile-interactive relative flex flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
         >
           <div class="relative space-y-3.5">
@@ -853,26 +851,6 @@ async function handleDeleteLabel(id: string) {
               >
                 {{ t('common.create') }}
               </UButton>
-            </div>
-            <div class="flex flex-wrap items-center gap-1.5">
-              <button
-                v-for="tone in LUMINOVIA_TONES"
-                :key="tone"
-                type="button"
-                :aria-label="tone"
-                :aria-pressed="newLabelTone === tone"
-                :class="[
-                  `tone-${tone}`,
-                  newLabelTone === tone
-                    ? 'ring-2 ring-[var(--tone)] ring-offset-1 ring-offset-[var(--lum-surface)]'
-                    : 'opacity-70 hover:opacity-100',
-                ]"
-                class="lum-pill-tone inline-flex h-6 cursor-pointer items-center gap-1 rounded-full px-2 text-xs font-semibold capitalize"
-                @click="newLabelTone = tone"
-              >
-                <span class="size-2 rounded-full bg-[var(--tone)]" aria-hidden="true" />
-                {{ tone }}
-              </button>
             </div>
           </form>
 

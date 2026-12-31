@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { TONE_SELECT_ITEMS, type LuminoviaTone } from '#shared/schemas/common'
+import type { LuminoviaTone } from '#shared/schemas/common'
 import type {
   TicketCategory,
   TicketPriority,
@@ -84,7 +84,6 @@ const deletingArticle = ref(false)
 const articleForm = reactive({
   slug: '',
   category: 'workflow' as WikiCategory,
-  tone: 'blue' as LuminoviaTone,
   titleDe: '',
   titleEn: '',
   summaryDe: '',
@@ -112,7 +111,6 @@ const wikiCategoryItems = computed(() => [
 ])
 const categoryCount = (cat: WikiCategory): number =>
   articles.value.filter((a) => a.category === cat).length
-const toneItems = TONE_SELECT_ITEMS
 const ticketCategoryItems = computed(() => [
   { label: tr('Kurs', 'Course'), value: 'course' },
   { label: tr('Abrechnung', 'Billing'), value: 'billing' },
@@ -293,7 +291,6 @@ function openArticleForm(a?: WikiArticle) {
   Object.assign(articleForm, {
     slug: a?.slug ?? '',
     category: a?.category ?? 'workflow',
-    tone: a?.tone ?? 'blue',
     titleDe: a?.titleDe ?? '',
     titleEn: a?.titleEn ?? '',
     summaryDe: a?.summaryDe ?? '',
@@ -313,7 +310,6 @@ async function saveArticle() {
     const payload = {
       slug: articleForm.slug.trim().toLowerCase(),
       category: articleForm.category,
-      tone: articleForm.tone,
       titleDe: articleForm.titleDe.trim(),
       titleEn: articleForm.titleEn.trim(),
       summaryDe: articleForm.summaryDe.trim(),
@@ -756,7 +752,7 @@ async function submitTicket() {
     >
       <template #body>
         <div class="space-y-3">
-          <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <UFormField label="Slug" required
               ><UInput
                 v-model="articleForm.slug"
@@ -767,13 +763,6 @@ async function submitTicket() {
               ><USelect
                 v-model="articleForm.category"
                 :items="wikiCategoryItems"
-                value-key="value"
-                class="w-full"
-            /></UFormField>
-            <UFormField :label="t('directory.labelTone')"
-              ><USelect
-                v-model="articleForm.tone"
-                :items="toneItems"
                 value-key="value"
                 class="w-full"
             /></UFormField>

@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { and, eq, or } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
-import { companies, LABEL_TONES, users } from '../db/schema'
-import { isManagementRole } from '../../shared/schemas/common'
+import { companies, users } from '../db/schema'
+import { isManagementRole, resolveAutoTone } from '../../shared/schemas/common'
 import { IMPORT_EXPORT_SCHEMA_VERSION } from '../../shared/schemas/import-export'
 import type {
   ExecuteImportRequest,
@@ -107,7 +107,12 @@ export function resolveOrCreateImportCompanyInTx(
   const allCompanies =
     trimmedName || (isManagementRole(actor.role) && (trimmedName || trimmedCode))
       ? tx
-          .select({ id: companies.id, code: companies.code, name: companies.name })
+          .select({
+            id: companies.id,
+            code: companies.code,
+            name: companies.name,
+            labelTone: companies.labelTone,
+          })
           .from(companies)
           .all()
       : []
@@ -130,7 +135,10 @@ export function resolveOrCreateImportCompanyInTx(
       suffix += 1
     }
 
-    const labelTone = LABEL_TONES[allCompanies.length % LABEL_TONES.length] ?? 'blue'
+    const labelTone = resolveAutoTone(
+      `${code} ${name}`,
+      allCompanies.map((c) => c.labelTone),
+    )
     const emailDomain = code.toLowerCase().replace(/[^a-z0-9-]/g, '') || 'company'
     const nowIso = nowUtcIso()
     const newId = randomUUID()

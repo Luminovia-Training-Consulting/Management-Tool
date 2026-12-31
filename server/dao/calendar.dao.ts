@@ -8,7 +8,7 @@ import type {
   CreateCalendarEventInput,
   UpdateCalendarEventInput,
 } from '../../shared/schemas/courses'
-import { isManagementRole } from '../../shared/schemas/common'
+import { isManagementRole, resolveAutoTone } from '../../shared/schemas/common'
 import type { CourseStatus, LuminoviaTone } from '../../shared/schemas/common'
 import { nowUtcIso } from '../../shared/utils/dates'
 import { DaoError, insertAuditLogInTx } from './audit.dao'
@@ -225,7 +225,7 @@ export function createCalendarEvent(
           endDate: input.endDate,
           startTime: input.startTime,
           endTime: input.endTime,
-          tone: input.tone,
+          tone: input.tone ?? resolveAutoTone(input.title.trim()),
           createdAt: nowIso,
           updatedAt: nowIso,
         })
@@ -285,7 +285,9 @@ export function updateCalendarEvent(
           endDate: nextEndDate,
           startTime: input.startTime ?? existing.startTime,
           endTime: input.endTime ?? existing.endTime,
-          tone: input.tone ?? existing.tone,
+          tone:
+            input.tone ??
+            (input.title !== undefined ? resolveAutoTone(input.title.trim()) : existing.tone),
           updatedAt: nowIso,
         })
         .where(and(eq(calendarEvents.id, id), eq(calendarEvents.userId, actor.id)))

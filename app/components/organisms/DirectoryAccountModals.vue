@@ -1,10 +1,5 @@
 <script setup lang="ts">
-import {
-  TONE_SELECT_ITEMS,
-  type LuminoviaTone,
-  type PayoutModeType,
-  type UserRole,
-} from '#shared/schemas/common'
+import { type LuminoviaTone, type PayoutModeType, type UserRole } from '#shared/schemas/common'
 import { parsePayoutInput } from '#shared/utils/money'
 import type { EditableFileCategory } from '#shared/schemas/settings'
 import type { AccountUserRow } from '~/components/organisms/DirectoryAccountsGrid.vue'
@@ -77,7 +72,6 @@ const companyForm = reactive({
   code: '',
   name: '',
   description: '',
-  labelTone: 'blue' as LuminoviaTone,
   contactPerson: '',
   contactEmail: '',
   phone: '',
@@ -174,8 +168,6 @@ const payoutOptions = computed(() => [
   { label: t('courses.payoutDaily'), value: 'daily' },
 ])
 
-const toneOptions = TONE_SELECT_ITEMS
-
 const companySelectItems = computed(() => [
   {
     label: locale.value === 'en' ? '— No company —' : '— Kein Unternehmen —',
@@ -248,7 +240,6 @@ function openCreateCompany() {
   companyForm.code = ''
   companyForm.name = ''
   companyForm.description = ''
-  companyForm.labelTone = 'blue'
   companyForm.contactPerson = ''
   companyForm.contactEmail = ''
   companyForm.phone = ''
@@ -275,7 +266,6 @@ function openEditCompany(comp: ModalCompanyOption) {
   companyForm.code = comp.code
   companyForm.name = comp.name
   companyForm.description = comp.description ?? ''
-  companyForm.labelTone = comp.labelTone
   companyForm.contactPerson = comp.contactPerson
   companyForm.contactEmail = comp.contactEmail
   companyForm.phone = comp.phone
@@ -426,7 +416,6 @@ async function submitCompany() {
       code: companyForm.code.trim().toUpperCase(),
       name: companyForm.name.trim(),
       description: companyForm.description.trim(),
-      labelTone: companyForm.labelTone,
       contactPerson: companyForm.contactPerson.trim(),
       contactEmail: companyForm.contactEmail.trim(),
       phone: companyForm.phone.trim(),
@@ -703,44 +692,55 @@ defineExpose({
       <div class="space-y-4">
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <UFormField label="Code" required>
-            <UInput v-model="companyForm.code" class="font-mono-num w-full uppercase" required />
+            <UInput
+              v-model="companyForm.code"
+              :placeholder="locale === 'en' ? 'SAMPLE' : 'MUSTER'"
+              class="font-mono-num w-full uppercase"
+              required
+            />
           </UFormField>
           <UFormField :label="t('common.name')" required class="sm:col-span-2">
-            <UInput v-model="companyForm.name" class="w-full" required />
+            <UInput
+              v-model="companyForm.name"
+              :placeholder="locale === 'en' ? 'Sample Company Ltd.' : 'Musterunternehmen GmbH'"
+              class="w-full"
+              required
+            />
           </UFormField>
         </div>
         <UFormField :label="t('common.description')">
           <UTextarea v-model="companyForm.description" :rows="2" class="w-full" />
         </UFormField>
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <UFormField :label="t('directory.labelTone')">
-            <USelect
-              v-model="companyForm.labelTone"
-              :items="toneOptions"
-              value-key="value"
+          <UFormField :label="t('directory.contactPerson')" required>
+            <UInput
+              v-model="companyForm.contactPerson"
+              :placeholder="locale === 'en' ? 'Alex Morgan' : 'Max Mustermann'"
               class="w-full"
+              required
             />
           </UFormField>
-          <UFormField :label="t('directory.contactPerson')" required>
-            <UInput v-model="companyForm.contactPerson" class="w-full" required />
+          <UFormField :label="t('common.email')" required>
+            <UInput
+              v-model="companyForm.contactEmail"
+              type="email"
+              :placeholder="locale === 'en' ? 'contact@example.com' : 'kontakt@musterfirma.de'"
+              class="w-full"
+              required
+            />
           </UFormField>
         </div>
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <UFormField :label="t('common.email')" required>
-            <UInput v-model="companyForm.contactEmail" type="email" class="w-full" required />
-          </UFormField>
           <UFormField :label="t('common.phone')">
             <UInput v-model="companyForm.phone" class="w-full" />
           </UFormField>
-        </div>
-        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <UFormField :label="t('common.website')">
             <UInput v-model="companyForm.website" type="url" class="w-full" />
           </UFormField>
-          <UFormField :label="t('common.address')">
-            <UInput v-model="companyForm.address" class="w-full" />
-          </UFormField>
         </div>
+        <UFormField :label="t('common.address')">
+          <UInput v-model="companyForm.address" class="w-full" />
+        </UFormField>
         <UCheckbox
           v-model="companyForm.defaultHasCredentials"
           :label="t('directory.defaultCredentials')"

@@ -602,7 +602,7 @@ const stepBadgeClass = (n: 1 | 2 | 3) =>
               <UInput
                 v-model="f.className"
                 class="font-mono-num w-full"
-                placeholder="IFPP-2027-A"
+                :placeholder="tr('z. B. KURS-2027-A', 'e.g. CLASS-2027-A')"
               />
             </UFormField>
           </div>

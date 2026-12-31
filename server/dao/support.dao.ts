@@ -14,7 +14,7 @@ import type {
   WikiArticleInput,
   WikiCategory,
 } from '../../shared/schemas/support'
-import { isManagementRole } from '../../shared/schemas/common'
+import { isManagementRole, wikiCategoryTone } from '../../shared/schemas/common'
 import type { LuminoviaTone } from '../../shared/schemas/common'
 import { formatBerlinDate, nowUtcIso } from '../../shared/utils/dates'
 import {
@@ -818,7 +818,7 @@ export function upsertWikiArticle(
           .set({
             slug,
             category: input.category,
-            tone: input.tone,
+            tone: input.tone ?? wikiCategoryTone(input.category),
             titleDe: input.titleDe.trim(),
             titleEn: input.titleEn.trim(),
             summaryDe: input.summaryDe.trim(),
@@ -855,7 +855,7 @@ export function upsertWikiArticle(
           id,
           slug,
           category: input.category,
-          tone: input.tone,
+          tone: input.tone ?? wikiCategoryTone(input.category),
           titleDe: input.titleDe.trim(),
           titleEn: input.titleEn.trim(),
           summaryDe: input.summaryDe.trim(),

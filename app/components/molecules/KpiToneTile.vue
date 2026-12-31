@@ -43,7 +43,10 @@ const safeTone = computed<LuminoviaTone>(() => normalizeTone(props.tone, 'blue')
         v-if="sub"
         class="lum-pill-tone inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold"
       >
-        <span class="size-1.5 shrink-0 rounded-full bg-[var(--tone)]" aria-hidden="true" />
+        <span
+          class="size-1.5 shrink-0 rounded-full bg-[var(--tone-vivid,var(--tone))]"
+          aria-hidden="true"
+        />
         {{ sub }}
       </span>
     </div>

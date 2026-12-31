@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import {
-  LUMINOVIA_TONES,
   buildLabelToneMap,
   resolveLabelTone,
   type AccessType,
@@ -100,7 +99,6 @@ const form = reactive({
   name: '',
   contactPerson: '',
   contactEmail: '',
-  labelTone: 'blue' as LuminoviaTone,
   createAccount: true,
 })
 
@@ -210,7 +208,6 @@ function resetFields() {
     name: '',
     contactPerson: '',
     contactEmail: '',
-    labelTone: 'blue' as LuminoviaTone,
     createAccount: true,
   })
   localError.value = null
@@ -225,8 +222,8 @@ async function handleQuickCreate() {
 
   if (code.length < 2 || !/^[A-Za-z0-9-]+$/.test(code)) {
     localError.value = tr(
-      'Code benötigt mind. 2 Buchstaben/Ziffern/Bindestriche (z. B. CBW).',
-      'Code requires min. 2 letters/digits/hyphens (e.g. CBW).',
+      'Code benötigt mind. 2 Buchstaben/Ziffern/Bindestriche (z. B. MUSTER).',
+      'Code requires min. 2 letters/digits/hyphens (e.g. SAMPLE).',
     )
     return
   }
@@ -242,7 +239,7 @@ async function handleQuickCreate() {
   try {
     const created = await $fetch<WizardCompanyOption>('/api/companies', {
       method: 'POST',
-      body: { code, name, contactPerson, contactEmail, labelTone: form.labelTone },
+      body: { code, name, contactPerson, contactEmail },
     })
     let accountCreated = false
     if (form.createAccount && contactEmail) {
@@ -403,11 +400,7 @@ async function handleQuickCreate() {
       <span>{{ t('courses.quickCreateCompany') }}</span>
     </button>
 
-    <div
-      v-else
-      :class="`tone-${form.labelTone}`"
-      class="lum-glass-panel space-y-3.5 rounded-2xl p-4"
-    >
+    <div v-else class="lum-glass-panel space-y-3.5 rounded-2xl p-4">
       <div class="flex items-start justify-between gap-2">
         <div class="space-y-0.5">
           <div class="flex items-center gap-1.5 text-xs font-bold text-[var(--lum-fg)]">
@@ -451,13 +444,18 @@ async function handleQuickCreate() {
         <UFormField label="Code" required>
           <UInput
             v-model="form.code"
-            placeholder="CBW"
+            :placeholder="tr('MUSTER', 'SAMPLE')"
             class="font-mono-num w-full uppercase"
             size="sm"
           />
         </UFormField>
         <UFormField :label="tr('Unternehmensname', 'Company name')" required class="sm:col-span-2">
-          <UInput v-model="form.name" placeholder="CBW Hamburg GmbH" class="w-full" size="sm" />
+          <UInput
+            v-model="form.name"
+            :placeholder="tr('Musterunternehmen GmbH', 'Sample Company Ltd.')"
+            class="w-full"
+            size="sm"
+          />
         </UFormField>
       </div>
 
@@ -465,7 +463,7 @@ async function handleQuickCreate() {
         <UFormField :label="t('directory.contactPerson')" required>
           <UInput
             v-model="form.contactPerson"
-            :placeholder="tr('Max Mustermann', 'Jane Doe')"
+            :placeholder="tr('Max Mustermann', 'Alex Morgan')"
             class="w-full"
             size="sm"
           />
@@ -474,7 +472,7 @@ async function handleQuickCreate() {
           <UInput
             v-model="form.contactEmail"
             type="email"
-            placeholder="kontakt@firma.de"
+            :placeholder="tr('kontakt@musterfirma.de', 'contact@example.com')"
             class="w-full"
             size="sm"
           />
@@ -491,52 +489,26 @@ async function handleQuickCreate() {
         "
       />
 
-      <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
-        <div class="flex flex-wrap items-center gap-1.5">
-          <span class="mr-1 text-xs font-semibold text-[var(--lum-muted)]"
-            >{{ t('directory.labelTone') }}:</span
-          >
-          <button
-            v-for="tone in LUMINOVIA_TONES"
-            :key="tone"
-            type="button"
-            :aria-label="tone"
-            :aria-pressed="form.labelTone === tone"
-            :class="[
-              `tone-${tone}`,
-              form.labelTone === tone
-                ? 'ring-2 ring-[var(--tone)] ring-offset-1 ring-offset-[var(--lum-surface)]'
-                : 'opacity-70 hover:opacity-100',
-            ]"
-            class="lum-pill-tone inline-flex h-6 cursor-pointer items-center gap-1 rounded-full px-2 text-xs font-semibold capitalize transition-all"
-            @click="form.labelTone = tone"
-          >
-            <span class="size-2 rounded-full bg-[var(--tone)]" aria-hidden="true" />
-            {{ tone }}
-          </button>
-        </div>
-
-        <div class="flex items-center gap-2">
-          <UButton
-            v-if="!autoExpand"
-            color="neutral"
-            variant="ghost"
-            size="xs"
-            @click="expanded = false"
-          >
-            {{ t('common.cancel') }}
-          </UButton>
-          <UButton
-            color="primary"
-            size="xs"
-            icon="i-lucide-check"
-            class="rounded-full"
-            :loading="saving"
-            @click="handleQuickCreate"
-          >
-            {{ t('common.create') }}
-          </UButton>
-        </div>
+      <div class="flex items-center justify-end gap-2 pt-1">
+        <UButton
+          v-if="!autoExpand"
+          color="neutral"
+          variant="ghost"
+          size="xs"
+          @click="expanded = false"
+        >
+          {{ t('common.cancel') }}
+        </UButton>
+        <UButton
+          color="primary"
+          size="xs"
+          icon="i-lucide-check"
+          class="rounded-full"
+          :loading="saving"
+          @click="handleQuickCreate"
+        >
+          {{ t('common.create') }}
+        </UButton>
       </div>
     </div>
   </div>

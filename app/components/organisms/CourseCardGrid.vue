@@ -95,9 +95,9 @@ const resolveLabelTone = (label: string): LuminoviaTone =>
   sharedResolveLabelTone(label, props.labelTones)
 
 const cardTone = (course: CourseItem): LuminoviaTone =>
-  course.companyTone && course.companyTone !== 'slate'
-    ? course.companyTone
-    : resolveLabelTone(course.labels?.[0] || course.courseCode)
+  course.labels && course.labels.length > 0
+    ? resolveLabelTone(course.labels[0]!)
+    : resolveLabelTone(course.templateId || course.title || course.courseCode)
 
 const formatSessionDates = (start: string, end: string): string =>
   start === end ? start : `${start}–${end}`

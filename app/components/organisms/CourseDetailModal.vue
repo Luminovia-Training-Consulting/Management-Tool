@@ -64,6 +64,7 @@ const ui = reactive({
   rejectBlockLecturer: false,
   rejecting: false,
   completing: false,
+  togglingCredentials: false,
   ratingOpen: false,
   ratingStars: 5,
   ratingComment: '',
@@ -319,6 +320,30 @@ async function handleMarkCompleted() {
     reportError(err)
   } finally {
     ui.completing = false
+  }
+}
+
+async function handleToggleCredentials() {
+  if (!props.course) return
+  ui.actionError = null
+  ui.togglingCredentials = true
+  try {
+    const next = !props.course.credentialsProvided
+    const updated = await $fetch<CourseItem>(`/api/courses/${props.course.id}`, {
+      method: 'PUT',
+      body: { credentialsProvided: next },
+    })
+    toast.add({
+      color: 'success',
+      title: next
+        ? tr('Zugangsdaten als bereitgestellt markiert.', 'Credentials marked as provided.')
+        : tr('Zugangsdaten wieder auf offen gesetzt.', 'Credentials reset to pending.'),
+    })
+    emit('updated', updated)
+  } catch (err) {
+    reportError(err)
+  } finally {
+    ui.togglingCredentials = false
   }
 }
 
@@ -606,26 +631,44 @@ async function handleSubmitCourseRating() {
                   tr('Meeting-Link noch offen', 'Meeting link pending')
                 }}</span>
               </div>
-              <div v-else class="flex items-center gap-2">
-                <UIcon
-                  :name="course.credentialsProvided ? 'i-lucide-check-circle' : 'i-lucide-clock'"
-                  class="size-4 shrink-0"
-                  :class="
-                    course.credentialsProvided
-                      ? 'text-[var(--lum-success)]'
-                      : 'text-[var(--lum-warning)]'
-                  "
-                />
-                <span class="font-medium">
+              <div v-else class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <UIcon
+                    :name="course.credentialsProvided ? 'i-lucide-check-circle' : 'i-lucide-clock'"
+                    class="size-4 shrink-0"
+                    :class="
+                      course.credentialsProvided
+                        ? 'text-[var(--lum-success)]'
+                        : 'text-[var(--lum-warning)]'
+                    "
+                  />
+                  <span class="font-medium">
+                    {{
+                      course.credentialsProvided
+                        ? t('courses.credentialsProvided')
+                        : tr(
+                            'Zugangsdaten vom Unternehmen noch offen',
+                            'Company credentials not yet confirmed',
+                          )
+                    }}
+                  </span>
+                </div>
+                <UButton
+                  v-if="isManagement || (isOwnCompanyCourse && !isUnder7DaysForCompany)"
+                  size="xs"
+                  variant="soft"
+                  :color="course.credentialsProvided ? 'neutral' : 'success'"
+                  :icon="course.credentialsProvided ? 'i-lucide-rotate-ccw' : 'i-lucide-check'"
+                  class="rounded-full"
+                  :loading="ui.togglingCredentials"
+                  @click="handleToggleCredentials"
+                >
                   {{
                     course.credentialsProvided
-                      ? t('courses.credentialsProvided')
-                      : tr(
-                          'Zugangsdaten vom Unternehmen noch offen',
-                          'Company credentials not yet confirmed',
-                        )
+                      ? tr('Als offen markieren', 'Mark pending')
+                      : tr('Als bereit bestätigen', 'Confirm ready')
                   }}
-                </span>
+                </UButton>
               </div>
             </div>
           </div>
