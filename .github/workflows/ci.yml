@@ -27,6 +27,13 @@ jobs:
         with:
           bun-version: latest
 
+      - name: Cache Bun packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
+
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
@@ -57,6 +64,13 @@ jobs:
         with:
           bun-version: latest
 
+      - name: Cache Bun packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
+
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
@@ -66,8 +80,20 @@ jobs:
       - name: Build production bundle
         run: bun run build
 
+      - name: Cache Playwright browsers
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+
       - name: Install Playwright Chromium
+        if: steps.pw-cache.outputs.cache-hit != 'true'
         run: bunx playwright install --with-deps chromium
+
+      - name: Install Playwright OS dependencies (cached browser)
+        if: steps.pw-cache.outputs.cache-hit == 'true'
+        run: bunx playwright install-deps chromium
 
       - name: Run Playwright E2E tests
         env:
@@ -159,11 +185,11 @@ jobs:
             git -C /opt/luminovia clean -fd -e data -e .env
           elif [ -d /opt/luminovia ]; then
             rm -rf /tmp/luminovia-repo-sync
-            git clone --branch main https://github.com/Luminovia-Training-Consulting/Management-Tool.git /tmp/luminovia-repo-sync
+            git clone --branch main --depth 1 https://github.com/Luminovia-Training-Consulting/Management-Tool.git /tmp/luminovia-repo-sync
             cp -a /tmp/luminovia-repo-sync/. /opt/luminovia/
             rm -rf /tmp/luminovia-repo-sync
           else
-            git clone --branch main https://github.com/Luminovia-Training-Consulting/Management-Tool.git /opt/luminovia
+            git clone --branch main --depth 1 https://github.com/Luminovia-Training-Consulting/Management-Tool.git /opt/luminovia
           fi
 
           mkdir -p /opt/luminovia/data/files
@@ -189,7 +215,7 @@ jobs:
           chmod 600 /opt/luminovia/.env
 
           cd /opt/luminovia
-          docker compose up -d --build --remove-orphans
+          DOCKER_BUILDKIT=1 COMPOSE_DOCKER_CLI_BUILD=1 docker compose up -d --build --remove-orphans
 
           APP_OK=0
           for attempt in $(seq 1 18); do
@@ -207,7 +233,7 @@ jobs:
             exit 1
           fi
           docker image prune -f
-          docker builder prune -f --filter "until=24h" || true
+          docker builder prune -f --filter "until=168h" || true
           REMOTE_SCRIPT
 
       - name: Verify live HTTPS endpoints, PWA assets, and default admin login

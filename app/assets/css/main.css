@@ -55,9 +55,9 @@
   --tone-pink: #a1254e;
   --tone-slate: #3f516c;
 
-  --hero-wash: 16%;
-  --tint-wash: 9%;
-  --tint-wash-strong: 14%;
+  --hero-wash: 7%;
+  --tint-wash: 2.5%;
+  --tint-wash-strong: 4%;
   --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
 
   --scrollbar-thumb: #64748b;
@@ -111,9 +111,9 @@
   --tone-pink: #ff9eb6;
   --tone-slate: #b4c4de;
 
-  --hero-wash: 22%;
-  --tint-wash: 13%;
-  --tint-wash-strong: 19%;
+  --hero-wash: 9%;
+  --tint-wash: 3%;
+  --tint-wash-strong: 4.5%;
 
   --scrollbar-thumb: #7f95bc;
   --scrollbar-track: transparent;
@@ -185,21 +185,15 @@ h3,
   z-index: -1;
   pointer-events: none;
   background:
-    radial-gradient(46rem 34rem at 12% 8%, rgba(59, 130, 246, 0.2), transparent 62%),
-    radial-gradient(42rem 32rem at 88% 12%, rgba(167, 139, 250, 0.2), transparent 60%),
-    radial-gradient(44rem 34rem at 76% 88%, rgba(52, 211, 153, 0.16), transparent 62%),
-    radial-gradient(36rem 28rem at 18% 82%, rgba(251, 191, 36, 0.1), transparent 60%),
-    radial-gradient(34rem 26rem at 52% 48%, rgba(34, 211, 238, 0.1), transparent 64%),
-    linear-gradient(150deg, #f4f7fd 0%, #eaf1fc 48%, #f1f6fc 100%);
+    radial-gradient(48rem 34rem at 12% 8%, rgba(15, 79, 224, 0.09), transparent 64%),
+    radial-gradient(44rem 32rem at 88% 12%, rgba(14, 116, 190, 0.07), transparent 62%),
+    linear-gradient(150deg, #f5f8fd 0%, #edf2fa 50%, #f3f7fc 100%);
 }
 
 .dark .lum-app-canvas::before {
   background:
-    radial-gradient(46rem 34rem at 10% 8%, rgba(37, 99, 235, 0.26), transparent 62%),
-    radial-gradient(44rem 34rem at 88% 14%, rgba(124, 58, 237, 0.22), transparent 60%),
-    radial-gradient(42rem 34rem at 76% 88%, rgba(16, 185, 129, 0.15), transparent 62%),
-    radial-gradient(34rem 28rem at 20% 86%, rgba(14, 165, 233, 0.16), transparent 60%),
-    radial-gradient(32rem 24rem at 52% 44%, rgba(99, 102, 241, 0.1), transparent 65%),
+    radial-gradient(48rem 34rem at 12% 8%, rgba(37, 99, 235, 0.14), transparent 64%),
+    radial-gradient(44rem 32rem at 88% 14%, rgba(14, 165, 233, 0.08), transparent 62%),
     linear-gradient(160deg, #070b16 0%, #0b1224 52%, #080f20 100%);
 }
 
@@ -210,11 +204,9 @@ h3,
 .sidebar-surface {
   background-color: var(--lum-sidebar-from);
   background-image:
-    linear-gradient(145deg, rgba(255, 255, 255, 0.08) 0%, transparent 38%),
-    radial-gradient(18rem 16rem at 12% 6%, rgba(59, 130, 246, 0.34), transparent 68%),
-    radial-gradient(18rem 18rem at 92% 94%, rgba(99, 102, 241, 0.32), transparent 66%),
-    radial-gradient(14rem 14rem at 22% 96%, rgba(45, 212, 191, 0.22), transparent 68%),
-    radial-gradient(12rem 12rem at 64% 99%, rgba(251, 191, 36, 0.12), transparent 66%),
+    linear-gradient(145deg, rgba(255, 255, 255, 0.07) 0%, transparent 38%),
+    radial-gradient(18rem 16rem at 14% 6%, rgba(59, 130, 246, 0.24), transparent 68%),
+    radial-gradient(18rem 18rem at 88% 96%, rgba(29, 78, 216, 0.2), transparent 68%),
     linear-gradient(
       170deg,
       var(--lum-sidebar-from) 0%,
@@ -286,17 +278,20 @@ h3,
 }
 
 .lum-glass-popover {
-  background-color: var(--lum-surface-glass-strong) !important;
-  border: 1px solid var(--lum-glass-border) !important;
+  background-color: var(--lum-surface) !important;
+  opacity: 1 !important;
+  border: 1px solid var(--lum-hairline) !important;
   box-shadow:
     0 24px 64px -18px rgba(12, 24, 52, 0.28),
     0 0 0 1px var(--lum-glass-edge),
     inset 0 1px 0 var(--lum-glass-highlight) !important;
-  backdrop-filter: blur(28px) saturate(190%);
-  -webkit-backdrop-filter: blur(28px) saturate(190%);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
 .dark .lum-glass-popover {
+  background-color: #111a2e !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
   box-shadow:
     0 28px 68px -16px rgba(0, 0, 0, 0.72),
     0 0 0 1px rgba(255, 255, 255, 0.08),
@@ -442,18 +437,18 @@ h3,
   );
   background-image: radial-gradient(
     120% 140% at 10% 0%,
-    color-mix(in oklab, var(--tone, var(--lum-primary)) 13%, transparent),
+    color-mix(in oklab, var(--tone, var(--lum-primary)) 5%, transparent),
     transparent 65%
   );
   border: 1px solid
-    color-mix(in oklab, var(--tone, var(--lum-primary)) 32%, var(--lum-glass-border));
+    color-mix(in oklab, var(--tone, var(--lum-primary)) 18%, var(--lum-glass-border));
   border-radius: 1.5rem;
   box-shadow:
-    0 6px 22px -10px color-mix(in oklab, var(--tone, var(--lum-primary)) 22%, transparent),
+    0 6px 22px -10px color-mix(in oklab, var(--tone, var(--lum-primary)) 12%, transparent),
     0 0 0 1px var(--lum-glass-edge),
     inset 0 1px 0 var(--lum-glass-highlight);
-  backdrop-filter: blur(18px) saturate(170%);
-  -webkit-backdrop-filter: blur(18px) saturate(170%);
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
   transition:
     background-color 180ms var(--ease-spring),
     border-color 180ms var(--ease-spring),
@@ -462,10 +457,10 @@ h3,
 }
 
 .surface-tile-interactive:hover {
-  border-color: color-mix(in oklab, var(--tone, var(--lum-primary)) 58%, var(--lum-glass-border));
+  border-color: color-mix(in oklab, var(--tone, var(--lum-primary)) 40%, var(--lum-glass-border));
   box-shadow:
-    0 18px 36px -14px color-mix(in oklab, var(--tone, var(--lum-primary)) 36%, transparent),
-    0 0 0 1px color-mix(in oklab, var(--tone, var(--lum-primary)) 22%, transparent),
+    0 18px 36px -14px color-mix(in oklab, var(--tone, var(--lum-primary)) 22%, transparent),
+    0 0 0 1px color-mix(in oklab, var(--tone, var(--lum-primary)) 16%, transparent),
     inset 0 1px 0 var(--lum-glass-highlight);
   transform: translateY(-2px);
 }
@@ -478,18 +473,18 @@ h3,
   );
   background-image: radial-gradient(
     125% 130% at 8% 0%,
-    color-mix(in oklab, var(--tone, var(--lum-primary)) 9%, transparent),
+    color-mix(in oklab, var(--tone, var(--lum-primary)) 3.5%, transparent),
     transparent 64%
   );
   border: 1px solid
-    color-mix(in oklab, var(--tone, var(--lum-primary)) 24%, var(--lum-glass-border));
+    color-mix(in oklab, var(--tone, var(--lum-primary)) 14%, var(--lum-glass-border));
   border-radius: 1.5rem;
   box-shadow:
-    0 4px 18px -6px color-mix(in oklab, var(--tone, var(--lum-primary)) 14%, transparent),
+    0 4px 18px -6px color-mix(in oklab, var(--tone, var(--lum-primary)) 9%, transparent),
     0 0 0 1px var(--lum-glass-edge),
     inset 0 1px 0 var(--lum-glass-highlight);
-  backdrop-filter: blur(18px) saturate(165%);
-  -webkit-backdrop-filter: blur(18px) saturate(165%);
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
   transition:
     background-color 180ms var(--ease-spring),
     border-color 180ms var(--ease-spring),

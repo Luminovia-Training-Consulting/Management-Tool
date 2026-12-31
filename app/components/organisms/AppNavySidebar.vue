@@ -17,6 +17,8 @@ interface NavGroup {
   items: NavItem[]
 }
 
+const NAV_ICON_BASE = 'bg-white/8 text-blue-100/90 ring-1 ring-white/12'
+
 const NAV_GROUPS: NavGroup[] = [
   {
     labelKey: 'nav.groupWork',
@@ -25,38 +27,38 @@ const NAV_GROUPS: NavGroup[] = [
         to: '/',
         labelKey: 'nav.dashboard',
         icon: 'i-lucide-layout-dashboard',
-        iconBg: 'bg-blue-400/20 text-blue-200 ring-1 ring-blue-300/20',
+        iconBg: NAV_ICON_BASE,
       },
       {
         to: '/board',
         labelKey: 'nav.board',
         icon: 'i-lucide-briefcase',
-        iconBg: 'bg-emerald-400/20 text-emerald-200 ring-1 ring-emerald-300/20',
+        iconBg: NAV_ICON_BASE,
         roles: ['admin', 'manager', 'lecturer'],
       },
       {
         to: '/courses',
         labelKey: 'nav.courses',
         icon: 'i-lucide-book-open',
-        iconBg: 'bg-sky-400/20 text-sky-200 ring-1 ring-sky-300/20',
+        iconBg: NAV_ICON_BASE,
       },
       {
         to: '/materials',
         labelKey: 'nav.materials',
         icon: 'i-lucide-folder-open',
-        iconBg: 'bg-cyan-400/20 text-cyan-200 ring-1 ring-cyan-300/20',
+        iconBg: NAV_ICON_BASE,
       },
       {
         to: '/calendar',
         labelKey: 'nav.calendar',
         icon: 'i-lucide-calendar-days',
-        iconBg: 'bg-indigo-400/20 text-indigo-200 ring-1 ring-indigo-300/20',
+        iconBg: NAV_ICON_BASE,
       },
       {
         to: '/directory',
         labelKey: 'nav.directory',
         icon: 'i-lucide-users',
-        iconBg: 'bg-violet-400/20 text-violet-200 ring-1 ring-violet-300/20',
+        iconBg: NAV_ICON_BASE,
         roles: ['admin', 'manager', 'company'],
       },
     ],
@@ -68,40 +70,40 @@ const NAV_GROUPS: NavGroup[] = [
         to: '/finance',
         labelKey: 'nav.finance',
         icon: 'i-lucide-wallet',
-        iconBg: 'bg-amber-400/20 text-amber-200 ring-1 ring-amber-300/20',
+        iconBg: NAV_ICON_BASE,
       },
       {
         to: '/import-export',
         labelKey: 'nav.importExport',
         icon: 'i-lucide-arrow-left-right',
-        iconBg: 'bg-orange-400/20 text-orange-200 ring-1 ring-orange-300/20',
+        iconBg: NAV_ICON_BASE,
         roles: ['admin', 'manager', 'company'],
       },
       {
         to: '/support',
         labelKey: 'nav.support',
         icon: 'i-lucide-life-buoy',
-        iconBg: 'bg-teal-400/20 text-teal-200 ring-1 ring-teal-300/20',
+        iconBg: NAV_ICON_BASE,
       },
       {
         to: '/logs',
         labelKey: 'nav.logs',
         icon: 'i-lucide-scroll-text',
-        iconBg: 'bg-rose-400/20 text-rose-200 ring-1 ring-rose-300/20',
+        iconBg: NAV_ICON_BASE,
         roles: ['admin', 'manager'],
       },
       {
         to: '/settings',
         labelKey: 'nav.settings',
         icon: 'i-lucide-settings',
-        iconBg: 'bg-sky-400/20 text-sky-200 ring-1 ring-sky-300/20',
+        iconBg: NAV_ICON_BASE,
         roles: ['admin'],
       },
       {
         to: '/profile',
         labelKey: 'nav.profile',
         icon: 'i-lucide-user',
-        iconBg: 'bg-slate-300/20 text-slate-100 ring-1 ring-white/20',
+        iconBg: NAV_ICON_BASE,
       },
     ],
   },

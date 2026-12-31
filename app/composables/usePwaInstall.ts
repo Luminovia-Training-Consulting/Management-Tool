@@ -19,7 +19,10 @@ export function usePwaInstall() {
 
   const canInstall = computed(() => Boolean(deferredPrompt.value) && !isInstalled.value)
   const showBanner = computed(
-    () => !isInstalled.value && !dismissed.value && (canInstall.value || isMobile.value),
+    () =>
+      !isInstalled.value &&
+      !dismissed.value &&
+      (canInstall.value || isMobile.value || platform.value === 'chromium'),
   )
 
   async function promptInstall(): Promise<boolean> {

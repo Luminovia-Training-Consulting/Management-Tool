@@ -2,19 +2,31 @@
 import LuminoviaLogo from '~/components/molecules/LuminoviaLogo.vue'
 
 const { locale } = useLocale()
-const { platform, canInstall, showBanner, guideOpen, triggerInstallOrGuide, dismissBanner } =
-  usePwaInstall()
+const {
+  platform,
+  isMobile,
+  canInstall,
+  showBanner,
+  guideOpen,
+  triggerInstallOrGuide,
+  dismissBanner,
+} = usePwaInstall()
 
 const bannerSubtitle = computed(() => {
   if (canInstall.value) {
     return locale.value === 'en'
-      ? 'Quick access from your home screen — just like a native app.'
-      : 'Schneller Zugriff vom Startbildschirm — wie eine native App.'
+      ? 'Quick access from your home screen or desktop — like a native app.'
+      : 'Schneller Zugriff vom Startbildschirm oder Desktop — wie eine native App.'
   }
   if (platform.value === 'ios') {
     return locale.value === 'en'
       ? 'In Safari tap Share and choose “Add to Home Screen”.'
       : 'In Safari auf Teilen tippen und „Zum Home-Bildschirm“ wählen.'
+  }
+  if (!isMobile.value && platform.value === 'chromium') {
+    return locale.value === 'en'
+      ? 'Click the install icon in the Chrome address bar or open the menu (⋮).'
+      : 'Klicke rechts in der Chrome-Adressleiste auf das Installieren-Symbol oder nutze (⋮).'
   }
   return locale.value === 'en'
     ? 'Open the Chrome menu (⋮) and tap “Install app” or “Add to Home screen”.'
@@ -42,7 +54,7 @@ const installCtaLabel = computed(() => {
       v-if="showBanner"
       role="region"
       :aria-label="locale === 'en' ? 'Install app' : 'App installieren'"
-      class="lum-glass-popover fixed right-3 bottom-22 left-3 z-30 flex items-center gap-3 rounded-2xl p-3 sm:right-5 sm:bottom-5 sm:left-auto sm:w-96"
+      class="lum-glass-popover fixed right-3 bottom-22 left-3 z-40 flex items-center gap-3 rounded-2xl p-3 sm:static sm:mx-5 sm:mt-2.5 sm:w-auto sm:px-4 sm:py-2.5 lg:mx-3"
     >
       <LuminoviaLogo size="sm" class="shrink-0" />
 
@@ -90,11 +102,11 @@ const installCtaLabel = computed(() => {
     <template #body>
       <div class="space-y-3">
         <div
-          class="surface-tile tone-mint rounded-2xl p-4"
-          :class="platform === 'chromium' ? 'ring-2 ring-[var(--lum-primary)]/40' : ''"
+          class="surface-tile tone-slate rounded-2xl p-4"
+          :class="platform === 'chromium' && isMobile ? 'ring-2 ring-[var(--lum-primary)]/40' : ''"
         >
           <div class="flex items-center gap-2.5">
-            <ToneAvatarOrb icon="i-lucide-smartphone" tone="mint" size="sm" />
+            <ToneAvatarOrb icon="i-lucide-smartphone" tone="blue" size="sm" />
             <h3 class="font-display text-sm font-bold text-[var(--lum-fg)]">Android / Chrome</h3>
           </div>
           <ol class="mt-2.5 list-inside list-decimal space-y-1 text-xs text-[var(--lum-muted)]">
@@ -116,7 +128,7 @@ const installCtaLabel = computed(() => {
         </div>
 
         <div
-          class="surface-tile tone-sky rounded-2xl p-4"
+          class="surface-tile tone-slate rounded-2xl p-4"
           :class="platform === 'ios' ? 'ring-2 ring-[var(--lum-primary)]/40' : ''"
         >
           <div class="flex items-center gap-2.5">
@@ -143,9 +155,12 @@ const installCtaLabel = computed(() => {
           </ol>
         </div>
 
-        <div class="surface-tile tone-lilac rounded-2xl p-4">
+        <div
+          class="surface-tile tone-slate rounded-2xl p-4"
+          :class="platform === 'chromium' && !isMobile ? 'ring-2 ring-[var(--lum-primary)]/40' : ''"
+        >
           <div class="flex items-center gap-2.5">
-            <ToneAvatarOrb icon="i-lucide-monitor" tone="lilac" size="sm" />
+            <ToneAvatarOrb icon="i-lucide-monitor" tone="slate" size="sm" />
             <h3 class="font-display text-sm font-bold text-[var(--lum-fg)]">
               Desktop (Chrome / Edge)
             </h3>

@@ -93,7 +93,7 @@ const hasChipsRow = computed(() => props.chips.length > 0)
             v-model:open="popoverOpen"
             :content="{ align: 'end', sideOffset: 8 }"
             :ui="{
-              content: 'lum-glass-popover z-50 w-[min(23rem,calc(100vw-1.5rem))] rounded-2xl p-4',
+              content: 'lum-glass-popover z-[70] w-[min(23rem,calc(100vw-1.5rem))] rounded-2xl p-4',
             }"
           >
             <button

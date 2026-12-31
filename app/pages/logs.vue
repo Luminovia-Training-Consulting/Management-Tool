@@ -47,14 +47,10 @@ const counts = ref<JobCounts>({ pending: 0, processing: 0, completed: 0, failed:
 
 function auditEntityTone(entityType: string): LuminoviaTone {
   const key = entityType.toLowerCase()
-  if (key.includes('template')) return 'lilac'
-  if (key.includes('course')) return 'blue'
-  if (key.includes('invoice') || key.includes('finance')) return 'mint'
+  if (key.includes('course') || key.includes('template')) return 'blue'
+  if (key.includes('invoice') || key.includes('finance') || key.includes('system')) return 'mint'
   if (key.includes('rating')) return 'yellow'
   if (key.includes('user') || key.includes('company') || key.includes('lecturer')) return 'sky'
-  if (key.includes('import')) return 'peach'
-  if (key.includes('ticket') || key.includes('wiki') || key.includes('support')) return 'pink'
-  if (key.includes('system')) return 'mint'
   return 'slate'
 }
 
@@ -164,7 +160,7 @@ async function deleteJob(job: JobRow) {
       :eyebrow="t('logs.eyebrow')"
       :title="t('logs.title')"
       :subtitle="t('logs.subtitle')"
-      tone="pink"
+      tone="slate"
     >
       <template v-if="isManagement" #actions>
         <UButton
@@ -205,7 +201,7 @@ async function deleteJob(job: JobRow) {
           :label="locale === 'en' ? 'Audit events' : 'Audit-Ereignisse'"
           :value="auditLogs.length"
           icon="i-lucide-scroll-text"
-          tone="lilac"
+          tone="slate"
           mono
         />
         <KpiToneTile
@@ -290,7 +286,7 @@ async function deleteJob(job: JobRow) {
           v-else-if="auditLogs.length === 0"
           icon="i-lucide-scroll-text"
           :title="locale === 'en' ? 'No audit events yet' : 'Noch keine Audit-Ereignisse'"
-          tone="lilac"
+          tone="slate"
         />
         <div
           v-else
@@ -301,8 +297,7 @@ async function deleteJob(job: JobRow) {
           <article
             v-for="entry in auditLogs"
             :key="entry.id"
-            :class="`tone-${auditEntityTone(entry.entityType)}`"
-            class="surface-bento flex flex-col justify-between gap-3 rounded-3xl p-4 sm:p-5"
+            class="tone-slate surface-bento flex flex-col justify-between gap-3 rounded-3xl p-4 sm:p-5"
           >
             <div class="flex flex-wrap items-start justify-between gap-2">
               <div class="flex min-w-0 flex-wrap items-center gap-2">
@@ -312,6 +307,7 @@ async function deleteJob(job: JobRow) {
                   size="sm"
                 />
                 <span
+                  :class="`tone-${auditEntityTone(entry.entityType)}`"
                   class="lum-pill-tone font-mono-num inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
                 >
                   {{ entry.action }}

@@ -144,7 +144,12 @@ test('admin settings save, dataset reset confirmation guard, and RAM invite onbo
   await page.keyboard.press('Escape')
   await expect(languageGroup).toBeHidden()
 
-  // Verify PWA Install Banner appears on synthetic beforeinstallprompt and dismisses cleanly
+  // Verify PWA Install Banner appears immediately on desktop Chrome and upgrades CTA on beforeinstallprompt
+  const pwaBanner = page.getByRole('region', { name: 'App installieren' })
+  await expect(pwaBanner).toBeVisible()
+  await expect(pwaBanner.getByText('Luminovia als App installieren')).toBeVisible()
+  await expect(pwaBanner.getByRole('button', { name: 'Anleitung' })).toBeVisible()
+
   await page.evaluate(() => {
     const evt = new Event('beforeinstallprompt', { cancelable: true }) as Event & {
       platforms: string[]
@@ -156,9 +161,6 @@ test('admin settings save, dataset reset confirmation guard, and RAM invite onbo
     evt.prompt = async () => {}
     window.dispatchEvent(evt)
   })
-  const pwaBanner = page.getByRole('region', { name: 'App installieren' })
-  await expect(pwaBanner).toBeVisible()
-  await expect(pwaBanner.getByText('Luminovia als App installieren')).toBeVisible()
   await expect(pwaBanner.getByRole('button', { name: 'Installieren' })).toBeVisible()
   await pwaBanner.getByRole('button', { name: 'Schließen' }).click()
   await expect(pwaBanner).toBeHidden()

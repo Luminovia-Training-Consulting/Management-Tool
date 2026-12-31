@@ -394,7 +394,7 @@ const safeTone = (tone: LuminoviaTone | undefined): LuminoviaTone =>
       :eyebrow="t('directory.eyebrow')"
       :title="t('directory.title')"
       :subtitle="t('directory.subtitle')"
-      tone="lilac"
+      tone="blue"
     >
       <template v-if="isManagement" #actions>
         <UButton

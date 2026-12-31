@@ -481,15 +481,9 @@ async function submitTicket() {
           v-for="article in filteredArticles"
           :key="article.id"
           type="button"
-          :class="`tone-${article.tone}`"
-          class="group surface-tile surface-tile-interactive relative flex h-full w-full cursor-pointer flex-col justify-between gap-4 overflow-hidden rounded-3xl p-6 text-left"
+          class="group tone-slate surface-tile surface-tile-interactive relative flex h-full w-full cursor-pointer flex-col justify-between gap-4 overflow-hidden rounded-3xl p-6 text-left"
           @click="openArticle(article)"
         >
-          <span
-            class="pointer-events-none absolute -top-8 -right-8 size-28 rounded-full opacity-20 blur-2xl"
-            style="background: var(--tone)"
-            aria-hidden="true"
-          />
           <div class="relative space-y-3">
             <div class="flex items-center justify-between gap-3">
               <ToneAvatarOrb
@@ -498,6 +492,7 @@ async function submitTicket() {
                 size="md"
               />
               <span
+                :class="`tone-${article.tone}`"
                 class="lum-pill-tone inline-flex rounded-full px-3 py-1 text-[11px] font-semibold tracking-wide uppercase"
               >
                 {{ wikiCategoryLabel(article.category) }}
@@ -554,7 +549,7 @@ async function submitTicket() {
         tabindex="0"
         role="region"
         :aria-label="t('support.tabTickets')"
-        class="lum-table-region tone-sky surface-bento overflow-x-auto rounded-3xl p-3 sm:p-4"
+        class="lum-table-region tone-slate surface-bento overflow-x-auto rounded-3xl p-3 sm:p-4"
       >
         <table class="w-full min-w-[740px] border-separate border-spacing-y-2.5 text-left text-sm">
           <thead>

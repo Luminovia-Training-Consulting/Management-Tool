@@ -166,7 +166,7 @@ const exportCards = computed(() => {
       :eyebrow="t('importExport.eyebrow')"
       :title="t('importExport.title')"
       :subtitle="t('importExport.subtitle')"
-      tone="peach"
+      tone="slate"
     />
 
     <div

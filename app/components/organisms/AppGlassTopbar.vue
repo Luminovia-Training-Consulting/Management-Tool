@@ -295,7 +295,7 @@ onBeforeUnmount(() => {
         v-model:open="profileMenuOpen"
         :content="{ align: 'end', sideOffset: 10 }"
         :ui="{
-          content: 'lum-glass-popover z-50 w-[min(19rem,calc(100vw-1.5rem))] rounded-2xl p-2',
+          content: 'lum-glass-popover z-[70] w-[min(19rem,calc(100vw-1.5rem))] rounded-2xl p-2',
         }"
       >
         <button
@@ -326,7 +326,7 @@ onBeforeUnmount(() => {
           <div class="space-y-2 text-[var(--lum-fg)]">
             <!-- User Header -->
             <div
-              class="flex items-center gap-3 rounded-xl border border-[var(--lum-hairline)] bg-[var(--lum-surface)]/55 p-2.5"
+              class="flex items-center gap-3 rounded-xl border border-[var(--lum-hairline)] bg-[var(--lum-surface)] p-2.5"
             >
               <ToneAvatarOrb
                 :name="user.name"
@@ -359,7 +359,7 @@ onBeforeUnmount(() => {
               <div
                 role="group"
                 :aria-label="t('accountPrefs.languageLabel')"
-                class="grid grid-cols-2 gap-1 rounded-xl border border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)]/75 p-1"
+                class="grid grid-cols-2 gap-1 rounded-xl border border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)] p-1"
               >
                 <button
                   v-for="opt in localeOptions"
@@ -370,7 +370,7 @@ onBeforeUnmount(() => {
                   class="font-mono-num flex cursor-pointer items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold transition-all focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)] focus-visible:outline-none"
                   :class="
                     locale === opt.value
-                      ? 'bg-[var(--lum-surface)] text-[var(--lum-primary)] shadow-sm ring-1 ring-[var(--lum-hairline)]'
+                      ? 'bg-[var(--lum-surface)] text-[var(--lum-primary)] shadow-sm ring-1 ring-[var(--lum-hairline)] dark:bg-[var(--lum-elevated)]'
                       : 'text-[var(--lum-muted)] hover:text-[var(--lum-fg)]'
                   "
                   @click="chooseLocale(opt.value)"
@@ -392,7 +392,7 @@ onBeforeUnmount(() => {
               <div
                 role="group"
                 :aria-label="t('accountPrefs.themeLabel')"
-                class="grid grid-cols-3 gap-1 rounded-xl border border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)]/75 p-1"
+                class="grid grid-cols-3 gap-1 rounded-xl border border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)] p-1"
               >
                 <button
                   v-for="opt in themeOptions"
@@ -402,7 +402,7 @@ onBeforeUnmount(() => {
                   class="flex cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1.5 text-[11px] font-semibold transition-all focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)] focus-visible:outline-none"
                   :class="
                     themePreference === opt.value
-                      ? 'bg-[var(--lum-surface)] text-[var(--lum-primary)] shadow-sm ring-1 ring-[var(--lum-hairline)]'
+                      ? 'bg-[var(--lum-surface)] text-[var(--lum-primary)] shadow-sm ring-1 ring-[var(--lum-hairline)] dark:bg-[var(--lum-elevated)]'
                       : 'text-[var(--lum-muted)] hover:text-[var(--lum-fg)]'
                   "
                   @click="chooseTheme(opt.value)"
