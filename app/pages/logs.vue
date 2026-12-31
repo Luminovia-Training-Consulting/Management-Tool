@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import type { LuminoviaTone } from '#shared/schemas/common'
+import { formatApiError } from '~/utils/error'
 
 interface AuditLogRow {
   id: string
   actorEmail: string
   actorRole: string
+  actorAvatarFileId?: string | null
   action: string
   entityType: string
   entityId: string
@@ -38,6 +40,7 @@ const toast = useToast()
 const activeTab = ref<'audit' | 'jobs'>('audit')
 const loading = ref(true)
 const flushing = ref(false)
+const busyJobId = ref<string | null>(null)
 const auditLogs = ref<AuditLogRow[]>([])
 const jobs = ref<JobRow[]>([])
 const counts = ref<JobCounts>({ pending: 0, processing: 0, completed: 0, failed: 0, total: 0 })
@@ -116,10 +119,41 @@ async function flushOutbox() {
     })
     await loadLogs()
   } catch (err) {
-    const e = err as { data?: { message?: string }; message?: string }
-    toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Flush failed' })
+    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   } finally {
     flushing.value = false
+  }
+}
+
+async function retryJob(job: JobRow) {
+  busyJobId.value = job.id
+  try {
+    await $fetch(`/api/admin/jobs/${job.id}/retry`, { method: 'POST' })
+    toast.add({
+      color: 'success',
+      title: locale.value === 'en' ? 'Job queued for retry.' : 'Job erneut eingereiht.',
+    })
+    await loadLogs()
+  } catch (err) {
+    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
+  } finally {
+    busyJobId.value = null
+  }
+}
+
+async function deleteJob(job: JobRow) {
+  busyJobId.value = job.id
+  try {
+    await $fetch(`/api/admin/jobs/${job.id}`, { method: 'DELETE' })
+    toast.add({
+      color: 'success',
+      title: locale.value === 'en' ? 'Job deleted.' : 'Job gelöscht.',
+    })
+    await loadLogs()
+  } catch (err) {
+    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
+  } finally {
+    busyJobId.value = null
   }
 }
 </script>
@@ -164,7 +198,6 @@ async function flushOutbox() {
     />
 
     <template v-else>
-      <!-- Persistent 4-Tile Bento KPI Overview -->
       <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <KpiToneTile
           :label="locale === 'en' ? 'Audit events' : 'Audit-Ereignisse'"
@@ -196,7 +229,6 @@ async function flushOutbox() {
         />
       </div>
 
-      <!-- Segmented Pill Tabs -->
       <div
         class="inline-flex flex-wrap items-center gap-1 rounded-full border border-[var(--lum-hairline)] bg-[var(--lum-surface)] p-1.5 shadow-xs"
       >
@@ -291,7 +323,16 @@ async function flushOutbox() {
             <div
               class="lum-subtile flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
             >
-              <span class="truncate font-medium text-[var(--lum-fg)]">{{ entry.actorEmail }}</span>
+              <div class="flex min-w-0 items-center gap-2">
+                <ToneAvatarOrb
+                  :name="entry.actorEmail"
+                  :avatar-file-id="entry.actorAvatarFileId ?? null"
+                  size="sm"
+                />
+                <span class="truncate font-medium text-[var(--lum-fg)]">{{
+                  entry.actorEmail
+                }}</span>
+              </div>
               <UBadge color="neutral" variant="subtle" size="xs" class="rounded-full">
                 {{
                   entry.actorRole === 'system'
@@ -324,7 +365,7 @@ async function flushOutbox() {
           class="lum-table-region tone-blue surface-bento overflow-x-auto rounded-3xl p-3 sm:p-4"
         >
           <table
-            class="w-full min-w-[740px] border-separate border-spacing-y-2.5 text-left text-xs"
+            class="w-full min-w-[820px] border-separate border-spacing-y-2.5 text-left text-xs"
           >
             <thead>
               <tr>
@@ -352,6 +393,11 @@ async function flushOutbox() {
                   class="px-4 py-2 text-right font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
                 >
                   {{ locale === 'en' ? 'Attempts' : 'Versuche' }}
+                </th>
+                <th
+                  class="px-4 py-2 text-right font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+                >
+                  {{ t('common.actions') }}
                 </th>
               </tr>
             </thead>
@@ -381,9 +427,35 @@ async function flushOutbox() {
                   </div>
                 </td>
                 <td
-                  class="font-mono-num border-y border-r border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 text-right text-[var(--lum-muted)] transition-colors last:rounded-r-2xl group-hover:bg-[var(--lum-accent)]/25"
+                  class="font-mono-num border-y border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 text-right text-[var(--lum-muted)] transition-colors group-hover:bg-[var(--lum-accent)]/25"
                 >
                   {{ job.attempts }} / {{ job.maxAttempts }}
+                </td>
+                <td
+                  class="border-y border-r border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 text-right transition-colors last:rounded-r-2xl group-hover:bg-[var(--lum-accent)]/25"
+                >
+                  <div class="inline-flex items-center gap-1">
+                    <UButton
+                      color="primary"
+                      variant="soft"
+                      size="xs"
+                      icon="i-lucide-refresh-cw"
+                      class="rounded-full"
+                      :loading="busyJobId === job.id"
+                      :aria-label="locale === 'en' ? 'Retry job' : 'Erneut senden'"
+                      @click="retryJob(job)"
+                    />
+                    <UButton
+                      color="error"
+                      variant="soft"
+                      size="xs"
+                      icon="i-lucide-trash-2"
+                      class="rounded-full"
+                      :loading="busyJobId === job.id"
+                      :aria-label="t('common.delete')"
+                      @click="deleteJob(job)"
+                    />
+                  </div>
                 </td>
               </tr>
             </tbody>

@@ -1,16 +1,12 @@
 <script setup lang="ts">
-import {
-  LUMINOVIA_TONES,
-  euroToCentsSchema,
-  type FileCategory,
-  type LuminoviaTone,
-  type PayoutModeType,
-  type UserRole,
-} from '#shared/schemas/common'
+import { LUMINOVIA_TONES, type LuminoviaTone, type PayoutModeType } from '#shared/schemas/common'
 import { formatPayoutRule } from '#shared/utils/money'
+import { formatApiError } from '~/utils/error'
 
 import type { AccountUserRow } from '~/components/organisms/DirectoryAccountsGrid.vue'
+import type { DirectoryFileRow } from '~/components/organisms/DirectoryFilesGrid.vue'
 import type { PreviewableFile } from '~/components/molecules/FilePreviewModal.vue'
+import type DirectoryAccountModals from '~/components/organisms/DirectoryAccountModals.vue'
 
 interface LecturerRow {
   id: string
@@ -46,25 +42,15 @@ interface CompanyRow {
   courseCount: number
 }
 
-interface DirectoryFileRow {
+interface CourseOptionRow {
   id: string
-  ownerUserId: string
-  ownerName: string
-  companyId: string | null
-  courseId: string | null
-  category: FileCategory
-  label: string
-  originalName: string
-  mimeType: string
-  sizeBytes: number
-  createdAt: string
+  courseCode: string
+  title: string
 }
 
 const { locale, t } = useLocale()
 const { user, isAdmin } = useAuthSession()
 const toast = useToast()
-
-const SENTINEL_NONE = '__none__'
 
 const activeTab = ref<'lecturers' | 'companies' | 'users' | 'files'>('lecturers')
 const search = ref('')
@@ -73,6 +59,9 @@ const lecturers = ref<LecturerRow[]>([])
 const companies = ref<CompanyRow[]>([])
 const allUsers = ref<AccountUserRow[]>([])
 const allFiles = ref<DirectoryFileRow[]>([])
+const allCourses = ref<CourseOptionRow[]>([])
+
+const modalsRef = ref<InstanceType<typeof DirectoryAccountModals> | null>(null)
 
 const fileToDelete = ref<DirectoryFileRow | null>(null)
 const deleteFileConfirmOpen = ref(false)
@@ -91,87 +80,31 @@ const deletingCompany = ref(false)
 const selectedLecturerId = ref<string | null>(null)
 const slideoverOpen = ref(false)
 
-// Account modal (create / edit)
-const userModalOpen = ref(false)
-const editingUserId = ref<string | null>(null)
-const savingUser = ref(false)
-const newUser = reactive({
-  name: '',
-  email: '',
-  role: 'lecturer' as UserRole,
-  password: '',
-  companyId: SENTINEL_NONE,
-  bio: '',
-  headline: '',
-  phone: '',
-  payoutMode: 'percent' as PayoutModeType,
-  payoutRaw: '50',
-})
-
-// Company modal (create / edit)
-const companyModalOpen = ref(false)
-const editingCompanyId = ref<string | null>(null)
-const savingCompany = ref(false)
-const companyForm = reactive({
-  code: '',
-  name: '',
-  description: '',
-  labelTone: 'blue' as LuminoviaTone,
-  contactPerson: '',
-  contactEmail: '',
-  phone: '',
-  website: '',
-  address: '',
-  defaultHasCredentials: false,
-})
-
-const roleOptions = computed(() => [
-  { label: t('roles.lecturer'), value: 'lecturer' },
-  { label: t('roles.company'), value: 'company' },
-  { label: t('roles.admin'), value: 'admin' },
-])
-
-const payoutOptions = computed(() => [
-  { label: t('courses.payoutPercent'), value: 'percent' },
-  { label: t('courses.payoutFixed'), value: 'fixed' },
-  { label: t('courses.payoutDaily'), value: 'daily' },
-])
-
-const toneOptions = computed(() =>
-  LUMINOVIA_TONES.map((tone) => ({
-    label: tone.charAt(0).toUpperCase() + tone.slice(1),
-    value: tone,
-  })),
-)
-
-const companySelectItems = computed(() => [
-  {
-    label: locale.value === 'en' ? '— No company —' : '— Kein Unternehmen —',
-    value: SENTINEL_NONE,
-  },
-  ...companies.value.map((c) => ({ label: `${c.code} · ${c.name}`, value: c.id })),
-])
-
 async function loadDirectory() {
   loading.value = true
   try {
-    const [lecRes, compRes, filesRes, usersRes] = await Promise.all([
+    const [lecRes, compRes, filesRes, usersRes, coursesRes] = await Promise.all([
       $fetch<LecturerRow[]>('/api/lecturers'),
       $fetch<CompanyRow[]>('/api/companies'),
       isAdmin.value
         ? $fetch<DirectoryFileRow[]>('/api/files').catch(() => [])
         : Promise.resolve([]),
       isAdmin.value ? $fetch<AccountUserRow[]>('/api/users').catch(() => []) : Promise.resolve([]),
+      isAdmin.value
+        ? $fetch<CourseOptionRow[]>('/api/courses').catch(() => [])
+        : Promise.resolve([]),
     ])
     lecturers.value = Array.isArray(lecRes) ? lecRes : []
     companies.value = Array.isArray(compRes) ? compRes : []
     allFiles.value = Array.isArray(filesRes) ? filesRes.filter((f) => f.category !== 'avatar') : []
     allUsers.value = Array.isArray(usersRes) ? usersRes : []
+    allCourses.value = Array.isArray(coursesRes) ? coursesRes : []
   } catch {
     lecturers.value = []
     companies.value = []
     allFiles.value = []
     allUsers.value = []
+    allCourses.value = []
   } finally {
     loading.value = false
   }
@@ -227,6 +160,21 @@ const filteredFiles = computed(() => {
   )
 })
 
+async function sendUserInvite(acc: AccountUserRow) {
+  try {
+    const res = await $fetch<{ inviteUrl: string }>(`/api/users/${acc.id}/invite`, {
+      method: 'POST',
+    })
+    toast.add({
+      color: 'success',
+      title: locale.value === 'en' ? 'Invite link queued.' : 'Einladungslink erstellt & gesendet.',
+    })
+    if (res?.inviteUrl) modalsRef.value?.openInviteLink(res.inviteUrl, acc.email)
+  } catch (err) {
+    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
+  }
+}
+
 async function toggleUserStatus(acc: AccountUserRow) {
   try {
     await $fetch(`/api/users/${acc.id}/status`, {
@@ -245,8 +193,7 @@ async function toggleUserStatus(acc: AccountUserRow) {
     })
     await loadDirectory()
   } catch (err) {
-    const e = err as { data?: { message?: string }; message?: string }
-    toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Update failed' })
+    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   }
 }
 
@@ -268,8 +215,7 @@ async function confirmDeleteUser() {
     userToDelete.value = null
     await loadDirectory()
   } catch (err) {
-    const e = err as { data?: { message?: string }; message?: string }
-    toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Delete failed' })
+    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   } finally {
     deletingUser.value = false
   }
@@ -294,8 +240,7 @@ async function toggleCompanyStatus(comp: CompanyRow) {
     })
     await loadDirectory()
   } catch (err) {
-    const e = err as { data?: { message?: string }; message?: string }
-    toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Update failed' })
+    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   }
 }
 
@@ -317,8 +262,7 @@ async function confirmDeleteCompany() {
     companyToDelete.value = null
     await loadDirectory()
   } catch (err) {
-    const e = err as { data?: { message?: string }; message?: string }
-    toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Delete failed' })
+    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   } finally {
     deletingCompany.value = false
   }
@@ -327,69 +271,6 @@ async function confirmDeleteCompany() {
 function openFilePreview(file: DirectoryFileRow) {
   previewFile.value = file
   previewOpen.value = true
-}
-
-function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-}
-
-const LECTURER_TONES: readonly LuminoviaTone[] = ['mint', 'blue', 'lilac', 'sky', 'peach', 'yellow']
-
-function lecturerTone(index: number): LuminoviaTone {
-  return LECTURER_TONES[index % LECTURER_TONES.length] ?? 'mint'
-}
-
-function safeTone(tone: LuminoviaTone | undefined): LuminoviaTone {
-  return tone && LUMINOVIA_TONES.includes(tone) ? tone : 'blue'
-}
-
-function fileCategoryTone(category: FileCategory): LuminoviaTone {
-  switch (category) {
-    case 'cv':
-      return 'blue'
-    case 'qualification':
-      return 'sky'
-    case 'invoice':
-      return 'yellow'
-    case 'material':
-      return 'mint'
-    default:
-      return 'slate'
-  }
-}
-
-function fileCategoryColor(
-  category: FileCategory,
-): 'primary' | 'success' | 'warning' | 'info' | 'neutral' {
-  switch (category) {
-    case 'cv':
-      return 'primary'
-    case 'qualification':
-      return 'info'
-    case 'invoice':
-      return 'warning'
-    case 'material':
-      return 'success'
-    default:
-      return 'neutral'
-  }
-}
-
-function fileCategoryLabel(category: FileCategory): string {
-  switch (category) {
-    case 'cv':
-      return 'CV'
-    case 'qualification':
-      return locale.value === 'en' ? 'Qualification' : 'Qualifikation'
-    case 'invoice':
-      return locale.value === 'en' ? 'Invoice' : 'Rechnung'
-    case 'material':
-      return locale.value === 'en' ? 'Material' : 'Material'
-    case 'avatar':
-      return 'Avatar'
-  }
 }
 
 function promptDeleteFile(file: DirectoryFileRow) {
@@ -407,206 +288,25 @@ async function confirmDeleteFile() {
     fileToDelete.value = null
     await loadDirectory()
   } catch (err) {
-    const e = err as { data?: { message?: string }; message?: string }
-    toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Delete failed' })
+    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   } finally {
     deletingFile.value = false
   }
 }
 
+const LECTURER_TONES: readonly LuminoviaTone[] = ['mint', 'blue', 'lilac', 'sky', 'peach', 'yellow']
+
+function lecturerTone(index: number): LuminoviaTone {
+  return LECTURER_TONES[index % LECTURER_TONES.length] ?? 'mint'
+}
+
+function safeTone(tone: LuminoviaTone | undefined): LuminoviaTone {
+  return tone && LUMINOVIA_TONES.includes(tone) ? tone : 'blue'
+}
+
 function openLecturer(id: string) {
   selectedLecturerId.value = id
   slideoverOpen.value = true
-}
-
-function openCreateUser() {
-  editingUserId.value = null
-  newUser.name = ''
-  newUser.email = ''
-  newUser.role = 'lecturer'
-  newUser.password = ''
-  newUser.companyId = companies.value[0]?.id ?? SENTINEL_NONE
-  newUser.bio = ''
-  newUser.headline = ''
-  newUser.phone = ''
-  newUser.payoutMode = 'percent'
-  newUser.payoutRaw = '50'
-  userModalOpen.value = true
-}
-
-function openEditUser(acc: AccountUserRow) {
-  editingUserId.value = acc.id
-  newUser.name = acc.name
-  newUser.email = acc.email
-  newUser.role = acc.role
-  newUser.password = ''
-  newUser.companyId = acc.companyId ?? companies.value[0]?.id ?? SENTINEL_NONE
-  newUser.bio = acc.bio ?? ''
-  newUser.headline = ''
-  newUser.phone = ''
-  newUser.payoutMode = 'percent'
-  newUser.payoutRaw = '50'
-  userModalOpen.value = true
-}
-
-async function submitCreateUser() {
-  const companyIdValue =
-    newUser.role === 'company' && newUser.companyId !== SENTINEL_NONE ? newUser.companyId : null
-
-  if (editingUserId.value) {
-    savingUser.value = true
-    try {
-      await $fetch(`/api/users/${editingUserId.value}`, {
-        method: 'PUT',
-        body: {
-          name: newUser.name.trim(),
-          email: newUser.email.trim(),
-          role: newUser.role,
-          companyId: companyIdValue,
-          bio: newUser.bio.trim(),
-          ...(newUser.password.trim() ? { password: newUser.password } : {}),
-        },
-      })
-      toast.add({
-        color: 'success',
-        title: locale.value === 'en' ? 'Account updated.' : 'Account aktualisiert.',
-      })
-      userModalOpen.value = false
-      await loadDirectory()
-    } catch (err) {
-      const e = err as { data?: { message?: string }; message?: string }
-      toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Update failed' })
-    } finally {
-      savingUser.value = false
-    }
-    return
-  }
-
-  let payoutValue: number | undefined
-  if (newUser.role === 'lecturer') {
-    if (newUser.payoutMode === 'percent') {
-      const n = Number(newUser.payoutRaw.replace(',', '.'))
-      if (!Number.isFinite(n) || n < 0 || n > 100) {
-        toast.add({
-          color: 'error',
-          title: locale.value === 'en' ? 'Invalid percentage' : 'Ungültiger Prozentsatz',
-        })
-        return
-      }
-      payoutValue = Math.round(n * 100)
-    } else {
-      const res = euroToCentsSchema.safeParse(newUser.payoutRaw)
-      if (!res.success) {
-        toast.add({
-          color: 'error',
-          title: locale.value === 'en' ? 'Invalid euro amount' : 'Ungültiger Euro-Betrag',
-        })
-        return
-      }
-      payoutValue = res.data
-    }
-  }
-
-  savingUser.value = true
-  try {
-    await $fetch('/api/users', {
-      method: 'POST',
-      body: {
-        name: newUser.name.trim(),
-        email: newUser.email.trim(),
-        role: newUser.role,
-        password: newUser.password,
-        companyId: companyIdValue,
-        bio: newUser.bio.trim() || undefined,
-        headline: newUser.headline.trim() || undefined,
-        phone: newUser.phone.trim() || undefined,
-        payoutMode: newUser.role === 'lecturer' ? newUser.payoutMode : undefined,
-        payoutValue,
-      },
-    })
-    toast.add({
-      color: 'success',
-      title: locale.value === 'en' ? 'Account created.' : 'Account angelegt.',
-    })
-    userModalOpen.value = false
-    await loadDirectory()
-  } catch (err) {
-    const e = err as { data?: { message?: string }; message?: string }
-    toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Create failed' })
-  } finally {
-    savingUser.value = false
-  }
-}
-
-function openCreateCompany() {
-  editingCompanyId.value = null
-  companyForm.code = ''
-  companyForm.name = ''
-  companyForm.description = ''
-  companyForm.labelTone = 'blue'
-  companyForm.contactPerson = ''
-  companyForm.contactEmail = ''
-  companyForm.phone = ''
-  companyForm.website = ''
-  companyForm.address = ''
-  companyForm.defaultHasCredentials = false
-  companyModalOpen.value = true
-}
-
-function openEditCompany(comp: CompanyRow) {
-  editingCompanyId.value = comp.id
-  companyForm.code = comp.code
-  companyForm.name = comp.name
-  companyForm.description = comp.description ?? ''
-  companyForm.labelTone = comp.labelTone
-  companyForm.contactPerson = comp.contactPerson
-  companyForm.contactEmail = comp.contactEmail
-  companyForm.phone = comp.phone
-  companyForm.website = comp.website ?? ''
-  companyForm.address = comp.address ?? ''
-  companyForm.defaultHasCredentials = comp.defaultHasCredentials
-  companyModalOpen.value = true
-}
-
-async function submitCompany() {
-  savingCompany.value = true
-  try {
-    const payload = {
-      code: companyForm.code.trim().toUpperCase(),
-      name: companyForm.name.trim(),
-      description: companyForm.description.trim(),
-      labelTone: companyForm.labelTone,
-      contactPerson: companyForm.contactPerson.trim(),
-      contactEmail: companyForm.contactEmail.trim(),
-      phone: companyForm.phone.trim(),
-      website: companyForm.website.trim() || null,
-      address: companyForm.address.trim() || null,
-      defaultHasCredentials: companyForm.defaultHasCredentials,
-    }
-    if (editingCompanyId.value) {
-      await $fetch(`/api/companies/${editingCompanyId.value}`, {
-        method: 'PUT',
-        body: payload,
-      })
-      toast.add({
-        color: 'success',
-        title: locale.value === 'en' ? 'Company updated.' : 'Unternehmen aktualisiert.',
-      })
-    } else {
-      await $fetch('/api/companies', { method: 'POST', body: payload })
-      toast.add({
-        color: 'success',
-        title: locale.value === 'en' ? 'Company created.' : 'Unternehmen angelegt.',
-      })
-    }
-    companyModalOpen.value = false
-    await loadDirectory()
-  } catch (err) {
-    const e = err as { data?: { message?: string }; message?: string }
-    toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Save failed' })
-  } finally {
-    savingCompany.value = false
-  }
 }
 </script>
 
@@ -623,11 +323,15 @@ async function submitCompany() {
           color="neutral"
           variant="outline"
           icon="i-lucide-building-2"
-          @click="openCreateCompany"
+          @click="modalsRef?.openCreateCompany()"
         >
           {{ t('directory.newCompany') }}
         </UButton>
-        <UButton class="btn-brand-gradient" icon="i-lucide-plus" @click="openCreateUser">
+        <UButton
+          class="btn-brand-gradient"
+          icon="i-lucide-plus"
+          @click="modalsRef?.openCreateUser()"
+        >
           {{ t('directory.newUser') }}
         </UButton>
       </template>
@@ -867,10 +571,6 @@ async function submitCompany() {
               <div class="shimmer-bar h-3 w-1/3 rounded-full" />
             </div>
           </div>
-          <div class="grid grid-cols-2 gap-2">
-            <div class="shimmer-bar h-12 rounded-2xl" />
-            <div class="shimmer-bar h-12 rounded-2xl" />
-          </div>
         </div>
       </div>
 
@@ -1033,7 +733,7 @@ async function submitCompany() {
                 icon="i-lucide-pencil"
                 class="rounded-full"
                 :aria-label="t('common.edit')"
-                @click="openEditCompany(comp)"
+                @click="modalsRef?.openEditCompany(comp)"
               />
               <UButton
                 color="error"
@@ -1056,7 +756,8 @@ async function submitCompany() {
         :users="filteredUsers"
         :loading="loading"
         :current-user-id="user?.id ?? ''"
-        @edit-user="openEditUser"
+        @edit-user="(acc) => modalsRef?.openEditUser(acc)"
+        @send-invite="sendUserInvite"
         @toggle-status="toggleUserStatus"
         @delete-user="promptDeleteUser"
       />
@@ -1064,141 +765,13 @@ async function submitCompany() {
 
     <!-- Admin All Files Bento Grid -->
     <template v-else-if="activeTab === 'files' && isAdmin">
-      <div v-if="loading" class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-        <div v-for="n in 6" :key="n" class="tone-slate surface-bento space-y-3 rounded-3xl p-5">
-          <div class="flex items-center gap-3">
-            <div class="shimmer-bar size-10 shrink-0 rounded-full" />
-            <div class="flex-1 space-y-2">
-              <div class="shimmer-bar h-4 w-3/4 rounded-full" />
-              <div class="shimmer-bar h-3 w-1/2 rounded-full" />
-            </div>
-          </div>
-          <div class="grid grid-cols-2 gap-2">
-            <div class="shimmer-bar h-11 rounded-2xl" />
-            <div class="shimmer-bar h-11 rounded-2xl" />
-          </div>
-        </div>
-      </div>
-
-      <EmptyStateCard
-        v-else-if="filteredFiles.length === 0"
-        icon="i-lucide-folder-open"
-        :title="t('directory.noFiles')"
-        tone="yellow"
+      <DirectoryFilesGrid
+        :files="filteredFiles"
+        :loading="loading"
+        @preview="openFilePreview"
+        @edit="(file) => modalsRef?.openEditFile(file)"
+        @delete="promptDeleteFile"
       />
-
-      <div
-        v-else
-        role="region"
-        :aria-label="t('directory.tabFiles')"
-        class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3"
-      >
-        <article
-          v-for="file in filteredFiles"
-          :key="file.id"
-          :class="`tone-${fileCategoryTone(file.category)}`"
-          class="surface-bento surface-bento-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
-        >
-          <span
-            class="pointer-events-none absolute -top-10 -right-10 size-28 rounded-full opacity-18 blur-2xl"
-            style="background: var(--tone)"
-            aria-hidden="true"
-          />
-
-          <div class="relative flex items-start justify-between gap-3">
-            <div class="flex min-w-0 items-start gap-3">
-              <ToneAvatarOrb
-                icon="i-lucide-file-text"
-                :tone="fileCategoryTone(file.category)"
-                size="md"
-              />
-              <div class="min-w-0">
-                <div class="truncate font-semibold text-[var(--lum-fg)]">
-                  {{ file.label || file.originalName }}
-                </div>
-                <div
-                  v-if="file.label && file.label !== file.originalName"
-                  class="font-mono-num truncate text-xs text-[var(--lum-muted)]"
-                >
-                  {{ file.originalName }}
-                </div>
-              </div>
-            </div>
-            <UBadge
-              :color="fileCategoryColor(file.category)"
-              variant="subtle"
-              size="sm"
-              class="shrink-0 rounded-full"
-            >
-              {{ fileCategoryLabel(file.category) }}
-            </UBadge>
-          </div>
-
-          <div class="relative grid grid-cols-2 gap-2">
-            <div class="lum-subtile col-span-2 rounded-2xl p-2.5">
-              <div
-                class="text-[10px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
-              >
-                {{ locale === 'en' ? 'Owner' : 'Eigentümer' }}
-              </div>
-              <div class="mt-0.5 truncate text-xs font-semibold text-[var(--lum-fg)]">
-                {{ file.ownerName }}
-              </div>
-            </div>
-            <div class="lum-subtile rounded-2xl p-2.5">
-              <div
-                class="text-[10px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
-              >
-                {{ locale === 'en' ? 'Size' : 'Größe' }}
-              </div>
-              <div class="font-mono-num mt-0.5 text-xs font-bold text-[var(--lum-fg)]">
-                {{ formatSize(file.sizeBytes) }}
-              </div>
-            </div>
-            <div class="lum-subtile rounded-2xl p-2.5">
-              <div
-                class="text-[10px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
-              >
-                {{ t('common.date') }}
-              </div>
-              <div class="font-mono-num mt-0.5 text-xs font-bold text-[var(--lum-fg)]">
-                {{ file.createdAt.slice(0, 10) }}
-              </div>
-            </div>
-          </div>
-
-          <div class="relative flex items-center justify-end gap-1.5 pt-0.5">
-            <UButton
-              color="primary"
-              variant="soft"
-              size="sm"
-              icon="i-lucide-eye"
-              class="rounded-full"
-              :aria-label="t('materials.preview')"
-              @click="openFilePreview(file)"
-            />
-            <UButton
-              :to="`/api/files/${file.id}`"
-              external
-              color="neutral"
-              variant="soft"
-              size="sm"
-              icon="i-lucide-download"
-              class="rounded-full"
-              :aria-label="t('common.download')"
-            />
-            <UButton
-              color="error"
-              variant="soft"
-              size="sm"
-              icon="i-lucide-trash-2"
-              class="rounded-full"
-              :aria-label="t('common.delete')"
-              @click="promptDeleteFile(file)"
-            />
-          </div>
-        </article>
-      </div>
     </template>
 
     <FilePreviewModal v-model:open="previewOpen" :file="previewFile" />
@@ -1249,185 +822,12 @@ async function submitCompany() {
       @updated="loadDirectory"
     />
 
-    <!-- Create / Edit User Modal -->
-    <UModal
-      v-model:open="userModalOpen"
-      :title="
-        editingUserId
-          ? locale === 'en'
-            ? 'Edit account'
-            : 'Account bearbeiten'
-          : t('directory.newUser')
-      "
-    >
-      <template #body>
-        <form class="space-y-4" @submit.prevent="submitCreateUser">
-          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <UFormField :label="t('common.name')" required>
-              <UInput v-model="newUser.name" class="w-full" required />
-            </UFormField>
-            <UFormField :label="t('common.email')" required>
-              <UInput v-model="newUser.email" type="email" class="w-full" required />
-            </UFormField>
-          </div>
-          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <UFormField :label="locale === 'en' ? 'Role' : 'Rolle'" required>
-              <USelect
-                v-model="newUser.role"
-                :items="roleOptions"
-                value-key="value"
-                :disabled="editingUserId === user?.id"
-                class="w-full"
-              />
-            </UFormField>
-            <UFormField
-              :label="
-                editingUserId
-                  ? locale === 'en'
-                    ? 'New password (optional)'
-                    : 'Neues Passwort (optional)'
-                  : t('auth.passwordLabel')
-              "
-              :required="!editingUserId"
-            >
-              <UInput
-                v-model="newUser.password"
-                type="password"
-                :minlength="editingUserId && !newUser.password ? undefined : 8"
-                :placeholder="
-                  editingUserId
-                    ? locale === 'en'
-                      ? 'Leave blank to keep'
-                      : 'Leer lassen zum Behalten'
-                    : ''
-                "
-                class="w-full"
-                :required="!editingUserId"
-              />
-            </UFormField>
-          </div>
-
-          <UFormField v-if="newUser.role === 'company'" :label="t('courses.company')" required>
-            <USelect
-              v-model="newUser.companyId"
-              :items="companySelectItems"
-              value-key="value"
-              class="w-full"
-            />
-          </UFormField>
-
-          <UFormField :label="locale === 'en' ? 'Short bio' : 'Kurzbeschreibung'">
-            <UTextarea v-model="newUser.bio" :rows="2" class="w-full" />
-          </UFormField>
-
-          <template v-if="newUser.role === 'lecturer' && !editingUserId">
-            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <UFormField :label="t('directory.headline')">
-                <UInput v-model="newUser.headline" class="w-full" />
-              </UFormField>
-              <UFormField :label="t('common.phone')">
-                <UInput v-model="newUser.phone" class="w-full" />
-              </UFormField>
-            </div>
-            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <UFormField :label="t('courses.payoutRule')">
-                <USelect
-                  v-model="newUser.payoutMode"
-                  :items="payoutOptions"
-                  value-key="value"
-                  class="w-full"
-                />
-              </UFormField>
-              <UFormField
-                :label="
-                  newUser.payoutMode === 'percent'
-                    ? t('courses.payoutPercent')
-                    : newUser.payoutMode === 'daily'
-                      ? t('courses.payoutDaily')
-                      : t('courses.payoutFixed')
-                "
-              >
-                <UInput v-model="newUser.payoutRaw" class="font-mono-num w-full" />
-              </UFormField>
-            </div>
-          </template>
-        </form>
-      </template>
-      <template #footer>
-        <div class="flex w-full justify-end gap-2">
-          <UButton color="neutral" variant="outline" @click="userModalOpen = false">
-            {{ t('common.cancel') }}
-          </UButton>
-          <UButton color="primary" :loading="savingUser" @click="submitCreateUser">
-            {{ editingUserId ? t('common.save') : t('common.create') }}
-          </UButton>
-        </div>
-      </template>
-    </UModal>
-
-    <!-- Create / Edit Company Modal -->
-    <UModal
-      v-model:open="companyModalOpen"
-      :title="editingCompanyId ? t('common.edit') : t('directory.newCompany')"
-    >
-      <template #body>
-        <div class="space-y-4">
-          <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <UFormField label="Code" required>
-              <UInput v-model="companyForm.code" class="font-mono-num w-full uppercase" required />
-            </UFormField>
-            <UFormField :label="t('common.name')" required class="sm:col-span-2">
-              <UInput v-model="companyForm.name" class="w-full" required />
-            </UFormField>
-          </div>
-          <UFormField :label="t('common.description')">
-            <UTextarea v-model="companyForm.description" :rows="2" class="w-full" />
-          </UFormField>
-          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <UFormField :label="t('directory.labelTone')">
-              <USelect
-                v-model="companyForm.labelTone"
-                :items="toneOptions"
-                value-key="value"
-                class="w-full"
-              />
-            </UFormField>
-            <UFormField :label="t('directory.contactPerson')" required>
-              <UInput v-model="companyForm.contactPerson" class="w-full" required />
-            </UFormField>
-          </div>
-          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <UFormField :label="t('common.email')" required>
-              <UInput v-model="companyForm.contactEmail" type="email" class="w-full" required />
-            </UFormField>
-            <UFormField :label="t('common.phone')">
-              <UInput v-model="companyForm.phone" class="w-full" />
-            </UFormField>
-          </div>
-          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <UFormField :label="t('common.website')">
-              <UInput v-model="companyForm.website" type="url" class="w-full" />
-            </UFormField>
-            <UFormField :label="t('common.address')">
-              <UInput v-model="companyForm.address" class="w-full" />
-            </UFormField>
-          </div>
-          <UCheckbox
-            v-model="companyForm.defaultHasCredentials"
-            :label="t('directory.defaultCredentials')"
-          />
-        </div>
-      </template>
-      <template #footer>
-        <div class="flex w-full justify-end gap-2">
-          <UButton color="neutral" variant="outline" @click="companyModalOpen = false">
-            {{ t('common.cancel') }}
-          </UButton>
-          <UButton color="primary" :loading="savingCompany" @click="submitCompany">
-            {{ editingCompanyId ? t('common.save') : t('common.create') }}
-          </UButton>
-        </div>
-      </template>
-    </UModal>
+    <DirectoryAccountModals
+      ref="modalsRef"
+      :companies="companies"
+      :courses="allCourses"
+      :current-user-id="user?.id ?? ''"
+      @saved="loadDirectory"
+    />
   </div>
 </template>

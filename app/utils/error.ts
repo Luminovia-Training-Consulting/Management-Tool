@@ -1,0 +1,240 @@
+export type ErrorLocale = 'de' | 'en'
+
+interface ApiErrorIssue {
+  path?: Array<string | number>
+  message?: string
+}
+
+interface ApiErrorShape {
+  statusCode?: number
+  statusMessage?: string
+  message?: string
+  data?: {
+    statusCode?: number
+    statusMessage?: string
+    message?: string
+    code?: string
+    issues?: ApiErrorIssue[]
+    data?: {
+      code?: string
+      issues?: ApiErrorIssue[]
+    }
+  }
+}
+
+const CODE_MESSAGES: Record<string, { de: string; en: string }> = {
+  CALENDAR_OVERLAP: {
+    de: 'Terminüberschneidung: In diesem Zeitraum bist du bereits für einen anderen Kurs eingeplant.',
+    en: 'Calendar overlap: You are already assigned to another course during this period.',
+  },
+  DELETE_DEADLINE_PASSED: {
+    de: 'Löschfrist überschritten: Ein veröffentlichter oder vergebener Kurs kann nur bis 14 Tage vor Start gelöscht werden.',
+    en: 'Delete deadline passed: Published or assigned courses can only be deleted at least 14 days before start.',
+  },
+  CANCEL_DEADLINE_PASSED: {
+    de: 'Absagefrist überschritten: Eine Absage ist nur bis 7 Tage vor Kursstart möglich.',
+    en: 'Cancellation deadline passed: Courses can only be cancelled at least 7 days before start.',
+  },
+  EMAIL_EXISTS: {
+    de: 'Diese E-Mail-Adresse ist bereits vergeben.',
+    en: 'This email address is already in use.',
+  },
+  COMPANY_REQUIRED: {
+    de: 'Für einen Unternehmens-Account muss ein Unternehmen ausgewählt werden.',
+    en: 'Please select a company for a company account.',
+  },
+  ACCOUNT_LOCKED: {
+    de: 'Dieses Konto ist gesperrt. Bitte wende dich an das Management.',
+    en: 'This account is locked. Please contact management.',
+  },
+  VALIDATION_ERROR: {
+    de: 'Bitte prüfe die markierten Eingaben auf Vollständigkeit und Format.',
+    en: 'Please check the entered fields for completeness and valid format.',
+  },
+  SMTP_SEND_FAILED: {
+    de: 'SMTP-Versand fehlgeschlagen. Bitte prüfe Host, Port, Verschlüsselung und Zugangsdaten.',
+    en: 'SMTP delivery failed. Please check host, port, encryption, and credentials.',
+  },
+  SMTP_NOT_CONFIGURED: {
+    de: 'Kein SMTP-Server konfiguriert. Bitte trage zuerst einen SMTP-Host ein.',
+    en: 'No SMTP server configured. Please enter an SMTP host first.',
+  },
+  CONFIRMATION_MISMATCH: {
+    de: 'Die Bestätigung stimmt nicht exakt mit dem geforderten Text überein.',
+    en: 'Confirmation text does not match the required phrase.',
+  },
+  INVITE_EXPIRED: {
+    de: 'Dieser Einladungslink ist ungültig, wurde bereits verwendet oder ist abgelaufen.',
+    en: 'This invitation link is invalid, already used, or has expired.',
+  },
+  INVALID_CURRENT_PASSWORD: {
+    de: 'Das aktuelle Passwort ist nicht korrekt.',
+    en: 'Your current password is incorrect.',
+  },
+  CANNOT_DEMOTE_SELF: {
+    de: 'Du kannst deinem eigenen Management-Konto nicht die Admin-Rolle entziehen.',
+    en: 'You cannot remove the admin role from your own account.',
+  },
+  CANNOT_DELETE_SELF: {
+    de: 'Du kannst dein eigenes angemeldetes Konto nicht löschen.',
+    en: 'You cannot delete your own signed-in account.',
+  },
+  CANNOT_DEACTIVATE_SELF: {
+    de: 'Du kannst dein eigenes angemeldetes Konto nicht sperren.',
+    en: 'You cannot lock your own signed-in account.',
+  },
+  FORBIDDEN: {
+    de: 'Fehlende Berechtigung für diese Aktion.',
+    en: 'You do not have permission to perform this action.',
+  },
+  UNAUTHORIZED: {
+    de: 'Sitzung abgelaufen oder nicht angemeldet. Bitte melde dich erneut an.',
+    en: 'Session expired or not signed in. Please sign in again.',
+  },
+  INVALID_CREDENTIALS: {
+    de: 'E-Mail-Adresse oder Passwort ist nicht korrekt.',
+    en: 'Invalid email address or password.',
+  },
+  NOT_FOUND: {
+    de: 'Der angeforderte Eintrag wurde nicht gefunden.',
+    en: 'The requested record was not found.',
+  },
+  USER_NOT_FOUND: {
+    de: 'Benutzerkonto wurde nicht gefunden.',
+    en: 'User account was not found.',
+  },
+  COMPANY_NOT_FOUND: {
+    de: 'Unternehmen wurde nicht gefunden.',
+    en: 'Company was not found.',
+  },
+  COURSE_NOT_FOUND: {
+    de: 'Kurs wurde nicht gefunden.',
+    en: 'Course was not found.',
+  },
+  INVOICE_NOT_FOUND: {
+    de: 'Rechnung wurde nicht gefunden.',
+    en: 'Invoice was not found.',
+  },
+  FILE_NOT_FOUND: {
+    de: 'Datei wurde nicht gefunden.',
+    en: 'File was not found.',
+  },
+  TICKET_NOT_FOUND: {
+    de: 'Support-Ticket wurde nicht gefunden.',
+    en: 'Support ticket was not found.',
+  },
+  LECTURER_BLOCKED: {
+    de: 'Du bist für dieses Unternehmen derzeit gesperrt und kannst den Kurs nicht übernehmen.',
+    en: 'You are currently blocked by this company and cannot claim this course.',
+  },
+  COURSE_ALREADY_ASSIGNED: {
+    de: 'Dieser Kurs wurde bereits an einen anderen Dozenten vergeben.',
+    en: 'This course has already been assigned to another lecturer.',
+  },
+  DUPLICATE_CODE: {
+    de: 'Dieser Code wird bereits verwendet. Bitte wähle einen eindeutigen Code.',
+    en: 'This code is already in use. Please choose a unique code.',
+  },
+}
+
+const FIELD_LABELS: Record<string, { de: string; en: string }> = {
+  email: { de: 'E-Mail', en: 'Email' },
+  name: { de: 'Name', en: 'Name' },
+  password: { de: 'Passwort', en: 'Password' },
+  currentPassword: { de: 'Aktuelles Passwort', en: 'Current password' },
+  newPassword: { de: 'Neues Passwort', en: 'New password' },
+  title: { de: 'Titel', en: 'Title' },
+  subject: { de: 'Betreff', en: 'Subject' },
+  body: { de: 'Nachricht', en: 'Message' },
+  smtpHost: { de: 'SMTP-Host', en: 'SMTP host' },
+  smtpPort: { de: 'SMTP-Port', en: 'SMTP port' },
+  smtpFrom: { de: 'Absender-E-Mail', en: 'From email' },
+  to: { de: 'Empfänger-E-Mail', en: 'Recipient email' },
+  invoiceNumber: { de: 'Rechnungsnummer', en: 'Invoice number' },
+  amountCents: { de: 'Betrag', en: 'Amount' },
+  stars: { de: 'Sterne', en: 'Stars' },
+  comment: { de: 'Kommentar', en: 'Comment' },
+  confirmation: { de: 'Bestätigung', en: 'Confirmation' },
+}
+
+export function extractApiErrorCode(err: unknown): string | undefined {
+  const e = err as ApiErrorShape | null | undefined
+  return e?.data?.code ?? e?.data?.data?.code
+}
+
+function formatIssueList(issues: ApiErrorIssue[], locale: ErrorLocale): string | null {
+  const parts = issues
+    .slice(0, 3)
+    .map((issue) => {
+      const pathKey = issue.path && issue.path.length > 0 ? String(issue.path[0]) : ''
+      const label = pathKey ? (FIELD_LABELS[pathKey]?.[locale] ?? pathKey) : ''
+      const msg = issue.message?.trim()
+      if (label && msg) return `${label}: ${msg}`
+      return msg || label
+    })
+    .filter(Boolean)
+  return parts.length > 0 ? parts.join(' · ') : null
+}
+
+export function formatApiError(err: unknown, locale: ErrorLocale = 'de'): string {
+  const e = err as ApiErrorShape | null | undefined
+  const code = extractApiErrorCode(err)
+  const serverMsg = (e?.data?.message ?? e?.data?.statusMessage ?? '').trim()
+  const issues = e?.data?.issues ?? e?.data?.data?.issues
+
+  if (code === 'VALIDATION_ERROR' && Array.isArray(issues) && issues.length > 0) {
+    const formatted = formatIssueList(issues, locale)
+    if (formatted) return formatted
+  }
+
+  // Keep detailed SMTP diagnosis from server when present.
+  if (code === 'SMTP_SEND_FAILED' && serverMsg) {
+    return serverMsg
+  }
+
+  if (code && CODE_MESSAGES[code]) {
+    const mapped = CODE_MESSAGES[code][locale]
+    if (code === 'CALENDAR_OVERLAP' && serverMsg && !serverMsg.includes(mapped)) {
+      return `${mapped} (${serverMsg})`
+    }
+    return mapped
+  }
+
+  if (Array.isArray(issues) && issues.length > 0) {
+    const formatted = formatIssueList(issues, locale)
+    if (formatted) return formatted
+  }
+
+  if (serverMsg && !/^fetch failed$/i.test(serverMsg)) {
+    return serverMsg
+  }
+
+  const status = e?.statusCode ?? e?.data?.statusCode
+  if (status === 401) {
+    return (
+      CODE_MESSAGES.UNAUTHORIZED?.[locale] ??
+      (locale === 'en' ? 'Authentication required.' : 'Bitte melde dich an.')
+    )
+  }
+  if (status === 403) {
+    return (
+      CODE_MESSAGES.FORBIDDEN?.[locale] ??
+      (locale === 'en' ? 'Access denied.' : 'Zugriff verweigert.')
+    )
+  }
+  if (status === 404) {
+    return CODE_MESSAGES.NOT_FOUND?.[locale] ?? (locale === 'en' ? 'Not found.' : 'Nicht gefunden.')
+  }
+  if (status && status >= 500) {
+    return locale === 'en'
+      ? 'A server error occurred. Please try again in a moment.'
+      : 'Ein Serverfehler ist aufgetreten. Bitte versuche es gleich erneut.'
+  }
+
+  if (e?.statusMessage?.trim()) return e.statusMessage.trim()
+  if (e?.message?.trim() && !/^\[[A-Z]+\]/.test(e.message.trim())) return e.message.trim()
+
+  return locale === 'en'
+    ? 'The request could not be completed. Please try again.'
+    : 'Die Anfrage konnte nicht verarbeitet werden. Bitte versuche es erneut.'
+}

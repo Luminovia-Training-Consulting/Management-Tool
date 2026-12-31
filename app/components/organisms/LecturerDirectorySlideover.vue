@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { euroToCentsSchema, type LuminoviaTone, type PayoutModeType } from '#shared/schemas/common'
 import { formatPayoutRule } from '#shared/utils/money'
+import type { LecturerRatingItem } from '~/components/organisms/LecturerRatingsSection.vue'
 
 export interface DirectoryCompanyOption {
   id: string
@@ -9,15 +10,7 @@ export interface DirectoryCompanyOption {
   labelTone: LuminoviaTone
 }
 
-interface LecturerRating {
-  id: string
-  companyId: string | null
-  courseId: string | null
-  authorName: string
-  stars: number
-  comment: string
-  createdAt: string
-}
+type LecturerRating = LecturerRatingItem
 
 interface LecturerFile {
   id: string
@@ -108,11 +101,6 @@ const profileForm = reactive({
   city: '',
   website: '',
 })
-
-// Rating form
-const ratingStars = ref(5)
-const ratingComment = ref('')
-const savingRating = ref(false)
 
 // Block form
 const blockCompanyId = ref<string>('')
@@ -330,49 +318,6 @@ async function savePayoutRule() {
     toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Save failed' })
   } finally {
     savingPayout.value = false
-  }
-}
-
-async function submitRating() {
-  if (!detail.value || !ratingComment.value.trim()) return
-  savingRating.value = true
-  try {
-    await $fetch('/api/ratings', {
-      method: 'POST',
-      body: {
-        lecturerId: detail.value.id,
-        stars: ratingStars.value,
-        comment: ratingComment.value.trim(),
-      },
-    })
-    ratingComment.value = ''
-    ratingStars.value = 5
-    toast.add({
-      color: 'success',
-      title: locale.value === 'en' ? 'Rating saved.' : 'Bewertung gespeichert.',
-    })
-    await fetchDetail()
-    emit('updated')
-  } catch (err) {
-    const e = err as { data?: { message?: string }; message?: string }
-    toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Failed to save rating' })
-  } finally {
-    savingRating.value = false
-  }
-}
-
-async function removeRating(ratingId: string) {
-  try {
-    await $fetch(`/api/ratings/${ratingId}`, { method: 'DELETE' })
-    toast.add({
-      color: 'success',
-      title: locale.value === 'en' ? 'Rating deleted.' : 'Bewertung gelöscht.',
-    })
-    await fetchDetail()
-    emit('updated')
-  } catch (err) {
-    const e = err as { data?: { message?: string }; message?: string }
-    toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Delete failed' })
   }
 }
 
@@ -877,71 +822,17 @@ async function unblockForCompany(companyId: string) {
           </div>
         </div>
 
-        <!-- Ratings List & Add Rating -->
-        <div class="space-y-3">
-          <h3 class="font-display text-sm font-bold text-[var(--lum-fg)]">
-            {{ t('directory.ratingsHeading') }}
-          </h3>
-
-          <div
-            v-if="isAdmin || isCompany"
-            class="space-y-2.5 rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)] p-3.5"
-          >
-            <div class="text-xs font-semibold text-[var(--lum-fg)]">
-              {{ t('directory.addRating') }}
-            </div>
-            <StarRatingInput v-model="ratingStars" />
-            <UTextarea
-              v-model="ratingComment"
-              :rows="2"
-              class="w-full"
-              :placeholder="t('directory.commentLabel')"
-            />
-            <div class="flex justify-end">
-              <UButton
-                color="primary"
-                size="sm"
-                icon="i-lucide-star"
-                :disabled="!ratingComment.trim()"
-                :loading="savingRating"
-                @click="submitRating"
-              >
-                {{ t('directory.addRating') }}
-              </UButton>
-            </div>
-          </div>
-
-          <p v-if="detail.ratings.length === 0" class="text-xs text-[var(--lum-muted)]">
-            {{ t('directory.noRatings') }}
-          </p>
-          <div v-else class="space-y-2">
-            <div
-              v-for="r in detail.ratings"
-              :key="r.id"
-              class="rounded-xl border border-[var(--lum-hairline)] bg-[var(--lum-surface)] p-3"
-            >
-              <div class="flex items-start justify-between gap-2">
-                <div class="space-y-1">
-                  <StarRatingInput :model-value="r.stars" readonly size="sm" />
-                  <div class="text-[11px] font-medium text-[var(--lum-muted)]">
-                    {{ r.authorName }} ·
-                    <span class="font-mono-num">{{ r.createdAt.slice(0, 10) }}</span>
-                  </div>
-                </div>
-                <UButton
-                  v-if="isAdmin || (isCompany && r.companyId === user?.companyId)"
-                  color="error"
-                  variant="ghost"
-                  size="xs"
-                  icon="i-lucide-trash-2"
-                  :aria-label="t('common.delete')"
-                  @click="removeRating(r.id)"
-                />
-              </div>
-              <p class="mt-2 text-xs leading-relaxed text-[var(--lum-fg)]">{{ r.comment }}</p>
-            </div>
-          </div>
-        </div>
+        <!-- Ratings List, Add, Edit & Delete -->
+        <LecturerRatingsSection
+          :lecturer-id="detail.id"
+          :ratings="detail.ratings"
+          @updated="
+            async () => {
+              await fetchDetail()
+              emit('updated')
+            }
+          "
+        />
       </div>
     </template>
 

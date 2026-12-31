@@ -44,6 +44,7 @@ export interface AuditLogDto {
   actorUserId: string | null
   actorEmail: string
   actorRole: string
+  actorAvatarFileId: string | null
   action: string
   entityType: string
   entityId: string
@@ -190,11 +191,20 @@ export function listAuditLogs(
     .limit(boundedLimit)
     .all()
 
+  const avatarMap = new Map(
+    db
+      .select({ id: users.id, avatarFileId: users.avatarFileId })
+      .from(users)
+      .all()
+      .map((u) => [u.id, u.avatarFileId ?? null]),
+  )
+
   return rows.map((row) => ({
     id: row.id,
     actorUserId: row.actorUserId,
     actorEmail: row.actorEmail,
     actorRole: row.actorRole,
+    actorAvatarFileId: row.actorUserId ? (avatarMap.get(row.actorUserId) ?? null) : null,
     action: row.action,
     entityType: row.entityType,
     entityId: row.entityId,

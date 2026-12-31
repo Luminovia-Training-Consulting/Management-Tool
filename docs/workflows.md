@@ -118,7 +118,12 @@ Der Scheduler (`jobs:flush` / 30s-Laufzeitprüfung) identifiziert zugewiesene Ku
   - Status-Workflow: `open` → `in_progress` → `resolved` → `closed`.
   - Rückmeldungen und Statuswechsel laufen im Thread und benachrichtigen per Outbox-E-Mail.
 - **Zweisprachiges Wiki (`wiki_articles`):** Artikel besitzen parallele `DE`/`EN`-Felder (`titleDe`/`titleEn`, `summaryDe`/`summaryEn`, `bodyDe`/`bodyEn`) in den Kategorien `workflow`, `lecturers`, `companies`, `billing` und `import_export`.
-- **Unveränderliche Audit-Logs (`audit_logs`):** Alle Buchungen, Kursabschlüsse, Stornos, Sperren, Vergütungsänderungen, Rechnungsstatuswechsel, Importe/Exporte und Benutzerverwaltungsaktionen werden append-only mit Akteur, Rolle, Entität, Zusammenfassung und UTC-Zeitstempel gespeichert.
+- **Admin-Einstellungen (`/settings`), RAM-Einladungslinks (`/activate`) & Passwortwechsel (`/profile`):**
+  - Unter **`/settings`** pflegt das Management `system_settings` (SMTP-Relay inkl. Live-Testmail `POST /api/admin/settings/smtp-test`, Standard-Sprache/`colorMode`, optionales Startpasswort) sowie den geschützten Datensatz-Reset (`POST /api/admin/dataset/reset`, exakte Eingabe **`RESET LUMINOVIA`**).
+  - Neue Benutzer können ohne Passwort angelegt oder über **`POST /api/users/:id/invite`** erneut eingeladen werden: Ein **einmaliger, 72 Stunden gültiger RAM-Einladungstoken** führt auf **`/activate?token=...`**, wo das Passwort per Argon2id gesetzt und die Session automatisch eröffnet wird.
+  - Angemeldete Benutzer aller Rollen ändern ihr eigenes Passwort unter **`/profile`** (`POST /api/profile/password`), wobei `sessionVersion` erhöht und das aktive Cookie neu versiegelt wird.
+  - Das TypeScript-CLI **`bun run cms`** ([`scripts/cms.ts`](../scripts/cms.ts)) unterstützt `--json` sowie lokalen DAO- und Remote-HTTP-Modus (`--url`).
+- **Unveränderliche Audit-Logs (`audit_logs`):** Alle Buchungen, Kursabschlüsse, Stornos, Sperren, Vergütungsänderungen, Rechnungsstatuswechsel, Einstellungsänderungen, Datensatz-Resets, Importe/Exporte und Benutzerverwaltungsaktionen werden append-only mit Akteur, Rolle, Entität, Zusammenfassung und UTC-Zeitstempel gespeichert.
 
 ---
 

@@ -122,12 +122,45 @@ describe('AGENTS.md Invariant #2: strict DAO boundary', () => {
           const lineCount = readFileSync(fullPath, 'utf8').split('\n').length
           expect(
             lineCount,
-            `File ${fullPath} exceeds 1,800 lines (${lineCount}); split into focused modules`,
-          ).toBeLessThanOrEqual(1800)
+            `File ${fullPath} exceeds 1,000 lines (${lineCount}); split into focused modules`,
+          ).toBeLessThanOrEqual(1000)
         }
       }
     }
     checkMaxLines('server')
     checkMaxLines('app')
+  })
+
+  test('dockerignore, app hygiene, and zero seedInitialDatabase in server/', () => {
+    expect(existsSync('.dockerignore')).toBe(true)
+    const dockerignore = readFileSync('.dockerignore', 'utf8')
+      .split('\n')
+      .map((line) => line.trim())
+    expect(dockerignore).toContain('data')
+    expect(dockerignore).toContain('.git')
+
+    const findGitkeep = (dir: string): string[] => {
+      if (!existsSync(dir)) return []
+      const out: string[] = []
+      for (const entry of readdirSync(dir)) {
+        const fullPath = join(dir, entry)
+        if (statSync(fullPath).isDirectory()) {
+          out.push(...findGitkeep(fullPath))
+        } else if (entry === '.gitkeep') {
+          out.push(fullPath)
+        }
+      }
+      return out
+    }
+    expect(findGitkeep('app')).toEqual([])
+
+    const serverFiles = collectFiles('server')
+    for (const file of serverFiles) {
+      const source = readFileSync(file, 'utf8')
+      expect(
+        source.includes('seedInitialDatabase'),
+        `Forbidden seedInitialDatabase reference found in ${file}`,
+      ).toBe(false)
+    }
   })
 })

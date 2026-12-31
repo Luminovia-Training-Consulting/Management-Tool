@@ -1,41 +1,17 @@
 <script setup lang="ts">
+import { formatApiError } from '~/utils/error'
+
 definePageMeta({
   layout: 'auth',
 })
 
 const { locale, t } = useLocale()
 const { refreshSession } = useAuthSession()
-const runtimeConfig = useRuntimeConfig()
-const showDemoAccounts = computed(() => Boolean(runtimeConfig.public.showDemoAccounts))
 
 const email = ref('')
 const password = ref('')
 const loading = ref(false)
 const errorMsg = ref<string | null>(null)
-
-const DEMO_ACCOUNTS = computed(() => [
-  {
-    email: 'admin@luminovia.de',
-    label: t('auth.demoAdmin'),
-    role: 'admin' as const,
-    tone: 'blue' as const,
-    icon: 'i-lucide-shield',
-  },
-  {
-    email: 'dozent@luminovia.de',
-    label: t('auth.demoLecturer'),
-    role: 'lecturer' as const,
-    tone: 'mint' as const,
-    icon: 'i-lucide-graduation-cap',
-  },
-  {
-    email: 'cbw@luminovia.de',
-    label: t('auth.demoCompany'),
-    role: 'company' as const,
-    tone: 'lilac' as const,
-    icon: 'i-lucide-building-2',
-  },
-])
 
 async function submitLogin() {
   if (!email.value.trim() || !password.value) return
@@ -52,26 +28,18 @@ async function submitLogin() {
     await refreshSession()
     await navigateTo('/')
   } catch (err) {
-    const e = err as {
-      statusCode?: number
-      data?: { message?: string; statusMessage?: string; data?: { code?: string } }
-    }
-    if (e?.statusCode === 403 || e?.data?.data?.code === 'ACCOUNT_LOCKED') {
+    const e = err as { statusCode?: number; data?: { code?: string; data?: { code?: string } } }
+    const code = e?.data?.code ?? e?.data?.data?.code
+    if (e?.statusCode === 403 || code === 'ACCOUNT_LOCKED') {
       errorMsg.value = t('auth.accountLocked')
     } else if (e?.statusCode === 401) {
       errorMsg.value = t('auth.invalidCredentials')
     } else {
-      errorMsg.value = e?.data?.message ?? e?.data?.statusMessage ?? t('auth.invalidCredentials')
+      errorMsg.value = formatApiError(err, locale.value)
     }
   } finally {
     loading.value = false
   }
-}
-
-async function quickLogin(demoEmail: string) {
-  email.value = demoEmail
-  password.value = 'Luminovia2027!'
-  await submitLogin()
 }
 </script>
 
@@ -109,7 +77,7 @@ async function quickLogin(demoEmail: string) {
           </p>
         </div>
 
-        <div class="grid grid-cols-3 gap-3 pb-6">
+        <div class="grid grid-cols-3 gap-3 pb-4">
           <div class="rounded-2xl border border-white/12 bg-white/8 p-3 backdrop-blur-sm">
             <div class="font-mono-num text-lg font-bold text-white">3</div>
             <div class="text-[11px] text-white/70">
@@ -131,7 +99,7 @@ async function quickLogin(demoEmail: string) {
         </div>
       </section>
 
-      <!-- Right: Login Form & Demo Accounts -->
+      <!-- Right: Clean Production Login Form -->
       <section
         class="flex flex-col justify-center gap-6 bg-[var(--lum-surface)] p-8 sm:p-10 lg:p-12"
       >
@@ -189,45 +157,21 @@ async function quickLogin(demoEmail: string) {
           </UButton>
         </form>
 
-        <div v-if="showDemoAccounts" class="space-y-3 border-t border-[var(--lum-hairline)] pt-5">
-          <div class="flex items-center justify-between text-xs">
-            <span class="font-semibold text-[var(--lum-muted)]">
-              {{ t('auth.demoAccounts') }}
-            </span>
-            <span class="font-mono-num text-[11px] text-[var(--lum-muted)]"> Luminovia2027! </span>
-          </div>
-
-          <div class="grid grid-cols-1 gap-2">
-            <button
-              v-for="acc in DEMO_ACCOUNTS"
-              :key="acc.email"
-              type="button"
-              :disabled="loading"
-              :class="`tone-${acc.tone}`"
-              class="flex w-full cursor-pointer items-center justify-between gap-3 rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)] px-3.5 py-2.5 text-left transition-all hover:border-[var(--tone)] hover:bg-[var(--lum-accent)]/35 focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)] focus-visible:outline-none disabled:opacity-60"
-              @click="quickLogin(acc.email)"
-            >
-              <div class="flex min-w-0 items-center gap-3">
-                <span
-                  class="lum-pill-tone grid size-9 shrink-0 place-items-center rounded-xl"
-                  aria-hidden="true"
-                >
-                  <UIcon :name="acc.icon" class="size-4" />
-                </span>
-                <div class="min-w-0">
-                  <div class="truncate text-xs font-bold text-[var(--lum-fg)]">
-                    {{ acc.label }}
-                  </div>
-                  <div class="font-mono-num truncate text-[11px] text-[var(--lum-muted)]">
-                    {{ acc.email }}
-                  </div>
-                </div>
-              </div>
-              <span class="shrink-0 text-[11px] font-semibold text-[var(--lum-primary)]">
-                {{ t('auth.fillAndSignIn') }}
-              </span>
-            </button>
-          </div>
+        <div
+          class="flex items-center gap-2 rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)] px-4 py-3 text-xs text-[var(--lum-muted)]"
+        >
+          <UIcon
+            name="i-lucide-shield-check"
+            class="size-4 shrink-0 text-[var(--lum-primary)]"
+            aria-hidden="true"
+          />
+          <span>
+            {{
+              locale === 'en'
+                ? 'Access is strictly role-based. New accounts receive a personal activation link by email.'
+                : 'Der Zugang ist rollenbasiert geschützt. Neue Konten erhalten einen persönlichen Aktivierungslink per E-Mail.'
+            }}
+          </span>
         </div>
       </section>
     </div>

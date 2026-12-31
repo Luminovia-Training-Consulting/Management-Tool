@@ -22,6 +22,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   editUser: [user: AccountUserRow]
+  sendInvite: [user: AccountUserRow]
   toggleStatus: [user: AccountUserRow]
   deleteUser: [user: AccountUserRow]
 }>()
@@ -150,6 +151,16 @@ function roleColor(role: UserRole): 'primary' | 'success' | 'info' {
         </span>
 
         <div class="flex items-center gap-1.5">
+          <UButton
+            color="primary"
+            variant="soft"
+            size="xs"
+            icon="i-lucide-mail"
+            class="rounded-full"
+            :title="locale === 'en' ? 'Send invite link' : 'Einladungslink senden'"
+            :aria-label="locale === 'en' ? 'Send invite link' : 'Einladungslink senden'"
+            @click="emit('sendInvite', acc)"
+          />
           <UButton
             color="neutral"
             variant="soft"

@@ -1,946 +1,681 @@
-import {
-  ACCESS_TYPES,
-  COURSE_PAYOUT_MODES,
-  COURSE_STATUSES,
-  FILE_CATEGORIES,
-  LUMINOVIA_TONES,
-  PAYOUT_MODES,
-  USER_ROLES,
-} from '../../shared/schemas/common'
-import { INVOICE_STATUSES } from '../../shared/schemas/finance'
-import {
-  EXPORT_ENTITIES,
-  IMPORT_EXPORT_SCHEMA_VERSION,
-  IMPORT_TARGET_MODES,
-  UNIVERSAL_IMPORT_ENTITIES,
-} from '../../shared/schemas/import-export'
-import {
-  TICKET_CATEGORIES,
-  TICKET_PRIORITIES,
-  TICKET_STATUSES,
-  WIKI_CATEGORIES,
-} from '../../shared/schemas/support'
+import * as oa from './openapi-schemas'
+import type { JsonObj } from './openapi-schemas'
 
-type JsonObj = Record<string, unknown>
-
-const SESSION_SECURITY = [{ sessionCookie: [] }]
-const JSON_CONTENT = (schema: JsonObj) => ({ 'application/json': { schema } })
-const ID_PARAM = { name: 'id', in: 'path', required: true, schema: { type: 'string' } }
-const ref = (name: string): JsonObj => ({ $ref: `#/components/schemas/${name}` })
-const arrOf = (name: string): JsonObj => ({ type: 'array', items: ref(name) })
-const err = (description: string) => ({ description, content: JSON_CONTENT(ref('ApiError')) })
-
-const ERR = {
-  400: err('Validation or bad request error'),
-  401: err('Authentication required'),
-  403: err('Insufficient role or tenant permissions'),
-  404: err('Resource not found'),
-  409: err('Domain state conflict (e.g., overlap, deadline, or uniqueness violation)'),
-} as const
-
-type ErrCode = keyof typeof ERR
-
-function q(name: string, schema: JsonObj, required = false, inLoc: 'query' | 'path' = 'query') {
-  return { name, in: inLoc, ...(required ? { required: true } : {}), schema }
-}
-
-function body(
-  properties: JsonObj,
-  opts: { required?: string[]; optional?: boolean } = {},
-): JsonObj {
-  return {
-    required: !opts.optional,
-    content: JSON_CONTENT({
-      type: 'object',
-      properties,
-      ...(opts.required ? { required: opts.required } : {}),
-    }),
-  }
-}
-
-function op(
-  tag: string,
-  summary: string,
-  opts: {
-    auth?: boolean | JsonObj[]
-    params?: JsonObj[]
-    req?: JsonObj
-    ok?: [string, string, JsonObj?]
-    errs?: ErrCode[]
-  } = {},
-): JsonObj {
-  const [okCode = '200', okDesc = 'Success', okSchema] = opts.ok ?? ['200', 'Success']
-  const responses: JsonObj = {
-    [okCode]: okSchema
-      ? { description: okDesc, content: JSON_CONTENT(okSchema) }
-      : { description: okDesc },
-  }
-  for (const code of opts.errs ?? []) {
-    responses[String(code)] = ERR[code]
-  }
-  const security =
-    opts.auth === false ? undefined : Array.isArray(opts.auth) ? opts.auth : SESSION_SECURITY
-  return {
-    tags: [tag],
-    summary,
-    ...(security ? { security } : {}),
-    ...(opts.params ? { parameters: opts.params } : {}),
-    ...(opts.req ? { requestBody: opts.req } : {}),
-    responses,
-  }
-}
-
-const multipartFile = {
-  required: true,
-  content: {
-    'multipart/form-data': {
-      schema: {
-        type: 'object',
-        properties: { file: { type: 'string', format: 'binary' } },
-        required: ['file'],
-      },
-    },
-  },
-}
-
-const statusPatchBody = body({ isActive: { type: 'boolean' } }, { required: ['isActive'] })
+const { ID_PARAM, arrOf, body, multipartFile, op, q, ref, statusPatchBody } = oa
+const S: JsonObj = { type: 'string' }
+const I: JsonObj = { type: 'integer' }
+const B: JsonObj = { type: 'boolean' }
+const NS: JsonObj = { type: ['string', 'null'] }
+const NI: JsonObj = { type: ['integer', 'null'] }
+const E = (vals: readonly string[]): JsonObj => ({ type: 'string', enum: [...vals] })
+const EM: JsonObj = { type: 'string', format: 'email' }
+const DT: JsonObj = { type: 'string', format: 'date-time' }
+const obj = (properties: JsonObj): JsonObj => ({ type: 'object', properties })
+const str = (minLength: number, maxLength: number): JsonObj => ({
+  type: 'string',
+  minLength,
+  maxLength,
+})
+const intRange = (minimum: number, maximum?: number): JsonObj => ({
+  type: 'integer',
+  minimum,
+  ...(maximum !== undefined ? { maximum } : {}),
+})
+const ok200 = (desc: string, schema?: JsonObj): [string, string, JsonObj?] => ['200', desc, schema]
+const ok201 = (desc: string, schema?: JsonObj): [string, string, JsonObj?] => ['201', desc, schema]
 
 export function buildOpenApiSpec(): JsonObj {
   return {
     openapi: '3.1.0',
     info: {
       title: 'Luminovia Management Tool API',
-      version: '1.1.0',
+      version: '1.2.0',
       description:
-        'Role-aware REST API for the Luminovia Training & Consulting course, lecturer, materials, finance, support, wiki, and luminovia.v1 import/export platform. All monetary values are integer cents; calendar dates use YYYY-MM-DD in Europe/Berlin; timestamps use UTC ISO-8601.',
+        'Role-aware REST API for the Luminovia Training & Consulting course, lecturer, materials, finance, support, wiki, platform settings, RAM invite onboarding, and luminovia.v1 import/export platform. All monetary values are integer cents; calendar dates use YYYY-MM-DD in Europe/Berlin; timestamps use UTC ISO-8601.',
     },
     servers: [{ url: '/', description: 'Current Luminovia server origin' }],
-    tags: [
-      { name: 'System', description: 'Health check and OpenAPI specification' },
-      { name: 'Auth', description: 'Session login and logout' },
-      { name: 'Profile', description: 'Current authenticated user profile, bio, and avatar' },
-      { name: 'Users', description: 'Admin user management, locking, and cascading delete' },
-      { name: 'Companies', description: 'Client companies, locks, deletes, and lecturer blocks' },
-      { name: 'Lecturers', description: 'Lecturer directory, profiles, and payout rules' },
-      {
-        name: 'Courses',
-        description: 'Course lifecycle, job board claiming, completion, and templates',
-      },
-      { name: 'Templates', description: 'Reusable course templates' },
-      { name: 'Calendar', description: 'iCalendar (ICS) feed and token rotation' },
-      {
-        name: 'Files',
-        description: 'CV, qualification, invoice, avatar, and shared course script files',
-      },
-      { name: 'Finance', description: 'Role-scoped financial KPI summaries' },
-      { name: 'Invoices', description: 'Lecturer payout invoice submission and settlement' },
-      { name: 'Ratings', description: 'Lecturer ratings with cross-tenant redaction on profiles' },
-      { name: 'Support', description: 'Support tickets and threaded messages' },
-      { name: 'Wiki', description: 'Bilingual knowledge base articles (DE/EN)' },
-      { name: 'Import / Export', description: 'luminovia.v1 JSON and ZIP import/export endpoints' },
-      { name: 'Admin', description: 'Audit logs and asynchronous outbox job flushing' },
-    ],
-    components: {
-      securitySchemes: {
-        sessionCookie: {
-          type: 'apiKey',
-          in: 'cookie',
-          name: 'nuxt-session',
-          description: 'Encrypted nuxt-auth-utils session cookie issued by POST /api/auth/login.',
-        },
-        icsTokenQuery: {
-          type: 'apiKey',
-          in: 'query',
-          name: 'token',
-          description: 'Per-user ICS calendar feed token rotated via POST /api/calendar/ics-token.',
-        },
-      },
-      schemas: {
-        ApiError: {
-          type: 'object',
-          properties: {
-            statusCode: { type: 'integer' },
-            statusMessage: { type: 'string' },
-            data: { type: 'object', additionalProperties: true },
-          },
-          required: ['statusCode', 'statusMessage'],
-        },
-        CourseSession: {
-          type: 'object',
-          properties: {
-            id: { type: 'string' },
-            courseId: { type: 'string' },
-            startDate: { type: 'string', format: 'date', example: '2027-06-08' },
-            endDate: { type: 'string', format: 'date', example: '2027-06-09' },
-            startTime: { type: 'string', example: '09:00' },
-            endTime: { type: 'string', example: '16:30' },
-            label: { type: 'string' },
-            sortOrder: { type: 'integer' },
-          },
-          required: ['startDate', 'endDate'],
-        },
-        CourseDto: {
-          type: 'object',
-          description:
-            'Role-scoped course representation. Company omits lecturer fee/payout/margin/internalNotes. Lecturer omits companyPriceCents/marginCents/payout rule/internalNotes.',
-          properties: {
-            id: { type: 'string' },
-            courseCode: { type: 'string' },
-            companyId: { type: 'string' },
-            companyName: { type: 'string' },
-            companyCode: { type: 'string' },
-            companyTone: { type: 'string', enum: [...LUMINOVIA_TONES] },
-            lecturerId: { type: ['string', 'null'] },
-            lecturerName: { type: ['string', 'null'] },
-            templateId: { type: ['string', 'null'] },
-            title: { type: 'string' },
-            description: { type: 'string' },
-            status: { type: 'string', enum: [...COURSE_STATUSES] },
-            requiresExam: { type: 'boolean' },
-            requiresCertification: { type: 'boolean' },
-            accessType: { type: 'string', enum: [...ACCESS_TYPES] },
-            credentialsProvided: { type: 'boolean' },
-            meetingLink: { type: ['string', 'null'] },
-            firstStartDate: { type: 'string', format: 'date' },
-            lastEndDate: { type: 'string', format: 'date' },
-            totalDays: { type: 'integer' },
-            termsConfirmedAt: { type: ['string', 'null'], format: 'date-time' },
-            reminderSentAt: { type: ['string', 'null'], format: 'date-time' },
-            timeline: { type: 'string', enum: ['current', 'upcoming', 'past'] },
-            sessions: arrOf('CourseSession'),
-            companyPriceCents: { type: 'integer' },
-            lecturerPayoutMode: { type: 'string', enum: [...COURSE_PAYOUT_MODES] },
-            lecturerPayoutValue: { type: ['integer', 'null'] },
-            lecturerFeeCents: { type: 'integer' },
-            marginCents: { type: 'integer' },
-            internalNotes: { type: 'string' },
-            isOpenJob: { type: 'boolean' },
-            hasConflict: { type: 'boolean' },
-            createdAt: { type: 'string', format: 'date-time' },
-            updatedAt: { type: 'string', format: 'date-time' },
-          },
-          required: ['id', 'courseCode', 'companyId', 'title', 'status', 'sessions'],
-        },
-        CompanyDto: {
-          type: 'object',
-          properties: {
-            id: { type: 'string' },
-            code: { type: 'string' },
-            name: { type: 'string' },
-            labelTone: { type: 'string', enum: [...LUMINOVIA_TONES] },
-            contactPerson: { type: 'string' },
-            contactEmail: { type: 'string', format: 'email' },
-            phone: { type: 'string' },
-            website: { type: ['string', 'null'] },
-            address: { type: ['string', 'null'] },
-            description: { type: 'string' },
-            logoFileId: { type: ['string', 'null'] },
-            isActive: { type: 'boolean' },
-            defaultHasCredentials: { type: 'boolean' },
-            courseCount: { type: 'integer' },
-            blockedLecturerIds: { type: 'array', items: { type: 'string' } },
-            createdAt: { type: 'string', format: 'date-time' },
-            updatedAt: { type: 'string', format: 'date-time' },
-          },
-        },
-        FileDto: {
-          type: 'object',
-          properties: {
-            id: { type: 'string' },
-            ownerUserId: { type: 'string' },
-            ownerName: { type: 'string' },
-            courseId: { type: ['string', 'null'] },
-            courseCode: { type: ['string', 'null'] },
-            courseTitle: { type: ['string', 'null'] },
-            companyId: { type: ['string', 'null'] },
-            companyName: { type: ['string', 'null'] },
-            category: { type: 'string', enum: [...FILE_CATEGORIES] },
-            label: { type: 'string' },
-            originalName: { type: 'string' },
-            mimeType: { type: 'string' },
-            sizeBytes: { type: 'integer' },
-            canDelete: { type: 'boolean' },
-            createdAt: { type: 'string', format: 'date-time' },
-          },
-        },
-        InvoiceDto: {
-          type: 'object',
-          properties: {
-            id: { type: 'string' },
-            invoiceNumber: { type: 'string' },
-            lecturerId: { type: 'string' },
-            lecturerName: { type: 'string' },
-            lecturerEmail: { type: 'string' },
-            courseId: { type: ['string', 'null'] },
-            fileId: { type: ['string', 'null'] },
-            amountCents: { type: 'integer', minimum: 1 },
-            status: { type: 'string', enum: [...INVOICE_STATUSES] },
-            notes: { type: 'string' },
-            paidAt: { type: ['string', 'null'], format: 'date-time' },
-            paidByUserId: { type: ['string', 'null'] },
-            createdAt: { type: 'string', format: 'date-time' },
-            updatedAt: { type: 'string', format: 'date-time' },
-          },
-        },
-        RatingDto: {
-          type: 'object',
-          properties: {
-            id: { type: 'string' },
-            lecturerId: { type: 'string' },
-            lecturerName: { type: 'string' },
-            companyId: { type: ['string', 'null'] },
-            companyName: { type: ['string', 'null'] },
-            courseId: { type: ['string', 'null'] },
-            courseCode: { type: ['string', 'null'] },
-            authorUserId: { type: ['string', 'null'] },
-            authorName: { type: 'string' },
-            stars: { type: 'integer', minimum: 1, maximum: 5 },
-            comment: { type: 'string' },
-            createdAt: { type: 'string', format: 'date-time' },
-          },
-        },
-        SupportTicketDto: {
-          type: 'object',
-          properties: {
-            id: { type: 'string' },
-            ticketCode: { type: 'string' },
-            authorUserId: { type: 'string' },
-            subject: { type: 'string' },
-            category: { type: 'string', enum: [...TICKET_CATEGORIES] },
-            priority: { type: 'string', enum: [...TICKET_PRIORITIES] },
-            status: { type: 'string', enum: [...TICKET_STATUSES] },
-            messageCount: { type: 'integer' },
-            createdAt: { type: 'string', format: 'date-time' },
-            updatedAt: { type: 'string', format: 'date-time' },
-          },
-        },
-        WikiArticleDto: {
-          type: 'object',
-          properties: {
-            id: { type: 'string' },
-            slug: { type: 'string' },
-            category: { type: 'string', enum: [...WIKI_CATEGORIES] },
-            tone: { type: 'string', enum: [...LUMINOVIA_TONES] },
-            titleDe: { type: 'string' },
-            titleEn: { type: 'string' },
-            summaryDe: { type: 'string' },
-            summaryEn: { type: 'string' },
-            bodyDe: { type: 'string' },
-            bodyEn: { type: 'string' },
-            sortOrder: { type: 'integer' },
-            updatedAt: { type: 'string', format: 'date-time' },
-          },
-        },
-        UniversalImportEnvelope: {
-          type: 'object',
-          properties: {
-            schemaVersion: { type: 'string', const: IMPORT_EXPORT_SCHEMA_VERSION },
-            entity: { type: 'string', enum: [...UNIVERSAL_IMPORT_ENTITIES] },
-            exportedAt: { type: 'string', format: 'date-time' },
-            items: { type: 'array', items: {} },
-            data: {},
-          },
-          required: ['entity'],
-        },
-      },
-    },
+    tags: oa.OPENAPI_TAGS,
+    components: { securitySchemes: oa.OPENAPI_SECURITY_SCHEMES, schemas: oa.OPENAPI_SCHEMAS },
     paths: {
       '/api/health': {
-        get: op('System', 'Check SQLite WAL/FK health and server timestamp', {
+        get: op('System', 'SQLite WAL/FK health check', {
           auth: false,
-          ok: [
-            '200',
-            'Healthy status response',
-            {
-              type: 'object',
-              properties: {
-                ok: { type: 'boolean' },
-                database: {
-                  type: 'object',
-                  properties: {
-                    journalMode: { type: 'string' },
-                    foreignKeys: { type: 'integer' },
-                    sqliteVersion: { type: 'string' },
-                  },
-                },
-                timezone: { type: 'string', const: 'Europe/Berlin' },
-                timestamp: { type: 'string', format: 'date-time' },
-              },
-            },
-          ],
+          ok: ok200(
+            'Healthy status',
+            obj({
+              ok: B,
+              database: obj({ journalMode: S, foreignKeys: I, sqliteVersion: S }),
+              timezone: { type: 'string', const: 'Europe/Berlin' },
+              timestamp: DT,
+            }),
+          ),
         }),
       },
       '/api/openapi.json': {
-        get: op('System', 'Retrieve OpenAPI 3.1.0 specification', {
+        get: op('System', 'OpenAPI 3.1.0 JSON spec', {
           auth: false,
-          ok: ['200', 'OpenAPI 3.1.0 JSON document', { type: 'object' }],
+          ok: ok200('OpenAPI document', { type: 'object' }),
+        }),
+      },
+      '/api/settings/defaults': {
+        get: op('System', 'Public default locale and color mode', {
+          auth: false,
+          ok: ok200('Public defaults', ref('PublicPlatformDefaultsDto')),
         }),
       },
       '/api/auth/login': {
-        post: op('Auth', 'Authenticate with email and password and issue session cookie', {
+        post: op('Auth', 'Authenticate and issue session cookie', {
           auth: false,
-          req: body(
-            { email: { type: 'string', format: 'email' }, password: { type: 'string' } },
-            { required: ['email', 'password'] },
-          ),
-          ok: ['200', 'Authenticated user session'],
+          req: body({ email: EM, password: S }, { required: ['email', 'password'] }),
+          ok: ok200('Authenticated session'),
           errs: [400, 401, 403],
         }),
       },
       '/api/auth/logout': {
-        post: op('Auth', 'Clear the current user session cookie', {
+        post: op('Auth', 'Clear session cookie', { auth: false, ok: ok200('Logged out') }),
+      },
+      '/api/auth/activate': {
+        get: op('Auth', 'Validate RAM invite token', {
           auth: false,
-          ok: ['200', 'Logged out'],
+          params: [q('token', S, true)],
+          ok: ok200('Valid invite', obj({ valid: B, user: { type: 'object' }, expiresAt: DT })),
+          errs: [410],
+        }),
+        post: op('Auth', 'Consume RAM invite token and set password', {
+          auth: false,
+          req: body(
+            { token: str(16, 256), password: str(8, 200), name: str(2, 120) },
+            { required: ['token', 'password'] },
+          ),
+          ok: ok200('Activated user & session', obj({ ok: B, user: ref('SafeUserDto') })),
+          errs: [400, 403, 404, 410],
         }),
       },
       '/api/profile': {
-        get: op(
-          'Profile',
-          'Get authenticated user profile, bio, avatar, and own non-avatar files',
-          {
-            ok: ['200', 'Current user profile payload'],
-            errs: [401],
-          },
-        ),
-        put: op('Profile', 'Update authenticated user profile (admin, lecturer, or company)', {
+        get: op('Profile', 'Get current user profile and files', {
+          ok: ok200('Profile payload'),
+          errs: [401],
+        }),
+        put: op('Profile', 'Update current user profile', {
           req: body({
-            name: { type: 'string' },
-            bio: { type: 'string' },
-            userName: { type: 'string' },
-            userBio: { type: 'string' },
-            headline: { type: 'string' },
-            qualificationsText: { type: 'string' },
-            skills: { type: 'array', items: { type: 'string' } },
-            phone: { type: 'string' },
-            city: { type: 'string' },
-            website: { type: 'string' },
-            description: { type: 'string' },
+            name: S,
+            bio: S,
+            userName: S,
+            userBio: S,
+            headline: S,
+            qualificationsText: S,
+            skills: { type: 'array', items: S },
+            phone: S,
+            city: S,
+            website: S,
+            description: S,
           }),
-          ok: ['200', 'Updated profile'],
+          ok: ok200('Updated profile'),
           errs: [400, 401, 403],
         }),
       },
+      '/api/profile/password': {
+        post: op('Profile', 'Change own password and bump sessionVersion', {
+          req: body(
+            { currentPassword: str(1, 200), newPassword: str(8, 200) },
+            { required: ['currentPassword', 'newPassword'] },
+          ),
+          ok: ok200('Password updated', obj({ ok: B, sessionVersion: I })),
+          errs: [400, 401, 404],
+        }),
+      },
       '/api/users': {
-        get: op('Users', 'List all user accounts (admin only)', {
-          ok: ['200', 'Array of user DTOs'],
+        get: op('Users', 'List all users (admin)', {
+          ok: ok200('Users', arrOf('SafeUserDto')),
           errs: [401, 403],
         }),
-        post: op('Users', 'Create a new admin, lecturer, or company user account (admin only)', {
+        post: op('Users', 'Create user with password or RAM invite (admin)', {
           req: body(
             {
-              email: { type: 'string', format: 'email' },
-              name: { type: 'string' },
-              role: { type: 'string', enum: [...USER_ROLES] },
-              password: { type: 'string', minLength: 8 },
-              companyId: { type: ['string', 'null'] },
-              bio: { type: 'string' },
-              headline: { type: 'string' },
-              phone: { type: 'string' },
-              payoutMode: { type: 'string', enum: [...PAYOUT_MODES] },
-              payoutValue: { type: 'integer' },
+              email: EM,
+              name: S,
+              role: E(oa.USER_ROLES),
+              password: str(8, 200),
+              sendInvite: B,
+              useDefaultPassword: B,
+              companyId: NS,
+              bio: S,
+              headline: S,
+              phone: S,
+              payoutMode: E(oa.PAYOUT_MODES),
+              payoutValue: I,
             },
-            { required: ['email', 'name', 'role', 'password'] },
+            { required: ['email', 'name', 'role'] },
           ),
-          ok: ['201', 'Created user'],
+          ok: ok201('Created user', {
+            allOf: [
+              ref('SafeUserDto'),
+              obj({ inviteUrl: { type: 'string', format: 'uri' }, inviteExpiresAt: DT }),
+            ],
+          }),
           errs: [400, 401, 403, 409],
         }),
       },
       '/api/users/{id}': {
-        put: op(
-          'Users',
-          'Update user profile, role, company assignment, or password (admin only)',
-          {
-            params: [ID_PARAM],
-            req: body({
-              email: { type: 'string', format: 'email' },
-              name: { type: 'string' },
-              role: { type: 'string', enum: ['admin', 'company', 'lecturer'] },
-              companyId: { type: ['string', 'null'] },
-              bio: { type: 'string' },
-              password: { type: 'string', minLength: 8 },
-            }),
-            ok: ['200', 'Updated user DTO', ref('SafeUserDto')],
-            errs: [400, 401, 403, 404, 409],
-          },
-        ),
-        delete: op('Users', 'Cascadingly delete a user account and owned files (admin only)', {
+        put: op('Users', 'Update user profile, role, or password (admin)', {
           params: [ID_PARAM],
-          ok: ['200', 'Deletion confirmation'],
+          req: body({
+            email: EM,
+            name: S,
+            role: E(oa.USER_ROLES),
+            companyId: NS,
+            bio: S,
+            password: str(8, 200),
+          }),
+          ok: ok200('Updated user', ref('SafeUserDto')),
+          errs: [400, 401, 403, 404, 409],
+        }),
+        delete: op('Users', 'Cascading delete user and files (admin)', {
+          params: [ID_PARAM],
+          ok: ok200('Deleted'),
           errs: [401, 403, 404, 409],
         }),
       },
       '/api/users/{id}/status': {
-        patch: op('Users', 'Lock or unlock a user account and revoke sessions (admin only)', {
+        patch: op('Users', 'Lock/unlock user and revoke sessions (admin)', {
           params: [ID_PARAM],
           req: statusPatchBody,
-          ok: ['200', 'Updated user status DTO'],
+          ok: ok200('Updated status', ref('SafeUserDto')),
           errs: [400, 401, 403, 404, 409],
         }),
       },
+      '/api/users/{id}/invite': {
+        post: op('Users', 'Issue 72h RAM invite link & enqueue email (admin)', {
+          params: [ID_PARAM],
+          ok: ok200('Invite URL', ref('InviteResponseDto')),
+          errs: [401, 403, 404],
+        }),
+      },
       '/api/companies': {
-        get: op('Companies', 'List companies visible to the actor role', {
-          ok: ['200', 'Array of companies', arrOf('CompanyDto')],
+        get: op('Companies', 'List visible companies', {
+          ok: ok200('Companies', arrOf('CompanyDto')),
           errs: [401],
         }),
-        post: op('Companies', 'Create a client company (admin only)', {
+        post: op('Companies', 'Create client company (admin)', {
           req: body(
             {
-              code: { type: 'string' },
-              name: { type: 'string' },
-              labelTone: { type: 'string', enum: [...LUMINOVIA_TONES] },
-              contactPerson: { type: 'string' },
-              contactEmail: { type: 'string', format: 'email' },
-              phone: { type: 'string' },
-              website: { type: ['string', 'null'] },
-              address: { type: ['string', 'null'] },
-              description: { type: 'string' },
-              defaultHasCredentials: { type: 'boolean' },
+              code: S,
+              name: S,
+              labelTone: E(oa.LUMINOVIA_TONES),
+              contactPerson: S,
+              contactEmail: EM,
+              phone: S,
+              website: NS,
+              address: NS,
+              description: S,
+              defaultHasCredentials: B,
             },
             { required: ['code', 'name', 'contactPerson', 'contactEmail'] },
           ),
-          ok: ['201', 'Created company', ref('CompanyDto')],
+          ok: ok201('Created company', ref('CompanyDto')),
           errs: [400, 401, 403, 409],
         }),
       },
       '/api/companies/{id}': {
-        put: op('Companies', 'Update company metadata (admin or owning company)', {
+        put: op('Companies', 'Update company metadata', {
           params: [ID_PARAM],
           req: body({}),
-          ok: ['200', 'Updated company', ref('CompanyDto')],
+          ok: ok200('Updated company', ref('CompanyDto')),
           errs: [400, 401, 403, 404, 409],
         }),
-        delete: op('Companies', 'Cascadingly delete a company and dependent rows/files (admin)', {
+        delete: op('Companies', 'Cascading delete company (admin)', {
           params: [ID_PARAM],
-          ok: ['200', 'Deletion confirmation'],
+          ok: ok200('Deleted'),
           errs: [401, 403, 404],
         }),
       },
       '/api/companies/{id}/status': {
-        patch: op('Companies', 'Lock or unlock a company and revoke its users sessions (admin)', {
+        patch: op('Companies', 'Lock/unlock company and revoke sessions (admin)', {
           params: [ID_PARAM],
           req: statusPatchBody,
-          ok: ['200', 'Updated company', ref('CompanyDto')],
+          ok: ok200('Updated company', ref('CompanyDto')),
           errs: [400, 401, 403, 404],
         }),
       },
       '/api/companies/{id}/blocks': {
-        get: op('Companies', 'List blocked lecturers for a company', {
+        get: op('Companies', 'List blocked lecturers', {
           params: [ID_PARAM],
-          ok: ['200', 'Array of company lecturer block records'],
+          ok: ok200('Block list'),
           errs: [401, 403],
         }),
-        post: op('Companies', 'Block a lecturer for a company', {
+        post: op('Companies', 'Block lecturer for company', {
           params: [ID_PARAM],
-          req: body(
-            { lecturerId: { type: 'string' }, reason: { type: 'string' } },
-            { required: ['lecturerId'] },
-          ),
-          ok: ['201', 'Lecturer blocked'],
+          req: body({ lecturerId: S, reason: S }, { required: ['lecturerId'] }),
+          ok: ok201('Blocked'),
           errs: [400, 401, 403, 404],
         }),
       },
       '/api/companies/{id}/blocks/{lecturerId}': {
-        delete: op('Companies', 'Remove a lecturer block for a company', {
-          params: [ID_PARAM, q('lecturerId', { type: 'string' }, true, 'path')],
-          ok: ['200', 'Unblock result'],
+        delete: op('Companies', 'Unblock lecturer for company', {
+          params: [ID_PARAM, q('lecturerId', S, true, 'path')],
+          ok: ok200('Unblocked'),
           errs: [401, 403],
         }),
       },
       '/api/lecturers': {
-        get: op('Lecturers', 'List lecturers (payout fields stripped for company role)', {
-          ok: ['200', 'Array of lecturers'],
+        get: op('Lecturers', 'List lecturers (payout stripped for company)', {
+          ok: ok200('Lecturers'),
           errs: [401],
         }),
       },
       '/api/lecturers/{id}': {
-        get: op('Lecturers', 'Get lecturer profile detail, non-avatar files, and ratings', {
+        get: op('Lecturers', 'Get lecturer detail, files, and ratings', {
           params: [ID_PARAM],
-          ok: ['200', 'Lecturer detail DTO'],
+          ok: ok200('Lecturer detail'),
           errs: [401, 403, 404],
         }),
-        put: op('Lecturers', 'Update lecturer profile fields (admin only)', {
+        put: op('Lecturers', 'Update lecturer profile (admin)', {
           params: [ID_PARAM],
           req: body({
-            name: { type: 'string' },
-            headline: { type: 'string' },
-            bio: { type: 'string' },
-            qualificationsText: { type: 'string' },
-            skills: { type: 'array', items: { type: 'string' } },
-            phone: { type: 'string' },
-            city: { type: 'string' },
-            website: { type: 'string' },
+            name: S,
+            headline: S,
+            bio: S,
+            qualificationsText: S,
+            skills: { type: 'array', items: S },
+            phone: S,
+            city: S,
+            website: S,
           }),
-          ok: ['200', 'Updated lecturer detail DTO'],
+          ok: ok200('Updated lecturer'),
           errs: [400, 401, 403, 404],
         }),
       },
       '/api/lecturers/{id}/payout': {
-        put: op('Lecturers', 'Update lecturer default payout rule (admin only)', {
+        put: op('Lecturers', 'Update lecturer payout rule (admin)', {
           params: [ID_PARAM],
           req: body(
-            {
-              payoutMode: { type: 'string', enum: [...PAYOUT_MODES] },
-              payoutValue: { type: 'integer', minimum: 0 },
-            },
+            { payoutMode: E(oa.PAYOUT_MODES), payoutValue: intRange(0) },
             { required: ['payoutMode', 'payoutValue'] },
           ),
-          ok: ['200', 'Updated lecturer detail'],
+          ok: ok200('Updated payout'),
           errs: [400, 401, 403, 404],
         }),
       },
       '/api/courses': {
-        get: op('Courses', 'List courses filtered by role visibility and query params', {
+        get: op('Courses', 'List role-scoped courses', {
           params: [
-            q('status', { type: 'string', enum: [...COURSE_STATUSES] }),
-            q('companyId', { type: 'string' }),
-            q('lecturerId', { type: 'string' }),
-            q('timeline', { type: 'string', enum: ['current', 'upcoming', 'past'] }),
-            q('scope', { type: 'string', enum: ['all', 'job_board', 'mine'] }),
-            q('search', { type: 'string' }),
+            q('status', E(oa.COURSE_STATUSES)),
+            q('companyId', S),
+            q('lecturerId', S),
+            q('timeline', E(['current', 'upcoming', 'past'])),
+            q('scope', E(['all', 'job_board', 'mine'])),
+            q('search', S),
             q('fromDate', { type: 'string', format: 'date' }),
             q('toDate', { type: 'string', format: 'date' }),
           ],
-          ok: ['200', 'Role-scoped list of courses', arrOf('CourseDto')],
+          ok: ok200('Courses', arrOf('CourseDto')),
           errs: [401],
         }),
-        post: op('Courses', 'Create a course (admin or company)', {
+        post: op('Courses', 'Create course (admin or company)', {
           req: body(
             {
-              courseCode: { type: 'string' },
-              companyId: { type: 'string' },
-              lecturerId: { type: ['string', 'null'] },
-              title: { type: 'string' },
-              description: { type: 'string' },
-              status: { type: 'string', enum: [...COURSE_STATUSES] },
-              requiresExam: { type: 'boolean' },
-              requiresCertification: { type: 'boolean' },
-              accessType: { type: 'string', enum: [...ACCESS_TYPES] },
-              credentialsProvided: { type: 'boolean' },
-              meetingLink: { type: ['string', 'null'] },
-              companyPriceCents: { type: 'integer', minimum: 0 },
-              lecturerPayoutMode: { type: 'string', enum: [...COURSE_PAYOUT_MODES] },
-              lecturerPayoutValue: { type: ['integer', 'null'] },
-              internalNotes: { type: 'string' },
+              courseCode: S,
+              companyId: S,
+              lecturerId: NS,
+              title: S,
+              description: S,
+              status: E(oa.COURSE_STATUSES),
+              requiresExam: B,
+              requiresCertification: B,
+              accessType: E(oa.ACCESS_TYPES),
+              credentialsProvided: B,
+              meetingLink: NS,
+              companyPriceCents: intRange(0),
+              lecturerPayoutMode: E(oa.COURSE_PAYOUT_MODES),
+              lecturerPayoutValue: NI,
+              internalNotes: S,
               sessions: { ...arrOf('CourseSession'), minItems: 1 },
-              saveAsTemplate: { type: 'boolean' },
+              saveAsTemplate: B,
             },
             { required: ['title', 'description', 'sessions'] },
           ),
-          ok: ['201', 'Created course', ref('CourseDto')],
+          ok: ok201('Created course', ref('CourseDto')),
           errs: [400, 401, 403, 409],
         }),
       },
       '/api/courses/{id}': {
-        get: op('Courses', 'Get a single role-scoped course by ID', {
+        get: op('Courses', 'Get single role-scoped course', {
           params: [ID_PARAM],
-          ok: ['200', 'Course DTO', ref('CourseDto')],
+          ok: ok200('Course', ref('CourseDto')),
           errs: [401, 403, 404],
         }),
-        put: op('Courses', 'Update a course (admin or owning company)', {
+        put: op('Courses', 'Update course (admin or owning company)', {
           params: [ID_PARAM],
           req: body({}),
-          ok: ['200', 'Updated course', ref('CourseDto')],
+          ok: ok200('Updated course', ref('CourseDto')),
           errs: [400, 401, 403, 404, 409],
         }),
-        delete: op('Courses', 'Delete a course (company non-draft requires >= 7 days notice)', {
+        delete: op('Courses', 'Delete course (>= 7d notice for company)', {
           params: [ID_PARAM],
-          ok: ['200', 'Deleted confirmation'],
+          ok: ok200('Deleted'),
           errs: [401, 403, 404, 409],
         }),
       },
       '/api/courses/{id}/claim': {
-        post: op('Courses', 'Claim a published course from the Job Board (lecturer only)', {
+        post: op('Courses', 'Claim published course (lecturer)', {
           params: [ID_PARAM],
           req: body(
             { confirmTerms: { type: 'boolean', const: true } },
             { required: ['confirmTerms'] },
           ),
-          ok: ['200', 'Assigned course', ref('CourseDto')],
+          ok: ok200('Assigned course', ref('CourseDto')),
           errs: [400, 401, 403, 404, 409],
         }),
       },
       '/api/courses/{id}/cancel': {
-        post: op('Courses', 'Cancel an assigned course (lecturer only, >= 14 days before start)', {
+        post: op('Courses', 'Cancel assigned course (>= 14d notice)', {
           params: [ID_PARAM],
-          req: body({ reason: { type: 'string' } }, { optional: true }),
-          ok: ['200', 'Re-published course', ref('CourseDto')],
+          req: body({ reason: S }, { optional: true }),
+          ok: ok200('Re-published course', ref('CourseDto')),
           errs: [401, 403, 404, 409],
         }),
       },
       '/api/courses/{id}/complete': {
-        post: op('Courses', 'Mark an assigned course as completed', {
+        post: op('Courses', 'Mark assigned course completed', {
           params: [ID_PARAM],
-          ok: ['200', 'Completed course DTO', ref('CourseDto')],
+          ok: ok200('Completed course', ref('CourseDto')),
           errs: [401, 403, 404, 409],
         }),
       },
       '/api/courses/{id}/reject-lecturer': {
-        post: op('Courses', 'Unassign and optionally block the currently assigned lecturer', {
+        post: op('Courses', 'Unassign and optionally block lecturer', {
           params: [ID_PARAM],
-          req: body({ reason: { type: 'string' }, blockLecturer: { type: 'boolean' } }),
-          ok: ['200', 'Re-published course', ref('CourseDto')],
+          req: body({ reason: S, blockLecturer: B }),
+          ok: ok200('Re-published course', ref('CourseDto')),
           errs: [401, 403, 404, 409],
         }),
       },
       '/api/courses/{id}/save-template': {
-        post: op('Courses', 'Save an existing course as a reusable course template', {
+        post: op('Courses', 'Save course as template', {
           params: [ID_PARAM],
-          ok: ['201', 'Created course template'],
+          ok: ok201('Created template'),
           errs: [401, 403, 404],
         }),
       },
       '/api/templates': {
-        get: op('Templates', 'List course templates (admin or company)', {
-          ok: ['200', 'Array of course templates'],
+        get: op('Templates', 'List course templates', {
+          ok: ok200('Templates'),
           errs: [401, 403],
         }),
-        post: op('Templates', 'Create a course template (admin or company)', {
+        post: op('Templates', 'Create course template', {
           req: body({}),
-          ok: ['201', 'Created template'],
+          ok: ok201('Created template'),
           errs: [400, 401, 403],
         }),
       },
       '/api/templates/{id}': {
-        put: op('Templates', 'Update a course template', {
+        put: op('Templates', 'Update course template', {
           params: [ID_PARAM],
           req: body({}),
-          ok: ['200', 'Updated template'],
+          ok: ok200('Updated template'),
           errs: [400, 401, 403, 404],
         }),
-        delete: op('Templates', 'Delete a course template', {
+        delete: op('Templates', 'Delete course template', {
           params: [ID_PARAM],
-          ok: ['200', 'Deleted confirmation'],
+          ok: ok200('Deleted'),
           errs: [401, 403, 404],
         }),
       },
       '/api/templates/{id}/publish': {
-        post: op('Templates', 'Instantiate and publish a course from a template', {
+        post: op('Templates', 'Publish course from template', {
           params: [ID_PARAM],
           req: body(
             {
-              status: { type: 'string', enum: ['draft', 'published', 'assigned'] },
-              lecturerId: { type: ['string', 'null'] },
+              status: E(['draft', 'published', 'assigned']),
+              lecturerId: NS,
               sessions: { ...arrOf('CourseSession'), minItems: 1 },
             },
             { required: ['sessions'] },
           ),
-          ok: ['201', 'Published course', ref('CourseDto')],
+          ok: ok201('Published course', ref('CourseDto')),
           errs: [400, 401, 403, 404, 409],
         }),
       },
       '/api/calendar/ics': {
-        get: op('Calendar', 'Download iCalendar (ICS) feed via session cookie or ?token=', {
+        get: op('Calendar', 'Download ICS feed (cookie or ?token=)', {
           auth: [{ sessionCookie: [] }, { icsTokenQuery: [] }],
-          params: [q('token', { type: 'string' })],
-          ok: ['200', 'iCalendar schedule feed'],
+          params: [q('token', S)],
+          ok: ok200('iCalendar feed'),
           errs: [401],
         }),
       },
       '/api/calendar/ics-token': {
-        post: op('Calendar', 'Rotate the authenticated user ICS calendar token', {
-          ok: [
-            '200',
-            'New ICS token',
-            { type: 'object', properties: { icsToken: { type: 'string' } } },
-          ],
+        post: op('Calendar', 'Rotate ICS feed token', {
+          ok: ok200('New token', obj({ icsToken: S })),
           errs: [401],
         }),
       },
       '/api/files': {
-        get: op('Files', 'List visible uploaded files (supports same-course material sharing)', {
+        get: op('Files', 'List visible files', {
           params: [
-            q('category', { type: 'string', enum: [...FILE_CATEGORIES] }),
-            q('courseId', { type: 'string' }),
-            q('sameCourseForId', { type: 'string' }),
-            q('ownerUserId', { type: 'string' }),
+            q('category', E(oa.FILE_CATEGORIES)),
+            q('courseId', S),
+            q('sameCourseForId', S),
+            q('ownerUserId', S),
           ],
-          ok: ['200', 'Array of file metadata DTOs', arrOf('FileDto')],
+          ok: ok200('Files', arrOf('FileDto')),
           errs: [401, 403, 404],
         }),
       },
       '/api/files/upload': {
-        post: op('Files', 'Upload a CV, qualification, invoice, avatar, or course material file', {
+        post: op('Files', 'Upload CV, qualification, invoice, avatar, or material', {
           req: {
             required: true,
             content: {
               'multipart/form-data': {
                 schema: {
-                  type: 'object',
-                  properties: {
+                  ...obj({
                     file: { type: 'string', format: 'binary' },
-                    category: { type: 'string', enum: [...FILE_CATEGORIES] },
-                    label: { type: 'string' },
-                    courseId: { type: 'string' },
-                    ownerUserId: { type: 'string' },
-                  },
+                    category: E(oa.FILE_CATEGORIES),
+                    label: S,
+                    courseId: S,
+                    ownerUserId: S,
+                  }),
                   required: ['file', 'category'],
                 },
               },
             },
           },
-          ok: ['201', 'Uploaded file metadata', ref('FileDto')],
+          ok: ok201('Uploaded file', ref('FileDto')),
           errs: [400, 401, 403],
         }),
       },
       '/api/files/{id}': {
-        get: op('Files', 'Download or inline-preview (?inline=1) a file if authorized', {
-          params: [ID_PARAM, q('inline', { type: 'string', enum: ['0', '1', 'true', 'false'] })],
-          ok: ['200', 'Binary file content'],
+        get: op('Files', 'Download or inline-preview file', {
+          params: [ID_PARAM, q('inline', E(['0', '1', 'true', 'false']))],
+          ok: ok200('Binary content'),
           errs: [401, 403, 404],
         }),
-        delete: op('Files', 'Delete an uploaded file if authorized', {
+        patch: op('Files', 'Update file label, category, or courseId', {
           params: [ID_PARAM],
-          ok: ['200', 'Deletion confirmation'],
+          req: body({
+            label: { type: 'string', maxLength: 160 },
+            category: E(oa.EDITABLE_FILE_CATEGORIES),
+            courseId: NS,
+          }),
+          ok: ok200('Updated file', ref('FileDto')),
+          errs: [400, 401, 403, 404],
+        }),
+        delete: op('Files', 'Delete file', {
+          params: [ID_PARAM],
+          ok: ok200('Deleted'),
           errs: [401, 403, 404],
         }),
       },
       '/api/finance/summary': {
-        get: op('Finance', 'Get role-scoped financial KPIs and monthly series', {
-          params: [q('year', { type: 'integer', minimum: 2020, maximum: 2100 })],
-          ok: ['200', 'Role-scoped finance summary DTO'],
+        get: op('Finance', 'Role-scoped finance KPIs and series', {
+          params: [q('year', intRange(2020, 2100))],
+          ok: ok200('Finance summary'),
           errs: [401],
         }),
       },
       '/api/invoices': {
-        get: op('Invoices', 'List lecturer payout invoices (company forbidden)', {
-          ok: ['200', 'Array of invoices', arrOf('InvoiceDto')],
+        get: op('Invoices', 'List lecturer invoices (company forbidden)', {
+          ok: ok200('Invoices', arrOf('InvoiceDto')),
           errs: [401, 403],
         }),
-        post: op('Invoices', 'Submit a lecturer payout invoice', {
+        post: op('Invoices', 'Submit lecturer invoice', {
           req: body(
             {
-              invoiceNumber: { type: 'string' },
-              courseId: { type: ['string', 'null'] },
-              fileId: { type: ['string', 'null'] },
-              amountCents: { type: 'integer', minimum: 1 },
-              notes: { type: 'string' },
+              invoiceNumber: S,
+              courseId: NS,
+              fileId: NS,
+              amountCents: intRange(1),
+              notes: S,
             },
             { required: ['invoiceNumber', 'amountCents'] },
           ),
-          ok: ['201', 'Created invoice', ref('InvoiceDto')],
+          ok: ok201('Created invoice', ref('InvoiceDto')),
           errs: [400, 401, 403],
         }),
       },
       '/api/invoices/{id}': {
-        delete: op('Invoices', 'Delete an invoice and clean up its unreferenced PDF (admin only)', {
+        put: op('Invoices', 'Update invoice fields (admin)', {
           params: [ID_PARAM],
-          ok: ['200', 'Deletion confirmation'],
+          req: body({
+            invoiceNumber: str(1, 80),
+            amountCents: intRange(1, 500_000_000),
+            courseId: NS,
+            status: E(oa.INVOICE_STATUSES),
+            notes: { type: 'string', maxLength: 1000 },
+          }),
+          ok: ok200('Updated invoice', ref('InvoiceDto')),
+          errs: [400, 401, 403, 404],
+        }),
+        delete: op('Invoices', 'Delete invoice and unreferenced PDF (admin)', {
+          params: [ID_PARAM],
+          ok: ok200('Deleted'),
           errs: [401, 403, 404],
         }),
       },
       '/api/invoices/{id}/pay': {
-        post: op('Invoices', 'Mark an invoice as paid (admin only)', {
+        post: op('Invoices', 'Mark invoice as paid (admin)', {
           params: [ID_PARAM],
-          req: body({ notes: { type: 'string' } }, { optional: true }),
-          ok: ['200', 'Updated paid invoice', ref('InvoiceDto')],
+          req: body({ notes: S }, { optional: true }),
+          ok: ok200('Paid invoice', ref('InvoiceDto')),
           errs: [401, 403, 404],
         }),
       },
       '/api/invoices/{id}/status': {
-        patch: op('Invoices', 'Update invoice status (admin only)', {
+        patch: op('Invoices', 'Update invoice status (admin)', {
           params: [ID_PARAM],
-          req: body(
-            { status: { type: 'string', enum: [...INVOICE_STATUSES] }, notes: { type: 'string' } },
-            { required: ['status'] },
-          ),
-          ok: ['200', 'Updated invoice', ref('InvoiceDto')],
+          req: body({ status: E(oa.INVOICE_STATUSES), notes: S }, { required: ['status'] }),
+          ok: ok200('Updated invoice', ref('InvoiceDto')),
           errs: [400, 401, 403, 404],
         }),
       },
       '/api/ratings': {
-        get: op('Ratings', 'List ratings (cross-tenant redaction on lecturer profile queries)', {
-          params: [q('lecturerId', { type: 'string' })],
-          ok: ['200', 'Array of rating DTOs', arrOf('RatingDto')],
+        get: op('Ratings', 'List ratings (cross-tenant redaction)', {
+          params: [q('lecturerId', S)],
+          ok: ok200('Ratings', arrOf('RatingDto')),
           errs: [401],
         }),
-        post: op('Ratings', 'Create a lecturer rating (admin or company)', {
+        post: op('Ratings', 'Create lecturer rating (admin or company)', {
           req: body(
-            {
-              lecturerId: { type: 'string' },
-              courseId: { type: ['string', 'null'] },
-              stars: { type: 'integer', minimum: 1, maximum: 5 },
-              comment: { type: 'string' },
-            },
+            { lecturerId: S, courseId: NS, stars: intRange(1, 5), comment: S },
             { required: ['lecturerId', 'stars', 'comment'] },
           ),
-          ok: ['201', 'Created rating', ref('RatingDto')],
+          ok: ok201('Created rating', ref('RatingDto')),
           errs: [400, 401, 403],
         }),
       },
       '/api/ratings/{id}': {
-        delete: op('Ratings', 'Delete a rating (admin or owning company)', {
+        put: op('Ratings', 'Update rating (admin or owning company)', {
           params: [ID_PARAM],
-          ok: ['200', 'Deletion confirmation'],
+          req: body(
+            { stars: intRange(1, 5), comment: str(1, 2000) },
+            { required: ['stars', 'comment'] },
+          ),
+          ok: ok200('Updated rating', ref('RatingDto')),
+          errs: [400, 401, 403, 404],
+        }),
+        delete: op('Ratings', 'Delete rating (admin or owning company)', {
+          params: [ID_PARAM],
+          ok: ok200('Deleted'),
           errs: [401, 403, 404],
         }),
       },
       '/api/support/tickets': {
-        get: op('Support', 'List support tickets visible to the actor', {
-          ok: ['200', 'Array of support tickets', arrOf('SupportTicketDto')],
+        get: op('Support', 'List visible support tickets', {
+          ok: ok200('Tickets', arrOf('SupportTicketDto')),
           errs: [401],
         }),
-        post: op('Support', 'Create a new support ticket', {
+        post: op('Support', 'Create support ticket', {
           req: body(
             {
-              subject: { type: 'string' },
-              category: { type: 'string', enum: [...TICKET_CATEGORIES] },
-              priority: { type: 'string', enum: [...TICKET_PRIORITIES] },
-              body: { type: 'string' },
+              subject: S,
+              category: E(oa.TICKET_CATEGORIES),
+              priority: E(oa.TICKET_PRIORITIES),
+              body: S,
             },
             { required: ['subject', 'body'] },
           ),
-          ok: ['201', 'Created ticket', ref('SupportTicketDto')],
+          ok: ok201('Created ticket', ref('SupportTicketDto')),
           errs: [400, 401],
         }),
       },
       '/api/support/tickets/{id}': {
-        get: op('Support', 'Get a single support ticket with full message thread', {
+        get: op('Support', 'Get ticket with message thread', {
           params: [ID_PARAM],
-          ok: ['200', 'Ticket detail with messages', ref('SupportTicketDto')],
+          ok: ok200('Ticket detail', ref('SupportTicketDto')),
           errs: [401, 403, 404],
         }),
-        patch: op('Support', 'Update support ticket status', {
+        patch: op('Support', 'Update ticket status, subject, category, or priority', {
           params: [ID_PARAM],
-          req: body(
-            { status: { type: 'string', enum: [...TICKET_STATUSES] } },
-            { required: ['status'] },
-          ),
-          ok: ['200', 'Updated ticket', ref('SupportTicketDto')],
+          req: body({
+            status: E(oa.TICKET_STATUSES),
+            subject: str(3, 200),
+            category: E(oa.TICKET_CATEGORIES),
+            priority: E(oa.TICKET_PRIORITIES),
+          }),
+          ok: ok200('Updated ticket', ref('SupportTicketDto')),
           errs: [400, 401, 403, 404],
         }),
-        delete: op('Support', 'Cascadingly delete a support ticket and messages (admin only)', {
+        delete: op('Support', 'Cascading delete ticket (admin)', {
           params: [ID_PARAM],
-          ok: ['200', 'Deletion confirmation'],
+          ok: ok200('Deleted'),
           errs: [401, 403, 404],
         }),
       },
       '/api/support/tickets/{id}/messages': {
-        post: op('Support', 'Post a reply message to a support ticket', {
+        post: op('Support', 'Reply to support ticket', {
           params: [ID_PARAM],
-          req: body({ body: { type: 'string' } }, { required: ['body'] }),
-          ok: ['201', 'Updated ticket with new message'],
+          req: body({ body: S }, { required: ['body'] }),
+          ok: ok201('Updated ticket'),
           errs: [400, 401, 403, 404],
         }),
       },
+      '/api/support/tickets/{id}/messages/{messageId}': {
+        delete: op('Support', 'Delete ticket message (admin)', {
+          params: [ID_PARAM, q('messageId', S, true, 'path')],
+          ok: ok200('Updated ticket', ref('SupportTicketDto')),
+          errs: [401, 403, 404],
+        }),
+      },
       '/api/wiki': {
-        get: op('Wiki', 'List bilingual wiki knowledge base articles', {
-          params: [q('category', { type: 'string', enum: [...WIKI_CATEGORIES] })],
-          ok: ['200', 'Array of wiki articles', arrOf('WikiArticleDto')],
+        get: op('Wiki', 'List bilingual wiki articles', {
+          params: [q('category', E(oa.WIKI_CATEGORIES))],
+          ok: ok200('Wiki articles', arrOf('WikiArticleDto')),
           errs: [401],
         }),
-        post: op('Wiki', 'Create or upsert a wiki article (admin only)', {
+        post: op('Wiki', 'Create or upsert wiki article (admin)', {
           req: body(
             {
-              slug: { type: 'string' },
-              category: { type: 'string', enum: [...WIKI_CATEGORIES] },
-              tone: { type: 'string', enum: [...LUMINOVIA_TONES] },
-              titleDe: { type: 'string' },
-              titleEn: { type: 'string' },
-              summaryDe: { type: 'string' },
-              summaryEn: { type: 'string' },
-              bodyDe: { type: 'string' },
-              bodyEn: { type: 'string' },
-              sortOrder: { type: 'integer' },
+              slug: S,
+              category: E(oa.WIKI_CATEGORIES),
+              tone: E(oa.LUMINOVIA_TONES),
+              titleDe: S,
+              titleEn: S,
+              summaryDe: S,
+              summaryEn: S,
+              bodyDe: S,
+              bodyEn: S,
+              sortOrder: I,
             },
             {
               required: [
@@ -954,107 +689,160 @@ export function buildOpenApiSpec(): JsonObj {
               ],
             },
           ),
-          ok: ['201', 'Created or updated wiki article', ref('WikiArticleDto')],
+          ok: ok201('Upserted article', ref('WikiArticleDto')),
           errs: [400, 401, 403],
         }),
       },
       '/api/wiki/{id}': {
-        put: op('Wiki', 'Update a wiki article (admin only)', {
+        put: op('Wiki', 'Update wiki article (admin)', {
           params: [ID_PARAM],
           req: body({}),
-          ok: ['200', 'Updated wiki article', ref('WikiArticleDto')],
+          ok: ok200('Updated article', ref('WikiArticleDto')),
           errs: [400, 401, 403, 404],
         }),
-        delete: op('Wiki', 'Delete a wiki article (admin only)', {
+        delete: op('Wiki', 'Delete wiki article (admin)', {
           params: [ID_PARAM],
-          ok: ['200', 'Deletion confirmation'],
+          ok: ok200('Deleted'),
           errs: [401, 403, 404],
         }),
       },
       '/api/export/{entity}': {
-        get: op('Import / Export', 'Export role-scoped entity data as luminovia.v1 JSON or ZIP', {
+        get: op('Import / Export', 'Export luminovia.v1 JSON or ZIP', {
           params: [
-            q('entity', { type: 'string', enum: [...EXPORT_ENTITIES] }, true, 'path'),
-            q('format', { type: 'string', enum: ['json', 'zip'] }),
+            q('entity', E(oa.EXPORT_ENTITIES), true, 'path'),
+            q('format', E(['json', 'zip'])),
           ],
-          ok: ['200', 'luminovia.v1 JSON envelope or application/zip archive'],
+          ok: ok200('JSON envelope or ZIP archive'),
           errs: [400, 401, 403],
         }),
       },
       '/api/import/parse': {
-        post: op('Import / Export', 'Parse and validate course import payloads from ZIP or JSON', {
+        post: op('Import / Export', 'Parse and validate course ZIP/JSON', {
           req: {
             required: true,
             content: {
               ...multipartFile.content,
-              ...JSON_CONTENT({ type: 'object', properties: { json: {} }, required: ['json'] }),
+              ...oa.JSON_CONTENT({ ...obj({ json: {} }), required: ['json'] }),
             },
           },
-          ok: ['200', 'Validated candidates and per-item parse errors'],
+          ok: ok200('Candidates and parse errors'),
           errs: [400, 401, 403],
         }),
       },
       '/api/import/execute': {
-        post: op('Import / Export', 'Atomically execute selected course/template imports', {
+        post: op('Import / Export', 'Execute course/template imports', {
           req: body(
             {
-              globalTargetMode: { type: 'string', enum: [...IMPORT_TARGET_MODES] },
-              globalCompanyId: { type: ['string', 'null'] },
-              globalLecturerId: { type: ['string', 'null'] },
+              globalTargetMode: E(oa.IMPORT_TARGET_MODES),
+              globalCompanyId: NS,
+              globalLecturerId: NS,
               items: { type: 'array', items: { type: 'object' }, minItems: 1 },
             },
             { required: ['items'] },
           ),
-          ok: ['201', 'Imported courses and templates result'],
+          ok: ok201('Import result'),
           errs: [400, 401, 403, 409],
         }),
       },
       '/api/import/entity': {
-        post: op('Import / Export', 'Atomically import a universal luminovia.v1 JSON envelope', {
+        post: op('Import / Export', 'Import universal luminovia.v1 JSON envelope', {
           req: {
             required: true,
             content: {
               ...multipartFile.content,
-              ...JSON_CONTENT({
+              ...oa.JSON_CONTENT({
                 oneOf: [
                   ref('UniversalImportEnvelope'),
-                  { type: 'object', properties: { json: {} }, required: ['json'] },
+                  { ...obj({ json: {} }), required: ['json'] },
                 ],
               }),
             },
           },
-          ok: [
-            '201',
-            'Universal import result counts per entity slice',
-            {
-              type: 'object',
-              properties: {
-                entity: { type: 'string', enum: [...UNIVERSAL_IMPORT_ENTITIES] },
-                importedCount: { type: 'integer' },
-                details: { type: 'object', additionalProperties: { type: 'integer' } },
-              },
-            },
-          ],
+          ok: ok201(
+            'Imported counts',
+            obj({
+              entity: E(oa.UNIVERSAL_IMPORT_ENTITIES),
+              importedCount: I,
+              details: { type: 'object', additionalProperties: I },
+            }),
+          ),
           errs: [400, 401, 403],
         }),
       },
       '/api/import/sample-zip': {
-        get: op('Import / Export', 'Download a 3-course sample ZIP conforming to luminovia.v1', {
-          ok: ['200', 'luminovia-sample-courses.zip archive'],
+        get: op('Import / Export', 'Download 3-course sample ZIP', {
+          ok: ok200('luminovia-sample-courses.zip'),
           errs: [401],
         }),
       },
+      '/api/admin/settings': {
+        get: op('Admin', 'Get platform settings (password masked)', {
+          ok: ok200('Settings DTO', ref('SystemSettingsDto')),
+          errs: [401, 403],
+        }),
+        put: op('Admin', 'Update SMTP and onboarding settings', {
+          req: body({
+            smtpHost: { type: 'string', maxLength: 255 },
+            smtpPort: intRange(1, 65535),
+            smtpSecure: B,
+            smtpUser: { type: 'string', maxLength: 255 },
+            smtpPass: { type: 'string', maxLength: 500 },
+            clearSmtpPass: B,
+            smtpFrom: { type: 'string', maxLength: 255 },
+            defaultLocale: E(['de', 'en']),
+            defaultColorMode: E(['light', 'dark', 'system']),
+            defaultOnboardingPassword: { type: 'string', maxLength: 200 },
+          }),
+          ok: ok200('Updated settings', ref('SystemSettingsDto')),
+          errs: [400, 401, 403],
+        }),
+      },
+      '/api/admin/settings/smtp-test': {
+        post: op('Admin', 'Verify SMTP and send test email', {
+          req: body({ to: EM }, { required: ['to'] }),
+          ok: ok200('SMTP test result', obj({ ok: B, to: EM, message: S })),
+          errs: [400, 401, 403, 502],
+        }),
+      },
+      '/api/admin/dataset/reset': {
+        post: op('Admin', 'Reset dataset ("RESET LUMINOVIA", keeps admin)', {
+          req: body(
+            {
+              confirmation: { type: 'string', const: 'RESET LUMINOVIA' },
+              keepWiki: B,
+              keepSettings: B,
+            },
+            { required: ['confirmation'] },
+          ),
+          ok: ok200('Reset summary', obj({ reset: B, deletedFiles: I })),
+          errs: [400, 401, 403],
+        }),
+      },
       '/api/admin/logs': {
-        get: op('Admin', 'List audit logs, outbox jobs, and job counts (admin only)', {
-          params: [q('limit', { type: 'integer', minimum: 1, maximum: 1000 })],
-          ok: ['200', 'Audit logs and outbox job telemetry'],
+        get: op('Admin', 'List audit logs and outbox jobs', {
+          params: [q('limit', intRange(1, 1000))],
+          ok: ok200('Logs and jobs'),
           errs: [401, 403],
         }),
       },
       '/api/admin/jobs-flush': {
-        post: op('Admin', 'Trigger immediate processing of due outbox jobs (admin only)', {
-          ok: ['200', 'Flushed job processing summary'],
+        post: op('Admin', 'Flush due outbox jobs', {
+          ok: ok200('Flush summary'),
           errs: [401, 403],
+        }),
+      },
+      '/api/admin/jobs/{id}/retry': {
+        post: op('Admin', 'Retry outbox job immediately', {
+          params: [ID_PARAM],
+          ok: ok200('Re-queued job', ref('JobDto')),
+          errs: [401, 403, 404],
+        }),
+      },
+      '/api/admin/jobs/{id}': {
+        delete: op('Admin', 'Delete outbox job', {
+          params: [ID_PARAM],
+          ok: ok200('Deleted', obj({ deleted: B, id: S })),
+          errs: [401, 403, 404],
         }),
       },
     },

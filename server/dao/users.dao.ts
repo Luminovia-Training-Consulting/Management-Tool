@@ -1,40 +1,45 @@
 import { randomUUID } from 'node:crypto'
-import { and, asc, count, desc, eq, inArray } from 'drizzle-orm'
+import { and, asc, count, eq, inArray } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import {
   companies,
   companyLecturerBlocks,
   courses,
-  courseSessions,
   courseTemplates,
   files,
   invoices,
-  jobs,
   lecturerProfiles,
   ratings,
   supportMessages,
   supportTickets,
   users,
 } from '../db/schema'
-import type { CourseSessionRow, JobRow } from '../db/schema'
+import type { UserRow } from '../db/schema'
 import type {
   CreateUserInput,
   UpdateAdminUserInput,
   UpdateBasicProfileInput,
 } from '../../shared/schemas/auth'
-import type { CourseStatus, PayoutModeType, UserRole } from '../../shared/schemas/common'
+import type { PayoutModeType, UserRole } from '../../shared/schemas/common'
 import { nowUtcIso } from '../../shared/utils/dates'
 import {
   DaoError,
+  enqueueEmailInTx,
   insertAuditLogInTx,
   isSqliteUniqueError,
   requireAdmin,
   safeJsonParse,
 } from './audit.dao'
-import type { SessionActor } from './audit.dao'
+import type { DbOrTx, SessionActor } from './audit.dao'
+import { generateIcsToken } from './calendar.dao'
 import { mapCompanyDto } from './companies.dao'
 import type { CompanyDto } from './companies.dao'
+
+export type { IcsCourseDto } from './calendar.dao'
+export { findUserByIcsToken, listCoursesForIcs, rotateIcsToken } from './calendar.dao'
+export type { JobCountsDto, JobDto } from './jobs.dao'
+export { getJobCounts, listJobs } from './jobs.dao'
 
 export interface AuthUserRecord {
   id: string
@@ -79,117 +84,70 @@ export interface SafeUserDto {
   updatedAt: string
 }
 
-export interface JobDto {
-  id: string
-  type: string
-  payload: unknown
-  status: JobRow['status']
-  attempts: number
-  maxAttempts: number
-  runAfter: string
-  lockedUntil: string | null
-  lastError: string | null
-  createdAt: string
-  updatedAt: string
+function escapeHtml(raw: string): string {
+  return raw
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;')
 }
 
-export interface JobCountsDto {
-  pending: number
-  processing: number
-  completed: number
-  failed: number
-  total: number
-}
-
-export interface IcsCourseDto {
-  id: string
-  courseCode: string
-  title: string
-  description: string
-  status: CourseStatus
-  companyName: string
-  accessType: 'company_credentials' | 'meeting_link'
-  meetingLink: string | null
-  sessions: CourseSessionRow[]
-}
-
-function generateIcsToken(): string {
-  return randomUUID().replaceAll('-', '') + randomUUID().replaceAll('-', '').slice(0, 8)
-}
-
-export function findUserForLogin(
-  email: string,
-  db: AppDatabase = getDb().db,
-): AuthUserRecord | null {
-  const normalized = email.trim().toLowerCase()
-  const row = db
-    .select({
-      id: users.id,
-      email: users.email,
-      name: users.name,
-      role: users.role,
-      companyId: users.companyId,
-      passwordHash: users.passwordHash,
-      bio: users.bio,
-      avatarFileId: users.avatarFileId,
-      isActive: users.isActive,
-      sessionVersion: users.sessionVersion,
-    })
-    .from(users)
-    .where(eq(users.email, normalized))
+function isCompanyActive(dbOrTx: DbOrTx, companyId: string | null): boolean {
+  if (!companyId) return true
+  const comp = dbOrTx
+    .select({ isActive: companies.isActive })
+    .from(companies)
+    .where(eq(companies.id, companyId))
     .get()
-
-  if (!row) return null
-
-  let companyIsActive = true
-  if (row.companyId) {
-    const comp = db
-      .select({ isActive: companies.isActive })
-      .from(companies)
-      .where(eq(companies.id, row.companyId))
-      .get()
-    companyIsActive = comp ? comp.isActive : false
-  }
-
-  return { ...row, companyIsActive }
+  return Boolean(comp?.isActive)
 }
 
-export function verifySessionUser(
-  userId: string,
-  sessionVersion: number,
-  db: AppDatabase = getDb().db,
-): VerifiedSessionUser | null {
-  const row = db
-    .select({
-      id: users.id,
-      email: users.email,
-      name: users.name,
-      role: users.role,
-      companyId: users.companyId,
-      bio: users.bio,
-      avatarFileId: users.avatarFileId,
-      isActive: users.isActive,
-      sessionVersion: users.sessionVersion,
+function requireCompanyForRole(
+  tx: DbOrTx,
+  role: UserRole,
+  candidateId: string | null,
+): { companyId: string | null; companyName: string | null } {
+  if (role !== 'company') return { companyId: null, companyName: null }
+  if (!candidateId) {
+    throw new DaoError(400, 'COMPANY_REQUIRED', 'Company users must be linked to a company')
+  }
+  const comp = tx.select().from(companies).where(eq(companies.id, candidateId)).get()
+  if (!comp) throw new DaoError(404, 'COMPANY_NOT_FOUND', 'Selected company does not exist')
+  return { companyId: candidateId, companyName: comp.name }
+}
+
+function insertDefaultLecturerProfile(
+  tx: DbOrTx,
+  input: {
+    userId: string
+    headline: string
+    bio: string
+    phone: string
+    payoutMode: PayoutModeType
+    payoutValue: number
+    nowIso: string
+  },
+): void {
+  tx.insert(lecturerProfiles)
+    .values({
+      userId: input.userId,
+      headline: input.headline,
+      bio: input.bio,
+      qualificationsText: '',
+      skillsJson: '[]',
+      phone: input.phone,
+      city: '',
+      website: '',
+      payoutMode: input.payoutMode,
+      payoutValue: input.payoutValue,
+      createdAt: input.nowIso,
+      updatedAt: input.nowIso,
     })
-    .from(users)
-    .where(eq(users.id, userId))
-    .get()
+    .run()
+}
 
-  if (!row || !row.isActive || row.sessionVersion !== sessionVersion) {
-    return null
-  }
-
-  if (row.companyId) {
-    const comp = db
-      .select({ isActive: companies.isActive })
-      .from(companies)
-      .where(eq(companies.id, row.companyId))
-      .get()
-    if (!comp || !comp.isActive) {
-      return null
-    }
-  }
-
+function mapSessionUser(row: UserRow): VerifiedSessionUser {
   return {
     id: row.id,
     email: row.email,
@@ -200,6 +158,59 @@ export function verifySessionUser(
     avatarFileId: row.avatarFileId,
     sessionVersion: row.sessionVersion,
   }
+}
+
+function mapSafeUserDto(
+  row: UserRow,
+  extra: {
+    companyName?: string | null
+    icsToken?: string | null
+    payoutMode?: PayoutModeType
+    payoutValue?: number
+  } = {},
+): SafeUserDto {
+  return {
+    id: row.id,
+    email: row.email,
+    name: row.name,
+    role: row.role,
+    companyId: row.companyId,
+    companyName: extra.companyName ?? null,
+    bio: row.bio,
+    avatarFileId: row.avatarFileId,
+    isActive: row.isActive,
+    sessionVersion: row.sessionVersion,
+    ...(extra.icsToken !== undefined ? { icsToken: extra.icsToken } : {}),
+    ...(extra.payoutMode !== undefined ? { payoutMode: extra.payoutMode } : {}),
+    ...(extra.payoutValue !== undefined ? { payoutValue: extra.payoutValue } : {}),
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  }
+}
+
+export function findUserForLogin(
+  email: string,
+  db: AppDatabase = getDb().db,
+): AuthUserRecord | null {
+  const row = db.select().from(users).where(eq(users.email, email.trim().toLowerCase())).get()
+  if (!row) return null
+  return {
+    ...mapSessionUser(row),
+    passwordHash: row.passwordHash,
+    isActive: row.isActive,
+    companyIsActive: isCompanyActive(db, row.companyId),
+  }
+}
+
+export function verifySessionUser(
+  userId: string,
+  sessionVersion: number,
+  db: AppDatabase = getDb().db,
+): VerifiedSessionUser | null {
+  const row = db.select().from(users).where(eq(users.id, userId)).get()
+  if (!row || !row.isActive || row.sessionVersion !== sessionVersion) return null
+  if (!isCompanyActive(db, row.companyId)) return null
+  return mapSessionUser(row)
 }
 
 export function getUserProfile(
@@ -276,23 +287,12 @@ export function getUserProfile(
   }
 
   return {
-    user: {
-      id: userRow.id,
-      email: userRow.email,
-      name: userRow.name,
-      role: userRow.role,
-      companyId: userRow.companyId,
+    user: mapSafeUserDto(userRow, {
       companyName: companyDto?.name ?? null,
-      bio: userRow.bio,
-      avatarFileId: userRow.avatarFileId,
-      isActive: userRow.isActive,
-      sessionVersion: userRow.sessionVersion,
       icsToken: userRow.icsToken,
       payoutMode: profileDto?.payoutMode,
       payoutValue: profileDto?.payoutValue,
-      createdAt: userRow.createdAt,
-      updatedAt: userRow.updatedAt,
-    },
+    }),
     company: companyDto,
     lecturerProfile: profileDto,
   }
@@ -306,9 +306,7 @@ export function updateOwnBasicProfile(
   return db.transaction(
     (tx) => {
       const existing = tx.select().from(users).where(eq(users.id, actor.id)).get()
-      if (!existing) {
-        throw new DaoError(404, 'USER_NOT_FOUND', 'User not found')
-      }
+      if (!existing) throw new DaoError(404, 'USER_NOT_FOUND', 'User not found')
       const nowIso = nowUtcIso()
       const updated = tx
         .update(users)
@@ -320,10 +318,7 @@ export function updateOwnBasicProfile(
         .where(eq(users.id, actor.id))
         .returning()
         .get()
-      if (!updated) {
-        throw new DaoError(500, 'USER_UPDATE_FAILED', 'Failed to update profile')
-      }
-
+      if (!updated) throw new DaoError(500, 'USER_UPDATE_FAILED', 'Failed to update profile')
       insertAuditLogInTx(tx, {
         actor,
         action: 'user.profile_updated',
@@ -333,21 +328,7 @@ export function updateOwnBasicProfile(
         details: { fields: Object.keys(input) },
         nowIso,
       })
-
-      return {
-        id: updated.id,
-        email: updated.email,
-        name: updated.name,
-        role: updated.role,
-        companyId: updated.companyId,
-        companyName: null,
-        bio: updated.bio,
-        avatarFileId: updated.avatarFileId,
-        isActive: updated.isActive,
-        sessionVersion: updated.sessionVersion,
-        createdAt: updated.createdAt,
-        updatedAt: updated.updatedAt,
-      }
+      return mapSafeUserDto(updated)
     },
     { behavior: 'immediate' },
   )
@@ -370,28 +351,17 @@ export function listUsers(actor: SessionActor, db: AppDatabase = getDb().db): Sa
       .all()
       .map((p) => [p.userId, p]),
   )
-
   return userRows.map((row) => {
     const profile = profileMap.get(row.id)
-    const dto: SafeUserDto = {
-      id: row.id,
-      email: row.email,
-      name: row.name,
-      role: row.role,
-      companyId: row.companyId,
+    return mapSafeUserDto(row, {
       companyName: row.companyId ? (companyMap.get(row.companyId) ?? null) : null,
-      bio: row.bio,
-      avatarFileId: row.avatarFileId,
-      isActive: row.isActive,
-      sessionVersion: row.sessionVersion,
-      createdAt: row.createdAt,
-      updatedAt: row.updatedAt,
-    }
-    if (row.role === 'lecturer') {
-      dto.payoutMode = profile?.payoutMode ?? 'percent'
-      dto.payoutValue = profile?.payoutValue ?? 5000
-    }
-    return dto
+      ...(row.role === 'lecturer'
+        ? {
+            payoutMode: profile?.payoutMode ?? 'percent',
+            payoutValue: profile?.payoutValue ?? 5000,
+          }
+        : {}),
+    })
   })
 }
 
@@ -419,20 +389,11 @@ export function createUser(
           throw new DaoError(409, 'EMAIL_EXISTS', 'A user with this email already exists')
         }
 
-        let companyName: string | null = null
-        let companyId: string | null = input.companyId ?? null
-        if (input.role === 'company') {
-          if (!companyId) {
-            throw new DaoError(400, 'COMPANY_REQUIRED', 'Company users must be linked to a company')
-          }
-          const comp = tx.select().from(companies).where(eq(companies.id, companyId)).get()
-          if (!comp) {
-            throw new DaoError(404, 'COMPANY_NOT_FOUND', 'Selected company does not exist')
-          }
-          companyName = comp.name
-        } else {
-          companyId = null
-        }
+        const { companyId, companyName } = requireCompanyForRole(
+          tx,
+          input.role,
+          input.companyId ?? null,
+        )
 
         const nowIso = nowUtcIso()
         const id = randomUUID()
@@ -456,32 +417,22 @@ export function createUser(
           })
           .returning()
           .get()
-
-        if (!inserted) {
-          throw new DaoError(500, 'USER_CREATE_FAILED', 'Failed to create user')
-        }
+        if (!inserted) throw new DaoError(500, 'USER_CREATE_FAILED', 'Failed to create user')
 
         let payoutMode: PayoutModeType | undefined
         let payoutValue: number | undefined
         if (input.role === 'lecturer') {
           payoutMode = input.payoutMode ?? 'percent'
           payoutValue = input.payoutValue ?? 5000
-          tx.insert(lecturerProfiles)
-            .values({
-              userId: id,
-              headline: input.headline?.trim() ?? '',
-              bio,
-              qualificationsText: '',
-              skillsJson: '[]',
-              phone: input.phone?.trim() ?? '',
-              city: '',
-              website: '',
-              payoutMode,
-              payoutValue,
-              createdAt: nowIso,
-              updatedAt: nowIso,
-            })
-            .run()
+          insertDefaultLecturerProfile(tx, {
+            userId: id,
+            headline: input.headline?.trim() ?? '',
+            bio,
+            phone: input.phone?.trim() ?? '',
+            payoutMode,
+            payoutValue,
+            nowIso,
+          })
         }
 
         insertAuditLogInTx(tx, {
@@ -493,23 +444,7 @@ export function createUser(
           details: { role: input.role, companyId },
           nowIso,
         })
-
-        return {
-          id: inserted.id,
-          email: inserted.email,
-          name: inserted.name,
-          role: inserted.role,
-          companyId: inserted.companyId,
-          companyName,
-          bio: inserted.bio,
-          avatarFileId: inserted.avatarFileId,
-          isActive: inserted.isActive,
-          sessionVersion: inserted.sessionVersion,
-          payoutMode,
-          payoutValue,
-          createdAt: inserted.createdAt,
-          updatedAt: inserted.updatedAt,
-        }
+        return mapSafeUserDto(inserted, { companyName, payoutMode, payoutValue })
       },
       { behavior: 'immediate' },
     )
@@ -530,20 +465,15 @@ export function updateUserByAdmin(
   db: AppDatabase = getDb().db,
 ): SafeUserDto {
   requireAdmin(actor)
-
   try {
     return db.transaction(
       (tx) => {
         const existing = tx.select().from(users).where(eq(users.id, userId)).get()
-        if (!existing) {
-          throw new DaoError(404, 'USER_NOT_FOUND', 'User not found')
-        }
-
+        if (!existing) throw new DaoError(404, 'USER_NOT_FOUND', 'User not found')
         const nextRole = input.role ?? existing.role
         if (actor.id === userId && nextRole !== 'admin') {
           throw new DaoError(409, 'CANNOT_DEMOTE_SELF', 'You cannot remove your own admin role')
         }
-
         const nextEmail =
           input.email !== undefined ? input.email.trim().toLowerCase() : existing.email
         if (nextEmail !== existing.email) {
@@ -556,21 +486,11 @@ export function updateUserByAdmin(
             throw new DaoError(409, 'EMAIL_EXISTS', 'A user with this email already exists')
           }
         }
-
-        let nextCompanyId: string | null = null
-        let companyName: string | null = null
-        if (nextRole === 'company') {
-          nextCompanyId = input.companyId !== undefined ? input.companyId : existing.companyId
-          if (!nextCompanyId) {
-            throw new DaoError(400, 'COMPANY_REQUIRED', 'Company users must be linked to a company')
-          }
-          const comp = tx.select().from(companies).where(eq(companies.id, nextCompanyId)).get()
-          if (!comp) {
-            throw new DaoError(404, 'COMPANY_NOT_FOUND', 'Selected company does not exist')
-          }
-          companyName = comp.name
-        }
-
+        const { companyId: nextCompanyId, companyName } = requireCompanyForRole(
+          tx,
+          nextRole,
+          input.companyId !== undefined ? input.companyId : existing.companyId,
+        )
         const nextName = input.name !== undefined ? input.name.trim() : existing.name
         const nextBio = input.bio !== undefined ? input.bio.trim() : existing.bio
         const shouldBumpSession =
@@ -581,7 +501,6 @@ export function updateUserByAdmin(
           ? existing.sessionVersion + 1
           : existing.sessionVersion
         const nowIso = nowUtcIso()
-
         const updated = tx
           .update(users)
           .set({
@@ -597,10 +516,7 @@ export function updateUserByAdmin(
           .where(eq(users.id, userId))
           .returning()
           .get()
-
-        if (!updated) {
-          throw new DaoError(500, 'USER_UPDATE_FAILED', 'Failed to update user')
-        }
+        if (!updated) throw new DaoError(500, 'USER_UPDATE_FAILED', 'Failed to update user')
 
         let payoutMode: PayoutModeType | undefined
         let payoutValue: number | undefined
@@ -613,22 +529,15 @@ export function updateUserByAdmin(
           if (!existingProfile) {
             payoutMode = 'percent'
             payoutValue = 5000
-            tx.insert(lecturerProfiles)
-              .values({
-                userId,
-                headline: '',
-                bio: nextBio,
-                qualificationsText: '',
-                skillsJson: '[]',
-                phone: '',
-                city: '',
-                website: '',
-                payoutMode,
-                payoutValue,
-                createdAt: nowIso,
-                updatedAt: nowIso,
-              })
-              .run()
+            insertDefaultLecturerProfile(tx, {
+              userId,
+              headline: '',
+              bio: nextBio,
+              phone: '',
+              payoutMode,
+              payoutValue,
+              nowIso,
+            })
           } else {
             if (input.bio !== undefined) {
               tx.update(lecturerProfiles)
@@ -657,22 +566,7 @@ export function updateUserByAdmin(
           nowIso,
         })
 
-        return {
-          id: updated.id,
-          email: updated.email,
-          name: updated.name,
-          role: updated.role,
-          companyId: updated.companyId,
-          companyName,
-          bio: updated.bio,
-          avatarFileId: updated.avatarFileId,
-          isActive: updated.isActive,
-          sessionVersion: updated.sessionVersion,
-          payoutMode,
-          payoutValue,
-          createdAt: updated.createdAt,
-          updatedAt: updated.updatedAt,
-        }
+        return mapSafeUserDto(updated, { companyName, payoutMode, payoutValue })
       },
       { behavior: 'immediate' },
     )
@@ -729,20 +623,7 @@ export function updateUserStatus(
         nowIso,
       })
 
-      return {
-        id: updated.id,
-        email: updated.email,
-        name: updated.name,
-        role: updated.role,
-        companyId: updated.companyId,
-        companyName: null,
-        bio: updated.bio,
-        avatarFileId: updated.avatarFileId,
-        isActive: updated.isActive,
-        sessionVersion: updated.sessionVersion,
-        createdAt: updated.createdAt,
-        updatedAt: updated.updatedAt,
-      }
+      return mapSafeUserDto(updated)
     },
     { behavior: 'immediate' },
   )
@@ -873,179 +754,170 @@ export function bumpSessionVersion(userId: string, db: AppDatabase = getDb().db)
   )
 }
 
-export function listJobs(limit = 100, db: AppDatabase = getDb().db): JobDto[] {
-  const boundedLimit = Math.max(1, Math.min(1000, Math.floor(limit)))
-  const rows = db.select().from(jobs).orderBy(desc(jobs.createdAt)).limit(boundedLimit).all()
-  return rows.map((row) => ({
-    id: row.id,
-    type: row.type,
-    payload: safeJsonParse<unknown>(row.payloadJson, {}),
-    status: row.status,
-    attempts: row.attempts,
-    maxAttempts: row.maxAttempts,
-    runAfter: row.runAfter,
-    lockedUntil: row.lockedUntil,
-    lastError: row.lastError,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  }))
-}
-
-export function getJobCounts(db: AppDatabase = getDb().db): JobCountsDto {
-  const rows = db
-    .select({
-      status: jobs.status,
-      count: count(),
-    })
-    .from(jobs)
-    .groupBy(jobs.status)
-    .all()
-
-  const counts: JobCountsDto = { pending: 0, processing: 0, completed: 0, failed: 0, total: 0 }
-  for (const row of rows) {
-    const c = Number(row.count)
-    counts[row.status] = c
-    counts.total += c
-  }
-  return counts
-}
-
-export function rotateIcsToken(
+export function getInviteTargetUser(
   actor: SessionActor,
+  userId: string,
   db: AppDatabase = getDb().db,
-): { icsToken: string } {
-  const nextToken = generateIcsToken()
-  return db.transaction(
-    (tx) => {
-      const updated = tx
-        .update(users)
-        .set({ icsToken: nextToken, updatedAt: nowUtcIso() })
-        .where(eq(users.id, actor.id))
-        .returning({ icsToken: users.icsToken })
-        .get()
-      if (!updated) {
-        throw new DaoError(404, 'USER_NOT_FOUND', 'User not found')
-      }
-      insertAuditLogInTx(tx, {
-        actor,
-        action: 'user.ics_token_rotated',
-        entityType: 'user',
-        entityId: actor.id,
-        summary: `Rotated ICS calendar feed token for ${actor.email}`,
-      })
-      return { icsToken: nextToken }
-    },
-    { behavior: 'immediate' },
-  )
-}
-
-export function findUserByIcsToken(
-  token: string,
-  db: AppDatabase = getDb().db,
-): SessionActor | null {
-  const cleaned = token.trim()
-  if (!cleaned) return null
+): { id: string; email: string; name: string; role: UserRole; isActive: boolean } {
+  requireAdmin(actor)
   const row = db
     .select({
       id: users.id,
       email: users.email,
       name: users.name,
       role: users.role,
-      companyId: users.companyId,
       isActive: users.isActive,
     })
     .from(users)
-    .where(eq(users.icsToken, cleaned))
+    .where(eq(users.id, userId))
     .get()
-
-  if (!row || !row.isActive) return null
-  if (row.companyId) {
-    const comp = db
-      .select({ isActive: companies.isActive })
-      .from(companies)
-      .where(eq(companies.id, row.companyId))
-      .get()
-    if (!comp || !comp.isActive) return null
+  if (!row) {
+    throw new DaoError(404, 'USER_NOT_FOUND', 'Benutzer wurde nicht gefunden.')
   }
-  return {
-    id: row.id,
-    email: row.email,
-    name: row.name,
-    role: row.role,
-    companyId: row.companyId,
-  }
+  return row
 }
 
-export function listCoursesForIcs(
-  user: SessionActor,
+export function enqueueInviteEmail(
+  actor: SessionActor,
+  userId: string,
+  inviteUrl: string,
+  hasDefaultPassword: boolean,
   db: AppDatabase = getDb().db,
-): IcsCourseDto[] {
-  let courseRows: (typeof courses.$inferSelect)[] = []
+): void {
+  requireAdmin(actor)
+  db.transaction(
+    (tx) => {
+      const target = tx
+        .select({ id: users.id, email: users.email, name: users.name, role: users.role })
+        .from(users)
+        .where(eq(users.id, userId))
+        .get()
+      if (!target) {
+        throw new DaoError(404, 'USER_NOT_FOUND', 'Benutzer wurde nicht gefunden.')
+      }
+      const nowIso = nowUtcIso()
+      const defaultPwNoteText = hasDefaultPassword
+        ? 'Hinweis: Alternativ wurde ein vorläufiges Startpasswort eingerichtet. Sie können Ihr Passwort jederzeit über den Link unten selbst festlegen.'
+        : 'Bitte legen Sie über den folgenden Link Ihr persönliches Passwort fest, um Ihren Zugang zu aktivieren.'
+      const text = [
+        `Hallo ${target.name},`,
+        '',
+        'willkommen im Luminovia Portal 2027! Ihr Konto wurde für Sie angelegt.',
+        defaultPwNoteText,
+        '',
+        `Aktivierungslink (72 Stunden gültig): ${inviteUrl}`,
+        '',
+        'Viele Grüße',
+        'Ihr Luminovia Team',
+      ].join('\n')
+      const safeName = escapeHtml(target.name)
+      const safeEmail = escapeHtml(target.email)
+      const safeUrl = escapeHtml(inviteUrl)
+      const html = `<div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: #18181b; line-height: 1.5; max-width: 560px;">
+        <h2 style="margin: 0 0 12px; color: #0758ff;">Willkommen im Luminovia Portal 2027</h2>
+        <p>Hallo ${safeName},</p>
+        <p>Ihr Konto (${safeEmail}) wurde erfolgreich angelegt. ${defaultPwNoteText}</p>
+        <p style="margin: 20px 0;"><a href="${safeUrl}" style="background: #0758ff; color: #fff; padding: 10px 18px; border-radius: 8px; text-decoration: none; display: inline-block;">Konto aktivieren &amp; Passwort festlegen</a></p>
+        <p style="font-size: 13px; color: #71717a;">Dieser Link ist 72 Stunden gültig. Falls der Button nicht funktioniert, kopieren Sie diese URL:<br>${safeUrl}</p>
+      </div>`
 
-  if (user.role === 'admin') {
-    courseRows = db
-      .select()
-      .from(courses)
-      .where(inArray(courses.status, ['published', 'assigned', 'completed']))
-      .orderBy(desc(courses.firstStartDate))
-      .all()
-  } else if (user.role === 'lecturer') {
-    courseRows = db
-      .select()
-      .from(courses)
-      .where(
-        and(eq(courses.lecturerId, user.id), inArray(courses.status, ['assigned', 'completed'])),
-      )
-      .orderBy(desc(courses.firstStartDate))
-      .all()
-  } else if (user.role === 'company' && user.companyId) {
-    courseRows = db
-      .select()
-      .from(courses)
-      .where(
-        and(
-          eq(courses.companyId, user.companyId),
-          inArray(courses.status, ['published', 'assigned', 'completed']),
-        ),
-      )
-      .orderBy(desc(courses.firstStartDate))
-      .all()
-  }
-
-  if (courseRows.length === 0) return []
-
-  const companyMap = new Map(
-    db
-      .select({ id: companies.id, name: companies.name })
-      .from(companies)
-      .all()
-      .map((c) => [c.id, c.name]),
+      enqueueEmailInTx(tx, {
+        to: target.email,
+        subject: 'Willkommen im Luminovia Portal – Konto aktivieren',
+        text,
+        html,
+        nowIso,
+      })
+      insertAuditLogInTx(tx, {
+        actor,
+        action: 'user.invite_sent',
+        entityType: 'user',
+        entityId: target.id,
+        summary: `Einladungs-E-Mail an ${target.email} eingereiht`,
+        details: { role: target.role, hasDefaultPassword },
+        nowIso,
+      })
+    },
+    { behavior: 'immediate' },
   )
+}
 
-  const courseIds = courseRows.map((c) => c.id)
-  const sessions = db
-    .select()
-    .from(courseSessions)
-    .where(inArray(courseSessions.courseId, courseIds))
-    .orderBy(asc(courseSessions.sortOrder), asc(courseSessions.startDate))
-    .all()
+export function getPublicInviteUser(
+  userId: string,
+  db: AppDatabase = getDb().db,
+): { id: string; email: string; name: string; role: UserRole } | null {
+  const row = db.select().from(users).where(eq(users.id, userId)).get()
+  if (!row || !row.isActive || !isCompanyActive(db, row.companyId)) return null
+  return { id: row.id, email: row.email, name: row.name, role: row.role }
+}
 
-  const sessionsByCourse = new Map<string, CourseSessionRow[]>()
-  for (const s of sessions) {
-    const arr = sessionsByCourse.get(s.courseId) ?? []
-    arr.push(s)
-    sessionsByCourse.set(s.courseId, arr)
-  }
+export function activateUserWithPassword(
+  userId: string,
+  passwordHash: string,
+  name?: string,
+  db: AppDatabase = getDb().db,
+): VerifiedSessionUser {
+  return db.transaction(
+    (tx) => {
+      const existing = tx.select().from(users).where(eq(users.id, userId)).get()
+      if (!existing || !existing.isActive) {
+        throw new DaoError(404, 'INVITE_USER_INVALID', 'Benutzerkonto ist nicht aktiv.')
+      }
+      if (!isCompanyActive(tx, existing.companyId)) {
+        throw new DaoError(403, 'COMPANY_INACTIVE', 'Zugehöriges Unternehmen ist deaktiviert.')
+      }
+      const nowIso = nowUtcIso()
+      const nextName = name && name.trim().length >= 2 ? name.trim() : existing.name
+      const nextVersion = existing.sessionVersion + 1
+      const updated = tx
+        .update(users)
+        .set({ passwordHash, name: nextName, sessionVersion: nextVersion, updatedAt: nowIso })
+        .where(eq(users.id, userId))
+        .returning()
+        .get()
+      if (!updated)
+        throw new DaoError(500, 'USER_UPDATE_FAILED', 'Kontoaktivierung fehlgeschlagen.')
+      insertAuditLogInTx(tx, {
+        actor: { id: updated.id, email: updated.email, role: updated.role },
+        action: 'user.activated_invite',
+        entityType: 'user',
+        entityId: updated.id,
+        summary: `Konto ${updated.email} per Einladungslink aktiviert`,
+        details: { sessionVersion: nextVersion },
+        nowIso,
+      })
+      return mapSessionUser(updated)
+    },
+    { behavior: 'immediate' },
+  )
+}
 
-  return courseRows.map((c) => ({
-    id: c.id,
-    courseCode: c.courseCode,
-    title: c.title,
-    description: c.description,
-    status: c.status,
-    companyName: companyMap.get(c.companyId) ?? 'Luminovia',
-    accessType: c.accessType,
-    meetingLink: c.meetingLink,
-    sessions: sessionsByCourse.get(c.id) ?? [],
-  }))
+export function changeOwnPassword(
+  actor: SessionActor,
+  newPasswordHash: string,
+  db: AppDatabase = getDb().db,
+): { sessionVersion: number } {
+  return db.transaction(
+    (tx) => {
+      const existing = tx.select().from(users).where(eq(users.id, actor.id)).get()
+      if (!existing) throw new DaoError(404, 'USER_NOT_FOUND', 'Benutzer wurde nicht gefunden.')
+      const nowIso = nowUtcIso()
+      const nextVersion = existing.sessionVersion + 1
+      tx.update(users)
+        .set({ passwordHash: newPasswordHash, sessionVersion: nextVersion, updatedAt: nowIso })
+        .where(eq(users.id, actor.id))
+        .run()
+      insertAuditLogInTx(tx, {
+        actor,
+        action: 'user.password_changed',
+        entityType: 'user',
+        entityId: actor.id,
+        summary: `Passwort für ${existing.email} geändert`,
+        details: { sessionVersion: nextVersion },
+        nowIso,
+      })
+      return { sessionVersion: nextVersion }
+    },
+    { behavior: 'immediate' },
+  )
 }

@@ -1,0 +1,25 @@
+import { enqueueInviteEmail, getInviteTargetUser } from '../../../dao/users.dao'
+import { handleApiError, requireAdminActor, requireRouteParam } from '../../../utils/api'
+import { issueInviteToken } from '../../../utils/invite-tokens'
+
+export default defineEventHandler(async (event) => {
+  try {
+    const actor = await requireAdminActor(event)
+    const id = requireRouteParam(event, 'id')
+    const target = getInviteTargetUser(actor, id)
+    const entry = issueInviteToken(target.id, target.email, target.name)
+    const config = useRuntimeConfig()
+    const baseUrl = String(
+      process.env.APP_URL ||
+        getRequestURL(event).origin ||
+        config.public.appUrl ||
+        'http://localhost:3000',
+    ).replace(/\/+$/, '')
+    const inviteUrl = `${baseUrl}/activate?token=${entry.token}`
+    const expiresAt = new Date(entry.expiresAt).toISOString()
+    enqueueInviteEmail(actor, target.id, inviteUrl, false)
+    return { inviteUrl, expiresAt }
+  } catch (error) {
+    handleApiError(error)
+  }
+})

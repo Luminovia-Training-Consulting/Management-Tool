@@ -24,8 +24,10 @@ export interface CourseItem {
   companyName: string
   companyCode: string
   companyTone: LuminoviaTone
+  companyLogoFileId?: string | null
   lecturerId: string | null
   lecturerName: string | null
+  lecturerAvatarFileId?: string | null
   templateId: string | null
   title: string
   description: string
@@ -137,7 +139,12 @@ function formatDateRange(start: string, end: string): string {
         <!-- Header row: orb + code pill + status badges -->
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex min-w-0 items-center gap-2">
-            <ToneAvatarOrb :code="course.companyCode" :tone="course.companyTone" size="sm" />
+            <ToneAvatarOrb
+              :code="course.companyCode"
+              :avatar-file-id="course.companyLogoFileId ?? null"
+              :tone="course.companyTone"
+              size="sm"
+            />
             <span
               class="lum-subtile font-mono-num rounded-full px-2.5 py-0.5 text-[11px] font-semibold text-[var(--lum-muted)]"
             >

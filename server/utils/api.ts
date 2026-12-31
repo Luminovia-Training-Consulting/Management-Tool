@@ -63,10 +63,21 @@ export function handleApiError(error: unknown): never {
 export function parseWithSchema<T>(schema: ZodType<T>, raw: unknown): T {
   const parsed = schema.safeParse(raw)
   if (!parsed.success) {
+    const first = parsed.error.issues[0]
+    const field = first?.path.join('.') ?? ''
+    const statusMessage = first
+      ? field
+        ? `${field}: ${first.message}`
+        : first.message
+      : 'Validation failed'
     throw createError({
       statusCode: 400,
-      statusMessage: parsed.error.issues[0]?.message || 'Validation failed',
-      data: parsed.error.flatten(),
+      statusMessage,
+      data: {
+        code: 'VALIDATION_ERROR',
+        field,
+        ...parsed.error.flatten(),
+      },
     })
   }
   return parsed.data

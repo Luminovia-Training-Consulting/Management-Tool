@@ -5,7 +5,10 @@ export default defineNuxtRouteMiddleware(async (to) => {
     await fetch()
   }
 
-  if (!loggedIn.value && to.path !== '/login') {
+  const isPublicRoute =
+    to.path === '/login' || to.path === '/activate' || to.path.startsWith('/activate/')
+
+  if (!loggedIn.value && !isPublicRoute) {
     return navigateTo('/login')
   }
 
@@ -13,7 +16,25 @@ export default defineNuxtRouteMiddleware(async (to) => {
     return navigateTo('/')
   }
 
-  if ((to.path === '/logs' || to.path.startsWith('/logs/')) && user.value?.role !== 'admin') {
+  const role = user.value?.role
+
+  if (
+    (to.path === '/logs' ||
+      to.path.startsWith('/logs/') ||
+      to.path === '/settings' ||
+      to.path.startsWith('/settings/')) &&
+    role !== 'admin'
+  ) {
+    return navigateTo('/')
+  }
+
+  if (
+    role === 'lecturer' &&
+    (to.path === '/directory' ||
+      to.path.startsWith('/directory/') ||
+      to.path === '/import-export' ||
+      to.path.startsWith('/import-export/'))
+  ) {
     return navigateTo('/')
   }
 })

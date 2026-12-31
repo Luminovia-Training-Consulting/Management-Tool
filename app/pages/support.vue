@@ -27,6 +27,7 @@ interface TicketRow {
   ticketCode: string
   authorName: string
   authorRole: string
+  authorAvatarFileId?: string | null
   subject: string
   category: TicketCategory
   priority: TicketPriority
@@ -581,7 +582,14 @@ async function submitTicket() {
                 v-if="isAdmin"
                 class="border-y border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 text-xs text-[var(--lum-muted)] transition-colors group-hover:bg-[var(--lum-accent)]/25"
               >
-                {{ tk.authorName }}
+                <div class="flex items-center gap-2">
+                  <ToneAvatarOrb
+                    :name="tk.authorName"
+                    :avatar-file-id="tk.authorAvatarFileId ?? null"
+                    size="sm"
+                  />
+                  <span>{{ tk.authorName }}</span>
+                </div>
               </td>
               <td
                 class="border-y border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 transition-colors group-hover:bg-[var(--lum-accent)]/25"

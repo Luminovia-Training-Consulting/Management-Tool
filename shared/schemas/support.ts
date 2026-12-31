@@ -23,9 +23,21 @@ export const replyTicketSchema = z.object({
 })
 export type ReplyTicketInput = z.infer<typeof replyTicketSchema>
 
-export const updateTicketStatusSchema = z.object({
-  status: z.enum(TICKET_STATUSES),
-})
+export const updateTicketStatusSchema = z
+  .object({
+    status: z.enum(TICKET_STATUSES).optional(),
+    subject: z.string().trim().min(3).max(200).optional(),
+    category: z.enum(TICKET_CATEGORIES).optional(),
+    priority: z.enum(TICKET_PRIORITIES).optional(),
+  })
+  .refine(
+    (data) =>
+      data.status !== undefined ||
+      data.subject !== undefined ||
+      data.category !== undefined ||
+      data.priority !== undefined,
+    'At least one ticket field must be provided',
+  )
 export type UpdateTicketStatusInput = z.infer<typeof updateTicketStatusSchema>
 
 export const WIKI_CATEGORIES = [

@@ -11,7 +11,13 @@ export const createUserSchema = z.object({
   email: z.string().trim().email('Please enter a valid email address'),
   name: z.string().trim().min(2).max(120),
   role: userRoleSchema,
-  password: z.string().min(8, 'Password must be at least 8 characters').max(200),
+  password: z
+    .string()
+    .min(8, 'Das Passwort muss mindestens 8 Zeichen lang sein')
+    .max(200)
+    .optional(),
+  sendInvite: z.boolean().optional(),
+  useDefaultPassword: z.boolean().optional(),
   companyId: z.string().trim().min(1).nullable().optional(),
   bio: z.string().trim().max(1000).optional(),
   headline: z.string().trim().max(200).optional(),

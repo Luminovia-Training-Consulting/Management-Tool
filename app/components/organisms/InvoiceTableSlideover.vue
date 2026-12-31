@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import { euroToCentsSchema } from '#shared/schemas/common'
 import type { InvoiceStatus } from '#shared/schemas/finance'
+import { formatApiError } from '~/utils/error'
 
 export interface InvoiceItem {
   id: string
@@ -7,6 +9,7 @@ export interface InvoiceItem {
   lecturerId: string
   lecturerName: string
   lecturerEmail: string
+  lecturerAvatarFileId?: string | null
   courseId: string | null
   courseCode: string | null
   courseTitle: string | null
@@ -41,15 +44,68 @@ const toast = useToast()
 
 const selected = ref<InvoiceItem | null>(null)
 const inspectorOpen = ref(false)
+const editNumber = ref('')
+const editAmountEuro = ref('')
+const editStatus = ref<InvoiceStatus>('open')
 const actionNotes = ref('')
 const busy = ref(false)
 const deleteConfirmOpen = ref(false)
 const deleting = ref(false)
 
+const statusItems = computed(() => [
+  { label: t('statuses.open'), value: 'open' },
+  { label: t('statuses.paid'), value: 'paid' },
+  { label: t('statuses.rejected'), value: 'rejected' },
+])
+
+function formatEuroInput(cents: number): string {
+  return (cents / 100).toFixed(2).replace('.', locale.value === 'de' ? ',' : '.')
+}
+
 function openInvoice(inv: InvoiceItem) {
   selected.value = inv
+  editNumber.value = inv.invoiceNumber
+  editAmountEuro.value = formatEuroInput(inv.amountCents)
+  editStatus.value = inv.status
   actionNotes.value = inv.notes ?? ''
   inspectorOpen.value = true
+}
+
+async function saveInvoiceChanges() {
+  if (!selected.value || !isAdmin.value) return
+  const parsedAmount = euroToCentsSchema.safeParse(editAmountEuro.value)
+  if (!editNumber.value.trim() || !parsedAmount.success || parsedAmount.data <= 0) {
+    toast.add({
+      color: 'error',
+      title:
+        locale.value === 'en'
+          ? 'Please enter a valid invoice number and Euro amount.'
+          : 'Bitte gültige Rechnungsnummer und Euro-Betrag eingeben.',
+    })
+    return
+  }
+  busy.value = true
+  try {
+    await $fetch(`/api/invoices/${selected.value.id}`, {
+      method: 'PUT',
+      body: {
+        invoiceNumber: editNumber.value.trim(),
+        amountCents: parsedAmount.data,
+        status: editStatus.value,
+        notes: actionNotes.value.trim(),
+      },
+    })
+    toast.add({
+      color: 'success',
+      title: locale.value === 'en' ? 'Invoice updated.' : 'Rechnung aktualisiert.',
+    })
+    inspectorOpen.value = false
+    emit('updated')
+  } catch (err) {
+    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
+  } finally {
+    busy.value = false
+  }
 }
 
 async function markPaid() {
@@ -64,8 +120,7 @@ async function markPaid() {
     inspectorOpen.value = false
     emit('updated')
   } catch (err) {
-    const e = err as { data?: { message?: string }; message?: string }
-    toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Action failed' })
+    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   } finally {
     busy.value = false
   }
@@ -86,8 +141,7 @@ async function markRejected() {
     inspectorOpen.value = false
     emit('updated')
   } catch (err) {
-    const e = err as { data?: { message?: string }; message?: string }
-    toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Action failed' })
+    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   } finally {
     busy.value = false
   }
@@ -106,8 +160,7 @@ async function confirmDeleteInvoice() {
     inspectorOpen.value = false
     emit('updated')
   } catch (err) {
-    const e = err as { data?: { message?: string }; message?: string }
-    toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Delete failed' })
+    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   } finally {
     deleting.value = false
   }
@@ -191,7 +244,7 @@ function statusTone(status: InvoiceStatus): 'yellow' | 'mint' | 'pink' | 'slate'
             @click="openInvoice(inv)"
           >
             <td
-              class="border-y border-l border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 transition-colors first:rounded-l-2xl last:rounded-r-2xl group-hover:bg-[var(--lum-accent)]/25"
+              class="border-y border-l border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 transition-colors first:rounded-l-2xl group-hover:bg-[var(--lum-accent)]/25"
             >
               <div class="flex items-center gap-2.5">
                 <ToneAvatarOrb icon="i-lucide-file-text" :tone="statusTone(inv.status)" size="sm" />
@@ -207,7 +260,14 @@ function statusTone(status: InvoiceStatus): 'yellow' | 'mint' | 'pink' | 'slate'
               v-if="isAdmin"
               class="border-y border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 font-medium text-[var(--lum-fg)] transition-colors group-hover:bg-[var(--lum-accent)]/25"
             >
-              {{ inv.lecturerName }}
+              <div class="flex items-center gap-2">
+                <ToneAvatarOrb
+                  :name="inv.lecturerName"
+                  :avatar-file-id="inv.lecturerAvatarFileId ?? null"
+                  size="sm"
+                />
+                <span>{{ inv.lecturerName }}</span>
+              </div>
             </td>
             <td
               class="border-y border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 text-xs text-[var(--lum-muted)] transition-colors group-hover:bg-[var(--lum-accent)]/25"
@@ -229,7 +289,7 @@ function statusTone(status: InvoiceStatus): 'yellow' | 'mint' | 'pink' | 'slate'
               <CourseStatusBadge :status="inv.status" />
             </td>
             <td
-              class="font-mono-num border-y border-r border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 text-xs text-[var(--lum-muted)] transition-colors first:rounded-l-2xl last:rounded-r-2xl group-hover:bg-[var(--lum-accent)]/25"
+              class="font-mono-num border-y border-r border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 text-xs text-[var(--lum-muted)] transition-colors last:rounded-r-2xl group-hover:bg-[var(--lum-accent)]/25"
             >
               {{ inv.createdAt.slice(0, 10) }}
             </td>
@@ -306,15 +366,36 @@ function statusTone(status: InvoiceStatus): 'yellow' | 'mint' | 'pink' | 'slate'
             <p class="whitespace-pre-line text-[var(--lum-fg)]">{{ selected.notes }}</p>
           </div>
 
+          <!-- Admin Edit Form -->
           <div v-if="isAdmin" class="space-y-3 border-t border-[var(--lum-hairline)] pt-4">
+            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <UFormField :label="t('finance.invoiceNumber')">
+                <UInput v-model="editNumber" class="font-mono-num w-full" />
+              </UFormField>
+              <UFormField :label="t('finance.amount')">
+                <UInput v-model="editAmountEuro" class="font-mono-num w-full" />
+              </UFormField>
+            </div>
+            <UFormField :label="t('common.status')">
+              <USelect v-model="editStatus" :items="statusItems" value-key="value" class="w-full" />
+            </UFormField>
             <UFormField :label="t('common.notes')">
               <UTextarea v-model="actionNotes" :rows="3" class="w-full" />
             </UFormField>
 
             <div class="flex flex-wrap gap-2">
               <UButton
+                color="primary"
+                icon="i-lucide-save"
+                :loading="busy"
+                @click="saveInvoiceChanges"
+              >
+                {{ t('common.save') }}
+              </UButton>
+              <UButton
                 v-if="selected.status !== 'paid'"
                 color="success"
+                variant="soft"
                 icon="i-lucide-check-circle"
                 :loading="busy"
                 @click="markPaid"

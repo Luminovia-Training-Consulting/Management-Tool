@@ -1,17 +1,49 @@
+import { randomBytes } from 'node:crypto'
 import { createUserSchema } from '../../../shared/schemas/auth'
-import { createUser } from '../../dao/users.dao'
+import { getDefaultOnboardingPassword } from '../../dao/settings.dao'
+import { createUser, enqueueInviteEmail } from '../../dao/users.dao'
 import { handleApiError, parseWithSchema, requireAdminActor } from '../../utils/api'
+import { issueInviteToken } from '../../utils/invite-tokens'
 
 export default defineEventHandler(async (event) => {
   try {
     const actor = await requireAdminActor(event)
     const rawBody = await readBody(event).catch(() => undefined)
     const input = parseWithSchema(createUserSchema, rawBody)
+
+    const hasExplicitPassword = Boolean(input.password && input.password.length >= 8)
+    const usedDefaultPassword = !hasExplicitPassword && Boolean(input.useDefaultPassword)
+    const rawPassword = hasExplicitPassword
+      ? input.password!
+      : usedDefaultPassword
+        ? getDefaultOnboardingPassword() || 'Luminovia-Start2027!'
+        : randomBytes(32).toString('base64url')
+
     // Hash password outside SQLite transaction (AGENTS.md invariant #3).
-    const passwordHash = await Bun.password.hash(input.password, { algorithm: 'argon2id' })
+    const passwordHash = await Bun.password.hash(rawPassword, { algorithm: 'argon2id' })
     const created = createUser(actor, input, passwordHash)
+
+    let inviteUrl: string | undefined
+    let inviteExpiresAt: string | undefined
+    if (input.sendInvite || !hasExplicitPassword) {
+      const entry = issueInviteToken(created.id, created.email, created.name)
+      const config = useRuntimeConfig()
+      const baseUrl = String(
+        process.env.APP_URL ||
+          getRequestURL(event).origin ||
+          config.public.appUrl ||
+          'http://localhost:3000',
+      ).replace(/\/+$/, '')
+      inviteUrl = `${baseUrl}/activate?token=${entry.token}`
+      inviteExpiresAt = new Date(entry.expiresAt).toISOString()
+      enqueueInviteEmail(actor, created.id, inviteUrl, hasExplicitPassword || usedDefaultPassword)
+    }
+
     setResponseStatus(event, 201)
-    return created
+    return {
+      ...created,
+      ...(inviteUrl ? { inviteUrl, inviteExpiresAt } : {}),
+    }
   } catch (error) {
     handleApiError(error)
   }

@@ -110,7 +110,6 @@ jobs:
           VPS_USER: ${{ secrets.VPS_USER }}
           DEFAULT_ADMIN_EMAIL: ${{ secrets.DEFAULT_ADMIN_EMAIL }}
           DEFAULT_ADMIN_PASSWORD: ${{ secrets.DEFAULT_ADMIN_PASSWORD }}
-          PROD_DEMO_PASSWORD: ${{ secrets.PROD_DEMO_PASSWORD }}
           NUXT_APP_SECRET: ${{ secrets.NUXT_APP_SECRET }}
         run: |
           set -euo pipefail
@@ -118,7 +117,6 @@ jobs:
             {
               printf 'DEFAULT_ADMIN_EMAIL=%q\n' "$DEFAULT_ADMIN_EMAIL"
               printf 'DEFAULT_ADMIN_PASSWORD=%q\n' "$DEFAULT_ADMIN_PASSWORD"
-              printf 'PROD_DEMO_PASSWORD=%q\n' "$PROD_DEMO_PASSWORD"
               printf 'NUXT_APP_SECRET=%q\n' "$NUXT_APP_SECRET"
             } | base64 -w0
           )"
@@ -168,6 +166,7 @@ jobs:
           fi
 
           mkdir -p /opt/luminovia/data/files
+          chown -R 1000:1000 /opt/luminovia/data
 
           EFFECTIVE_SECRET="$NUXT_APP_SECRET"
           if [ -f /opt/luminovia/.env ]; then
@@ -185,9 +184,6 @@ jobs:
             printf 'TZ=Europe/Berlin\n'
             printf 'DEFAULT_ADMIN_EMAIL=%s\n' "$DEFAULT_ADMIN_EMAIL"
             printf 'DEFAULT_ADMIN_PASSWORD=%s\n' "$DEFAULT_ADMIN_PASSWORD"
-            printf 'DEMO_PASSWORD=%s\n' "$PROD_DEMO_PASSWORD"
-            printf 'SEED_DEMO_DATA=true\n'
-            printf 'NUXT_PUBLIC_SHOW_DEMO_ACCOUNTS=false\n'
           } > /opt/luminovia/.env
           chmod 600 /opt/luminovia/.env
 
@@ -209,6 +205,7 @@ jobs:
             docker compose logs --tail=80
             exit 1
           fi
+          docker image prune -f
           REMOTE_SCRIPT
 
       - name: Verify live HTTPS endpoints, PWA assets, and default admin login

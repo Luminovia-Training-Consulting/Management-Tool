@@ -2,6 +2,7 @@ services:
   app:
     build: .
     restart: unless-stopped
+    stop_grace_period: 15s
     env_file:
       - .env
     environment:
@@ -12,6 +13,11 @@ services:
       HOST: 0.0.0.0
     volumes:
       - ./data:/data
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
     healthcheck:
       test:
         [
@@ -41,6 +47,11 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
 
 volumes:
   caddy_data:

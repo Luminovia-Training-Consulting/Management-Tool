@@ -16,7 +16,8 @@
     "test": "bun test",
     "test:e2e": "bunx playwright test",
     "db:push": "bun --bun drizzle-kit push",
-    "db:studio": "bun --bun drizzle-kit studio"
+    "db:studio": "bun --bun drizzle-kit studio",
+    "cms": "bun scripts/cms.ts"
   },
   "dependencies": {
     "@date-fns/tz": "^1.5.0",

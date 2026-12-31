@@ -19,6 +19,30 @@ export const updateInvoiceStatusSchema = z.object({
 })
 export type UpdateInvoiceStatusInput = z.infer<typeof updateInvoiceStatusSchema>
 
+export const updateInvoiceSchema = z
+  .object({
+    invoiceNumber: z.string().trim().min(1).max(80).optional(),
+    amountCents: z
+      .number()
+      .int()
+      .min(1, 'Invoice amount must be greater than zero')
+      .max(500_000_000)
+      .optional(),
+    courseId: z.string().trim().min(1).nullable().optional(),
+    status: invoiceStatusSchema.optional(),
+    notes: z.string().trim().max(1000).optional(),
+  })
+  .refine(
+    (data) =>
+      data.invoiceNumber !== undefined ||
+      data.amountCents !== undefined ||
+      data.courseId !== undefined ||
+      data.status !== undefined ||
+      data.notes !== undefined,
+    'At least one invoice field must be provided',
+  )
+export type UpdateInvoiceInput = z.infer<typeof updateInvoiceSchema>
+
 export const createRatingSchema = z.object({
   lecturerId: z.string().trim().min(1),
   courseId: z.string().trim().min(1).nullable().optional(),
@@ -26,3 +50,9 @@ export const createRatingSchema = z.object({
   comment: z.string().trim().min(1).max(2000),
 })
 export type CreateRatingInput = z.infer<typeof createRatingSchema>
+
+export const updateRatingSchema = z.object({
+  stars: z.number().int().min(1).max(5),
+  comment: z.string().trim().min(1).max(2000),
+})
+export type UpdateRatingInput = z.infer<typeof updateRatingSchema>

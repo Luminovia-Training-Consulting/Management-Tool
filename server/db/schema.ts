@@ -371,6 +371,12 @@ export const jobs = sqliteTable(
   (table) => [index('jobs_due_idx').on(table.status, table.runAfter, table.lockedUntil)],
 )
 
+export const systemSettings = sqliteTable('system_settings', {
+  key: text('key').primaryKey(),
+  valueJson: text('value_json').notNull().default('{}'),
+  updatedAt: text('updated_at').notNull(),
+})
+
 export const companiesRelations = relations(companies, ({ many }) => ({
   users: many(users),
   templates: many(courseTemplates),
@@ -561,3 +567,4 @@ export type WikiArticleRow = typeof wikiArticles.$inferSelect
 export type AuditLogRow = typeof auditLogs.$inferSelect
 export type JobRow = typeof jobs.$inferSelect
 export type NewJobRow = typeof jobs.$inferInsert
+export type SystemSettingRow = typeof systemSettings.$inferSelect

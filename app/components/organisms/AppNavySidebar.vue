@@ -89,6 +89,13 @@ const NAV_GROUPS: NavGroup[] = [
         roles: ['admin'],
       },
       {
+        to: '/settings',
+        labelKey: 'nav.settings',
+        icon: 'i-lucide-settings',
+        iconBg: 'bg-sky-500/20 text-sky-300',
+        roles: ['admin'],
+      },
+      {
         to: '/profile',
         labelKey: 'nav.profile',
         icon: 'i-lucide-user',
@@ -104,7 +111,7 @@ const mobileOpen = defineModel<boolean>('mobileOpen', { default: false })
 
 const route = useRoute()
 const { t } = useLocale()
-const { user, isCompany } = useAuthSession()
+const { user, isCompany, roleLabel } = useAuthSession()
 
 const collapsed = ref(false)
 
@@ -270,16 +277,22 @@ onBeforeUnmount(() => {
       </div>
     </nav>
 
-    <div v-if="!collapsed" class="shrink-0 border-t border-white/10 p-3 pb-14">
-      <div class="rounded-xl border border-white/10 bg-white/8 p-3 backdrop-blur-sm">
-        <div class="flex items-center justify-between text-xs font-semibold text-white">
-          <span>Nuxt UI v4 · TW v4</span>
-          <span class="font-mono-num text-[11px] text-emerald-300">v2027.1</span>
+    <div v-if="!collapsed && user" class="shrink-0 border-t border-white/10 p-3 pb-14">
+      <NuxtLink
+        to="/profile"
+        class="flex items-center gap-2.5 rounded-xl border border-white/10 bg-white/8 p-2.5 backdrop-blur-sm transition-colors hover:bg-white/14 focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:outline-none"
+      >
+        <ToneAvatarOrb :name="user.name" :avatar-file-id="user.avatarFileId ?? null" size="sm" />
+        <div class="min-w-0 flex-1">
+          <div class="truncate text-xs font-semibold text-white">{{ user.name }}</div>
+          <div class="truncate text-[11px] text-white/65">{{ roleLabel }}</div>
         </div>
-        <p class="mt-1 text-[11px] leading-relaxed text-white/65">
-          {{ t('brand.name') }} · {{ t('brand.subtitle') }}
-        </p>
-      </div>
+        <UIcon
+          name="i-lucide-chevron-right"
+          class="size-3.5 shrink-0 text-white/55"
+          aria-hidden="true"
+        />
+      </NuxtLink>
     </div>
   </aside>
 
@@ -352,13 +365,27 @@ onBeforeUnmount(() => {
           </div>
         </nav>
 
-        <div class="shrink-0 border-t border-white/10 p-3 pb-10">
-          <div class="rounded-xl border border-white/10 bg-white/8 p-3">
-            <div class="flex items-center justify-between text-xs font-semibold text-white">
-              <span>Nuxt UI v4 · TW v4</span>
-              <span class="font-mono-num text-[11px] text-emerald-300">v2027.1</span>
+        <div v-if="user" class="shrink-0 border-t border-white/10 p-3 pb-10">
+          <NuxtLink
+            to="/profile"
+            class="flex items-center gap-2.5 rounded-xl border border-white/10 bg-white/8 p-2.5 transition-colors hover:bg-white/14"
+            @click="close"
+          >
+            <ToneAvatarOrb
+              :name="user.name"
+              :avatar-file-id="user.avatarFileId ?? null"
+              size="sm"
+            />
+            <div class="min-w-0 flex-1">
+              <div class="truncate text-xs font-semibold text-white">{{ user.name }}</div>
+              <div class="truncate text-[11px] text-white/65">{{ roleLabel }}</div>
             </div>
-          </div>
+            <UIcon
+              name="i-lucide-chevron-right"
+              class="size-3.5 shrink-0 text-white/55"
+              aria-hidden="true"
+            />
+          </NuxtLink>
         </div>
       </div>
     </template>

@@ -905,6 +905,8 @@ function fileCategoryTone(category: FileCategory): LuminoviaTone {
             </UButton>
           </div>
         </div>
+
+        <ProfileAccountSettingsCard />
       </aside>
     </div>
   </div>

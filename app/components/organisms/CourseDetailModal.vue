@@ -8,6 +8,7 @@ import {
 import { formatPayoutRule } from '#shared/utils/money'
 import type { CourseItem } from '~/components/organisms/CourseCardGrid.vue'
 import type { PreviewableFile } from '~/components/molecules/FilePreviewModal.vue'
+import { extractApiErrorCode, formatApiError } from '~/utils/error'
 
 const open = defineModel<boolean>('open', { default: false })
 
@@ -44,102 +45,17 @@ const rejecting = ref(false)
 
 const completing = ref(false)
 
-interface CourseMaterialFile {
-  id: string
-  ownerUserId: string
-  ownerName: string
-  courseId: string | null
-  courseCode: string | null
-  courseTitle: string | null
-  category: string
-  label: string
-  originalName: string
-  mimeType: string
-  sizeBytes: number
-  canDelete: boolean
-  createdAt: string
-}
-
 const ratingOpen = ref(false)
 const ratingStars = ref(5)
 const ratingComment = ref('')
 const savingRating = ref(false)
 
-const courseMaterials = ref<CourseMaterialFile[]>([])
-const loadingMaterials = ref(false)
-const materialLabel = ref('')
-const materialFileObj = ref<File | null>(null)
-const materialInputRef = ref<HTMLInputElement | null>(null)
-const uploadingMaterial = ref(false)
 const previewOpen = ref(false)
 const previewFile = ref<PreviewableFile | null>(null)
 
-async function loadCourseMaterials() {
-  if (!props.course || !open.value) {
-    courseMaterials.value = []
-    return
-  }
-  loadingMaterials.value = true
-  try {
-    const res = await $fetch<CourseMaterialFile[]>('/api/files', {
-      query: { category: 'material', sameCourseForId: props.course.id },
-    })
-    courseMaterials.value = Array.isArray(res) ? res : []
-  } catch {
-    courseMaterials.value = []
-  } finally {
-    loadingMaterials.value = false
-  }
-}
-
-function onMaterialFileChange(event: Event) {
-  const input = event.target as HTMLInputElement
-  materialFileObj.value = input.files?.[0] ?? null
-}
-
-async function uploadCourseMaterial() {
-  if (!props.course || !materialFileObj.value) return
-  uploadingMaterial.value = true
-  try {
-    const fd = new FormData()
-    fd.append('file', materialFileObj.value)
-    fd.append('category', 'material')
-    fd.append('courseId', props.course.id)
-    if (materialLabel.value.trim()) fd.append('label', materialLabel.value.trim())
-    await $fetch('/api/files/upload', { method: 'POST', body: fd })
-    materialLabel.value = ''
-    materialFileObj.value = null
-    if (materialInputRef.value) materialInputRef.value.value = ''
-    toast.add({ color: 'success', title: t('materials.uploaded') })
-    await loadCourseMaterials()
-  } catch (err) {
-    const parsed = extractErrorMessage(err)
-    toast.add({ color: 'error', title: parsed.message })
-  } finally {
-    uploadingMaterial.value = false
-  }
-}
-
-async function deleteCourseMaterial(fileId: string) {
-  try {
-    await $fetch(`/api/files/${fileId}`, { method: 'DELETE' })
-    toast.add({ color: 'success', title: t('materials.deleted') })
-    await loadCourseMaterials()
-  } catch (err) {
-    const parsed = extractErrorMessage(err)
-    toast.add({ color: 'error', title: parsed.message })
-  }
-}
-
-function openMaterialPreview(file: CourseMaterialFile) {
+function openMaterialPreview(file: PreviewableFile) {
   previewFile.value = file
   previewOpen.value = true
-}
-
-function formatMaterialSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
 watch(
@@ -156,13 +72,6 @@ watch(
     ratingOpen.value = false
     ratingStars.value = 5
     ratingComment.value = ''
-    materialLabel.value = ''
-    materialFileObj.value = null
-    if (open.value && props.course?.id) {
-      loadCourseMaterials()
-    } else {
-      courseMaterials.value = []
-    }
   },
 )
 
@@ -227,34 +136,12 @@ const safeMeetingUrl = computed<string | null>(() => {
   if (!raw) return null
   try {
     const parsed = new URL(raw)
-    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-      return parsed.toString()
-    }
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') return parsed.toString()
     return null
   } catch {
     return null
   }
 })
-
-function extractErrorMessage(err: unknown): { status?: number; code?: string; message: string } {
-  const e = err as {
-    statusCode?: number
-    data?: {
-      statusCode?: number
-      code?: string
-      statusMessage?: string
-      message?: string
-      data?: { code?: string }
-    }
-    statusMessage?: string
-    message?: string
-  }
-  const status = e?.statusCode ?? e?.data?.statusCode
-  const code = e?.data?.code ?? e?.data?.data?.code
-  const message =
-    e?.data?.message ?? e?.data?.statusMessage ?? e?.statusMessage ?? e?.message ?? 'Request failed'
-  return { status, code, message }
-}
 
 async function handleClaim() {
   if (!props.course || !confirmTerms.value) return
@@ -265,30 +152,24 @@ async function handleClaim() {
       method: 'POST',
       body: { confirmTerms: true },
     })
-    toast.add({
-      color: 'success',
-      title: t('courses.claimSuccess'),
-    })
+    toast.add({ color: 'success', title: t('courses.claimSuccess') })
     emit('updated', updated)
     open.value = false
   } catch (err) {
-    const parsed = extractErrorMessage(err)
-    const isOverlap = parsed.status === 409 && parsed.code === 'CALENDAR_OVERLAP'
-    actionError.value = isOverlap
-      ? locale.value === 'en'
-        ? `Calendar overlap detected: ${parsed.message}`
-        : `Terminüberschneidung erkannt: ${parsed.message}`
-      : parsed.message
+    const code = extractApiErrorCode(err)
+    const msg = formatApiError(err, locale.value)
+    actionError.value = msg
     toast.add({
       color: 'error',
-      title: isOverlap
-        ? locale.value === 'en'
-          ? 'Calendar overlap'
-          : 'Terminüberschneidung'
-        : locale.value === 'en'
-          ? 'Could not claim course'
-          : 'Kurs konnte nicht übernommen werden',
-      description: actionError.value,
+      title:
+        code === 'CALENDAR_OVERLAP'
+          ? locale.value === 'en'
+            ? 'Calendar overlap'
+            : 'Terminüberschneidung'
+          : locale.value === 'en'
+            ? 'Could not claim course'
+            : 'Kurs konnte nicht übernommen werden',
+      description: msg,
     })
   } finally {
     claiming.value = false
@@ -314,9 +195,9 @@ async function handleCancelByLecturer() {
     emit('updated', updated)
     open.value = false
   } catch (err) {
-    const parsed = extractErrorMessage(err)
-    actionError.value = parsed.message
-    toast.add({ color: 'error', title: parsed.message })
+    const msg = formatApiError(err, locale.value)
+    actionError.value = msg
+    toast.add({ color: 'error', title: msg })
   } finally {
     cancelling.value = false
   }
@@ -329,10 +210,7 @@ async function handleRejectLecturer() {
   try {
     const updated = await $fetch<CourseItem>(`/api/courses/${props.course.id}/reject-lecturer`, {
       method: 'POST',
-      body: {
-        reason: rejectReason.value.trim(),
-        blockLecturer: rejectBlockLecturer.value,
-      },
+      body: { reason: rejectReason.value.trim(), blockLecturer: rejectBlockLecturer.value },
     })
     toast.add({
       color: 'success',
@@ -347,9 +225,9 @@ async function handleRejectLecturer() {
     emit('updated', updated)
     rejectOpen.value = false
   } catch (err) {
-    const parsed = extractErrorMessage(err)
-    actionError.value = parsed.message
-    toast.add({ color: 'error', title: parsed.message })
+    const msg = formatApiError(err, locale.value)
+    actionError.value = msg
+    toast.add({ color: 'error', title: msg })
   } finally {
     rejecting.value = false
   }
@@ -360,18 +238,13 @@ async function handleSaveTemplate() {
   actionError.value = null
   savingTemplate.value = true
   try {
-    await $fetch(`/api/courses/${props.course.id}/save-template`, {
-      method: 'POST',
-    })
-    toast.add({
-      color: 'success',
-      title: t('courses.savedAsTemplate'),
-    })
+    await $fetch(`/api/courses/${props.course.id}/save-template`, { method: 'POST' })
+    toast.add({ color: 'success', title: t('courses.savedAsTemplate') })
     emit('templateSaved')
   } catch (err) {
-    const parsed = extractErrorMessage(err)
-    actionError.value = parsed.message
-    toast.add({ color: 'error', title: parsed.message })
+    const msg = formatApiError(err, locale.value)
+    actionError.value = msg
+    toast.add({ color: 'error', title: msg })
   } finally {
     savingTemplate.value = false
   }
@@ -382,9 +255,7 @@ async function handleDelete() {
   actionError.value = null
   deleting.value = true
   try {
-    await $fetch(`/api/courses/${props.course.id}`, {
-      method: 'DELETE',
-    })
+    await $fetch(`/api/courses/${props.course.id}`, { method: 'DELETE' })
     toast.add({
       color: 'success',
       title: locale.value === 'en' ? 'Course deleted.' : 'Kurs gelöscht.',
@@ -393,10 +264,10 @@ async function handleDelete() {
     open.value = false
     emit('deleted', props.course.id)
   } catch (err) {
-    const parsed = extractErrorMessage(err)
+    const msg = formatApiError(err, locale.value)
     deleteConfirmOpen.value = false
-    actionError.value = parsed.message
-    toast.add({ color: 'error', title: parsed.message })
+    actionError.value = msg
+    toast.add({ color: 'error', title: msg })
   } finally {
     deleting.value = false
   }
@@ -410,16 +281,13 @@ async function handleMarkCompleted() {
     const updated = await $fetch<CourseItem>(`/api/courses/${props.course.id}/complete`, {
       method: 'POST',
     })
-    toast.add({
-      color: 'success',
-      title: t('courses.completedSuccess'),
-    })
+    toast.add({ color: 'success', title: t('courses.completedSuccess') })
     emit('updated', updated)
     open.value = false
   } catch (err) {
-    const parsed = extractErrorMessage(err)
-    actionError.value = parsed.message
-    toast.add({ color: 'error', title: parsed.message })
+    const msg = formatApiError(err, locale.value)
+    actionError.value = msg
+    toast.add({ color: 'error', title: msg })
   } finally {
     completing.value = false
   }
@@ -447,9 +315,9 @@ async function handleSubmitCourseRating() {
     ratingComment.value = ''
     ratingOpen.value = false
   } catch (err) {
-    const parsed = extractErrorMessage(err)
-    actionError.value = parsed.message
-    toast.add({ color: 'error', title: parsed.message })
+    const msg = formatApiError(err, locale.value)
+    actionError.value = msg
+    toast.add({ color: 'error', title: msg })
   } finally {
     savingRating.value = false
   }
@@ -488,8 +356,14 @@ async function handleSubmitCourseRating() {
           "
         />
 
-        <!-- Metadata Pills -->
+        <!-- Metadata Pills with Company Logo -->
         <div class="flex flex-wrap items-center gap-2">
+          <ToneAvatarOrb
+            :code="course.companyCode"
+            :avatar-file-id="course.companyLogoFileId ?? null"
+            :tone="course.companyTone"
+            size="sm"
+          />
           <CompanyToneBadge
             :name="course.companyName"
             :code="course.companyCode"
@@ -535,14 +409,27 @@ async function handleSubmitCourseRating() {
           </p>
         </div>
 
-        <!-- Assigned Lecturer & Access -->
+        <!-- Assigned Lecturer (with avatar) & Access -->
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div class="rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface)] p-4">
             <div class="text-xs font-semibold text-[var(--lum-muted)]">
               {{ t('courses.lecturer') }}
             </div>
-            <div class="mt-1 flex items-center gap-2 text-sm font-semibold text-[var(--lum-fg)]">
-              <UIcon name="i-lucide-graduation-cap" class="size-4 text-[var(--lum-primary)]" />
+            <div
+              class="mt-1.5 flex items-center gap-2.5 text-sm font-semibold text-[var(--lum-fg)]"
+            >
+              <ToneAvatarOrb
+                v-if="course.lecturerName"
+                :name="course.lecturerName"
+                :avatar-file-id="course.lecturerAvatarFileId ?? null"
+                tone="mint"
+                size="sm"
+              />
+              <UIcon
+                v-else
+                name="i-lucide-graduation-cap"
+                class="size-4 text-[var(--lum-primary)]"
+              />
               <span>{{ course.lecturerName ?? t('courses.unassigned') }}</span>
             </div>
           </div>
@@ -551,7 +438,7 @@ async function handleSubmitCourseRating() {
             <div class="text-xs font-semibold text-[var(--lum-muted)]">
               {{ t('courses.accessType') }}
             </div>
-            <div class="mt-1 text-sm text-[var(--lum-fg)]">
+            <div class="mt-1.5 text-sm text-[var(--lum-fg)]">
               <div v-if="course.accessType === 'meeting_link'" class="flex items-center gap-2">
                 <UIcon name="i-lucide-link" class="size-4 shrink-0 text-[var(--lum-primary)]" />
                 <a
@@ -632,118 +519,14 @@ async function handleSubmitCourseRating() {
           </div>
         </div>
 
-        <!-- Shared Course Scripts & Materials -->
-        <div
-          class="space-y-3 rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)] p-4"
-        >
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex items-center gap-2 text-xs font-bold text-[var(--lum-fg)]">
-              <UIcon name="i-lucide-folder-open" class="size-4 text-[var(--lum-primary)]" />
-              <span>{{ t('materials.title') }}</span>
-              <span class="font-mono-num text-[var(--lum-muted)]">
-                ({{ courseMaterials.length }})
-              </span>
-            </div>
-            <NuxtLink
-              to="/materials"
-              class="text-[11px] font-semibold text-[var(--lum-primary)] hover:underline"
-              @click="open = false"
-            >
-              {{ locale === 'en' ? 'Open overview' : 'Zur Übersicht' }}
-            </NuxtLink>
-          </div>
-
-          <div
-            v-if="isAdmin || isOwnCompanyCourse || isOwnAssignedCourseForLecturer"
-            class="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_1fr_auto]"
-          >
-            <UInput
-              v-model="materialLabel"
-              size="sm"
-              :placeholder="t('materials.labelLabel')"
-              class="w-full"
-            />
-            <input
-              ref="materialInputRef"
-              type="file"
-              accept=".pdf,.doc,.docx,.pptx,.xlsx,.md,.txt,.csv,.zip,.png,.jpg,.jpeg,.webp"
-              :aria-label="t('common.upload')"
-              class="block w-full rounded-xl border border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-2 py-1.5 text-xs text-[var(--lum-fg)]"
-              @change="onMaterialFileChange"
-            />
-            <UButton
-              color="primary"
-              variant="soft"
-              size="sm"
-              icon="i-lucide-upload"
-              :disabled="!materialFileObj"
-              :loading="uploadingMaterial"
-              @click="uploadCourseMaterial"
-            >
-              {{ t('common.upload') }}
-            </UButton>
-          </div>
-
-          <div v-if="loadingMaterials" class="shimmer-bar h-10 rounded-xl" />
-          <p v-else-if="courseMaterials.length === 0" class="text-xs text-[var(--lum-muted)]">
-            {{ t('materials.noMaterials') }}
-          </p>
-          <div v-else class="space-y-2">
-            <div
-              v-for="file in courseMaterials"
-              :key="file.id"
-              class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-3 py-2"
-            >
-              <div class="min-w-0">
-                <div class="flex flex-wrap items-center gap-1.5">
-                  <span class="truncate text-xs font-semibold text-[var(--lum-fg)]">
-                    {{ file.label || file.originalName }}
-                  </span>
-                  <UBadge
-                    v-if="file.courseId && file.courseId !== course.id"
-                    color="info"
-                    variant="subtle"
-                    size="xs"
-                    class="rounded-full"
-                  >
-                    {{ t('materials.sharedFromSameCourse') }}
-                  </UBadge>
-                </div>
-                <div class="font-mono-num text-[11px] text-[var(--lum-muted)]">
-                  {{ file.ownerName }} · {{ formatMaterialSize(file.sizeBytes) }}
-                </div>
-              </div>
-              <div class="flex shrink-0 items-center gap-1">
-                <UButton
-                  color="primary"
-                  variant="ghost"
-                  size="xs"
-                  icon="i-lucide-eye"
-                  :aria-label="t('materials.preview')"
-                  @click="openMaterialPreview(file)"
-                />
-                <UButton
-                  :to="`/api/files/${file.id}`"
-                  external
-                  color="neutral"
-                  variant="ghost"
-                  size="xs"
-                  icon="i-lucide-download"
-                  :aria-label="t('common.download')"
-                />
-                <UButton
-                  v-if="file.canDelete"
-                  color="error"
-                  variant="ghost"
-                  size="xs"
-                  icon="i-lucide-trash-2"
-                  :aria-label="t('common.delete')"
-                  @click="deleteCourseMaterial(file.id)"
-                />
-              </div>
-            </div>
-          </div>
-        </div>
+        <!-- Extracted Course Materials Section -->
+        <CourseMaterialsSection
+          :course-id="course.id"
+          :active="open"
+          :can-upload="isAdmin || isOwnCompanyCourse || isOwnAssignedCourseForLecturer"
+          @preview="openMaterialPreview"
+          @navigate-overview="open = false"
+        />
 
         <!-- Role-safe financial cards -->
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -754,9 +537,7 @@ async function handleSubmitCourseRating() {
             <div class="text-xs font-semibold text-[var(--lum-muted)]">
               {{ t('courses.companyPrice') }}
             </div>
-            <div class="mt-1">
-              <MoneyText :cents="course.companyPriceCents" class="text-xl" />
-            </div>
+            <div class="mt-1"><MoneyText :cents="course.companyPriceCents" class="text-xl" /></div>
           </div>
 
           <div
@@ -766,9 +547,7 @@ async function handleSubmitCourseRating() {
             <div class="text-xs font-semibold text-[var(--lum-muted)]">
               {{ t('courses.lecturerFee') }}
             </div>
-            <div class="mt-1">
-              <MoneyText :cents="course.lecturerFeeCents" class="text-xl" />
-            </div>
+            <div class="mt-1"><MoneyText :cents="course.lecturerFeeCents" class="text-xl" /></div>
             <div
               v-if="
                 isAdmin &&
@@ -789,9 +568,7 @@ async function handleSubmitCourseRating() {
             <div class="text-xs font-semibold text-[var(--lum-muted)]">
               {{ t('courses.margin') }}
             </div>
-            <div class="mt-1">
-              <MoneyText :cents="course.marginCents" class="text-xl" />
-            </div>
+            <div class="mt-1"><MoneyText :cents="course.marginCents" class="text-xl" /></div>
           </div>
         </div>
 
@@ -858,12 +635,7 @@ async function handleSubmitCourseRating() {
 
           <div v-if="cancelOpen" class="space-y-2.5 border-t border-[var(--lum-hairline)] pt-3">
             <UFormField :label="t('courses.rejectReason')">
-              <UTextarea
-                v-model="cancelReason"
-                :rows="2"
-                class="w-full"
-                :placeholder="locale === 'en' ? 'Optional reason…' : 'Optionale Begründung…'"
-              />
+              <UTextarea v-model="cancelReason" :rows="2" class="w-full" />
             </UFormField>
             <div class="flex justify-end gap-2">
               <UButton color="neutral" variant="outline" size="sm" @click="cancelOpen = false">
@@ -890,16 +662,7 @@ async function handleSubmitCourseRating() {
             {{ t('courses.rejectLecturer') }} — {{ course.lecturerName }}
           </h4>
           <UFormField :label="t('courses.rejectReason')">
-            <UTextarea
-              v-model="rejectReason"
-              :rows="2"
-              class="w-full"
-              :placeholder="
-                locale === 'en'
-                  ? 'Reason for removing the lecturer…'
-                  : 'Begründung für die Ablehnung…'
-              "
-            />
+            <UTextarea v-model="rejectReason" :rows="2" class="w-full" />
           </UFormField>
           <UCheckbox v-model="rejectBlockLecturer" :label="t('courses.rejectAndBlock')" />
           <div class="flex justify-end gap-2">
@@ -938,16 +701,7 @@ async function handleSubmitCourseRating() {
               <StarRatingInput v-model="ratingStars" />
             </UFormField>
             <UFormField :label="t('directory.commentLabel')" required>
-              <UTextarea
-                v-model="ratingComment"
-                :rows="2"
-                class="w-full"
-                :placeholder="
-                  locale === 'en'
-                    ? 'Feedback on teaching quality, punctuality, and organization…'
-                    : 'Feedback zu Unterrichtsqualität, Zuverlässigkeit und Organisation…'
-                "
-              />
+              <UTextarea v-model="ratingComment" :rows="2" class="w-full" />
             </UFormField>
             <div class="flex justify-end gap-2">
               <UButton color="neutral" variant="outline" size="sm" @click="ratingOpen = false">

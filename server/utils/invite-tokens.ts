@@ -1,0 +1,99 @@
+import { randomBytes } from 'node:crypto'
+
+export interface InviteTokenEntry {
+  token: string
+  userId: string
+  email: string
+  name: string
+  createdAt: number
+  expiresAt: number
+}
+
+const DEFAULT_TTL_MS = 72 * 60 * 60 * 1000
+const MAX_ENTRIES = 2000
+
+const globalForInvites = globalThis as typeof globalThis & {
+  __luminoviaInviteTokens?: Map<string, InviteTokenEntry>
+}
+
+function getStore(): Map<string, InviteTokenEntry> {
+  if (!globalForInvites.__luminoviaInviteTokens) {
+    globalForInvites.__luminoviaInviteTokens = new Map<string, InviteTokenEntry>()
+  }
+  return globalForInvites.__luminoviaInviteTokens
+}
+
+function pruneExpired(store: Map<string, InviteTokenEntry>, now = Date.now()): void {
+  for (const [key, entry] of store.entries()) {
+    if (entry.expiresAt <= now) {
+      store.delete(key)
+    }
+  }
+}
+
+export function issueInviteToken(
+  userId: string,
+  email: string,
+  name: string,
+  ttlMs: number = DEFAULT_TTL_MS,
+): InviteTokenEntry {
+  const store = getStore()
+  const now = Date.now()
+  pruneExpired(store, now)
+
+  if (store.size >= MAX_ENTRIES) {
+    const overflow = store.size - MAX_ENTRIES + 1
+    let removed = 0
+    for (const key of store.keys()) {
+      store.delete(key)
+      removed += 1
+      if (removed >= overflow) break
+    }
+  }
+
+  const effectiveTtl = Number.isFinite(ttlMs) && ttlMs > 0 ? ttlMs : DEFAULT_TTL_MS
+  const token = randomBytes(32).toString('base64url')
+  const entry: InviteTokenEntry = {
+    token,
+    userId,
+    email,
+    name,
+    createdAt: now,
+    expiresAt: now + effectiveTtl,
+  }
+  store.set(token, entry)
+  return entry
+}
+
+export function peekInviteToken(token: string): InviteTokenEntry | null {
+  const cleaned = token.trim()
+  if (!cleaned) return null
+  const store = getStore()
+  const now = Date.now()
+  pruneExpired(store, now)
+  const entry = store.get(cleaned)
+  if (!entry || entry.expiresAt <= now) {
+    if (entry) store.delete(cleaned)
+    return null
+  }
+  return entry
+}
+
+export function consumeInviteToken(token: string): InviteTokenEntry | null {
+  const cleaned = token.trim()
+  if (!cleaned) return null
+  const store = getStore()
+  const now = Date.now()
+  pruneExpired(store, now)
+  const entry = store.get(cleaned)
+  if (!entry || entry.expiresAt <= now) {
+    if (entry) store.delete(cleaned)
+    return null
+  }
+  store.delete(cleaned)
+  return entry
+}
+
+export function clearAllInviteTokens(): void {
+  getStore().clear()
+}

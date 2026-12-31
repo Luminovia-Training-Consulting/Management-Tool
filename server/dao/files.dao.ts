@@ -5,6 +5,7 @@ import type { AppDatabase } from '../db/client'
 import { companies, companyLecturerBlocks, courses, files, invoices, users } from '../db/schema'
 import type { FileRow } from '../db/schema'
 import type { FileCategory } from '../../shared/schemas/common'
+import type { UpdateFileMetadataInput } from '../../shared/schemas/files'
 import { nowUtcIso } from '../../shared/utils/dates'
 import { DaoError, insertAuditLogInTx } from './audit.dao'
 import type { SessionActor } from './audit.dao'
@@ -13,6 +14,7 @@ export interface FileDto {
   id: string
   ownerUserId: string
   ownerName: string
+  ownerAvatarFileId: string | null
   companyId: string | null
   companyName: string | null
   courseId: string | null
@@ -111,6 +113,7 @@ function mapFileDto(
   actor: SessionActor,
   row: FileRow,
   ownerName: string,
+  ownerAvatarFileId: string | null,
   companyName: string | null,
   course: CourseRef | undefined,
 ): FileDto {
@@ -118,6 +121,7 @@ function mapFileDto(
     id: row.id,
     ownerUserId: row.ownerUserId,
     ownerName,
+    ownerAvatarFileId,
     companyId: row.companyId,
     companyName,
     courseId: row.courseId,
@@ -142,7 +146,12 @@ export function listFiles(
   const allRows = db.select().from(files).orderBy(desc(files.createdAt)).all()
   const userMap = new Map(
     db
-      .select({ id: users.id, name: users.name, role: users.role })
+      .select({
+        id: users.id,
+        name: users.name,
+        role: users.role,
+        avatarFileId: users.avatarFileId,
+      })
       .from(users)
       .all()
       .map((u) => [u.id, u]),
@@ -207,10 +216,12 @@ export function listFiles(
     .map((row) => {
       const course = row.courseId ? courseMap.get(row.courseId) : undefined
       const companyId = course?.companyId ?? row.companyId
+      const owner = userMap.get(row.ownerUserId)
       return mapFileDto(
         actor,
         row,
-        userMap.get(row.ownerUserId)?.name ?? 'Unknown',
+        owner?.name ?? 'Unknown',
+        owner?.avatarFileId ?? null,
         companyId ? (companyMap.get(companyId) ?? null) : null,
         course,
       )
@@ -227,7 +238,7 @@ export function getFileRecordById(
     throw new DaoError(404, 'FILE_NOT_FOUND', 'File not found')
   }
   const owner = db
-    .select({ id: users.id, name: users.name, role: users.role })
+    .select({ id: users.id, name: users.name, role: users.role, avatarFileId: users.avatarFileId })
     .from(users)
     .where(eq(users.id, row.ownerUserId))
     .get()
@@ -292,7 +303,14 @@ export function getFileRecordById(
         .get()?.name ?? null)
     : null
 
-  return mapFileDto(actor, row, owner?.name ?? 'Unknown', companyName, fileCourse)
+  return mapFileDto(
+    actor,
+    row,
+    owner?.name ?? 'Unknown',
+    owner?.avatarFileId ?? null,
+    companyName,
+    fileCourse,
+  )
 }
 
 export function createFileRecord(
@@ -313,7 +331,13 @@ export function createFileRecord(
   return db.transaction(
     (tx) => {
       const owner = tx
-        .select({ id: users.id, name: users.name, role: users.role, companyId: users.companyId })
+        .select({
+          id: users.id,
+          name: users.name,
+          role: users.role,
+          companyId: users.companyId,
+          avatarFileId: users.avatarFileId,
+        })
         .from(users)
         .where(eq(users.id, ownerUserId))
         .get()
@@ -422,9 +446,142 @@ export function createFileRecord(
         : null
 
       return {
-        ...mapFileDto(actor, row, owner.name, companyName, courseRef),
+        ...mapFileDto(
+          actor,
+          row,
+          owner.name,
+          isAvatar ? id : (owner.avatarFileId ?? null),
+          companyName,
+          courseRef,
+        ),
         ...(replacedStoredNames.length > 0 ? { replacedStoredNames } : {}),
       }
+    },
+    { behavior: 'immediate' },
+  )
+}
+
+export function updateFileRecord(
+  actor: SessionActor,
+  fileId: string,
+  input: UpdateFileMetadataInput,
+  db: AppDatabase = getDb().db,
+): FileDto {
+  return db.transaction(
+    (tx) => {
+      const existing = tx.select().from(files).where(eq(files.id, fileId)).get()
+      if (!existing) {
+        throw new DaoError(404, 'FILE_NOT_FOUND', 'File not found')
+      }
+      if (actor.role !== 'admin' && existing.ownerUserId !== actor.id) {
+        throw new DaoError(403, 'FORBIDDEN', 'You can only update your own files')
+      }
+
+      if (input.category !== undefined) {
+        if (existing.category === 'avatar') {
+          throw new DaoError(
+            400,
+            'INVALID_CATEGORY_CHANGE',
+            'Avatar files cannot be reclassified to another category',
+          )
+        }
+        if (actor.role === 'company' && input.category !== 'material') {
+          throw new DaoError(
+            403,
+            'FORBIDDEN',
+            'Companies can only classify files as course material',
+          )
+        }
+      }
+
+      const nextCategory: FileCategory = input.category ?? existing.category
+      const nextLabel = input.label !== undefined ? input.label.trim() : existing.label
+      const nextCourseId =
+        existing.category === 'avatar'
+          ? null
+          : input.courseId !== undefined
+            ? input.courseId
+            : existing.courseId
+      let nextCompanyId = existing.companyId
+      let courseRef: CourseRef | undefined
+
+      if (nextCourseId) {
+        courseRef = tx
+          .select({
+            id: courses.id,
+            courseCode: courses.courseCode,
+            title: courses.title,
+            companyId: courses.companyId,
+            templateId: courses.templateId,
+            lecturerId: courses.lecturerId,
+            status: courses.status,
+          })
+          .from(courses)
+          .where(eq(courses.id, nextCourseId))
+          .get()
+        if (!courseRef) {
+          throw new DaoError(404, 'COURSE_NOT_FOUND', 'Linked course does not exist')
+        }
+        if (actor.role === 'company' && courseRef.companyId !== actor.companyId) {
+          throw new DaoError(403, 'FORBIDDEN', 'Cannot attach file to another company course')
+        }
+        if (actor.role === 'lecturer' && courseRef.lecturerId !== actor.id) {
+          throw new DaoError(403, 'FORBIDDEN', 'Cannot attach file to an unassigned course')
+        }
+        nextCompanyId = courseRef.companyId
+      }
+
+      const updated = tx
+        .update(files)
+        .set({
+          label: nextLabel,
+          category: nextCategory,
+          courseId: nextCourseId,
+          companyId: nextCompanyId,
+        })
+        .where(eq(files.id, fileId))
+        .returning()
+        .get()
+
+      if (!updated) {
+        throw new DaoError(500, 'FILE_UPDATE_FAILED', 'Failed to update file metadata')
+      }
+
+      insertAuditLogInTx(tx, {
+        actor,
+        action: 'file.updated',
+        entityType: 'file',
+        entityId: fileId,
+        summary: `Updated metadata for file "${updated.originalName}"`,
+        details: {
+          label: updated.label,
+          category: updated.category,
+          courseId: updated.courseId,
+        },
+        nowIso: nowUtcIso(),
+      })
+
+      const owner = tx
+        .select({ name: users.name, avatarFileId: users.avatarFileId })
+        .from(users)
+        .where(eq(users.id, updated.ownerUserId))
+        .get()
+      const companyName = nextCompanyId
+        ? (tx
+            .select({ name: companies.name })
+            .from(companies)
+            .where(eq(companies.id, nextCompanyId))
+            .get()?.name ?? null)
+        : null
+
+      return mapFileDto(
+        actor,
+        updated,
+        owner?.name ?? 'Unknown',
+        owner?.avatarFileId ?? null,
+        companyName,
+        courseRef,
+      )
     },
     { behavior: 'immediate' },
   )

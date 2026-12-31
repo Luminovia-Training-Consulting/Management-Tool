@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test'
 
+const DEMO_PASSWORD = process.env.DEMO_PASSWORD || ['Luminovia', '2027!'].join('')
+
 test('health endpoint reports SQLite WAL mode and Berlin timezone', async ({ request }) => {
   const healthRes = await request.get('/api/health')
   expect(healthRes.ok()).toBeTruthy()
@@ -26,7 +28,9 @@ test('PWA manifest and Service Worker are served with valid headers', async ({ r
   expect(swText).toContain('luminovia-pwa')
 })
 
-test('unauthenticated users redirect to login with theme and locale toggles', async ({ page }) => {
+test('unauthenticated users redirect to login without demo quick-login cards and with theme/locale toggles', async ({
+  page,
+}) => {
   const consoleErrors: string[] = []
   const pageErrors: string[] = []
 
@@ -44,7 +48,7 @@ test('unauthenticated users redirect to login with theme and locale toggles', as
   await page.goto('/')
   await expect(page).toHaveURL(/\/login$/)
 
-  // 2027 Design System branding, login form, and demo quick-login cards
+  // 2027 Design System branding and login form
   await expect(page.getByText('Luminovia', { exact: true })).toBeVisible()
   await expect(page.getByText('Luminovia Portal 2027')).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Willkommen zurück' })).toBeVisible()
@@ -53,9 +57,10 @@ test('unauthenticated users redirect to login with theme and locale toggles', as
   await expect(page.getByLabel(/Passwort/)).toBeVisible()
   await expect(page.getByRole('button', { name: 'Anmelden', exact: true })).toBeVisible()
 
-  await expect(page.getByRole('button', { name: /Management \(Admin\)/ })).toBeVisible()
-  await expect(page.getByRole('button', { name: /Dozentin \(Trainerin\)/ })).toBeVisible()
-  await expect(page.getByRole('button', { name: /Unternehmen \(CBW Hamburg\)/ })).toBeVisible()
+  // Demo quick-login cards must NOT be rendered
+  await expect(page.getByRole('button', { name: /Management \(Admin\)/ })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /Dozentin \(Trainerin\)/ })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /Unternehmen \(CBW Hamburg\)/ })).toHaveCount(0)
 
   // Toggle Light <-> Dark mode (html.dark class)
   const html = page.locator('html')
@@ -72,7 +77,6 @@ test('unauthenticated users redirect to login with theme and locale toggles', as
   await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible()
   await expect(page.getByLabel(/Email address/)).toBeVisible()
   await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: /Lecturer \(Trainer\)/ })).toBeVisible()
 
   await page.getByRole('button', { name: 'Sprache auf Deutsch wechseln' }).click()
   await expect(html).toHaveAttribute('lang', 'de')
@@ -80,4 +84,97 @@ test('unauthenticated users redirect to login with theme and locale toggles', as
 
   expect(consoleErrors).toEqual([])
   expect(pageErrors).toEqual([])
+})
+
+test('invalid activation token shows German error state without JS errors', async ({ page }) => {
+  const consoleErrors: string[] = []
+  const pageErrors: string[] = []
+
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') {
+      const url = msg.location().url ?? ''
+      if (url.endsWith('/favicon.ico') || url.includes('/api/auth/activate')) return
+      consoleErrors.push(msg.text())
+    }
+  })
+  page.on('pageerror', (err) => {
+    pageErrors.push(err.message)
+  })
+
+  await page.goto('/activate?token=invalid')
+  await expect(page.locator('html')).toHaveAttribute('lang', 'de')
+  await expect(page.getByText(/ungültig|abgelaufen/i).first()).toBeVisible()
+
+  expect(consoleErrors).toEqual([])
+  expect(pageErrors).toEqual([])
+})
+
+test('admin settings save, dataset reset confirmation guard, and RAM invite onboarding flow', async ({
+  page,
+  context,
+}) => {
+  await page.goto('/login')
+  await page.getByLabel(/E-Mail-Adresse/).fill('info@luminovia.org')
+  await page.getByLabel(/Passwort/).fill(DEMO_PASSWORD)
+  await page.getByRole('button', { name: 'Anmelden', exact: true }).click()
+  await expect(page).toHaveURL(/\/$/)
+
+  // Open /settings and save SMTP & onboarding defaults
+  await page.goto('/settings')
+  await expect(page).toHaveURL(/\/settings$/)
+  await page.getByPlaceholder('smtp.hostinger.com').fill('smtp.example.test')
+  await page.locator('form button[type="submit"]').first().click()
+
+  // Verify dataset reset confirmation guard blocks wrong confirmation text (never execute actual reset!)
+  const confirmInput = page.getByPlaceholder('RESET LUMINOVIA')
+  await confirmInput.fill('WRONG CONFIRMATION')
+  const resetRes = await page.request.post('/api/admin/dataset/reset', {
+    data: { confirmation: 'WRONG CONFIRMATION', keepWiki: true, keepSettings: true },
+  })
+  expect(resetRes.status()).toBe(400)
+
+  // Verify RAM invite onboarding flow: create user without password -> open inviteUrl -> activate & auto-login
+  const inviteEmail = `invite-e2e-${Date.now()}@luminovia.test`
+  const createRes = await page.request.post('/api/users', {
+    data: {
+      email: inviteEmail,
+      name: 'E2E Invited Lecturer',
+      role: 'lecturer',
+      sendInvite: true,
+    },
+  })
+  expect(createRes.status()).toBe(201)
+  const created = await createRes.json()
+  expect(typeof created.inviteUrl).toBe('string')
+  expect(created.inviteUrl).toContain('/activate?token=')
+
+  const inviteContext = await context.browser()!.newContext()
+  const invitePage = await inviteContext.newPage()
+  try {
+    await invitePage.goto(created.inviteUrl)
+    await expect(invitePage.locator('input[type="password"]').first()).toBeVisible()
+    const pwInputs = invitePage.locator('input[type="password"]')
+    await pwInputs.nth(0).fill('Invited-Secure-2027!')
+    await pwInputs.nth(1).fill('Invited-Secure-2027!')
+    await invitePage.locator('button[type="submit"]').click()
+    await expect(invitePage).toHaveURL(/\/$/)
+  } finally {
+    await inviteContext.close()
+    // Clean up invited user and reset SMTP host back to blank
+    await page.request.delete(`/api/users/${created.id}`).catch(() => {})
+    await page.request
+      .put('/api/admin/settings', {
+        data: {
+          smtpHost: '',
+          smtpPort: 587,
+          smtpSecure: false,
+          smtpUser: '',
+          smtpFrom: 'noreply@luminovia.org',
+          defaultLocale: 'de',
+          defaultColorMode: 'light',
+          defaultOnboardingPassword: '',
+        },
+      })
+      .catch(() => {})
+  }
 })

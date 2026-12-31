@@ -19,9 +19,11 @@ ENV NODE_ENV=production \
     PORT=3000 \
     HOST=0.0.0.0
 
-RUN mkdir -p /data/files
+RUN mkdir -p /data/files && chown -R bun:bun /data /app
 
-COPY --from=builder /app/.output ./.output
+COPY --chown=bun:bun --from=builder /app/.output ./.output
+
+USER bun
 
 EXPOSE 3000
 

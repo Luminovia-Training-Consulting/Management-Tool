@@ -98,6 +98,7 @@ Die Plattform arbeitet strikt nach dem **Latest-Only-Prinzip**: Das deklarative 
 | `bun run test:e2e`                  | Führt Playwright-E2E-Tests unter `tests/e2e/` aus (eigene E2E-DB unter `./.data/e2e.db`) |
 | `bun run db:push`                   | Synchronisiert das Drizzle-Schema deklarativ (0 Migrationsdateien)                       |
 | `bun run db:studio`                 | Öffnet Drizzle Studio für lokale Inspektion                                              |
+| `bun run cms`                       | Führt das CLI-Verwaltungswerkzeug (`scripts/cms.ts`, `--json`, lokal & `--url`) aus      |
 
 ---
 
@@ -126,9 +127,11 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-- Der App-Container synchronisiert beim Start deklarativ das Drizzle-Schema (`server/plugins/01.bootstrap.ts`, 0 Migrationsdateien) und stellt den Standard-Admin (`DEFAULT_ADMIN_EMAIL`, Standard `info@luminovia.org`) sicher.
+- Der App-Container läuft als **Non-Root-Benutzer `bun`** (`.dockerignore` schließt `data`, `.git`, `.env*`, Tests und Doku aus), synchronisiert beim Start deklarativ das Drizzle-Schema (`server/plugins/01.bootstrap.ts`, 16 Tabellen, 0 Migrationsdateien) und stellt den Standard-Admin (`DEFAULT_ADMIN_EMAIL`, Standard `info@luminovia.org`) sicher.
+- **Admin-Einstellungen & Onboarding:** Über **`/settings`** verwaltet das Management SMTP-Einstellungen inkl. Live-Testmail, Standard-Sprache/-Theme, optionales Startpasswort sowie den geschützten Datensatz-Reset (`RESET LUMINOVIA`). Neue Benutzer können über einmalige RAM-Einladungslinks (**`/activate?token=...`**, 72h gültig) ihr Passwort selbst setzen; angemeldete Benutzer ändern ihr Passwort unter **`/profile`**.
+- **CLI für Automationen & KI-Agenten:** `bun run cms health --json`, `stats`, `users list|create|invite`, `courses list`, `smtp status|set|test`, `export`, `import`, `dataset reset --confirm "RESET LUMINOVIA"` (lokal über DAOs oder remote via `--url https://cms.luminovia.org`).
 - Healthcheck: `GET /api/health` (prüft SQLite-Status, `journalMode`, `foreignKeys` und Zeitzone `Europe/Berlin`).
-- Caddy setzt `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` und `Referrer-Policy: strict-origin-when-cross-origin`.
+- Caddy setzt `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Strict-Transport-Security` (HSTS) und `Permissions-Policy`.
 - Backups und Snapshots der VM sowie des Volumes `/data` werden direkt über **Hostinger** verwaltet (keine separaten Backup-Skripte im Repository).
 
 ---
@@ -136,9 +139,9 @@ docker compose up -d --build
 ## Dokumentation
 
 - [AGENTS.md](./AGENTS.md) — Verbindliche Architektur-Invarianten & 3-Rollen-Datenschutzmatrix
-- [docs/api.md](./docs/api.md) — Vollständige REST-API-Referenz (62 Endpunkte inkl. `/api/health` & `/api/openapi.json`)
-- [docs/architecture.md](./docs/architecture.md) — Systemarchitektur, Scheduler & ER-Diagramm
-- [docs/workflows.md](./docs/workflows.md) — End-to-End-Prozesse, Fristen (14/7 Tage) & Vergütung
+- [docs/api.md](./docs/api.md) — Vollständige REST-API-Referenz (85 Endpunkte inkl. `/api/health` & `/api/openapi.json`)
+- [docs/architecture.md](./docs/architecture.md) — Systemarchitektur, Scheduler & ER-Diagramm (16 Tabellen)
+- [docs/workflows.md](./docs/workflows.md) — End-to-End-Prozesse, Fristen (14/7 Tage), Onboarding & Vergütung
 - [docs/json-schemas.md](./docs/json-schemas.md) — `luminovia.v1` JSON- & ZIP-Import/Export-Spezifikation
 - [docs/design-system-2027.md](./docs/design-system-2027.md) — Farben, 8 Töne, Typografie & 3 Layout-Archetypen
 - [SECURITY.md](./SECURITY.md) — Sicherheitsarchitektur & Schwachstellenmeldung

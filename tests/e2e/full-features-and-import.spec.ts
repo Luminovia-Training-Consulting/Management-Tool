@@ -453,9 +453,7 @@ test('full feature coverage across OpenAPI, wizard, templates, ZIP/JSON import, 
     const cancelDialog = page.getByRole('dialog', { name: new RegExp(cancelCourseTitle) })
     await expect(cancelDialog).toBeVisible()
     await cancelDialog.getByRole('button', { name: 'Kurs absagen (min. 14 Tage vorher)' }).click()
-    await cancelDialog
-      .getByPlaceholder('Optionale Begründung…')
-      .fill('E2E Test-Absage rechtzeitig vor Kursbeginn')
+    await cancelDialog.getByLabel('Begründung').fill('E2E Test-Absage rechtzeitig vor Kursbeginn')
     await cancelDialog.getByRole('button', { name: 'Bestätigen', exact: true }).click()
 
     await expect(
@@ -560,9 +558,7 @@ test('full feature coverage across OpenAPI, wizard, templates, ZIP/JSON import, 
     await courseDialog.getByRole('button', { name: 'Bewertung abgeben' }).click()
 
     await courseDialog.getByRole('slider', { name: 'Sterne (1–5)' }).fill('5')
-    await courseDialog
-      .getByPlaceholder('Feedback zu Unterrichtsqualität, Zuverlässigkeit und Organisation…')
-      .fill('Top E2E Kursdurchführung')
+    await courseDialog.getByLabel(/^Kommentar/).fill('Top E2E Kursdurchführung')
     await courseDialog.getByRole('button', { name: 'Bewertung abgeben' }).click()
 
     await expect(page.getByText('Bewertung gespeichert.').first()).toBeVisible()

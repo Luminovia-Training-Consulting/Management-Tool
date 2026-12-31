@@ -109,6 +109,7 @@ export default defineNuxtConfig({
         'lucide:camera',
         'lucide:lock-open',
         'lucide:smartphone',
+        'lucide:settings',
       ],
     },
   },
@@ -123,11 +124,10 @@ export default defineNuxtConfig({
     smtpSecure: process.env.SMTP_SECURE === 'true',
     smtpUser: process.env.SMTP_USER || '',
     smtpPass: process.env.SMTP_PASS || '',
-    smtpFrom: process.env.SMTP_FROM || 'noreply@luminovia.example',
+    smtpFrom: process.env.SMTP_FROM || 'noreply@luminovia.org',
     public: {
       appUrl: process.env.APP_URL || 'http://localhost:3000',
       timezone: 'Europe/Berlin',
-      showDemoAccounts: true,
     },
   },
   nitro: {

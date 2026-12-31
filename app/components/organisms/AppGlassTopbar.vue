@@ -69,6 +69,13 @@ const ROUTES: RouteEntry[] = [
     icon: 'i-lucide-scroll-text',
     roles: ['admin'],
   },
+  {
+    to: '/settings',
+    labelKey: 'nav.settings',
+    groupKey: 'nav.groupAdmin',
+    icon: 'i-lucide-settings',
+    roles: ['admin'],
+  },
   { to: '/profile', labelKey: 'nav.profile', groupKey: 'nav.groupAdmin', icon: 'i-lucide-user' },
 ]
 
@@ -257,9 +264,9 @@ onBeforeUnmount(() => {
 
       <div
         v-if="user"
-        class="hidden items-center gap-2.5 border-l border-[var(--lum-hairline)] pl-2.5 md:flex"
+        class="flex items-center gap-2.5 border-l border-[var(--lum-hairline)] pl-2 sm:pl-2.5"
       >
-        <div class="min-w-0 text-right">
+        <div class="hidden min-w-0 text-right md:block">
           <div class="max-w-36 truncate text-xs leading-tight font-semibold text-[var(--lum-fg)]">
             {{ user.name }}
           </div>
@@ -269,6 +276,7 @@ onBeforeUnmount(() => {
         </div>
         <NuxtLink
           to="/profile"
+          :aria-label="t('nav.profile')"
           class="shrink-0 rounded-full focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)] focus-visible:outline-none"
         >
           <ToneAvatarOrb :name="user.name" :avatar-file-id="user.avatarFileId ?? null" size="sm" />

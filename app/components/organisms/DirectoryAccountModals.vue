@@ -1,0 +1,684 @@
+<script setup lang="ts">
+import {
+  LUMINOVIA_TONES,
+  euroToCentsSchema,
+  type LuminoviaTone,
+  type PayoutModeType,
+  type UserRole,
+} from '#shared/schemas/common'
+import type { EditableFileCategory } from '#shared/schemas/files'
+import type { AccountUserRow } from '~/components/organisms/DirectoryAccountsGrid.vue'
+import { formatApiError } from '~/utils/error'
+
+export interface ModalCompanyOption {
+  id: string
+  code: string
+  name: string
+  description?: string
+  labelTone: LuminoviaTone
+  contactPerson: string
+  contactEmail: string
+  phone: string
+  website: string | null
+  address: string | null
+  defaultHasCredentials: boolean
+}
+
+export interface EditableFileRow {
+  id: string
+  label: string
+  originalName: string
+  category: string
+  courseId: string | null
+}
+
+const props = defineProps<{
+  companies: ModalCompanyOption[]
+  courses: Array<{ id: string; courseCode: string; title: string }>
+  currentUserId: string
+}>()
+
+const emit = defineEmits<{
+  saved: []
+}>()
+
+const { locale, t } = useLocale()
+const toast = useToast()
+
+const SENTINEL_NONE = '__none__'
+
+// User Modal
+const userModalOpen = ref(false)
+const editingUserId = ref<string | null>(null)
+const savingUser = ref(false)
+const userForm = reactive({
+  name: '',
+  email: '',
+  role: 'lecturer' as UserRole,
+  password: '',
+  sendInvite: false,
+  useDefaultPassword: false,
+  companyId: SENTINEL_NONE,
+  bio: '',
+  headline: '',
+  phone: '',
+  payoutMode: 'percent' as PayoutModeType,
+  payoutRaw: '50',
+})
+
+// Company Modal
+const companyModalOpen = ref(false)
+const editingCompanyId = ref<string | null>(null)
+const savingCompany = ref(false)
+const companyForm = reactive({
+  code: '',
+  name: '',
+  description: '',
+  labelTone: 'blue' as LuminoviaTone,
+  contactPerson: '',
+  contactEmail: '',
+  phone: '',
+  website: '',
+  address: '',
+  defaultHasCredentials: false,
+})
+
+// Invite Link Copy Modal
+const inviteModalOpen = ref(false)
+const inviteLinkUrl = ref('')
+const inviteTargetEmail = ref('')
+
+// File Metadata Edit Modal
+const fileModalOpen = ref(false)
+const editingFile = ref<EditableFileRow | null>(null)
+const savingFile = ref(false)
+const fileForm = reactive({
+  label: '',
+  category: 'material' as EditableFileCategory,
+  courseId: SENTINEL_NONE,
+})
+
+const roleOptions = computed(() => [
+  { label: t('roles.lecturer'), value: 'lecturer' },
+  { label: t('roles.company'), value: 'company' },
+  { label: t('roles.admin'), value: 'admin' },
+])
+
+const payoutOptions = computed(() => [
+  { label: t('courses.payoutPercent'), value: 'percent' },
+  { label: t('courses.payoutFixed'), value: 'fixed' },
+  { label: t('courses.payoutDaily'), value: 'daily' },
+])
+
+const toneOptions = computed(() =>
+  LUMINOVIA_TONES.map((tone) => ({
+    label: tone.charAt(0).toUpperCase() + tone.slice(1),
+    value: tone,
+  })),
+)
+
+const companySelectItems = computed(() => [
+  {
+    label: locale.value === 'en' ? '— No company —' : '— Kein Unternehmen —',
+    value: SENTINEL_NONE,
+  },
+  ...props.companies.map((c) => ({ label: `${c.code} · ${c.name}`, value: c.id })),
+])
+
+const courseSelectItems = computed(() => [
+  {
+    label: locale.value === 'en' ? '— No course —' : '— Kein Kurs —',
+    value: SENTINEL_NONE,
+  },
+  ...props.courses.map((c) => ({ label: `${c.courseCode} · ${c.title}`, value: c.id })),
+])
+
+const fileCategoryItems = computed(() => [
+  { label: 'CV', value: 'cv' },
+  { label: locale.value === 'en' ? 'Qualification' : 'Qualifikation', value: 'qualification' },
+  { label: locale.value === 'en' ? 'Invoice' : 'Rechnung', value: 'invoice' },
+  { label: 'Material', value: 'material' },
+])
+
+function openCreateUser() {
+  editingUserId.value = null
+  userForm.name = ''
+  userForm.email = ''
+  userForm.role = 'lecturer'
+  userForm.password = ''
+  userForm.sendInvite = false
+  userForm.useDefaultPassword = false
+  userForm.companyId = props.companies[0]?.id ?? SENTINEL_NONE
+  userForm.bio = ''
+  userForm.headline = ''
+  userForm.phone = ''
+  userForm.payoutMode = 'percent'
+  userForm.payoutRaw = '50'
+  userModalOpen.value = true
+}
+
+function openEditUser(acc: AccountUserRow) {
+  editingUserId.value = acc.id
+  userForm.name = acc.name
+  userForm.email = acc.email
+  userForm.role = acc.role
+  userForm.password = ''
+  userForm.sendInvite = false
+  userForm.useDefaultPassword = false
+  userForm.companyId = acc.companyId ?? props.companies[0]?.id ?? SENTINEL_NONE
+  userForm.bio = acc.bio ?? ''
+  userForm.headline = ''
+  userForm.phone = ''
+  userForm.payoutMode = 'percent'
+  userForm.payoutRaw = '50'
+  userModalOpen.value = true
+}
+
+function openCreateCompany() {
+  editingCompanyId.value = null
+  companyForm.code = ''
+  companyForm.name = ''
+  companyForm.description = ''
+  companyForm.labelTone = 'blue'
+  companyForm.contactPerson = ''
+  companyForm.contactEmail = ''
+  companyForm.phone = ''
+  companyForm.website = ''
+  companyForm.address = ''
+  companyForm.defaultHasCredentials = false
+  companyModalOpen.value = true
+}
+
+function openEditCompany(comp: ModalCompanyOption) {
+  editingCompanyId.value = comp.id
+  companyForm.code = comp.code
+  companyForm.name = comp.name
+  companyForm.description = comp.description ?? ''
+  companyForm.labelTone = comp.labelTone
+  companyForm.contactPerson = comp.contactPerson
+  companyForm.contactEmail = comp.contactEmail
+  companyForm.phone = comp.phone
+  companyForm.website = comp.website ?? ''
+  companyForm.address = comp.address ?? ''
+  companyForm.defaultHasCredentials = comp.defaultHasCredentials
+  companyModalOpen.value = true
+}
+
+function openInviteLink(url: string, email: string) {
+  inviteLinkUrl.value = url
+  inviteTargetEmail.value = email
+  inviteModalOpen.value = true
+}
+
+function openEditFile(file: EditableFileRow) {
+  editingFile.value = file
+  fileForm.label = file.label ?? ''
+  const validCat = (['cv', 'qualification', 'invoice', 'material'] as const).includes(
+    file.category as EditableFileCategory,
+  )
+    ? (file.category as EditableFileCategory)
+    : 'material'
+  fileForm.category = validCat
+  fileForm.courseId = file.courseId ?? SENTINEL_NONE
+  fileModalOpen.value = true
+}
+
+async function copyInviteUrl() {
+  if (!inviteLinkUrl.value) return
+  try {
+    await navigator.clipboard.writeText(inviteLinkUrl.value)
+    toast.add({
+      color: 'success',
+      title: locale.value === 'en' ? 'Link copied.' : 'Einladungslink kopiert.',
+    })
+  } catch {
+    toast.add({
+      color: 'warning',
+      title: locale.value === 'en' ? 'Please copy manually.' : 'Bitte manuell kopieren.',
+    })
+  }
+}
+
+async function submitUser() {
+  const companyIdValue =
+    userForm.role === 'company' && userForm.companyId !== SENTINEL_NONE ? userForm.companyId : null
+
+  if (editingUserId.value) {
+    savingUser.value = true
+    try {
+      await $fetch(`/api/users/${editingUserId.value}`, {
+        method: 'PUT',
+        body: {
+          name: userForm.name.trim(),
+          email: userForm.email.trim(),
+          role: userForm.role,
+          companyId: companyIdValue,
+          bio: userForm.bio.trim(),
+          ...(userForm.password.trim() ? { password: userForm.password } : {}),
+        },
+      })
+      toast.add({
+        color: 'success',
+        title: locale.value === 'en' ? 'Account updated.' : 'Account aktualisiert.',
+      })
+      userModalOpen.value = false
+      emit('saved')
+    } catch (err) {
+      toast.add({ color: 'error', title: formatApiError(err, locale.value) })
+    } finally {
+      savingUser.value = false
+    }
+    return
+  }
+
+  let payoutValue: number | undefined
+  if (userForm.role === 'lecturer') {
+    if (userForm.payoutMode === 'percent') {
+      const n = Number(userForm.payoutRaw.replace(',', '.'))
+      if (!Number.isFinite(n) || n < 0 || n > 100) {
+        toast.add({
+          color: 'error',
+          title: locale.value === 'en' ? 'Invalid percentage' : 'Ungültiger Prozentsatz',
+        })
+        return
+      }
+      payoutValue = Math.round(n * 100)
+    } else {
+      const res = euroToCentsSchema.safeParse(userForm.payoutRaw)
+      if (!res.success) {
+        toast.add({
+          color: 'error',
+          title: locale.value === 'en' ? 'Invalid euro amount' : 'Ungültiger Euro-Betrag',
+        })
+        return
+      }
+      payoutValue = res.data
+    }
+  }
+
+  const trimmedPw = userForm.password.trim()
+  const shouldSendInvite = userForm.sendInvite || !trimmedPw
+
+  savingUser.value = true
+  try {
+    const created = await $fetch<{ email: string; inviteUrl?: string }>('/api/users', {
+      method: 'POST',
+      body: {
+        name: userForm.name.trim(),
+        email: userForm.email.trim(),
+        role: userForm.role,
+        ...(trimmedPw ? { password: userForm.password } : {}),
+        sendInvite: shouldSendInvite,
+        useDefaultPassword: !trimmedPw && userForm.useDefaultPassword,
+        companyId: companyIdValue,
+        bio: userForm.bio.trim() || undefined,
+        headline: userForm.headline.trim() || undefined,
+        phone: userForm.phone.trim() || undefined,
+        payoutMode: userForm.role === 'lecturer' ? userForm.payoutMode : undefined,
+        payoutValue,
+      },
+    })
+    toast.add({
+      color: 'success',
+      title: locale.value === 'en' ? 'Account created.' : 'Account angelegt.',
+    })
+    userModalOpen.value = false
+    emit('saved')
+    if (created?.inviteUrl) {
+      openInviteLink(created.inviteUrl, created.email || userForm.email.trim())
+    }
+  } catch (err) {
+    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
+  } finally {
+    savingUser.value = false
+  }
+}
+
+async function submitCompany() {
+  savingCompany.value = true
+  try {
+    const payload = {
+      code: companyForm.code.trim().toUpperCase(),
+      name: companyForm.name.trim(),
+      description: companyForm.description.trim(),
+      labelTone: companyForm.labelTone,
+      contactPerson: companyForm.contactPerson.trim(),
+      contactEmail: companyForm.contactEmail.trim(),
+      phone: companyForm.phone.trim(),
+      website: companyForm.website.trim() || null,
+      address: companyForm.address.trim() || null,
+      defaultHasCredentials: companyForm.defaultHasCredentials,
+    }
+    if (editingCompanyId.value) {
+      await $fetch(`/api/companies/${editingCompanyId.value}`, { method: 'PUT', body: payload })
+      toast.add({
+        color: 'success',
+        title: locale.value === 'en' ? 'Company updated.' : 'Unternehmen aktualisiert.',
+      })
+    } else {
+      await $fetch('/api/companies', { method: 'POST', body: payload })
+      toast.add({
+        color: 'success',
+        title: locale.value === 'en' ? 'Company created.' : 'Unternehmen angelegt.',
+      })
+    }
+    companyModalOpen.value = false
+    emit('saved')
+  } catch (err) {
+    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
+  } finally {
+    savingCompany.value = false
+  }
+}
+
+async function submitFileEdit() {
+  if (!editingFile.value) return
+  savingFile.value = true
+  try {
+    await $fetch(`/api/files/${editingFile.value.id}`, {
+      method: 'PATCH',
+      body: {
+        label: fileForm.label.trim(),
+        category: fileForm.category,
+        courseId: fileForm.courseId === SENTINEL_NONE ? null : fileForm.courseId,
+      },
+    })
+    toast.add({
+      color: 'success',
+      title: locale.value === 'en' ? 'File updated.' : 'Dateieigenschaften gespeichert.',
+    })
+    fileModalOpen.value = false
+    emit('saved')
+  } catch (err) {
+    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
+  } finally {
+    savingFile.value = false
+  }
+}
+
+defineExpose({
+  openCreateUser,
+  openEditUser,
+  openCreateCompany,
+  openEditCompany,
+  openInviteLink,
+  openEditFile,
+})
+</script>
+
+<template>
+  <!-- Create / Edit User Modal -->
+  <UModal
+    v-model:open="userModalOpen"
+    :title="
+      editingUserId
+        ? locale === 'en'
+          ? 'Edit account'
+          : 'Account bearbeiten'
+        : t('directory.newUser')
+    "
+  >
+    <template #body>
+      <form class="space-y-4" @submit.prevent="submitUser">
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <UFormField :label="t('common.name')" required>
+            <UInput v-model="userForm.name" class="w-full" required />
+          </UFormField>
+          <UFormField :label="t('common.email')" required>
+            <UInput v-model="userForm.email" type="email" class="w-full" required />
+          </UFormField>
+        </div>
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <UFormField :label="locale === 'en' ? 'Role' : 'Rolle'" required>
+            <USelect
+              v-model="userForm.role"
+              :items="roleOptions"
+              value-key="value"
+              :disabled="editingUserId === currentUserId"
+              class="w-full"
+            />
+          </UFormField>
+          <UFormField
+            :label="
+              editingUserId
+                ? locale === 'en'
+                  ? 'New password (optional)'
+                  : 'Neues Passwort (optional)'
+                : t('auth.passwordLabel')
+            "
+          >
+            <UInput
+              v-model="userForm.password"
+              type="password"
+              :minlength="!userForm.password ? undefined : 8"
+              :placeholder="
+                editingUserId
+                  ? locale === 'en'
+                    ? 'Leave blank to keep'
+                    : 'Leer lassen zum Behalten'
+                  : locale === 'en'
+                    ? 'Optional — or send invite'
+                    : 'Optional — sonst Einladungslink'
+              "
+              class="w-full"
+            />
+          </UFormField>
+        </div>
+
+        <div v-if="!editingUserId" class="lum-subtile space-y-2 rounded-2xl p-3 text-xs">
+          <UCheckbox
+            v-model="userForm.sendInvite"
+            :label="
+              locale === 'en'
+                ? 'Send activation invite link by email'
+                : 'Einladungslink per E-Mail senden'
+            "
+          />
+          <UCheckbox
+            v-if="!userForm.password.trim()"
+            v-model="userForm.useDefaultPassword"
+            :label="
+              locale === 'en'
+                ? 'Set default password if empty'
+                : 'Standard-Passwort setzen, falls leer'
+            "
+          />
+        </div>
+
+        <UFormField v-if="userForm.role === 'company'" :label="t('courses.company')" required>
+          <USelect
+            v-model="userForm.companyId"
+            :items="companySelectItems"
+            value-key="value"
+            class="w-full"
+          />
+        </UFormField>
+
+        <UFormField :label="locale === 'en' ? 'Short bio' : 'Kurzbeschreibung'">
+          <UTextarea v-model="userForm.bio" :rows="2" class="w-full" />
+        </UFormField>
+
+        <template v-if="userForm.role === 'lecturer' && !editingUserId">
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <UFormField :label="t('directory.headline')">
+              <UInput v-model="userForm.headline" class="w-full" />
+            </UFormField>
+            <UFormField :label="t('common.phone')">
+              <UInput v-model="userForm.phone" class="w-full" />
+            </UFormField>
+          </div>
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <UFormField :label="t('courses.payoutRule')">
+              <USelect
+                v-model="userForm.payoutMode"
+                :items="payoutOptions"
+                value-key="value"
+                class="w-full"
+              />
+            </UFormField>
+            <UFormField
+              :label="
+                userForm.payoutMode === 'percent'
+                  ? t('courses.payoutPercent')
+                  : userForm.payoutMode === 'daily'
+                    ? t('courses.payoutDaily')
+                    : t('courses.payoutFixed')
+              "
+            >
+              <UInput v-model="userForm.payoutRaw" class="font-mono-num w-full" />
+            </UFormField>
+          </div>
+        </template>
+      </form>
+    </template>
+    <template #footer>
+      <div class="flex w-full justify-end gap-2">
+        <UButton color="neutral" variant="outline" @click="userModalOpen = false">
+          {{ t('common.cancel') }}
+        </UButton>
+        <UButton color="primary" :loading="savingUser" @click="submitUser">
+          {{ editingUserId ? t('common.save') : t('common.create') }}
+        </UButton>
+      </div>
+    </template>
+  </UModal>
+
+  <!-- Create / Edit Company Modal -->
+  <UModal
+    v-model:open="companyModalOpen"
+    :title="editingCompanyId ? t('common.edit') : t('directory.newCompany')"
+  >
+    <template #body>
+      <div class="space-y-4">
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <UFormField label="Code" required>
+            <UInput v-model="companyForm.code" class="font-mono-num w-full uppercase" required />
+          </UFormField>
+          <UFormField :label="t('common.name')" required class="sm:col-span-2">
+            <UInput v-model="companyForm.name" class="w-full" required />
+          </UFormField>
+        </div>
+        <UFormField :label="t('common.description')">
+          <UTextarea v-model="companyForm.description" :rows="2" class="w-full" />
+        </UFormField>
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <UFormField :label="t('directory.labelTone')">
+            <USelect
+              v-model="companyForm.labelTone"
+              :items="toneOptions"
+              value-key="value"
+              class="w-full"
+            />
+          </UFormField>
+          <UFormField :label="t('directory.contactPerson')" required>
+            <UInput v-model="companyForm.contactPerson" class="w-full" required />
+          </UFormField>
+        </div>
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <UFormField :label="t('common.email')" required>
+            <UInput v-model="companyForm.contactEmail" type="email" class="w-full" required />
+          </UFormField>
+          <UFormField :label="t('common.phone')">
+            <UInput v-model="companyForm.phone" class="w-full" />
+          </UFormField>
+        </div>
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <UFormField :label="t('common.website')">
+            <UInput v-model="companyForm.website" type="url" class="w-full" />
+          </UFormField>
+          <UFormField :label="t('common.address')">
+            <UInput v-model="companyForm.address" class="w-full" />
+          </UFormField>
+        </div>
+        <UCheckbox
+          v-model="companyForm.defaultHasCredentials"
+          :label="t('directory.defaultCredentials')"
+        />
+      </div>
+    </template>
+    <template #footer>
+      <div class="flex w-full justify-end gap-2">
+        <UButton color="neutral" variant="outline" @click="companyModalOpen = false">
+          {{ t('common.cancel') }}
+        </UButton>
+        <UButton color="primary" :loading="savingCompany" @click="submitCompany">
+          {{ editingCompanyId ? t('common.save') : t('common.create') }}
+        </UButton>
+      </div>
+    </template>
+  </UModal>
+
+  <!-- Invite Link Copy Modal -->
+  <UModal
+    v-model:open="inviteModalOpen"
+    :title="locale === 'en' ? 'Activation link ready' : 'Aktivierungslink erstellt'"
+    :description="inviteTargetEmail"
+  >
+    <template #body>
+      <div class="space-y-3">
+        <UAlert
+          color="success"
+          variant="subtle"
+          icon="i-lucide-mail-check"
+          :title="
+            locale === 'en'
+              ? 'An invitation email has been queued. You can also copy the link directly:'
+              : 'Eine Einladungs-E-Mail wurde eingereiht. Du kannst den Link auch direkt kopieren:'
+          "
+        />
+        <UInput :model-value="inviteLinkUrl" readonly class="font-mono-num w-full text-xs" />
+      </div>
+    </template>
+    <template #footer>
+      <div class="flex w-full justify-end gap-2">
+        <UButton color="neutral" variant="outline" @click="inviteModalOpen = false">
+          {{ t('common.close') }}
+        </UButton>
+        <UButton color="primary" icon="i-lucide-copy" @click="copyInviteUrl">
+          {{ t('common.copy') }}
+        </UButton>
+      </div>
+    </template>
+  </UModal>
+
+  <!-- Admin File Metadata Edit Modal -->
+  <UModal
+    v-model:open="fileModalOpen"
+    :title="locale === 'en' ? 'Edit file metadata' : 'Dateieigenschaften bearbeiten'"
+    :description="editingFile?.originalName ?? ''"
+  >
+    <template #body>
+      <div class="space-y-4">
+        <UFormField :label="t('materials.labelLabel')">
+          <UInput v-model="fileForm.label" class="w-full" />
+        </UFormField>
+        <UFormField :label="locale === 'en' ? 'Category' : 'Kategorie'">
+          <USelect
+            v-model="fileForm.category"
+            :items="fileCategoryItems"
+            value-key="value"
+            class="w-full"
+          />
+        </UFormField>
+        <UFormField :label="t('materials.courseLabel')">
+          <USelect
+            v-model="fileForm.courseId"
+            :items="courseSelectItems"
+            value-key="value"
+            class="w-full"
+          />
+        </UFormField>
+      </div>
+    </template>
+    <template #footer>
+      <div class="flex w-full justify-end gap-2">
+        <UButton color="neutral" variant="outline" @click="fileModalOpen = false">
+          {{ t('common.cancel') }}
+        </UButton>
+        <UButton color="primary" :loading="savingFile" @click="submitFileEdit">
+          {{ t('common.save') }}
+        </UButton>
+      </div>
+    </template>
+  </UModal>
+</template>

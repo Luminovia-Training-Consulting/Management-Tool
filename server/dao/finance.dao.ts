@@ -3,11 +3,11 @@ import { and, desc, eq } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import { companies, courses, files, invoices, ratings, users } from '../db/schema'
-import type { InvoiceRow, RatingRow } from '../db/schema'
+import type { InvoiceRow } from '../db/schema'
 import type {
   CreateInvoiceInput,
-  CreateRatingInput,
   InvoiceStatus,
+  UpdateInvoiceInput,
   UpdateInvoiceStatusInput,
 } from '../../shared/schemas/finance'
 import type { LuminoviaTone } from '../../shared/schemas/common'
@@ -26,12 +26,16 @@ import {
 } from './audit.dao'
 import type { SessionActor } from './audit.dao'
 
+export { createRating, deleteRating, listRatings, updateRating } from './ratings.dao'
+export type { RatingDto } from './ratings.dao'
+
 export interface InvoiceDto {
   id: string
   invoiceNumber: string
   lecturerId: string
   lecturerName: string
   lecturerEmail: string
+  lecturerAvatarFileId: string | null
   courseId: string | null
   courseCode: string | null
   courseTitle: string | null
@@ -44,21 +48,6 @@ export interface InvoiceDto {
   paidByUserId: string | null
   createdAt: string
   updatedAt: string
-}
-
-export interface RatingDto {
-  id: string
-  lecturerId: string
-  lecturerName: string
-  companyId: string | null
-  companyName: string | null
-  courseId: string | null
-  courseCode: string | null
-  authorUserId: string | null
-  authorName: string
-  stars: number
-  comment: string
-  createdAt: string
 }
 
 export interface AdminFinanceSummaryDto {
@@ -76,6 +65,7 @@ export interface AdminFinanceSummaryDto {
     lecturerId: string
     lecturerName: string
     lecturerEmail: string
+    lecturerAvatarFileId: string | null
     coursesCount: number
     taughtDays: number
     totalFeeCents: number
@@ -89,6 +79,7 @@ export interface AdminFinanceSummaryDto {
     companyId: string
     companyName: string
     companyCode: string
+    logoFileId: string | null
     labelTone: LuminoviaTone
     coursesCount: number
     totalSpendCents: number
@@ -133,6 +124,7 @@ export interface CompanyFinanceSummaryDto {
   perLecturer: Array<{
     lecturerId: string
     lecturerName: string
+    lecturerAvatarFileId: string | null
     coursesCount: number
     taughtDays: number
     avgRating: number | null
@@ -162,7 +154,7 @@ function utilizationPct(taughtDays: number, yearSpan = 1): number {
 
 function buildInvoiceDto(
   row: InvoiceRow,
-  userMap: Map<string, { name: string; email: string }>,
+  userMap: Map<string, { name: string; email: string; avatarFileId: string | null }>,
   courseMap: Map<string, { courseCode: string; title: string }>,
   fileMap: Map<string, string>,
 ): InvoiceDto {
@@ -174,11 +166,57 @@ function buildInvoiceDto(
     lecturerId: row.lecturerId,
     lecturerName: lec?.name ?? 'Unknown',
     lecturerEmail: lec?.email ?? '',
+    lecturerAvatarFileId: lec?.avatarFileId ?? null,
     courseId: row.courseId,
     courseCode: course?.courseCode ?? null,
     courseTitle: course?.title ?? null,
     fileId: row.fileId,
     fileName: row.fileId ? (fileMap.get(row.fileId) ?? null) : null,
+    amountCents: row.amountCents,
+    status: row.status,
+    notes: row.notes,
+    paidAt: row.paidAt,
+    paidByUserId: row.paidByUserId,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  }
+}
+
+function loadInvoiceDtoInTx(
+  tx: Parameters<Parameters<AppDatabase['transaction']>[0]>[0],
+  row: InvoiceRow,
+): InvoiceDto {
+  const lecturer = tx
+    .select({ name: users.name, email: users.email, avatarFileId: users.avatarFileId })
+    .from(users)
+    .where(eq(users.id, row.lecturerId))
+    .get()
+  const course = row.courseId
+    ? tx
+        .select({ courseCode: courses.courseCode, title: courses.title })
+        .from(courses)
+        .where(eq(courses.id, row.courseId))
+        .get()
+    : undefined
+  const file = row.fileId
+    ? tx
+        .select({ originalName: files.originalName })
+        .from(files)
+        .where(eq(files.id, row.fileId))
+        .get()
+    : undefined
+  return {
+    id: row.id,
+    invoiceNumber: row.invoiceNumber,
+    lecturerId: row.lecturerId,
+    lecturerName: lecturer?.name ?? 'Unknown',
+    lecturerEmail: lecturer?.email ?? '',
+    lecturerAvatarFileId: lecturer?.avatarFileId ?? null,
+    courseId: row.courseId,
+    courseCode: course?.courseCode ?? null,
+    courseTitle: course?.title ?? null,
+    fileId: row.fileId,
+    fileName: file?.originalName ?? null,
     amountCents: row.amountCents,
     status: row.status,
     notes: row.notes,
@@ -206,10 +244,15 @@ export function listInvoices(actor: SessionActor, db: AppDatabase = getDb().db):
 
   const userMap = new Map(
     db
-      .select({ id: users.id, name: users.name, email: users.email })
+      .select({
+        id: users.id,
+        name: users.name,
+        email: users.email,
+        avatarFileId: users.avatarFileId,
+      })
       .from(users)
       .all()
-      .map((u) => [u.id, { name: u.name, email: u.email }]),
+      .map((u) => [u.id, { name: u.name, email: u.email, avatarFileId: u.avatarFileId ?? null }]),
   )
   const courseMap = new Map(
     db
@@ -243,7 +286,7 @@ export function createInvoice(
   return db.transaction(
     (tx) => {
       const lecturer = tx
-        .select({ id: users.id, name: users.name, email: users.email, role: users.role })
+        .select({ id: users.id })
         .from(users)
         .where(and(eq(users.id, lecturerId), eq(users.role, 'lecturer')))
         .get()
@@ -251,28 +294,32 @@ export function createInvoice(
         throw new DaoError(404, 'LECTURER_NOT_FOUND', 'Lecturer not found')
       }
 
-      let courseInfo: { courseCode: string; title: string } | null = null
       if (input.courseId) {
-        const course = tx.select().from(courses).where(eq(courses.id, input.courseId)).get()
+        const course = tx
+          .select({ id: courses.id, lecturerId: courses.lecturerId })
+          .from(courses)
+          .where(eq(courses.id, input.courseId))
+          .get()
         if (!course) {
           throw new DaoError(404, 'COURSE_NOT_FOUND', 'Linked course not found')
         }
         if (actor.role === 'lecturer' && course.lecturerId !== actor.id) {
           throw new DaoError(403, 'FORBIDDEN', 'You can only invoice courses assigned to you')
         }
-        courseInfo = { courseCode: course.courseCode, title: course.title }
       }
 
-      let fileName: string | null = null
       if (input.fileId) {
-        const file = tx.select().from(files).where(eq(files.id, input.fileId)).get()
+        const file = tx
+          .select({ id: files.id, ownerUserId: files.ownerUserId })
+          .from(files)
+          .where(eq(files.id, input.fileId))
+          .get()
         if (!file) {
           throw new DaoError(404, 'FILE_NOT_FOUND', 'Attached invoice file not found')
         }
         if (actor.role === 'lecturer' && file.ownerUserId !== actor.id) {
           throw new DaoError(403, 'FORBIDDEN', 'You can only attach your own invoice file')
         }
-        fileName = file.originalName
       }
 
       const id = randomUUID()
@@ -310,35 +357,18 @@ export function createInvoice(
         nowIso,
       })
 
+      const dto = loadInvoiceDtoInTx(tx, row)
       const adminEmails = getActiveAdminEmailsInTx(tx)
       enqueueEmailsInTx(
         tx,
         adminEmails,
         `[Luminovia] Neue Rechnung eingereicht: ${row.invoiceNumber}`,
-        `Dozent: ${lecturer.name} (${lecturer.email})\nRechnungsnummer: ${row.invoiceNumber}\nBetrag: ${(row.amountCents / 100).toFixed(2)} EUR${courseInfo ? `\nKurs: ${courseInfo.title} (${courseInfo.courseCode})` : ''}`,
+        `Dozent: ${dto.lecturerName} (${dto.lecturerEmail})\nRechnungsnummer: ${row.invoiceNumber}\nBetrag: ${(row.amountCents / 100).toFixed(2)} EUR${dto.courseTitle ? `\nKurs: ${dto.courseTitle} (${dto.courseCode})` : ''}`,
         undefined,
         nowIso,
       )
 
-      return {
-        id: row.id,
-        invoiceNumber: row.invoiceNumber,
-        lecturerId: row.lecturerId,
-        lecturerName: lecturer.name,
-        lecturerEmail: lecturer.email,
-        courseId: row.courseId,
-        courseCode: courseInfo?.courseCode ?? null,
-        courseTitle: courseInfo?.title ?? null,
-        fileId: row.fileId,
-        fileName,
-        amountCents: row.amountCents,
-        status: row.status,
-        notes: row.notes,
-        paidAt: row.paidAt,
-        paidByUserId: row.paidByUserId,
-        createdAt: row.createdAt,
-        updatedAt: row.updatedAt,
-      }
+      return dto
     },
     { behavior: 'immediate' },
   )
@@ -380,31 +410,12 @@ export function updateInvoiceStatus(
         throw new DaoError(500, 'INVOICE_UPDATE_FAILED', 'Failed to update invoice')
       }
 
-      const lecturer = tx
-        .select({ name: users.name, email: users.email })
-        .from(users)
-        .where(eq(users.id, updated.lecturerId))
-        .get()
-      const course = updated.courseId
-        ? tx
-            .select({ courseCode: courses.courseCode, title: courses.title })
-            .from(courses)
-            .where(eq(courses.id, updated.courseId))
-            .get()
-        : undefined
-      const file = updated.fileId
-        ? tx
-            .select({ originalName: files.originalName })
-            .from(files)
-            .where(eq(files.id, updated.fileId))
-            .get()
-        : undefined
-
-      if (lecturer) {
+      const dto = loadInvoiceDtoInTx(tx, updated)
+      if (dto.lecturerEmail) {
         enqueueEmailInTx(tx, {
-          to: lecturer.email,
+          to: dto.lecturerEmail,
           subject: `[Luminovia] Rechnungsstatus aktualisiert: ${updated.invoiceNumber} (${updated.status})`,
-          text: `Hallo ${lecturer.name},\n\nder Status Ihrer Rechnung ${updated.invoiceNumber} wurde auf "${updated.status}" gesetzt.${updated.notes ? `\nHinweis: ${updated.notes}` : ''}`,
+          text: `Hallo ${dto.lecturerName},\n\nder Status Ihrer Rechnung ${updated.invoiceNumber} wurde auf "${updated.status}" gesetzt.${updated.notes ? `\nHinweis: ${updated.notes}` : ''}`,
           nowIso,
         })
       }
@@ -419,25 +430,92 @@ export function updateInvoiceStatus(
         nowIso,
       })
 
-      return {
-        id: updated.id,
-        invoiceNumber: updated.invoiceNumber,
-        lecturerId: updated.lecturerId,
-        lecturerName: lecturer?.name ?? 'Unknown',
-        lecturerEmail: lecturer?.email ?? '',
-        courseId: updated.courseId,
-        courseCode: course?.courseCode ?? null,
-        courseTitle: course?.title ?? null,
-        fileId: updated.fileId,
-        fileName: file?.originalName ?? null,
-        amountCents: updated.amountCents,
-        status: updated.status,
-        notes: updated.notes,
-        paidAt: updated.paidAt,
-        paidByUserId: updated.paidByUserId,
-        createdAt: updated.createdAt,
-        updatedAt: updated.updatedAt,
+      return dto
+    },
+    { behavior: 'immediate' },
+  )
+}
+
+export function updateInvoiceByAdmin(
+  actor: SessionActor,
+  invoiceId: string,
+  input: UpdateInvoiceInput,
+  db: AppDatabase = getDb().db,
+): InvoiceDto {
+  requireAdmin(actor)
+
+  return db.transaction(
+    (tx) => {
+      const existing = tx.select().from(invoices).where(eq(invoices.id, invoiceId)).get()
+      if (!existing) {
+        throw new DaoError(404, 'INVOICE_NOT_FOUND', 'Invoice not found')
       }
+
+      const nextCourseId = input.courseId !== undefined ? input.courseId : existing.courseId
+      if (nextCourseId) {
+        const course = tx
+          .select({ id: courses.id })
+          .from(courses)
+          .where(eq(courses.id, nextCourseId))
+          .get()
+        if (!course) {
+          throw new DaoError(404, 'COURSE_NOT_FOUND', 'Linked course not found')
+        }
+      }
+
+      const nowIso = nowUtcIso()
+      const nextStatus: InvoiceStatus = input.status ?? existing.status
+      let paidAt = existing.paidAt
+      let paidByUserId = existing.paidByUserId
+      if (input.status !== undefined) {
+        if (nextStatus === 'paid') {
+          paidAt = existing.status === 'paid' && existing.paidAt ? existing.paidAt : nowIso
+          paidByUserId =
+            existing.status === 'paid' && existing.paidByUserId ? existing.paidByUserId : actor.id
+        } else {
+          paidAt = null
+          paidByUserId = null
+        }
+      }
+
+      const updated = tx
+        .update(invoices)
+        .set({
+          invoiceNumber:
+            input.invoiceNumber !== undefined ? input.invoiceNumber.trim() : existing.invoiceNumber,
+          amountCents: input.amountCents !== undefined ? input.amountCents : existing.amountCents,
+          courseId: nextCourseId,
+          status: nextStatus,
+          notes: input.notes !== undefined ? input.notes.trim() : existing.notes,
+          paidAt,
+          paidByUserId,
+          updatedAt: nowIso,
+        })
+        .where(eq(invoices.id, invoiceId))
+        .returning()
+        .get()
+
+      if (!updated) {
+        throw new DaoError(500, 'INVOICE_UPDATE_FAILED', 'Failed to update invoice')
+      }
+
+      insertAuditLogInTx(tx, {
+        actor,
+        action: 'invoice.updated',
+        entityType: 'invoice',
+        entityId: invoiceId,
+        summary: `Updated invoice ${updated.invoiceNumber}`,
+        details: {
+          invoiceNumber: updated.invoiceNumber,
+          amountCents: updated.amountCents,
+          courseId: updated.courseId,
+          status: updated.status,
+          fields: Object.keys(input),
+        },
+        nowIso,
+      })
+
+      return loadInvoiceDtoInTx(tx, updated)
     },
     { behavior: 'immediate' },
   )
@@ -500,203 +578,6 @@ export function deleteInvoice(
   )
 }
 
-export function listRatings(
-  actor: SessionActor,
-  lecturerId?: string,
-  db: AppDatabase = getDb().db,
-): RatingDto[] {
-  let rows: RatingRow[] = db.select().from(ratings).orderBy(desc(ratings.createdAt)).all()
-
-  if (actor.role === 'lecturer') {
-    rows = rows.filter((r) => r.lecturerId === actor.id)
-  } else if (actor.role === 'company' && !lecturerId) {
-    rows = rows.filter((r) => actor.companyId && r.companyId === actor.companyId)
-  }
-
-  if (lecturerId) {
-    rows = rows.filter((r) => r.lecturerId === lecturerId)
-  }
-
-  const userMap = new Map(
-    db
-      .select({ id: users.id, name: users.name })
-      .from(users)
-      .all()
-      .map((u) => [u.id, u.name]),
-  )
-  const companyMap = new Map(
-    db
-      .select({ id: companies.id, name: companies.name })
-      .from(companies)
-      .all()
-      .map((c) => [c.id, c.name]),
-  )
-  const courseMap = new Map(
-    db
-      .select({ id: courses.id, courseCode: courses.courseCode })
-      .from(courses)
-      .all()
-      .map((c) => [c.id, c.courseCode]),
-  )
-
-  return rows.map((r) => {
-    const isRedacted =
-      actor.role === 'company' &&
-      Boolean(lecturerId) &&
-      !(actor.companyId && r.companyId === actor.companyId)
-
-    return {
-      id: r.id,
-      lecturerId: r.lecturerId,
-      lecturerName: userMap.get(r.lecturerId) ?? 'Unknown',
-      companyId: isRedacted ? null : r.companyId,
-      companyName: isRedacted
-        ? 'Verifiziertes Unternehmen'
-        : r.companyId
-          ? (companyMap.get(r.companyId) ?? null)
-          : null,
-      courseId: isRedacted ? null : r.courseId,
-      courseCode: isRedacted ? null : r.courseId ? (courseMap.get(r.courseId) ?? null) : null,
-      authorUserId: isRedacted ? null : r.authorUserId,
-      authorName: isRedacted ? 'Verifiziertes Unternehmen' : r.authorName,
-      stars: r.stars,
-      comment: r.comment,
-      createdAt: r.createdAt,
-    }
-  })
-}
-
-export function createRating(
-  actor: SessionActor,
-  input: CreateRatingInput,
-  db: AppDatabase = getDb().db,
-): RatingDto {
-  if (actor.role === 'lecturer') {
-    throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot submit ratings')
-  }
-
-  return db.transaction(
-    (tx) => {
-      const lecturer = tx
-        .select({ id: users.id, name: users.name, email: users.email })
-        .from(users)
-        .where(and(eq(users.id, input.lecturerId), eq(users.role, 'lecturer')))
-        .get()
-      if (!lecturer) {
-        throw new DaoError(404, 'LECTURER_NOT_FOUND', 'Lecturer not found')
-      }
-
-      let resolvedCompanyId: string | null = actor.role === 'company' ? actor.companyId : null
-      let courseCode: string | null = null
-      if (input.courseId) {
-        const course = tx.select().from(courses).where(eq(courses.id, input.courseId)).get()
-        if (!course) {
-          throw new DaoError(404, 'COURSE_NOT_FOUND', 'Course not found')
-        }
-        if (actor.role === 'company' && course.companyId !== actor.companyId) {
-          throw new DaoError(403, 'FORBIDDEN', 'You can only rate courses for your own company')
-        }
-        resolvedCompanyId = resolvedCompanyId ?? course.companyId
-        courseCode = course.courseCode
-      }
-
-      const company = resolvedCompanyId
-        ? tx.select().from(companies).where(eq(companies.id, resolvedCompanyId)).get()
-        : undefined
-
-      const id = randomUUID()
-      const nowIso = nowUtcIso()
-      const created = tx
-        .insert(ratings)
-        .values({
-          id,
-          lecturerId: input.lecturerId,
-          companyId: resolvedCompanyId,
-          courseId: input.courseId ?? null,
-          authorUserId: actor.id,
-          authorName: actor.name,
-          stars: input.stars,
-          comment: input.comment.trim(),
-          createdAt: nowIso,
-        })
-        .returning()
-        .get()
-
-      if (!created) {
-        throw new DaoError(500, 'RATING_CREATE_FAILED', 'Failed to create rating')
-      }
-
-      enqueueEmailInTx(tx, {
-        to: lecturer.email,
-        subject: `[Luminovia] Neue Bewertung erhalten (${input.stars}/5 Sterne)`,
-        text: `Hallo ${lecturer.name},\n\nSie haben eine neue Bewertung von ${actor.name}${company ? ` (${company.name})` : ''} erhalten:\nSterne: ${input.stars}/5\nKommentar: ${created.comment}`,
-        nowIso,
-      })
-
-      insertAuditLogInTx(tx, {
-        actor,
-        action: 'rating.created',
-        entityType: 'rating',
-        entityId: id,
-        summary: `Rated ${lecturer.name} ${input.stars}/5 stars`,
-        details: { lecturerId: input.lecturerId, stars: input.stars, companyId: resolvedCompanyId },
-        nowIso,
-      })
-
-      return {
-        id: created.id,
-        lecturerId: created.lecturerId,
-        lecturerName: lecturer.name,
-        companyId: created.companyId,
-        companyName: company?.name ?? null,
-        courseId: created.courseId,
-        courseCode,
-        authorUserId: created.authorUserId,
-        authorName: created.authorName,
-        stars: created.stars,
-        comment: created.comment,
-        createdAt: created.createdAt,
-      }
-    },
-    { behavior: 'immediate' },
-  )
-}
-
-export function deleteRating(
-  actor: SessionActor,
-  ratingId: string,
-  db: AppDatabase = getDb().db,
-): { deleted: true; id: string } {
-  if (actor.role === 'lecturer') {
-    throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot delete ratings')
-  }
-
-  return db.transaction(
-    (tx) => {
-      const existing = tx.select().from(ratings).where(eq(ratings.id, ratingId)).get()
-      if (!existing) {
-        throw new DaoError(404, 'RATING_NOT_FOUND', 'Rating not found')
-      }
-      if (actor.role === 'company' && existing.companyId !== actor.companyId) {
-        throw new DaoError(403, 'FORBIDDEN', 'You can only delete your own company ratings')
-      }
-
-      tx.delete(ratings).where(eq(ratings.id, ratingId)).run()
-      insertAuditLogInTx(tx, {
-        actor,
-        action: 'rating.deleted',
-        entityType: 'rating',
-        entityId: ratingId,
-        summary: `Deleted rating ${ratingId}`,
-        details: { lecturerId: existing.lecturerId },
-      })
-
-      return { deleted: true as const, id: ratingId }
-    },
-    { behavior: 'immediate' },
-  )
-}
-
 function emptyMonths(): string[] {
   return ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12']
 }
@@ -745,6 +626,7 @@ export function getFinanceSummary(
         lecturerId: lec.id,
         lecturerName: lec.name,
         lecturerEmail: lec.email,
+        lecturerAvatarFileId: lec.avatarFileId ?? null,
         coursesCount: lecCourses.length,
         taughtDays,
         totalFeeCents,
@@ -770,6 +652,7 @@ export function getFinanceSummary(
         companyId: comp.id,
         companyName: comp.name,
         companyCode: comp.code,
+        logoFileId: comp.logoFileId ?? null,
         labelTone: comp.labelTone,
         coursesCount: compCourses.length,
         totalSpendCents,
@@ -866,23 +749,31 @@ export function getFinanceSummary(
   const upcomingCourses = nonCancelled.filter((c) => c.firstStartDate > todayBerlin).length
   const compRatings = allRatings.filter((r) => actor.companyId && r.companyId === actor.companyId)
 
-  const lecturerNames = new Map(
+  const lecturerUsers = new Map(
     db
-      .select({ id: users.id, name: users.name })
+      .select({ id: users.id, name: users.name, avatarFileId: users.avatarFileId })
       .from(users)
       .all()
-      .map((u) => [u.id, u.name]),
+      .map((u) => [u.id, { name: u.name, avatarFileId: u.avatarFileId ?? null }]),
   )
 
   const perLecturerMap = new Map<
     string,
-    { lecturerId: string; lecturerName: string; coursesCount: number; taughtDays: number }
+    {
+      lecturerId: string
+      lecturerName: string
+      lecturerAvatarFileId: string | null
+      coursesCount: number
+      taughtDays: number
+    }
   >()
   for (const c of billable) {
     if (!c.lecturerId) continue
+    const lec = lecturerUsers.get(c.lecturerId)
     const existing = perLecturerMap.get(c.lecturerId) ?? {
       lecturerId: c.lecturerId,
-      lecturerName: lecturerNames.get(c.lecturerId) ?? 'Unknown',
+      lecturerName: lec?.name ?? 'Unknown',
+      lecturerAvatarFileId: lec?.avatarFileId ?? null,
       coursesCount: 0,
       taughtDays: 0,
     }

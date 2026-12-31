@@ -11,6 +11,7 @@ export interface DbSchemaSyncAdapter {
   listUserTableNames: () => string[]
   dropObsoleteTables: (allowedTableNames: ReadonlySet<string>) => string[]
   applyStatements: (statements: string[]) => void
+  compactDatabase: () => void
 }
 
 export interface DbClient {
@@ -74,6 +75,10 @@ export function createDbClient(dbPath: string): DbClient {
       for (const stmt of statements) {
         sqlite.exec(stmt)
       }
+    },
+    compactDatabase: () => {
+      sqlite.exec('PRAGMA wal_checkpoint(TRUNCATE);')
+      sqlite.exec('VACUUM;')
     },
   })
 
