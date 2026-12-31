@@ -1,4 +1,4 @@
-import { clearReadNotifications, deleteNotification } from '../../dao/notifications.dao'
+import { clearReadNotifications, deleteNotification } from '../../dao/jobs.dao'
 import { handleApiError, requireActor, requireRouteParam } from '../../utils/api'
 
 export default defineEventHandler(async (event) => {

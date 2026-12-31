@@ -8,7 +8,7 @@ import { getAuditStore } from '../utils/audit-file'
 import type { AuditLogRecord } from '../utils/audit-file'
 import { isManagementRole } from '../../shared/schemas/common'
 import type { UserRole } from '../../shared/schemas/common'
-import type { NotificationCategory } from '../../shared/schemas/notifications'
+import type { NotificationCategory } from '../../shared/schemas/settings'
 import { nowUtcIso } from '../../shared/utils/dates'
 
 type AppTx = Parameters<Parameters<AppDatabase['transaction']>[0]>[0]

@@ -6,7 +6,7 @@ import {
   type UserRole,
 } from '#shared/schemas/common'
 import { parsePayoutInput } from '#shared/utils/money'
-import type { EditableFileCategory } from '#shared/schemas/files'
+import type { EditableFileCategory } from '#shared/schemas/settings'
 import type { AccountUserRow } from '~/components/organisms/DirectoryAccountsGrid.vue'
 import { formatApiError } from '~/utils/error'
 

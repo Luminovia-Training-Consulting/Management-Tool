@@ -45,7 +45,7 @@ import {
   updateLecturerPayout,
   updateLecturerProfile,
 } from '../../server/dao/lecturers.dao'
-import { listNotifications } from '../../server/dao/notifications.dao'
+import { listNotifications } from '../../server/dao/jobs.dao'
 import { syncDatabaseSchema } from '../../server/dao/schema-sync.dao'
 import { resetPlatformDataset, updateSystemSettings } from '../../server/dao/settings.dao'
 import {

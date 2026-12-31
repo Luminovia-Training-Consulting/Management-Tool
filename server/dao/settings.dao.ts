@@ -13,7 +13,7 @@ import {
   safeJsonParse,
 } from './audit.dao'
 import type { SessionActor } from './audit.dao'
-import { ensureDefaultWikiArticlesInTx } from './seed.dao'
+import { ensureDefaultWikiArticlesInTx } from './schema-sync.dao'
 import { clearChangeRequestsStore } from '../utils/audit-file'
 
 const SETTINGS_KEY = 'platform'

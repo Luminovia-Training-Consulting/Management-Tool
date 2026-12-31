@@ -1,6 +1,12 @@
-import { updateFileMetadataSchema } from '../../../shared/schemas/files'
+import { updateFileMetadataSchema } from '../../../shared/schemas/settings'
 import { updateFileRecord } from '../../dao/files.dao'
-import { handleApiError, parseWithSchema, requireActor, requireRouteParam } from '../../utils/api'
+import {
+  getSafeFilesDir,
+  handleApiError,
+  parseWithSchema,
+  requireActor,
+  requireRouteParam,
+} from '../../utils/api'
 
 export default defineEventHandler(async (event) => {
   try {
@@ -8,7 +14,7 @@ export default defineEventHandler(async (event) => {
     const id = requireRouteParam(event, 'id')
     const rawBody = await readBody(event).catch(() => undefined)
     const input = parseWithSchema(updateFileMetadataSchema, rawBody)
-    return updateFileRecord(actor, id, input)
+    return updateFileRecord(actor, id, input, undefined, getSafeFilesDir())
   } catch (error) {
     handleApiError(error)
   }

@@ -1,4 +1,4 @@
-import { updateCalendarEventSchema } from '../../../../shared/schemas/calendar'
+import { updateCalendarEventSchema } from '../../../../shared/schemas/courses'
 import { updateCalendarEvent } from '../../../dao/calendar.dao'
 import {
   handleApiError,

@@ -1,8 +1,18 @@
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve, sep } from 'node:path'
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { basename, dirname, join, resolve, sep } from 'node:path'
 
 const LECTURER_FOLDER_CATEGORIES = new Set(['cv', 'qualification', 'invoice', 'avatar', 'material'])
+const CANONICAL_FILE_ROOTS = ['lecturers', 'companies', 'users'] as const
 
 export function resolveFilesDir(): string {
   if (process.env.FILES_DIR) return resolve(process.env.FILES_DIR)
@@ -30,6 +40,24 @@ function sanitizeSegment(raw: string): string {
   return raw.trim().replaceAll(/[^a-zA-Z0-9_-]/g, '_') || 'unknown'
 }
 
+export function buildCanonicalStoredPath(opts: {
+  ownerUserId: string
+  isLecturerOwner: boolean
+  companyId?: string | null
+  category: string
+  fileName: string
+}): string {
+  const cat = sanitizeSegment(opts.category.toLowerCase())
+  const baseName = basename(opts.fileName.replaceAll('\\', '/')) || randomUUID()
+  if (opts.isLecturerOwner && LECTURER_FOLDER_CATEGORIES.has(cat)) {
+    return `lecturers/${sanitizeSegment(opts.ownerUserId)}/${cat}/${baseName}`
+  }
+  if (opts.companyId) {
+    return `companies/${sanitizeSegment(opts.companyId)}/${cat}/${baseName}`
+  }
+  return `users/${sanitizeSegment(opts.ownerUserId)}/${cat}/${baseName}`
+}
+
 export function buildStoredRelativePath(opts: {
   ownerUserId: string
   isLecturerOwner: boolean
@@ -38,15 +66,7 @@ export function buildStoredRelativePath(opts: {
   ext: string
 }): string {
   const safeExt = /^\.[a-z0-9]{1,10}$/i.test(opts.ext) ? opts.ext.toLowerCase() : ''
-  const cat = sanitizeSegment(opts.category.toLowerCase())
-  const file = `${randomUUID()}${safeExt}`
-  if (opts.isLecturerOwner && LECTURER_FOLDER_CATEGORIES.has(cat)) {
-    return `lecturers/${sanitizeSegment(opts.ownerUserId)}/${cat}/${file}`
-  }
-  if (opts.companyId) {
-    return `companies/${sanitizeSegment(opts.companyId)}/${cat}/${file}`
-  }
-  return `users/${sanitizeSegment(opts.ownerUserId)}/${cat}/${file}`
+  return buildCanonicalStoredPath({ ...opts, fileName: `${randomUUID()}${safeExt}` })
 }
 
 export function resolveSafeStoredFilePath(filesDir: string, storedName: string): string {
@@ -73,6 +93,71 @@ function pruneEmptyParents(baseDir: string, startDir: string): void {
       break
     }
   }
+}
+
+export function relocateStoredFile(
+  filesDir: string,
+  fromStoredName: string,
+  toStoredName: string,
+): boolean {
+  if (!fromStoredName || !toStoredName || fromStoredName === toStoredName) return false
+  try {
+    const fromPath = resolveSafeStoredFilePath(filesDir, fromStoredName)
+    const toPath = resolveSafeStoredFilePath(filesDir, toStoredName)
+    if (!existsSync(fromPath)) return false
+    mkdirSync(dirname(toPath), { recursive: true })
+    if (!existsSync(toPath)) {
+      renameSync(fromPath, toPath)
+    }
+    pruneEmptyParents(filesDir, dirname(fromPath))
+    return true
+  } catch {
+    return false
+  }
+}
+
+function pruneEmptyLeafDirs(dir: string, isRoot: boolean): number {
+  if (!existsSync(dir)) return 0
+  let pruned = 0
+  let entries: string[]
+  try {
+    entries = readdirSync(dir)
+  } catch {
+    return 0
+  }
+  for (const entry of entries) {
+    const full = join(dir, entry)
+    try {
+      if (statSync(full).isDirectory()) {
+        pruned += pruneEmptyLeafDirs(full, false)
+      }
+    } catch {
+      // Skip entries removed concurrently.
+    }
+  }
+  if (!isRoot) {
+    try {
+      if (readdirSync(dir).length === 0) {
+        rmSync(dir, { recursive: true, force: true })
+        return pruned + 1
+      }
+    } catch {
+      // Ignore cleanup errors.
+    }
+  }
+  return pruned
+}
+
+export function ensureCanonicalDataDirectories(dataRootDir: string, filesDir: string): number {
+  mkdirSync(join(dataRootDir, 'logs'), { recursive: true })
+  mkdirSync(join(dataRootDir, 'imports', 'processed'), { recursive: true })
+  let pruned = 0
+  for (const sub of CANONICAL_FILE_ROOTS) {
+    const subDir = join(filesDir, sub)
+    mkdirSync(subDir, { recursive: true })
+    pruned += pruneEmptyLeafDirs(subDir, true)
+  }
+  return pruned
 }
 
 export function removeStoredFiles(

@@ -22,7 +22,7 @@ import {
   listNotifications,
   markAllNotificationsRead,
   markNotificationRead,
-} from '../../server/dao/notifications.dao'
+} from '../../server/dao/jobs.dao'
 import { syncDatabaseSchema } from '../../server/dao/schema-sync.dao'
 import { resetPlatformDataset } from '../../server/dao/settings.dao'
 import { createTicket } from '../../server/dao/support.dao'

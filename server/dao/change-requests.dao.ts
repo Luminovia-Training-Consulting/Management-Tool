@@ -13,7 +13,7 @@ import type {
   ChangeRequestDto,
   CreateChangeRequestInput,
   ResolveChangeRequestInput,
-} from '../../shared/schemas/change-requests'
+} from '../../shared/schemas/courses'
 import { formatBerlinDate, nowUtcIso } from '../../shared/utils/dates'
 import {
   DaoError,

@@ -5,7 +5,7 @@ import {
   resolveLabelTone as sharedResolveLabelTone,
   type LuminoviaTone,
 } from '#shared/schemas/common'
-import type { ChangeRequestType } from '#shared/schemas/change-requests'
+import type { ChangeRequestType } from '#shared/schemas/courses'
 import type { FilterChipItem } from '~/components/molecules/GlassFilterBar.vue'
 import type { CourseItem } from '~/components/organisms/CourseCardGrid.vue'
 import type {

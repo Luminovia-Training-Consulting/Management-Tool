@@ -17,9 +17,9 @@ import {
   enqueueDueCourseReminders,
   rejectLecturerFromCourse,
 } from '../../server/dao/courses.dao'
-import { createFileRecord, listFiles } from '../../server/dao/files.dao'
+import { createFileRecord, listFiles, updateFileRecord } from '../../server/dao/files.dao'
 import { listJobs, pruneOldJobsAndNotifications } from '../../server/dao/jobs.dao'
-import { syncDatabaseSchema } from '../../server/dao/schema-sync.dao'
+import { syncDatabaseSchema, syncStorageDirectoryLayout } from '../../server/dao/schema-sync.dao'
 import { resetPlatformDataset } from '../../server/dao/settings.dao'
 import { createTemplate, deleteTemplate, publishTemplate } from '../../server/dao/templates.dao'
 import { importEntityEnvelope } from '../../server/dao/universal-import.dao'
@@ -209,6 +209,53 @@ describe('compact storage, per-lecturer folders, template materials & change req
       removeStoredFiles(w.filesDir, [lecRel])
       expect(existsSync(lecFilePath)).toBe(false)
       expect(existsSync(join(w.filesDir, 'lecturers', w.lecActor.id))).toBe(false)
+    } finally {
+      w.client.close()
+    }
+  })
+
+  test('syncStorageDirectoryLayout migrates flat files and updateFileRecord relocates across category folders', async () => {
+    const w = await setupWorld()
+    try {
+      const legacyName = 'legacy-cv-test.pdf'
+      writeStoredFile(w.filesDir, legacyName, new TextEncoder().encode('%PDF-1.4-legacy'))
+      const created = createFileRecord(
+        w.lecActor,
+        {
+          category: 'cv',
+          label: 'Lebenslauf',
+          originalName: 'cv.pdf',
+          storedName: legacyName,
+          mimeType: 'application/pdf',
+          sizeBytes: 15,
+        },
+        w.client.db,
+      )
+      expect(existsSync(join(w.filesDir, legacyName))).toBe(true)
+
+      const syncRes = syncStorageDirectoryLayout(w.filesDir, w.client.db)
+      expect(syncRes.relocatedFiles).toBe(1)
+      expect(syncRes.updatedRecords).toBe(1)
+      const expectedCvPath = `lecturers/${w.lecActor.id}/cv/${legacyName}`
+      expect(existsSync(join(w.filesDir, legacyName))).toBe(false)
+      expect(existsSync(join(w.filesDir, expectedCvPath))).toBe(true)
+      expect(existsSync(join(w.dir, 'logs'))).toBe(true)
+      expect(existsSync(join(w.dir, 'imports', 'processed'))).toBe(true)
+      expect(existsSync(join(w.filesDir, 'companies'))).toBe(true)
+      expect(existsSync(join(w.filesDir, 'users'))).toBe(true)
+
+      const updated = updateFileRecord(
+        w.lecActor,
+        created.id,
+        { category: 'material' },
+        w.client.db,
+        w.filesDir,
+      )
+      const expectedMaterialPath = `lecturers/${w.lecActor.id}/material/${legacyName}`
+      expect(updated.storedName).toBe(expectedMaterialPath)
+      expect(existsSync(join(w.filesDir, expectedCvPath))).toBe(false)
+      expect(existsSync(join(w.filesDir, 'lecturers', w.lecActor.id, 'cv'))).toBe(false)
+      expect(existsSync(join(w.filesDir, expectedMaterialPath))).toBe(true)
     } finally {
       w.client.close()
     }

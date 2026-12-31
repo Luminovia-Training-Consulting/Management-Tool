@@ -15,8 +15,11 @@ import { listCourses } from '../server/dao/courses.dao'
 import { listInvoices } from '../server/dao/finance.dao'
 import { exportEntityData } from '../server/dao/import-export.dao'
 import { getJobCounts } from '../server/dao/jobs.dao'
-import { getDatabaseHealth, syncDatabaseSchema } from '../server/dao/schema-sync.dao'
-import { ensureDefaultAdminUser } from '../server/dao/seed.dao'
+import {
+  ensureDefaultAdminUser,
+  getDatabaseHealth,
+  syncDatabaseSchema,
+} from '../server/dao/schema-sync.dao'
 import {
   getEffectiveSmtpConfig,
   getSystemSettings,

@@ -7,7 +7,6 @@ import {
   PAYOUT_MODES,
   USER_ROLES,
 } from '../../shared/schemas/common'
-import { EDITABLE_FILE_CATEGORIES } from '../../shared/schemas/files'
 import { INVOICE_STATUSES } from '../../shared/schemas/finance'
 import {
   EXPORT_ENTITIES,
@@ -15,7 +14,7 @@ import {
   IMPORT_TARGET_MODES,
   UNIVERSAL_IMPORT_ENTITIES,
 } from '../../shared/schemas/import-export'
-import { NOTIFICATION_CATEGORIES } from '../../shared/schemas/notifications'
+import { EDITABLE_FILE_CATEGORIES, NOTIFICATION_CATEGORIES } from '../../shared/schemas/settings'
 import {
   TICKET_CATEGORIES,
   TICKET_PRIORITIES,

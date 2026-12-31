@@ -1,15 +1,43 @@
-import { getTableName, is } from 'drizzle-orm'
+import { randomUUID } from 'node:crypto'
+import { dirname } from 'node:path'
+import { eq, getTableName, inArray, is } from 'drizzle-orm'
 import { SQLiteTable } from 'drizzle-orm/sqlite-core'
 import { pushSQLiteSchema } from 'drizzle-kit/api'
+import defaultWikiBundle from '../../shared/data/default-wiki.luminovia.v1.json'
+import { nowUtcIso } from '../../shared/utils/dates'
 import { getDb, getDbSchemaSyncAdapter } from '../db/client'
 import type { AppDatabase, DatabaseHealth } from '../db/client'
 import * as schema from '../db/schema'
+import { files, users, wikiArticles } from '../db/schema'
+import { getRegisteredDbPath } from '../utils/audit-file'
+import {
+  buildCanonicalStoredPath,
+  ensureCanonicalDataDirectories,
+  relocateStoredFile,
+  resolveFilesDir as resolveDefaultFilesDir,
+} from '../utils/file-storage'
+import { generateIcsToken, insertAuditLogInTx } from './audit.dao'
+import type { DbOrTx } from './audit.dao'
 
 const ACTIVE_TABLE_NAMES = new Set<string>(
   Object.values(schema as Record<string, unknown>)
     .filter((entry): entry is SQLiteTable => is(entry, SQLiteTable))
     .map((table) => getTableName(table)),
 )
+
+const DEFAULT_WIKI_ARTICLES = defaultWikiBundle.data as ReadonlyArray<{
+  id: string
+  slug: string
+  category: 'workflow' | 'lecturers' | 'companies' | 'billing' | 'import_export'
+  tone: 'blue' | 'sky' | 'mint' | 'yellow' | 'peach' | 'lilac' | 'pink' | 'slate'
+  titleDe: string
+  titleEn: string
+  summaryDe: string
+  summaryEn: string
+  bodyDe: string
+  bodyEn: string
+  sortOrder: number
+}>
 
 let cachedFreshStatements: string[] | null = null
 
@@ -60,5 +88,199 @@ export async function syncDatabaseSchema(
     totalApplied += plan.statementsToExecute.length
   }
 
+  if ((totalApplied > 0 || droppedTables.length > 0) && adapter) {
+    adapter.compactDatabase()
+  }
+
   return { appliedStatements: totalApplied, droppedTables }
+}
+
+export function syncStorageDirectoryLayout(
+  filesDir?: string,
+  db: AppDatabase = getDb().db,
+): { relocatedFiles: number; updatedRecords: number; prunedDirs: number } {
+  const effectiveFilesDir = filesDir ?? resolveDefaultFilesDir()
+  const dbPath = getRegisteredDbPath(db)
+  let prunedDirs =
+    dbPath !== ':memory:' ? ensureCanonicalDataDirectories(dirname(dbPath), effectiveFilesDir) : 0
+
+  const fileRows = db
+    .select({
+      id: files.id,
+      ownerUserId: files.ownerUserId,
+      companyId: files.companyId,
+      category: files.category,
+      storedName: files.storedName,
+    })
+    .from(files)
+    .all()
+  if (fileRows.length === 0) {
+    return { relocatedFiles: 0, updatedRecords: 0, prunedDirs }
+  }
+
+  const ownerIds = [...new Set(fileRows.map((r) => r.ownerUserId))]
+  const ownerMap = new Map(
+    db
+      .select({ id: users.id, role: users.role, isLecturer: users.isLecturer })
+      .from(users)
+      .where(inArray(users.id, ownerIds))
+      .all()
+      .map((u) => [u.id, u]),
+  )
+
+  const pending: Array<{ id: string; from: string; to: string }> = []
+  for (const row of fileRows) {
+    const owner = ownerMap.get(row.ownerUserId)
+    const canonical = buildCanonicalStoredPath({
+      ownerUserId: row.ownerUserId,
+      isLecturerOwner: owner?.role === 'lecturer' || Boolean(owner?.isLecturer),
+      companyId: row.companyId,
+      category: row.category,
+      fileName: row.storedName,
+    })
+    if (canonical !== row.storedName) {
+      pending.push({ id: row.id, from: row.storedName, to: canonical })
+    }
+  }
+
+  if (pending.length === 0) {
+    return { relocatedFiles: 0, updatedRecords: 0, prunedDirs }
+  }
+
+  // Move physical files outside SQLite transactions (AGENTS.md invariant #3).
+  let relocatedFiles = 0
+  for (const item of pending) {
+    if (relocateStoredFile(effectiveFilesDir, item.from, item.to)) {
+      relocatedFiles += 1
+    }
+  }
+
+  db.transaction(
+    (tx) => {
+      for (const item of pending) {
+        tx.update(files).set({ storedName: item.to }).where(eq(files.id, item.id)).run()
+      }
+    },
+    { behavior: 'immediate' },
+  )
+
+  if (relocatedFiles > 0 && dbPath !== ':memory:') {
+    prunedDirs += ensureCanonicalDataDirectories(dirname(dbPath), effectiveFilesDir)
+  }
+
+  return { relocatedFiles, updatedRecords: pending.length, prunedDirs }
+}
+
+export function ensureDefaultWikiArticlesInTx(tx: DbOrTx, nowIso = nowUtcIso()): number {
+  let inserted = 0
+  for (const article of DEFAULT_WIKI_ARTICLES) {
+    const existing = tx
+      .select({ id: wikiArticles.id })
+      .from(wikiArticles)
+      .where(eq(wikiArticles.slug, article.slug))
+      .get()
+    if (!existing) {
+      const idTaken = tx
+        .select({ id: wikiArticles.id })
+        .from(wikiArticles)
+        .where(eq(wikiArticles.id, article.id))
+        .get()
+      tx.insert(wikiArticles)
+        .values({
+          ...article,
+          id: idTaken ? randomUUID() : article.id,
+          updatedAt: nowIso,
+        })
+        .run()
+      inserted += 1
+    }
+  }
+  return inserted
+}
+
+export function ensureDefaultWikiArticles(db: AppDatabase = getDb().db): { inserted: number } {
+  return db.transaction((tx) => ({ inserted: ensureDefaultWikiArticlesInTx(tx) }), {
+    behavior: 'immediate',
+  })
+}
+
+export function ensureDefaultAdminUser(
+  input: {
+    email: string
+    name?: string
+    passwordHash: string
+    updateExistingPassword?: boolean
+  },
+  db: AppDatabase = getDb().db,
+): { created: boolean; updated: boolean; userId: string } {
+  const email = input.email.trim().toLowerCase()
+  const name = (input.name ?? 'Luminovia Administration').trim() || 'Luminovia Administration'
+
+  return db.transaction(
+    (tx) => {
+      const nowIso = nowUtcIso()
+      const existing = tx.query.users.findFirst({ where: eq(users.email, email) }).sync()
+
+      if (!existing) {
+        const preferredIdTaken = tx.query.users
+          .findFirst({ where: eq(users.id, 'usr-admin-default'), columns: { id: true } })
+          .sync()
+        const userId = preferredIdTaken ? randomUUID() : 'usr-admin-default'
+        tx.insert(users)
+          .values({
+            id: userId,
+            email,
+            name,
+            role: 'admin',
+            companyId: null,
+            passwordHash: input.passwordHash,
+            isActive: true,
+            sessionVersion: 1,
+            icsToken: generateIcsToken(),
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          })
+          .run()
+
+        insertAuditLogInTx(tx, {
+          actor: { id: userId, email, role: 'admin' },
+          action: 'system.default_admin_created',
+          entityType: 'user',
+          entityId: userId,
+          summary: `Ensured default admin account ${email}`,
+          details: { email },
+          nowIso,
+        })
+
+        return { created: true, updated: false, userId }
+      }
+
+      const needsUpdate =
+        existing.role !== 'admin' || !existing.isActive || Boolean(input.updateExistingPassword)
+
+      if (needsUpdate) {
+        const nextPasswordHash = input.updateExistingPassword
+          ? input.passwordHash
+          : existing.passwordHash
+        const nextSessionVersion = input.updateExistingPassword
+          ? existing.sessionVersion + 1
+          : existing.sessionVersion
+        tx.update(users)
+          .set({
+            role: 'admin',
+            isActive: true,
+            companyId: null,
+            passwordHash: nextPasswordHash,
+            sessionVersion: nextSessionVersion,
+            updatedAt: nowIso,
+          })
+          .where(eq(users.id, existing.id))
+          .run()
+        return { created: false, updated: true, userId: existing.id }
+      }
+
+      return { created: false, updated: false, userId: existing.id }
+    },
+    { behavior: 'immediate' },
+  )
 }

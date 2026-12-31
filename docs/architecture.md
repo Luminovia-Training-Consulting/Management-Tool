@@ -295,7 +295,7 @@ In [`server/db/client.ts`](../server/db/client.ts) wird `bun:sqlite` wie folgt i
 
 Ergänzend sind gezielte Indizes für häufige Filter- und Join-Pfade in [`server/db/schema.ts`](../server/db/schema.ts) hinterlegt (`companies_contact_email_idx`, `company_lecturer_blocks_lecturer_idx`, `courses_template_idx`, `files_company_idx`, `jobs_status_updated_idx`).
 
-Der Zero-Migration-Schema-Sync (`syncDatabaseSchema` in [`server/dao/schema-sync.dao.ts`](../server/dao/schema-sync.dao.ts)) arbeitet **atomar im Copy-Sort-Drop-Verfahren**:
+Der Zero-Migration-Schema-Sync (`syncDatabaseSchema` + `ensureDefaultAdminUser` / `ensureDefaultWikiArticles` in [`server/dao/schema-sync.dao.ts`](../server/dao/schema-sync.dao.ts)) arbeitet **atomar im Copy-Sort-Drop-Verfahren** und führt nach Schema-Änderungen automatisch `compactDatabase()` (`WAL checkpoint(TRUNCATE)` + `PRAGMA optimize`) aus. Direkt danach richtet `syncStorageDirectoryLayout()` beim Start die kanonische Ordnerstruktur (`/data/files/{lecturers,companies,users}`, `/data/logs`, `/data/imports/processed`) ein, verschiebt flache Altdateien atomar an ihren Zielpfad, aktualisiert `files.storedName` in SQLite und entfernt leere Unterordner. Bei Metadaten-Änderungen (`category` / `companyId`) verschiebt `updateFileRecord` die physische Datei automatisch außerhalb der Transaktion.
 
 - `PRAGMA foreign_keys = OFF;` wird strikt **außerhalb** der Transaktion `BEGIN IMMEDIATE ... COMMIT` ausgeführt (`ROLLBACK` bei Fehler, `PRAGMA foreign_keys = ON;` im `finally`-Block).
 - Beim Tabellen-Rebuild werden Spalten sicher gemappt (`COALESCE` / Fallback-Literale für neue `NOT NULL`-Spalten), Indizes als `CREATE [UNIQUE] INDEX IF NOT EXISTS` dedupliziert und veraltete Tabellen entfernt.

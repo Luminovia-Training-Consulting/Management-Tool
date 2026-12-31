@@ -1,5 +1,5 @@
-import { listNotificationsQuerySchema } from '../../../shared/schemas/notifications'
-import { listNotifications } from '../../dao/notifications.dao'
+import { listNotificationsQuerySchema } from '../../../shared/schemas/settings'
+import { listNotifications } from '../../dao/jobs.dao'
 import { handleApiError, parseWithSchema, requireActor } from '../../utils/api'
 
 export default defineEventHandler(async (event) => {

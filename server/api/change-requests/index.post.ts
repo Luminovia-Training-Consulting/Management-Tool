@@ -1,4 +1,4 @@
-import { createChangeRequestSchema } from '../../../shared/schemas/change-requests'
+import { createChangeRequestSchema } from '../../../shared/schemas/courses'
 import { createChangeRequest } from '../../dao/change-requests.dao'
 import { handleApiError, parseWithSchema, requireActor } from '../../utils/api'
 

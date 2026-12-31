@@ -1,4 +1,4 @@
-import { createCalendarEventSchema } from '../../../../shared/schemas/calendar'
+import { createCalendarEventSchema } from '../../../../shared/schemas/courses'
 import { createCalendarEvent } from '../../../dao/calendar.dao'
 import { handleApiError, parseWithSchema, requireActor } from '../../../utils/api'
 

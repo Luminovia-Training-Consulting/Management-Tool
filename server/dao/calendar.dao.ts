@@ -7,7 +7,7 @@ import type { CalendarEventRow, CourseSessionRow } from '../db/schema'
 import type {
   CreateCalendarEventInput,
   UpdateCalendarEventInput,
-} from '../../shared/schemas/calendar'
+} from '../../shared/schemas/courses'
 import { isManagementRole } from '../../shared/schemas/common'
 import type { CourseStatus, LuminoviaTone } from '../../shared/schemas/common'
 import { nowUtcIso } from '../../shared/utils/dates'

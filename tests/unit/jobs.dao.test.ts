@@ -4,15 +4,18 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { eq } from 'drizzle-orm'
 import ical from 'ical-generator'
-import { getDatabaseHealth } from '../../server/dao/schema-sync.dao'
+import {
+  ensureDefaultAdminUser,
+  ensureDefaultWikiArticles,
+  getDatabaseHealth,
+  syncDatabaseSchema,
+} from '../../server/dao/schema-sync.dao'
 import {
   claimDueJobs,
   enqueueJob,
   markJobCompleted,
   markJobFailed,
 } from '../../server/dao/jobs.dao'
-import { syncDatabaseSchema } from '../../server/dao/schema-sync.dao'
-import { ensureDefaultAdminUser, ensureDefaultWikiArticles } from '../../server/dao/seed.dao'
 import { seedInitialDatabase } from '../fixtures/e2e-seed'
 import { createDbClient } from '../../server/db/client'
 import { courses, users, wikiArticles } from '../../server/db/schema'

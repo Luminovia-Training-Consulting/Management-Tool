@@ -10,8 +10,7 @@ import { createFileRecord, updateFileRecord } from '../../server/dao/files.dao'
 import { createInvoice, updateInvoiceByAdmin } from '../../server/dao/finance.dao'
 import { deleteJobByAdmin, enqueueJob, retryJobByAdmin } from '../../server/dao/jobs.dao'
 import { createRating, listRatings, updateRating } from '../../server/dao/ratings.dao'
-import { syncDatabaseSchema } from '../../server/dao/schema-sync.dao'
-import { ensureDefaultAdminUser } from '../../server/dao/seed.dao'
+import { ensureDefaultAdminUser, syncDatabaseSchema } from '../../server/dao/schema-sync.dao'
 import {
   getEffectiveSmtpConfig,
   getPublicPlatformDefaults,

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { LuminoviaTone } from '#shared/schemas/common'
-import type { NotificationCategory } from '#shared/schemas/notifications'
+import type { NotificationCategory } from '#shared/schemas/settings'
 import { formatApiError } from '~/utils/error'
 
 interface NotificationItem {

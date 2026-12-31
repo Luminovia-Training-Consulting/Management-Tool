@@ -41,3 +41,46 @@ export const changeOwnPasswordSchema = z.object({
   currentPassword: z.string().min(1, 'Bitte geben Sie Ihr aktuelles Passwort ein.').max(200),
   newPassword: z.string().min(8, 'Das neue Passwort muss mindestens 8 Zeichen lang sein.').max(200),
 })
+
+export const EDITABLE_FILE_CATEGORIES = ['cv', 'qualification', 'invoice', 'material'] as const
+export type EditableFileCategory = (typeof EDITABLE_FILE_CATEGORIES)[number]
+
+export const updateFileMetadataSchema = z
+  .object({
+    label: z.string().trim().max(160).optional(),
+    category: z.enum(EDITABLE_FILE_CATEGORIES).optional(),
+    courseId: z.string().trim().min(1).nullable().optional(),
+    templateId: z.string().trim().min(1).nullable().optional(),
+  })
+  .refine(
+    (data) =>
+      data.label !== undefined ||
+      data.category !== undefined ||
+      data.courseId !== undefined ||
+      data.templateId !== undefined,
+    'At least one file metadata field must be provided',
+  )
+export type UpdateFileMetadataInput = z.infer<typeof updateFileMetadataSchema>
+
+export const NOTIFICATION_CATEGORIES = [
+  'tender',
+  'course',
+  'finance',
+  'rating',
+  'support',
+  'system',
+] as const
+
+const notificationCategorySchema = z.enum(NOTIFICATION_CATEGORIES)
+export type NotificationCategory = z.infer<typeof notificationCategorySchema>
+
+export const listNotificationsQuerySchema = z.object({
+  unreadOnly: z.enum(['true', 'false', '1', '0']).optional(),
+  category: notificationCategorySchema.optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(40),
+})
+export type ListNotificationsQuery = z.infer<typeof listNotificationsQuerySchema>
+
+export const markNotificationReadSchema = z.object({
+  isRead: z.boolean().default(true),
+})

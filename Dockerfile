@@ -24,7 +24,7 @@ ENV BUILD_COMMIT=${BUILD_COMMIT} \
     PORT=3000 \
     HOST=0.0.0.0
 
-RUN mkdir -p /data/files && chown -R bun:bun /data /app
+RUN mkdir -p /data/files/lecturers /data/files/companies /data/files/users /data/logs /data/imports/processed && chown -R bun:bun /data /app
 
 COPY --chown=bun:bun --from=builder /app/.output ./.output
 

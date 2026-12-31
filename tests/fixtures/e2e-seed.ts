@@ -5,8 +5,8 @@ import {
   ensureDefaultAdminUser,
   ensureDefaultWikiArticles,
   ensureDefaultWikiArticlesInTx,
-} from '../../server/dao/seed.dao'
-import { syncDatabaseSchema } from '../../server/dao/schema-sync.dao'
+  syncDatabaseSchema,
+} from '../../server/dao/schema-sync.dao'
 import { getDb } from '../../server/db/client'
 import type { AppDatabase } from '../../server/db/client'
 import {

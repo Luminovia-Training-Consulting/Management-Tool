@@ -195,7 +195,8 @@ jobs:
             git clone --branch main --depth 1 https://github.com/Luminovia-Training-Consulting/Management-Tool.git /opt/luminovia
           fi
 
-          mkdir -p /opt/luminovia/data/files
+          mkdir -p /opt/luminovia/data/files/lecturers /opt/luminovia/data/files/companies /opt/luminovia/data/files/users /opt/luminovia/data/logs /opt/luminovia/data/imports/processed
+          find /opt/luminovia/data -maxdepth 2 -name '*.tmp' -delete 2>/dev/null || true
           chown -R 1000:1000 /opt/luminovia/data
 
           EFFECTIVE_SECRET="$(printf '%s' "${NUXT_APP_SECRET:-}" | tr -d '\r')"

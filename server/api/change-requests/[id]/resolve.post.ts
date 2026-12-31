@@ -1,4 +1,4 @@
-import { resolveChangeRequestSchema } from '../../../../shared/schemas/change-requests'
+import { resolveChangeRequestSchema } from '../../../../shared/schemas/courses'
 import { resolveChangeRequest } from '../../../dao/change-requests.dao'
 import {
   handleApiError,

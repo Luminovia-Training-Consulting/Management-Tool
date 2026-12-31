@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { ChangeRequestDto, ChangeRequestType } from '#shared/schemas/change-requests'
+import type { ChangeRequestDto, ChangeRequestType } from '#shared/schemas/courses'
 import { formatApiError } from '~/utils/error'
 
 const props = defineProps<{

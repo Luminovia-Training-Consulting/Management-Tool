@@ -1,5 +1,5 @@
-import { markNotificationReadSchema } from '../../../shared/schemas/notifications'
-import { markNotificationRead } from '../../dao/notifications.dao'
+import { markNotificationReadSchema } from '../../../shared/schemas/settings'
+import { markNotificationRead } from '../../dao/jobs.dao'
 import { handleApiError, parseWithSchema, requireActor, requireRouteParam } from '../../utils/api'
 
 export default defineEventHandler(async (event) => {

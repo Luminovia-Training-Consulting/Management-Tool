@@ -14,8 +14,9 @@ import {
 import type { FileRow } from '../db/schema'
 import { isManagementRole } from '../../shared/schemas/common'
 import type { FileCategory } from '../../shared/schemas/common'
-import type { UpdateFileMetadataInput } from '../../shared/schemas/files'
+import type { UpdateFileMetadataInput } from '../../shared/schemas/settings'
 import { nowUtcIso } from '../../shared/utils/dates'
+import { buildCanonicalStoredPath, relocateStoredFile } from '../utils/file-storage'
 import {
   DaoError,
   enqueueEmailsInTx,
@@ -727,8 +728,11 @@ export function updateFileRecord(
   fileId: string,
   input: UpdateFileMetadataInput,
   db: AppDatabase = getDb().db,
+  filesDir?: string,
 ): FileDto {
-  return db.transaction(
+  let previousStoredName = ''
+  let targetStoredName = ''
+  const dto = db.transaction(
     (tx) => {
       const existing = tx.select().from(files).where(eq(files.id, fileId)).get()
       if (!existing) throw new DaoError(404, 'FILE_NOT_FOUND', 'File not found')
@@ -809,6 +813,25 @@ export function updateFileRecord(
         nextCompanyId = courseRef.companyId
       }
 
+      const owner = tx
+        .select({
+          name: users.name,
+          role: users.role,
+          isLecturer: users.isLecturer,
+          avatarFileId: users.avatarFileId,
+        })
+        .from(users)
+        .where(eq(users.id, existing.ownerUserId))
+        .get()
+      previousStoredName = existing.storedName
+      targetStoredName = buildCanonicalStoredPath({
+        ownerUserId: existing.ownerUserId,
+        isLecturerOwner: owner?.role === 'lecturer' || Boolean(owner?.isLecturer),
+        companyId: nextCompanyId,
+        category: nextCategory,
+        fileName: existing.storedName,
+      })
+
       const updated = tx
         .update(files)
         .set({
@@ -817,6 +840,7 @@ export function updateFileRecord(
           courseId: nextCourseId,
           templateId: nextTemplateId,
           companyId: nextCompanyId,
+          storedName: targetStoredName,
         })
         .where(eq(files.id, fileId))
         .returning()
@@ -838,11 +862,6 @@ export function updateFileRecord(
         nowIso: nowUtcIso(),
       })
 
-      const owner = tx
-        .select({ name: users.name, avatarFileId: users.avatarFileId })
-        .from(users)
-        .where(eq(users.id, updated.ownerUserId))
-        .get()
       const companyName = nextCompanyId
         ? (tx
             .select({ name: companies.name })
@@ -863,6 +882,18 @@ export function updateFileRecord(
     },
     { behavior: 'immediate' },
   )
+
+  // Move physical file outside SQLite transaction (AGENTS.md invariant #3).
+  if (
+    filesDir &&
+    previousStoredName &&
+    targetStoredName &&
+    previousStoredName !== targetStoredName
+  ) {
+    relocateStoredFile(filesDir, previousStoredName, targetStoredName)
+  }
+
+  return dto
 }
 
 export function deleteFileRecord(

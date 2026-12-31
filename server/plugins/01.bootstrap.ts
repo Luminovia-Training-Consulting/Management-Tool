@@ -1,9 +1,14 @@
-import { syncDatabaseSchema } from '../dao/schema-sync.dao'
-import { ensureDefaultAdminUser, ensureDefaultWikiArticles } from '../dao/seed.dao'
+import {
+  ensureDefaultAdminUser,
+  ensureDefaultWikiArticles,
+  syncDatabaseSchema,
+  syncStorageDirectoryLayout,
+} from '../dao/schema-sync.dao'
 import { findUserForLogin } from '../dao/users.dao'
 
 export default defineNitroPlugin(async () => {
   await syncDatabaseSchema()
+  syncStorageDirectoryLayout()
   ensureDefaultWikiArticles()
 
   const defaultAdminEmail = (process.env.DEFAULT_ADMIN_EMAIL || 'info@luminovia.org')
