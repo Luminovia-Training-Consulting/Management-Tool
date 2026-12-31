@@ -125,7 +125,7 @@ async function deleteCourseMaterial(fileId: string) {
       </div>
       <NuxtLink
         to="/materials"
-        class="text-[11px] font-semibold text-[var(--lum-primary)] hover:underline"
+        class="text-xs font-semibold text-[var(--lum-primary)] hover:underline"
         @click="emit('navigateOverview')"
       >
         {{ locale === 'en' ? 'Open overview' : 'Zur Übersicht' }}
@@ -200,7 +200,7 @@ async function deleteCourseMaterial(fileId: string) {
                 {{ t('materials.sharedFromSameCourse') }}
               </UBadge>
             </div>
-            <div class="font-mono-num text-[11px] text-[var(--lum-muted)]">
+            <div class="font-mono-num text-xs text-[var(--lum-muted)]">
               {{ file.ownerName }} · {{ formatBytes(file.sizeBytes) }}
             </div>
           </div>

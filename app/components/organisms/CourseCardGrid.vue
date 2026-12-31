@@ -173,7 +173,7 @@ const resolvePlatformSharePercent = (course: CourseItem): number | null => {
               size="sm"
             />
             <span
-              class="lum-subtile font-mono-num rounded-full px-2.5 py-0.5 text-[11px] font-semibold text-[var(--lum-muted)]"
+              class="lum-subtile font-mono-num rounded-full px-2.5 py-0.5 text-xs font-semibold text-[var(--lum-muted)]"
             >
               {{ course.courseCode }}
             </span>
@@ -187,11 +187,11 @@ const resolvePlatformSharePercent = (course: CourseItem): number | null => {
         <!-- Title & description -->
         <div class="space-y-1.5">
           <h3
-            class="font-display line-clamp-2 text-base leading-snug font-bold text-[var(--lum-fg)] transition-colors group-hover:text-[var(--lum-primary)]"
+            class="font-display line-clamp-2 text-base leading-snug font-bold text-[var(--lum-fg)] transition-colors group-hover:text-[var(--lum-primary)] sm:text-lg"
           >
             {{ course.title }}
           </h3>
-          <p class="line-clamp-2 text-xs leading-relaxed text-[var(--lum-muted)]">
+          <p class="line-clamp-2 text-sm leading-relaxed text-[var(--lum-muted)]">
             {{ course.description }}
           </p>
         </div>
@@ -205,7 +205,7 @@ const resolvePlatformSharePercent = (course: CourseItem): number | null => {
           />
           <span
             v-if="course.className?.trim()"
-            class="lum-glass-pill font-mono-num inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold text-[var(--lum-fg)]"
+            class="lum-glass-pill font-mono-num inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold text-[var(--lum-fg)]"
           >
             <UIcon
               name="i-lucide-users"
@@ -235,9 +235,9 @@ const resolvePlatformSharePercent = (course: CourseItem): number | null => {
             v-for="lbl in course.labels"
             :key="lbl"
             :class="`tone-${resolveLabelTone(lbl)}`"
-            class="lum-pill-tone inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold"
+            class="lum-pill-tone inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold"
           >
-            <UIcon name="i-lucide-tag" class="size-2.5 shrink-0" aria-hidden="true" />
+            <UIcon name="i-lucide-tag" class="size-3 shrink-0" aria-hidden="true" />
             <span class="max-w-36 truncate">{{ lbl }}</span>
           </span>
         </div>
@@ -251,12 +251,14 @@ const resolvePlatformSharePercent = (course: CourseItem): number | null => {
                 class="mt-0.5 size-3.5 shrink-0"
                 aria-hidden="true"
               />
-              <span class="font-mono-num text-[11px] leading-snug font-medium text-[var(--lum-fg)]">
+              <span
+                class="font-mono-num text-xs leading-snug font-medium text-[var(--lum-fg)] sm:text-sm"
+              >
                 {{ formatDateRange(course.firstStartDate, course.lastEndDate) }}
               </span>
             </div>
             <span
-              class="lum-pill-tone font-mono-num inline-flex w-fit items-center rounded-full px-2 py-0.5 text-[10px] font-semibold"
+              class="lum-pill-tone font-mono-num inline-flex w-fit items-center rounded-full px-2.5 py-0.5 text-xs font-semibold"
             >
               {{ t('courses.daysCount', { count: course.totalDays }) }}
             </span>
@@ -265,14 +267,14 @@ const resolvePlatformSharePercent = (course: CourseItem): number | null => {
           <div class="lum-subtile flex min-w-0 flex-col justify-between gap-2 rounded-2xl p-3">
             <div class="flex min-w-0 items-center gap-1.5 text-[var(--lum-muted)]">
               <UIcon name="i-lucide-user" class="size-3.5 shrink-0" aria-hidden="true" />
-              <span class="truncate text-[11px] font-medium text-[var(--lum-fg)]">
+              <span class="truncate text-xs font-medium text-[var(--lum-fg)] sm:text-sm">
                 {{ course.lecturerName ?? t('courses.unassigned') }}
               </span>
             </div>
             <div class="flex flex-wrap items-center gap-1.5">
               <span
                 v-if="isManagement"
-                class="inline-flex w-fit items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                class="inline-flex w-fit items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold"
                 :class="
                   course.lecturerId
                     ? 'bg-emerald-500/14 text-[var(--lum-success)]'
@@ -287,7 +289,7 @@ const resolvePlatformSharePercent = (course: CourseItem): number | null => {
                 {{ course.lecturerId ? t('statuses.assigned') : t('statuses.open') }}
               </span>
               <span
-                class="font-mono-num inline-flex w-fit items-center rounded-full bg-[var(--lum-surface-muted)] px-2 py-0.5 text-[10px] font-semibold text-[var(--lum-muted)]"
+                class="font-mono-num inline-flex w-fit items-center rounded-full bg-[var(--lum-surface-muted)] px-2.5 py-0.5 text-xs font-semibold text-[var(--lum-muted)]"
               >
                 {{ course.sessions.length }}
                 {{ course.sessions.length === 1 ? 'Block' : locale === 'en' ? 'Blocks' : 'Blöcke' }}
@@ -301,11 +303,11 @@ const resolvePlatformSharePercent = (course: CourseItem): number | null => {
           <span
             v-for="s in course.sessions.slice(0, 2)"
             :key="s.id"
-            class="lum-subtile font-mono-num inline-flex max-w-full items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10px] font-medium text-[var(--lum-fg)]"
+            class="lum-subtile font-mono-num inline-flex max-w-full items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium text-[var(--lum-fg)]"
           >
             <UIcon
               name="i-lucide-clock"
-              class="size-2.5 shrink-0 text-[var(--tone)]"
+              class="size-3 shrink-0 text-[var(--tone)]"
               aria-hidden="true"
             />
             <span class="truncate">
@@ -315,7 +317,7 @@ const resolvePlatformSharePercent = (course: CourseItem): number | null => {
           </span>
           <span
             v-if="course.sessions.length > 2"
-            class="lum-pill-tone font-mono-num inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold"
+            class="lum-pill-tone font-mono-num inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold"
           >
             +{{ course.sessions.length - 2 }}
           </span>
@@ -327,7 +329,7 @@ const resolvePlatformSharePercent = (course: CourseItem): number | null => {
             v-if="course.requiresExam"
             color="warning"
             variant="subtle"
-            size="xs"
+            size="sm"
             icon="i-lucide-clipboard-check"
             class="rounded-full"
           >
@@ -337,7 +339,7 @@ const resolvePlatformSharePercent = (course: CourseItem): number | null => {
             v-if="course.requiresCertification"
             color="primary"
             variant="subtle"
-            size="xs"
+            size="sm"
             icon="i-lucide-award"
             class="rounded-full"
           >
@@ -346,7 +348,7 @@ const resolvePlatformSharePercent = (course: CourseItem): number | null => {
           <UBadge
             color="neutral"
             variant="subtle"
-            size="xs"
+            size="sm"
             :icon="course.accessType === 'meeting_link' ? 'i-lucide-link' : 'i-lucide-key-round'"
             class="rounded-full"
           >
@@ -367,38 +369,41 @@ const resolvePlatformSharePercent = (course: CourseItem): number | null => {
 
       <!-- Role-safe financial capsule -->
       <div
-        class="lum-subtile relative flex w-full flex-wrap items-end justify-between gap-3 rounded-2xl px-3.5 py-3"
+        class="lum-subtile relative flex w-full flex-wrap items-end justify-between gap-3 rounded-2xl px-4 py-3"
       >
         <div class="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
           <div
             v-if="(isManagement || isCompany) && typeof course.companyPriceCents === 'number'"
             class="space-y-0.5"
           >
-            <div class="text-[10px] font-semibold tracking-wider text-[var(--lum-muted)] uppercase">
+            <div class="text-xs font-semibold tracking-wide text-[var(--lum-muted)] uppercase">
               {{ t('courses.companyPrice') }}
             </div>
-            <MoneyText :cents="course.companyPriceCents" class="text-sm" />
+            <MoneyText :cents="course.companyPriceCents" class="text-base font-bold" />
           </div>
 
           <div
             v-if="(isManagement || isLecturer) && typeof course.lecturerFeeCents === 'number'"
             class="space-y-0.5"
           >
-            <div class="text-[10px] font-semibold tracking-wider text-[var(--lum-muted)] uppercase">
+            <div class="text-xs font-semibold tracking-wide text-[var(--lum-muted)] uppercase">
               {{ t('courses.lecturerFee') }}
             </div>
-            <MoneyText :cents="course.lecturerFeeCents" class="text-sm" />
+            <MoneyText :cents="course.lecturerFeeCents" class="text-base font-bold" />
           </div>
 
           <div v-if="isManagement && typeof course.marginCents === 'number'" class="space-y-0.5">
-            <div class="text-[10px] font-semibold tracking-wider text-[var(--lum-muted)] uppercase">
+            <div class="text-xs font-semibold tracking-wide text-[var(--lum-muted)] uppercase">
               {{ t('courses.platformShare') }}
             </div>
             <div class="flex items-center gap-1.5">
-              <MoneyText :cents="course.marginCents" class="text-sm text-[var(--lum-success)]" />
+              <MoneyText
+                :cents="course.marginCents"
+                class="text-base font-bold text-[var(--lum-success)]"
+              />
               <span
                 v-if="resolvePlatformSharePercent(course) !== null"
-                class="font-mono-num rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-[var(--lum-success)]"
+                class="font-mono-num rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs font-bold text-[var(--lum-success)]"
               >
                 {{ resolvePlatformSharePercent(course) }}%
               </span>

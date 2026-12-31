@@ -213,7 +213,7 @@ const quickLinks = computed(() => {
         icon: 'i-lucide-arrow-left-right',
         tone: 'sky' as const,
       },
-      { to: '/logs', label: t('nav.logs'), icon: 'i-lucide-scroll-text', tone: 'slate' as const },
+      { to: '/logs', label: t('nav.logs'), icon: 'i-lucide-scroll-text', tone: 'peach' as const },
     ]
   }
   if (isLecturer.value) {
@@ -231,7 +231,7 @@ const quickLinks = computed(() => {
         to: '/support',
         label: t('nav.support'),
         icon: 'i-lucide-life-buoy',
-        tone: 'slate' as const,
+        tone: 'peach' as const,
       },
     ]
   }
@@ -245,7 +245,7 @@ const quickLinks = computed(() => {
     },
     { to: '/directory', label: t('nav.directory'), icon: 'i-lucide-users', tone: 'lilac' as const },
     { to: '/finance', label: t('nav.finance'), icon: 'i-lucide-wallet', tone: 'mint' as const },
-    { to: '/support', label: t('nav.support'), icon: 'i-lucide-life-buoy', tone: 'slate' as const },
+    { to: '/support', label: t('nav.support'), icon: 'i-lucide-life-buoy', tone: 'peach' as const },
   ]
 })
 
@@ -315,16 +315,16 @@ function handleEditFromDetail() {
     <section class="grid grid-cols-1 gap-4 sm:gap-5 @4xl:grid-cols-12">
       <!-- Left: Upcoming Sessions Bento Card -->
       <div
-        class="tone-slate surface-bento relative flex flex-col gap-4 overflow-hidden rounded-3xl p-4 sm:p-6 @4xl:col-span-7"
+        class="tone-sky surface-bento relative flex flex-col gap-4 overflow-hidden rounded-3xl p-4 sm:p-6 @4xl:col-span-7"
       >
         <div class="relative flex flex-wrap items-center justify-between gap-3">
           <div class="flex items-center gap-3">
-            <ToneAvatarOrb icon="i-lucide-calendar-days" tone="blue" size="md" />
+            <ToneAvatarOrb icon="i-lucide-calendar-days" tone="sky" size="md" />
             <div>
-              <h2 class="font-display text-base font-bold text-[var(--lum-fg)]">
+              <h2 class="font-display text-lg font-bold text-[var(--lum-fg)]">
                 {{ locale === 'en' ? 'Next sessions' : 'Nächste Termine' }}
               </h2>
-              <p class="text-xs text-[var(--lum-muted)]">
+              <p class="text-sm text-[var(--lum-muted)]">
                 {{
                   locale === 'en'
                     ? 'Your closest upcoming training dates'
@@ -338,7 +338,7 @@ function handleEditFromDetail() {
             to="/calendar"
             color="neutral"
             variant="soft"
-            size="xs"
+            size="sm"
             icon="i-lucide-arrow-up-right"
             class="rounded-full"
           >
@@ -365,7 +365,7 @@ function handleEditFromDetail() {
           v-else-if="upcomingCourses.length === 0"
           class="lum-subtile relative flex flex-1 items-center gap-3.5 rounded-2xl p-5"
         >
-          <ToneAvatarOrb icon="i-lucide-calendar" tone="slate" size="md" />
+          <ToneAvatarOrb icon="i-lucide-calendar" tone="sky" size="md" />
           <p class="text-sm font-medium text-[var(--lum-muted)]">
             {{ t('dashboard.noUpcoming') }}
           </p>
@@ -376,7 +376,8 @@ function handleEditFromDetail() {
             v-for="c in upcomingCourses.slice(0, 3)"
             :key="c.id"
             type="button"
-            class="tone-slate surface-tile surface-tile-interactive group flex w-full cursor-pointer items-center gap-3.5 rounded-2xl p-3.5 text-left focus-visible:ring-3 focus-visible:ring-[var(--lum-primary)]/35 focus-visible:outline-none"
+            :class="`tone-${c.companyTone}`"
+            class="surface-tile surface-tile-interactive group flex w-full cursor-pointer items-center gap-3.5 rounded-2xl p-3.5 text-left focus-visible:ring-3 focus-visible:ring-[var(--lum-primary)]/35 focus-visible:outline-none"
             @click="openCourse(c)"
           >
             <div
@@ -386,14 +387,14 @@ function handleEditFromDetail() {
               <span class="font-mono-num text-base font-bold">
                 {{ formatDateBadge(c.firstStartDate).day }}
               </span>
-              <span class="mt-0.5 text-[10px] font-bold tracking-wider opacity-85">
+              <span class="mt-0.5 text-xs font-bold tracking-wide opacity-90">
                 {{ formatDateBadge(c.firstStartDate).month }}
               </span>
             </div>
 
             <div class="min-w-0 flex-1 space-y-1.5">
               <p
-                class="font-display truncate text-sm font-bold text-[var(--lum-fg)] transition-colors group-hover:text-[var(--lum-primary)]"
+                class="font-display truncate text-base font-bold text-[var(--lum-fg)] transition-colors group-hover:text-[var(--lum-primary)]"
               >
                 {{ c.title }}
               </p>
@@ -403,14 +404,14 @@ function handleEditFromDetail() {
                   :code="c.companyCode"
                   :tone="c.companyTone"
                 />
-                <span class="font-mono-num text-[11px] font-medium text-[var(--lum-muted)]">
+                <span class="font-mono-num text-xs font-medium text-[var(--lum-muted)]">
                   {{ c.courseCode }}
                 </span>
               </div>
             </div>
 
             <span
-              class="lum-pill-tone font-mono-num hidden shrink-0 items-center rounded-full px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap sm:inline-flex"
+              class="lum-pill-tone font-mono-num hidden shrink-0 items-center rounded-full px-2.5 py-1 text-xs font-semibold whitespace-nowrap sm:inline-flex"
             >
               {{ t('courses.daysCount', { count: c.totalDays }) }}
             </span>
@@ -433,18 +434,18 @@ function handleEditFromDetail() {
               ? 'flex-row items-center justify-between min-[380px]:col-span-2'
               : 'flex-col justify-between',
           ]"
-          class="surface-tile surface-tile-interactive group relative flex gap-3 overflow-hidden rounded-3xl p-3.5 focus-visible:ring-3 focus-visible:ring-[var(--lum-primary)]/35 focus-visible:outline-none sm:p-4"
+          class="surface-tile surface-tile-interactive group relative flex gap-3 overflow-hidden rounded-3xl p-4 focus-visible:ring-3 focus-visible:ring-[var(--lum-primary)]/35 focus-visible:outline-none sm:p-5"
         >
           <template v-if="idx === quickLinks.length - 1">
             <div class="relative flex min-w-0 items-center gap-3">
               <ToneAvatarOrb :icon="item.icon" :tone="item.tone" size="md" />
-              <span class="font-display truncate text-sm font-bold text-[var(--lum-fg)]">
+              <span class="font-display truncate text-base font-bold text-[var(--lum-fg)]">
                 {{ item.label }}
               </span>
             </div>
             <UIcon
               name="i-lucide-arrow-up-right"
-              class="relative size-4 shrink-0 text-[var(--lum-muted)] transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[var(--lum-primary)]"
+              class="relative size-4.5 shrink-0 text-[var(--lum-muted)] transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[var(--lum-primary)]"
               aria-hidden="true"
             />
           </template>
@@ -454,12 +455,12 @@ function handleEditFromDetail() {
               <ToneAvatarOrb :icon="item.icon" :tone="item.tone" size="md" />
               <UIcon
                 name="i-lucide-arrow-up-right"
-                class="size-4 shrink-0 text-[var(--lum-muted)] transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[var(--tone)]"
+                class="size-4.5 shrink-0 text-[var(--lum-muted)] transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[var(--tone)]"
                 aria-hidden="true"
               />
             </div>
             <span
-              class="font-display relative min-w-0 text-sm leading-snug font-bold break-words text-[var(--lum-fg)]"
+              class="font-display relative min-w-0 text-base leading-snug font-bold break-words text-[var(--lum-fg)]"
             >
               {{ item.label }}
             </span>

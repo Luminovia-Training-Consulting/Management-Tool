@@ -125,7 +125,7 @@ async function submitPasswordChange() {
             :key="opt.value"
             type="button"
             :aria-pressed="themePreference === opt.value"
-            class="flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl px-1 py-2 text-[11px] font-semibold transition-all focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)] focus-visible:outline-none"
+            class="flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl px-1 py-2 text-xs font-semibold transition-all focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)] focus-visible:outline-none"
             :class="
               themePreference === opt.value
                 ? 'bg-[var(--lum-surface)] text-[var(--lum-primary)] shadow-sm ring-1 ring-[var(--lum-hairline)]'

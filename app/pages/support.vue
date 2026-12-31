@@ -500,7 +500,7 @@ async function submitTicket() {
               />
               <span
                 :class="`tone-${article.tone}`"
-                class="lum-pill-tone inline-flex rounded-full px-3 py-1 text-[11px] font-semibold tracking-wide uppercase"
+                class="lum-pill-tone inline-flex rounded-full px-3 py-1 text-xs font-semibold tracking-wide uppercase"
               >
                 {{ wikiCategoryLabel(article.category) }}
               </span>
@@ -510,7 +510,7 @@ async function submitTicket() {
             >
               {{ locale === 'en' ? article.titleEn : article.titleDe }}
             </h2>
-            <p class="line-clamp-3 text-xs leading-relaxed text-[var(--lum-muted)]">
+            <p class="line-clamp-3 text-sm leading-relaxed text-[var(--lum-muted)]">
               {{ locale === 'en' ? article.summaryEn : article.summaryDe }}
             </p>
           </div>
@@ -542,7 +542,7 @@ async function submitTicket() {
         v-if="!loading && tickets.length === 0"
         icon="i-lucide-life-buoy"
         :title="t('support.noTickets')"
-        tone="slate"
+        tone="lilac"
       >
         <template #action>
           <UButton color="primary" icon="i-lucide-plus" class="rounded-full" @click="openNewTicket">
@@ -556,83 +556,85 @@ async function submitTicket() {
         tabindex="0"
         role="region"
         :aria-label="t('support.tabTickets')"
-        class="lum-table-region tone-slate surface-bento overflow-x-auto rounded-3xl p-3 sm:p-4"
+        class="lum-table-region tone-lilac surface-bento overflow-x-auto rounded-3xl p-3 sm:p-4"
       >
-        <table class="w-full min-w-[740px] border-separate border-spacing-y-2.5 text-left text-sm">
-          <thead>
-            <tr>
-              <th
-                v-for="col in ticketCols"
-                :key="col.key"
-                scope="col"
-                class="px-4 py-2 text-[11px] font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
-                :class="col.right ? 'text-right' : ''"
-              >
-                {{ col.label }}
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr
-              v-for="tk in tickets"
-              :key="tk.id"
-              class="group cursor-pointer"
-              @click="openTicket(tk.id)"
-            >
-              <td
-                :class="`${tdBase} font-mono-num border-l text-xs font-semibold whitespace-nowrap text-[var(--lum-primary)] first:rounded-l-2xl`"
-              >
-                {{ tk.ticketCode }}
-              </td>
-              <td :class="tdBase">
-                <div class="flex items-center gap-3">
-                  <ToneAvatarOrb
-                    icon="i-lucide-message-square"
-                    :tone="ticketStatusTone(tk.status)"
-                    size="sm"
-                  />
-                  <span class="font-semibold text-[var(--lum-fg)]">{{ tk.subject }}</span>
-                </div>
-              </td>
-              <td v-if="isManagement" :class="`${tdBase} text-xs text-[var(--lum-muted)]`">
-                <div class="flex items-center gap-2">
-                  <ToneAvatarOrb
-                    :name="tk.authorName"
-                    :avatar-file-id="tk.authorAvatarFileId ?? null"
-                    size="sm"
-                  />
-                  <span>{{ tk.authorName }}</span>
-                </div>
-              </td>
-              <td :class="`${tdBase} text-xs`">
-                <span
-                  v-if="tk.assignedToName"
-                  class="tone-lilac lum-pill-tone inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold whitespace-nowrap"
+        <div class="rounded-2xl bg-[var(--lum-surface)] p-2 sm:p-3">
+          <table class="w-full min-w-[740px] border-separate border-spacing-y-2 text-left text-sm">
+            <thead>
+              <tr>
+                <th
+                  v-for="col in ticketCols"
+                  :key="col.key"
+                  scope="col"
+                  class="px-4 py-2 text-xs font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+                  :class="col.right ? 'text-right' : ''"
                 >
-                  <UIcon name="i-lucide-user-check" class="size-3" aria-hidden="true" />
-                  {{ tk.assignedToName }}
-                </span>
-                <span v-else class="text-[var(--lum-muted)]">—</span>
-              </td>
-              <td :class="tdBase">
-                <UBadge
-                  :color="tk.priority === 'high' ? 'error' : 'neutral'"
-                  variant="subtle"
-                  size="xs"
-                  class="rounded-full"
-                >
-                  {{ tk.priority === 'high' ? tr('Hoch', 'High') : 'Normal' }}
-                </UBadge>
-              </td>
-              <td :class="tdBase"><CourseStatusBadge :status="tk.status" /></td>
-              <td
-                :class="`${tdBase} font-mono-num border-r text-right text-xs text-[var(--lum-muted)] last:rounded-r-2xl`"
+                  {{ col.label }}
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr
+                v-for="tk in tickets"
+                :key="tk.id"
+                class="group cursor-pointer"
+                @click="openTicket(tk.id)"
               >
-                {{ tk.messageCount }}
-              </td>
-            </tr>
-          </tbody>
-        </table>
+                <td
+                  :class="`${tdBase} font-mono-num border-l text-xs font-semibold whitespace-nowrap text-[var(--lum-primary)] first:rounded-l-2xl`"
+                >
+                  {{ tk.ticketCode }}
+                </td>
+                <td :class="tdBase">
+                  <div class="flex items-center gap-3">
+                    <ToneAvatarOrb
+                      icon="i-lucide-message-square"
+                      :tone="ticketStatusTone(tk.status)"
+                      size="sm"
+                    />
+                    <span class="font-semibold text-[var(--lum-fg)]">{{ tk.subject }}</span>
+                  </div>
+                </td>
+                <td v-if="isManagement" :class="`${tdBase} text-xs text-[var(--lum-muted)]`">
+                  <div class="flex items-center gap-2">
+                    <ToneAvatarOrb
+                      :name="tk.authorName"
+                      :avatar-file-id="tk.authorAvatarFileId ?? null"
+                      size="sm"
+                    />
+                    <span>{{ tk.authorName }}</span>
+                  </div>
+                </td>
+                <td :class="`${tdBase} text-xs`">
+                  <span
+                    v-if="tk.assignedToName"
+                    class="tone-lilac lum-pill-tone inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap"
+                  >
+                    <UIcon name="i-lucide-user-check" class="size-3" aria-hidden="true" />
+                    {{ tk.assignedToName }}
+                  </span>
+                  <span v-else class="text-[var(--lum-muted)]">—</span>
+                </td>
+                <td :class="tdBase">
+                  <UBadge
+                    :color="tk.priority === 'high' ? 'error' : 'neutral'"
+                    variant="subtle"
+                    size="xs"
+                    class="rounded-full"
+                  >
+                    {{ tk.priority === 'high' ? tr('Hoch', 'High') : 'Normal' }}
+                  </UBadge>
+                </td>
+                <td :class="tdBase"><CourseStatusBadge :status="tk.status" /></td>
+                <td
+                  :class="`${tdBase} font-mono-num border-r text-right text-xs text-[var(--lum-muted)] last:rounded-r-2xl`"
+                >
+                  {{ tk.messageCount }}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </div>
     </template>
 
@@ -659,7 +661,7 @@ async function submitTicket() {
           <div class="flex flex-wrap items-center gap-2 pb-1">
             <span
               :class="`tone-${selectedArticle.tone}`"
-              class="lum-pill-tone inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold uppercase"
+              class="lum-pill-tone inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold uppercase"
             >
               <UIcon
                 :name="wikiCategoryIcon(selectedArticle.category)"
@@ -668,7 +670,7 @@ async function submitTicket() {
               />
               {{ wikiCategoryLabel(selectedArticle.category) }}
             </span>
-            <span class="font-mono-num text-[11px] text-[var(--lum-muted)]">{{
+            <span class="font-mono-num text-xs text-[var(--lum-muted)]">{{
               selectedArticle.slug
             }}</span>
           </div>

@@ -498,7 +498,7 @@ const fileActions = (file: UserFile) => [
         </div>
 
         <!-- Management Profile Form -->
-        <div v-if="isManagement" class="lum-card space-y-4 rounded-3xl p-6">
+        <div v-if="isManagement" class="tone-blue surface-bento space-y-4 rounded-3xl p-6">
           <h2 class="font-display text-lg font-bold text-[var(--lum-fg)]">
             {{ tr('Management-Profil', 'Management Profile') }}
           </h2>
@@ -511,7 +511,7 @@ const fileActions = (file: UserFile) => [
         </div>
 
         <!-- Lecturer Profile Form -->
-        <div v-if="isLecturer" class="lum-card space-y-4 rounded-3xl p-6">
+        <div v-if="isLecturer" class="tone-mint surface-bento space-y-4 rounded-3xl p-6">
           <h2 class="font-display text-lg font-bold text-[var(--lum-fg)]">
             {{ t('directory.tabLecturers') }}
           </h2>
@@ -541,7 +541,7 @@ const fileActions = (file: UserFile) => [
               <span
                 v-for="(skill, idx) in parsedSkills"
                 :key="`${skill}-${idx}`"
-                class="tone-slate lum-pill-tone inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold"
+                class="tone-mint lum-pill-tone inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold"
               >
                 {{ skill }}
               </span>
@@ -561,7 +561,10 @@ const fileActions = (file: UserFile) => [
         </div>
 
         <!-- Company Profile Form -->
-        <div v-if="isCompany && profileData.company" class="lum-card space-y-4 rounded-3xl p-6">
+        <div
+          v-if="isCompany && profileData.company"
+          class="tone-lilac surface-bento space-y-4 rounded-3xl p-6"
+        >
           <div class="flex items-center justify-between gap-2">
             <h2 class="font-display text-lg font-bold text-[var(--lum-fg)]">
               {{ profileData.company.name }}
@@ -622,9 +625,9 @@ const fileActions = (file: UserFile) => [
         </div>
 
         <!-- Document Uploads -->
-        <div class="lum-card space-y-4 rounded-3xl p-6">
+        <div class="tone-sky surface-bento space-y-4 rounded-3xl p-6">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <h2 class="font-display text-base font-bold text-[var(--lum-fg)]">
+            <h2 class="font-display text-lg font-bold text-[var(--lum-fg)]">
               {{ isCompany ? t('profile.catMaterial') : t('directory.filesHeading') }}
             </h2>
             <UButton
@@ -685,7 +688,7 @@ const fileActions = (file: UserFile) => [
                   <div class="truncate text-xs font-semibold text-[var(--lum-fg)]">
                     {{ file.label || file.originalName }}
                   </div>
-                  <div class="font-mono-num truncate text-[11px] text-[var(--lum-muted)]">
+                  <div class="font-mono-num truncate text-xs text-[var(--lum-muted)]">
                     {{ file.category.toUpperCase() }} · {{ formatSize(file.sizeBytes) }}
                   </div>
                 </div>
@@ -747,7 +750,7 @@ const fileActions = (file: UserFile) => [
                 <span class="text-sm font-semibold text-[var(--lum-muted)]">/ 5</span>
               </div>
               <StarRatingInput :model-value="avgRating" readonly size="sm" />
-              <span class="text-[11px] text-[var(--lum-muted)]">
+              <span class="text-xs text-[var(--lum-muted)]">
                 {{
                   tr(
                     `Basierend auf ${myRatings.length} Bewertung(en)`,
@@ -773,7 +776,7 @@ const fileActions = (file: UserFile) => [
                   />
                 </div>
                 <span
-                  class="font-mono-num w-8 shrink-0 text-right text-[11px] text-[var(--lum-muted)]"
+                  class="font-mono-num w-8 shrink-0 text-right text-xs text-[var(--lum-muted)]"
                   >{{ row.count }}</span
                 >
               </div>
@@ -802,7 +805,7 @@ const fileActions = (file: UserFile) => [
                       <div class="truncate text-xs font-bold text-[var(--lum-fg)]">
                         {{ r.authorName }}
                       </div>
-                      <div class="truncate text-[11px] text-[var(--lum-muted)]">
+                      <div class="truncate text-xs text-[var(--lum-muted)]">
                         <span v-if="r.companyName && r.companyName !== r.authorName"
                           >{{ r.companyName }} ·
                         </span>
@@ -814,7 +817,7 @@ const fileActions = (file: UserFile) => [
                 </div>
                 <div
                   v-if="r.courseCode || resolveCourseTitle(r)"
-                  class="lum-subtile flex flex-wrap items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[11px]"
+                  class="lum-subtile flex flex-wrap items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs"
                 >
                   <UIcon
                     name="i-lucide-book-open"

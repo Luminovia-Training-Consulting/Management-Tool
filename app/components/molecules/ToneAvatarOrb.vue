@@ -51,7 +51,7 @@ const initials = computed(() => {
 const sizeClasses = computed(() => {
   switch (props.size) {
     case 'sm':
-      return { box: 'size-8 text-[11px]', icon: 'size-4' }
+      return { box: 'size-8 text-xs', icon: 'size-4' }
     case 'lg':
       return { box: 'size-12 text-sm', icon: 'size-5' }
     default:

@@ -287,7 +287,7 @@ const inspectedCompany = computed(() => {
                 }}
               </p>
             </div>
-            <div class="flex flex-wrap items-center gap-2 text-[11px] font-semibold">
+            <div class="flex flex-wrap items-center gap-2 text-xs font-semibold">
               <span
                 v-for="leg in adminLegend"
                 :key="leg.label"
@@ -425,7 +425,7 @@ const inspectedCompany = computed(() => {
                   :x="67 + m.idx * 45"
                   y="185"
                   text-anchor="middle"
-                  class="fill-[var(--lum-muted)] text-[10px] font-semibold"
+                  class="fill-[var(--lum-muted)] text-xs font-semibold"
                 >
                   {{ m.label }}
                 </text>
@@ -438,7 +438,7 @@ const inspectedCompany = computed(() => {
               v-for="m in adminMonths"
               :key="`btn-${m.key}`"
               type="button"
-              class="font-mono-num cursor-pointer rounded-full px-2 py-0.5 text-[10px] font-semibold transition-colors"
+              class="font-mono-num cursor-pointer rounded-full px-2 py-0.5 text-xs font-semibold transition-colors"
               :class="
                 inspectedAdmin?.idx === m.idx
                   ? 'bg-[var(--lum-accent)] text-[var(--lum-primary)]'
@@ -504,7 +504,7 @@ const inspectedCompany = computed(() => {
                   >{{ platformSharePct.toFixed(1) }}%</span
                 >
                 <span
-                  class="text-[10px] font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+                  class="text-xs font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
                   >{{ tr('Eigenanteil', 'Margin') }}</span
                 >
               </div>
@@ -512,7 +512,7 @@ const inspectedCompany = computed(() => {
           </div>
           <div class="grid grid-cols-2 gap-2.5 text-xs">
             <div class="lum-subtile rounded-2xl p-3">
-              <div class="text-[10px] font-semibold text-[var(--lum-muted)] uppercase">
+              <div class="text-xs font-semibold text-[var(--lum-muted)] uppercase">
                 {{ tr('Plattform Netto', 'Platform Net') }}
               </div>
               <div class="font-mono-num mt-0.5 font-bold text-[var(--lum-success)]">
@@ -520,7 +520,7 @@ const inspectedCompany = computed(() => {
               </div>
             </div>
             <div class="lum-subtile rounded-2xl p-3">
-              <div class="text-[10px] font-semibold text-[var(--lum-muted)] uppercase">
+              <div class="text-xs font-semibold text-[var(--lum-muted)] uppercase">
                 {{ tr('Ausgezahlt', 'Paid Invoices') }}
               </div>
               <div class="font-mono-num mt-0.5 font-bold text-[var(--lum-fg)]">
@@ -559,7 +559,7 @@ const inspectedCompany = computed(() => {
                 <div class="flex min-w-0 items-center gap-2">
                   <span
                     :class="`tone-${comp.labelTone}`"
-                    class="lum-pill-tone font-mono-num shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold"
+                    class="lum-pill-tone font-mono-num shrink-0 rounded-full px-2 py-0.5 text-xs font-bold"
                     >{{ comp.companyCode }}</span
                   >
                   <span class="truncate font-semibold text-[var(--lum-fg)]">{{
@@ -568,7 +568,7 @@ const inspectedCompany = computed(() => {
                 </div>
                 <span class="font-mono-num shrink-0 font-bold text-[var(--lum-fg)]">
                   {{ formatEuroCents(comp.totalSpendCents, locale) }}
-                  <span class="text-[11px] font-normal text-[var(--lum-muted)]"
+                  <span class="text-xs font-normal text-[var(--lum-muted)]"
                     >({{ Math.round((comp.totalSpendCents / topCompaniesTotal) * 100) }}%)</span
                   >
                 </span>
@@ -606,13 +606,13 @@ const inspectedCompany = computed(() => {
                   <span class="truncate font-semibold text-[var(--lum-fg)]">{{
                     lec.lecturerName
                   }}</span>
-                  <span class="font-mono-num ml-1.5 text-[11px] text-[var(--lum-muted)]"
+                  <span class="font-mono-num ml-1.5 text-xs text-[var(--lum-muted)]"
                     >· {{ lec.taughtDays }} {{ t('finance.daysCount') }}</span
                   >
                 </div>
                 <span class="font-mono-num shrink-0 font-bold text-[var(--lum-fg)]">
                   {{ formatEuroCents(lec.totalFeeCents, locale) }}
-                  <span class="text-[11px] font-normal text-[var(--lum-muted)]"
+                  <span class="text-xs font-normal text-[var(--lum-muted)]"
                     >({{ Math.round((lec.totalFeeCents / topLecturersTotal) * 100) }}%)</span
                   >
                 </span>
@@ -798,7 +798,7 @@ const inspectedCompany = computed(() => {
                   :x="36 + m.idx * 46 + 18"
                   y="184"
                   text-anchor="middle"
-                  class="fill-[var(--lum-muted)] text-[10px] font-semibold"
+                  class="fill-[var(--lum-muted)] text-xs font-semibold"
                 >
                   {{ m.label }}
                 </text>
@@ -876,7 +876,7 @@ const inspectedCompany = computed(() => {
                 <span class="font-mono-num text-2xl font-extrabold text-[var(--lum-fg)]"
                   >{{ lecturerUtilization.toFixed(1) }}%</span
                 >
-                <span class="font-mono-num text-[11px] font-semibold text-[var(--lum-muted)]"
+                <span class="font-mono-num text-xs font-semibold text-[var(--lum-muted)]"
                   >{{ summary.taughtDays ?? 0 }} / 220 {{ t('finance.daysCount') }}</span
                 >
               </div>
@@ -884,7 +884,7 @@ const inspectedCompany = computed(() => {
           </div>
           <div class="grid grid-cols-2 gap-2.5 text-xs">
             <div class="lum-subtile rounded-2xl p-3">
-              <div class="text-[10px] font-semibold text-[var(--lum-muted)] uppercase">
+              <div class="text-xs font-semibold text-[var(--lum-muted)] uppercase">
                 {{ t('finance.coursesCount') }}
               </div>
               <div class="font-mono-num mt-0.5 text-sm font-bold text-[var(--lum-fg)]">
@@ -892,7 +892,7 @@ const inspectedCompany = computed(() => {
               </div>
             </div>
             <div class="lum-subtile rounded-2xl p-3">
-              <div class="text-[10px] font-semibold text-[var(--lum-muted)] uppercase">
+              <div class="text-xs font-semibold text-[var(--lum-muted)] uppercase">
                 {{ t('finance.daysCount') }}
               </div>
               <div class="font-mono-num mt-0.5 text-sm font-bold text-[var(--lum-fg)]">

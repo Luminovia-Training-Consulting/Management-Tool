@@ -303,12 +303,12 @@ async function confirmDelete() {
     />
 
     <!-- Upload Card -->
-    <section class="lum-card space-y-4 rounded-3xl p-6">
+    <section class="tone-sky surface-bento space-y-4 rounded-3xl p-6">
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <h2 class="font-display text-base font-bold text-[var(--lum-fg)]">
+        <h2 class="font-display text-lg font-bold text-[var(--lum-fg)]">
           {{ t('materials.uploadTitle') }}
         </h2>
-        <span class="text-xs text-[var(--lum-muted)]">
+        <span class="text-sm text-[var(--lum-muted)]">
           {{
             isManagement
               ? locale === 'en'
@@ -458,9 +458,7 @@ async function confirmDelete() {
 
           <div class="grid grid-cols-2 gap-2">
             <div class="lum-subtile col-span-2 rounded-2xl p-2.5">
-              <div
-                class="text-[10px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
-              >
+              <div class="text-xs font-semibold tracking-wide text-[var(--lum-muted)] uppercase">
                 {{
                   file.templateId && !file.courseId
                     ? locale === 'en'
@@ -474,9 +472,7 @@ async function confirmDelete() {
               </div>
             </div>
             <div class="lum-subtile rounded-2xl p-2.5">
-              <div
-                class="text-[10px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
-              >
+              <div class="text-xs font-semibold tracking-wide text-[var(--lum-muted)] uppercase">
                 {{ locale === 'en' ? 'Uploaded by' : 'Von' }}
               </div>
               <div class="mt-0.5 truncate text-xs font-medium text-[var(--lum-fg)]">
@@ -484,9 +480,7 @@ async function confirmDelete() {
               </div>
             </div>
             <div class="lum-subtile rounded-2xl p-2.5">
-              <div
-                class="text-[10px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
-              >
+              <div class="text-xs font-semibold tracking-wide text-[var(--lum-muted)] uppercase">
                 {{ locale === 'en' ? 'Size' : 'Größe' }}
               </div>
               <div class="font-mono-num mt-0.5 text-xs font-bold text-[var(--lum-fg)]">

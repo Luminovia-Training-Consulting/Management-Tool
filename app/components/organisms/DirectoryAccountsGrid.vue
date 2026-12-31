@@ -159,7 +159,7 @@ function canModifyTarget(acc: AccountUserRow): boolean {
       <div
         class="relative flex flex-wrap items-center justify-between gap-2 border-t border-[var(--lum-hairline)] pt-3"
       >
-        <span class="font-mono-num text-[11px] text-[var(--lum-muted)]">
+        <span class="font-mono-num text-xs text-[var(--lum-muted)]">
           {{ acc.createdAt.slice(0, 10) }}
         </span>
 

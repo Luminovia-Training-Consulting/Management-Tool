@@ -636,10 +636,12 @@ async function handleDeleteLabel(id: string) {
             </div>
 
             <div class="space-y-1.5">
-              <h3 class="font-display text-base leading-snug font-bold text-[var(--lum-fg)]">
+              <h3
+                class="font-display text-base leading-snug font-bold text-[var(--lum-fg)] sm:text-lg"
+              >
                 {{ tpl.title }}
               </h3>
-              <p class="line-clamp-2 text-xs leading-relaxed text-[var(--lum-muted)]">
+              <p class="line-clamp-2 text-sm leading-relaxed text-[var(--lum-muted)]">
                 {{ tpl.description }}
               </p>
             </div>
@@ -652,7 +654,7 @@ async function handleDeleteLabel(id: string) {
               />
               <span
                 v-if="tpl.className?.trim()"
-                class="lum-glass-pill font-mono-num inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold text-[var(--lum-fg)]"
+                class="lum-glass-pill font-mono-num inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold text-[var(--lum-fg)]"
               >
                 <UIcon
                   name="i-lucide-users"
@@ -672,7 +674,7 @@ async function handleDeleteLabel(id: string) {
                 v-for="lbl in tpl.labels"
                 :key="lbl"
                 :class="`tone-${resolveLabelTone(lbl)}`"
-                class="lum-pill-tone inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                class="lum-pill-tone inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold"
               >
                 <UIcon name="i-lucide-tag" class="size-2.5 shrink-0" aria-hidden="true" />
                 <span>{{ lbl }}</span>
@@ -865,7 +867,7 @@ async function handleDeleteLabel(id: string) {
                     ? 'ring-2 ring-[var(--tone)] ring-offset-1 ring-offset-[var(--lum-surface)]'
                     : 'opacity-70 hover:opacity-100',
                 ]"
-                class="lum-pill-tone inline-flex h-6 cursor-pointer items-center gap-1 rounded-full px-2 text-[10px] font-semibold capitalize"
+                class="lum-pill-tone inline-flex h-6 cursor-pointer items-center gap-1 rounded-full px-2 text-xs font-semibold capitalize"
                 @click="newLabelTone = tone"
               >
                 <span class="size-2 rounded-full bg-[var(--tone)]" aria-hidden="true" />

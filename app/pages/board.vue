@@ -229,7 +229,7 @@ function handleEdit() {
                 : 'Verwalte deine Kurse unter Kurse & Vorlagen'
             }}
           </h2>
-          <p class="text-xs leading-relaxed text-[var(--lum-muted)]">
+          <p class="text-sm leading-relaxed text-[var(--lum-muted)]">
             {{
               locale === 'en'
                 ? 'The Job Board is reserved for lecturers claiming open assignments. As a partner company, you create, publish, and manage your courses directly in Courses & Templates.'
@@ -248,19 +248,19 @@ function handleEdit() {
     </div>
 
     <template v-else>
-      <!-- Glass info banner when lecturer account is awaiting booking approval -->
+      <!-- Tonal info banner when lecturer account is awaiting booking approval -->
       <div
         v-if="(isLecturer || isDualLecturer) && !canBookCourses"
         role="status"
-        class="lum-glass-panel tone-yellow flex flex-col items-start justify-between gap-3 rounded-2xl p-4 sm:flex-row sm:items-center"
+        class="tone-yellow surface-tile flex flex-col items-start justify-between gap-3 rounded-2xl p-4 sm:flex-row sm:items-center"
       >
         <div class="flex items-start gap-3">
           <ToneAvatarOrb icon="i-lucide-shield-alert" tone="yellow" size="md" />
           <div class="space-y-0.5">
-            <div class="text-xs font-bold text-[var(--lum-fg)]">
+            <div class="text-sm font-bold text-[var(--lum-fg)]">
               {{ t('directory.bookingLocked') }}
             </div>
-            <p class="text-xs leading-relaxed text-[var(--lum-muted)]">
+            <p class="text-sm leading-relaxed text-[var(--lum-muted)]">
               {{ t('courses.bookingPendingBanner') }}
             </p>
           </div>

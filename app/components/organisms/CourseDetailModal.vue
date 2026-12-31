@@ -522,7 +522,7 @@ async function handleSubmitCourseRating() {
                 course.lecturerPayoutMode !== 'auto' &&
                 typeof course.lecturerPayoutValue === 'number'
               "
-              class="mt-1 text-[11px] text-[var(--lum-muted)]"
+              class="mt-1 text-xs text-[var(--lum-muted)]"
             >
               {{ formatPayoutRule(course.lecturerPayoutMode, course.lecturerPayoutValue, locale) }}
             </div>
@@ -538,7 +538,7 @@ async function handleSubmitCourseRating() {
               <span>{{ t('courses.platformShare') }}</span>
               <span
                 v-if="resolvedPlatformSharePercent !== null"
-                class="font-mono-num rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold text-[var(--lum-success)]"
+                class="font-mono-num rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs font-bold text-[var(--lum-success)]"
               >
                 {{ resolvedPlatformSharePercent }}%
               </span>

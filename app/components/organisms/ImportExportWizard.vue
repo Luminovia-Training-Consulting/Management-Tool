@@ -527,7 +527,7 @@ const steps = computed(() => [
               >
                 <span
                   v-if="row.className"
-                  class="tone-sky lum-pill-tone font-mono-num inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                  class="tone-sky lum-pill-tone font-mono-num inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold"
                 >
                   <UIcon name="i-lucide-users" class="size-3" aria-hidden="true" />
                   {{ row.className }}
@@ -535,13 +535,13 @@ const steps = computed(() => [
                 <span
                   v-for="lbl in row.labels ?? []"
                   :key="lbl"
-                  class="tone-lilac lum-pill-tone inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                  class="tone-lilac lum-pill-tone inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold"
                 >
                   #{{ lbl }}
                 </span>
               </div>
             </div>
-            <span class="font-mono-num shrink-0 text-[11px] text-[var(--lum-muted)]">
+            <span class="font-mono-num shrink-0 text-xs text-[var(--lum-muted)]">
               {{ row.sessions[0]?.startDate }}
               <template v-if="row.sessions.length > 1">(+{{ row.sessions.length - 1 }})</template>
             </span>
@@ -606,10 +606,7 @@ const steps = computed(() => [
                 class="border-y border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-3 py-3 transition-colors group-hover:bg-[var(--lum-accent)]/25"
               >
                 <div class="font-semibold text-[var(--lum-fg)]">{{ row.title }}</div>
-                <div
-                  v-if="row.sourceFile"
-                  class="font-mono-num text-[10px] text-[var(--lum-muted)]"
-                >
+                <div v-if="row.sourceFile" class="font-mono-num text-xs text-[var(--lum-muted)]">
                   {{ row.sourceFile }}
                 </div>
                 <div
@@ -618,14 +615,14 @@ const steps = computed(() => [
                 >
                   <span
                     v-if="row.className"
-                    class="tone-sky lum-pill-tone font-mono-num inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                    class="tone-sky lum-pill-tone font-mono-num inline-flex rounded-full px-2 py-0.5 text-xs font-semibold"
                   >
                     {{ row.className }}
                   </span>
                   <span
                     v-for="lbl in row.labels ?? []"
                     :key="lbl"
-                    class="tone-lilac lum-pill-tone inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                    class="tone-lilac lum-pill-tone inline-flex rounded-full px-2 py-0.5 text-xs font-semibold"
                   >
                     #{{ lbl }}
                   </span>

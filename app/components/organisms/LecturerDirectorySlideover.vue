@@ -589,7 +589,7 @@ async function onRatingsUpdated() {
               />
               <span>{{ t('directory.canBookCourses') }}</span>
             </div>
-            <p class="text-[11px] text-[var(--lum-muted)]">
+            <p class="text-xs text-[var(--lum-muted)]">
               {{
                 detail.canBookCourses ? t('directory.bookingActive') : t('directory.bookingLocked')
               }}
@@ -828,7 +828,7 @@ async function onRatingsUpdated() {
                   <div class="truncate text-xs font-semibold text-[var(--lum-fg)]">
                     {{ file.label || file.originalName }}
                   </div>
-                  <div class="font-mono-num text-[11px] text-[var(--lum-muted)]">
+                  <div class="font-mono-num text-xs text-[var(--lum-muted)]">
                     {{ file.category.toUpperCase() }} · {{ formatSize(file.sizeBytes) }}
                   </div>
                 </div>

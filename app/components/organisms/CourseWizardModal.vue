@@ -542,7 +542,7 @@ const stepBadgeClass = (n: 1 | 2 | 3) =>
               @click="item.num < step ? (step = item.num) : undefined"
             >
               <span
-                class="font-mono-num grid size-5 shrink-0 place-items-center rounded-full text-[11px]"
+                class="font-mono-num grid size-5 shrink-0 place-items-center rounded-full text-xs"
                 :class="stepBadgeClass(item.num)"
               >
                 <UIcon v-if="step > item.num" name="i-lucide-check" class="size-3" />

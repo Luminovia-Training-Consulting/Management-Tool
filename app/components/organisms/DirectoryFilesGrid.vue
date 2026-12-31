@@ -127,7 +127,7 @@ function fileCategoryLabel(category: FileCategory): string {
             size="sm"
           />
           <div class="min-w-0">
-            <div class="text-[10px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase">
+            <div class="text-xs font-semibold tracking-wide text-[var(--lum-muted)] uppercase">
               {{ locale === 'en' ? 'Owner' : 'Eigentümer' }}
             </div>
             <div class="truncate text-xs font-semibold text-[var(--lum-fg)]">
@@ -136,7 +136,7 @@ function fileCategoryLabel(category: FileCategory): string {
           </div>
         </div>
         <div class="lum-subtile rounded-2xl p-2.5">
-          <div class="text-[10px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase">
+          <div class="text-xs font-semibold tracking-wide text-[var(--lum-muted)] uppercase">
             {{ locale === 'en' ? 'Size' : 'Größe' }}
           </div>
           <div class="font-mono-num mt-0.5 text-xs font-bold text-[var(--lum-fg)]">
@@ -144,7 +144,7 @@ function fileCategoryLabel(category: FileCategory): string {
           </div>
         </div>
         <div class="lum-subtile rounded-2xl p-2.5">
-          <div class="text-[10px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase">
+          <div class="text-xs font-semibold tracking-wide text-[var(--lum-muted)] uppercase">
             {{ t('common.date') }}
           </div>
           <div class="font-mono-num mt-0.5 text-xs font-bold text-[var(--lum-fg)]">

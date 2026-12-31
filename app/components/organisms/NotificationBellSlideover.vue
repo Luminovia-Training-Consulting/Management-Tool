@@ -224,7 +224,7 @@ onBeforeUnmount(() => {
     />
     <span
       v-if="unreadCount > 0"
-      class="font-mono-num pointer-events-none absolute -top-1.5 -right-1.5 grid min-w-4.5 place-items-center rounded-full bg-[var(--lum-primary)] px-1 py-0.5 text-[10px] leading-none font-bold text-white shadow-sm"
+      class="font-mono-num pointer-events-none absolute -top-1.5 -right-1.5 grid min-w-5 place-items-center rounded-full bg-[var(--lum-primary)] px-1 py-0.5 text-xs leading-none font-bold text-white shadow-sm"
       aria-live="polite"
     >
       {{ badgeLabel }}
@@ -347,7 +347,7 @@ onBeforeUnmount(() => {
                 <p class="mt-1 line-clamp-2 text-xs leading-relaxed text-[var(--lum-muted)]">
                   {{ item.body }}
                 </p>
-                <div class="mt-2 flex flex-wrap items-center gap-2 text-[10px]">
+                <div class="mt-2 flex flex-wrap items-center gap-2 text-xs">
                   <span class="lum-pill-tone rounded-full px-2 py-0.5 font-semibold">
                     {{ t(`notifications.cat_${item.category}`) }}
                   </span>

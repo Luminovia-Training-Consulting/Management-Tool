@@ -311,7 +311,7 @@ async function handleQuickCreate() {
         :class="card.tone"
         class="surface-tile rounded-xl p-3"
       >
-        <div class="text-[10px] font-semibold tracking-wider text-[var(--lum-muted)] uppercase">
+        <div class="text-xs font-semibold tracking-wider text-[var(--lum-muted)] uppercase">
           {{ card.label }}
         </div>
         <div class="mt-1 flex items-center gap-1.5">
@@ -323,7 +323,7 @@ async function handleQuickCreate() {
           </span>
           <span
             v-if="card.pct !== null"
-            class="font-mono-num rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-[var(--lum-success)]"
+            class="font-mono-num rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-xs font-bold text-[var(--lum-success)]"
           >
             {{ card.pct }}%
           </span>
@@ -381,7 +381,7 @@ async function handleQuickCreate() {
           :key="sug.id"
           type="button"
           :class="`tone-${sug.tone}`"
-          class="lum-glass-pill inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium text-[var(--lum-muted)] hover:text-[var(--lum-fg)]"
+          class="lum-glass-pill inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium text-[var(--lum-muted)] hover:text-[var(--lum-fg)]"
           @click="addLabelChip(sug.name)"
         >
           <span class="size-1.5 rounded-full bg-[var(--tone)]" aria-hidden="true" />
@@ -418,7 +418,7 @@ async function handleQuickCreate() {
             />
             <span>{{ t('courses.quickCreateCompany') }}</span>
           </div>
-          <p v-if="autoExpand" class="text-[11px] text-[var(--lum-muted)]">
+          <p v-if="autoExpand" class="text-xs text-[var(--lum-muted)]">
             {{
               tr(
                 'Noch kein Unternehmen vorhanden — lege das Unternehmen direkt hier an, um sofort fortzufahren.',
@@ -493,7 +493,7 @@ async function handleQuickCreate() {
 
       <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
         <div class="flex flex-wrap items-center gap-1.5">
-          <span class="mr-1 text-[11px] font-semibold text-[var(--lum-muted)]"
+          <span class="mr-1 text-xs font-semibold text-[var(--lum-muted)]"
             >{{ t('directory.labelTone') }}:</span
           >
           <button
@@ -508,7 +508,7 @@ async function handleQuickCreate() {
                 ? 'ring-2 ring-[var(--tone)] ring-offset-1 ring-offset-[var(--lum-surface)]'
                 : 'opacity-70 hover:opacity-100',
             ]"
-            class="lum-pill-tone inline-flex h-6 cursor-pointer items-center gap-1 rounded-full px-2 text-[10px] font-semibold capitalize transition-all"
+            class="lum-pill-tone inline-flex h-6 cursor-pointer items-center gap-1 rounded-full px-2 text-xs font-semibold capitalize transition-all"
             @click="form.labelTone = tone"
           >
             <span class="size-2 rounded-full bg-[var(--tone)]" aria-hidden="true" />

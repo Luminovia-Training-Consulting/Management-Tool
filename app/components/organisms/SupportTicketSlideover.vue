@@ -354,7 +354,7 @@ async function confirmDeleteTicket() {
               </UBadge>
               <span
                 v-if="!isManagement && ticket.assignedToName"
-                class="tone-lilac lum-pill-tone inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
+                class="tone-lilac lum-pill-tone inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold"
               >
                 <UIcon name="i-lucide-user-check" class="size-3" aria-hidden="true" />
                 {{ ticket.assignedToName }}
@@ -491,7 +491,7 @@ async function confirmDeleteTicket() {
                 </UBadge>
               </div>
               <div class="flex shrink-0 items-center gap-1">
-                <span class="font-mono-num text-[11px] text-[var(--lum-muted)]">
+                <span class="font-mono-num text-xs text-[var(--lum-muted)]">
                   {{ msg.createdAt.slice(0, 16).replace('T', ' ') }}
                 </span>
                 <UButton

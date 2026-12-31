@@ -433,7 +433,7 @@ function handleDeletePersonalEvent(ev: PersonalCalendarEvent) {
             <div
               v-for="wd in weekdayLabels"
               :key="wd"
-              class="rounded-full bg-[var(--lum-surface)]/75 py-1.5 text-center text-[11px] font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+              class="rounded-full bg-[var(--lum-surface)]/75 py-1.5 text-center text-xs font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
             >
               {{ wd }}
             </div>
@@ -479,7 +479,7 @@ function handleDeletePersonalEvent(ev: PersonalCalendarEvent) {
                 </span>
                 <span
                   v-if="combinedItemsFor(cell.ymd).length > 0"
-                  class="lum-pill-tone font-mono-num hidden rounded-full px-1.5 py-0.5 text-[10px] leading-none font-bold sm:inline-flex"
+                  class="lum-pill-tone font-mono-num hidden rounded-full px-1.5 py-0.5 text-xs leading-none font-bold sm:inline-flex"
                 >
                   {{ combinedItemsFor(cell.ymd).length }}
                 </span>
@@ -491,11 +491,11 @@ function handleDeletePersonalEvent(ev: PersonalCalendarEvent) {
                     <div
                       v-if="item.kind === 'course'"
                       :class="`tone-${item.entry.course.companyTone}`"
-                      class="lum-event-pill space-y-1.5 rounded-2xl px-2.5 py-2 text-[11px] leading-tight"
+                      class="lum-event-pill space-y-1.5 rounded-2xl px-2.5 py-2 text-xs leading-tight"
                     >
                       <div class="flex flex-wrap items-center justify-between gap-x-1.5 gap-y-1">
                         <span
-                          class="font-mono-num inline-flex items-center gap-1 text-[10px] font-semibold whitespace-nowrap opacity-85"
+                          class="font-mono-num inline-flex items-center gap-1 text-xs font-semibold whitespace-nowrap opacity-85"
                         >
                           <span
                             class="size-1.5 shrink-0 rounded-full bg-[var(--tone)]"
@@ -517,12 +517,12 @@ function handleDeletePersonalEvent(ev: PersonalCalendarEvent) {
                     <div
                       v-else
                       :class="`tone-${item.event.tone}`"
-                      class="lum-event-pill space-y-1 rounded-2xl border-dashed px-2.5 py-2 text-[11px] leading-tight hover:brightness-97"
+                      class="lum-event-pill space-y-1 rounded-2xl border-dashed px-2.5 py-2 text-xs leading-tight hover:brightness-97"
                       @click.stop="emit('editEvent', item.event)"
                     >
                       <div class="flex items-center justify-between gap-1">
                         <span
-                          class="font-mono-num inline-flex items-center gap-1 text-[10px] font-semibold opacity-90"
+                          class="font-mono-num inline-flex items-center gap-1 text-xs font-semibold opacity-90"
                         >
                           <UIcon name="i-lucide-user" class="size-3 shrink-0" aria-hidden="true" />
                           {{ item.event.startTime }} – {{ item.event.endTime }}
@@ -538,7 +538,7 @@ function handleDeletePersonalEvent(ev: PersonalCalendarEvent) {
                     <div
                       v-if="item.kind === 'course'"
                       :class="`tone-${item.entry.course.companyTone}`"
-                      class="lum-event-pill flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] leading-tight font-semibold sm:gap-1.5 sm:px-2 sm:text-[11px]"
+                      class="lum-event-pill flex items-center gap-1 rounded-full px-1.5 py-0.5 text-xs leading-tight font-semibold sm:gap-1.5 sm:px-2"
                     >
                       <span
                         class="size-1.5 shrink-0 rounded-full bg-[var(--tone)]"
@@ -549,7 +549,7 @@ function handleDeletePersonalEvent(ev: PersonalCalendarEvent) {
                     <div
                       v-else
                       :class="`tone-${item.event.tone}`"
-                      class="lum-event-pill flex items-center gap-1 rounded-full border-dashed px-1.5 py-0.5 text-[10px] leading-tight font-semibold sm:px-2 sm:text-[11px]"
+                      class="lum-event-pill flex items-center gap-1 rounded-full border-dashed px-1.5 py-0.5 text-xs leading-tight font-semibold sm:px-2"
                       @click.stop="emit('editEvent', item.event)"
                     >
                       <UIcon name="i-lucide-user" class="size-3 shrink-0" aria-hidden="true" />
@@ -558,7 +558,7 @@ function handleDeletePersonalEvent(ev: PersonalCalendarEvent) {
                   </template>
                   <div
                     v-if="combinedItemsFor(cell.ymd).length > 2"
-                    class="font-mono-num px-1 text-[10px] font-semibold text-[var(--lum-muted)] sm:px-1.5"
+                    class="font-mono-num px-1 text-xs font-semibold text-[var(--lum-muted)] sm:px-1.5"
                   >
                     +{{ combinedItemsFor(cell.ymd).length - 2 }}
                   </div>
@@ -593,7 +593,7 @@ function handleDeletePersonalEvent(ev: PersonalCalendarEvent) {
             <span class="font-mono-num text-base font-bold">
               {{ formatDateBadge(course.firstStartDate).day }}
             </span>
-            <span class="mt-0.5 text-[10px] font-semibold tracking-wider">
+            <span class="mt-0.5 text-xs font-semibold tracking-wider">
               {{ formatDateBadge(course.firstStartDate).month }}
             </span>
           </div>
@@ -611,10 +611,10 @@ function handleDeletePersonalEvent(ev: PersonalCalendarEvent) {
             >
               {{ course.title }}
             </div>
-            <div class="flex flex-wrap items-center gap-2 text-[11px] text-[var(--lum-muted)]">
+            <div class="flex flex-wrap items-center gap-2 text-xs text-[var(--lum-muted)]">
               <span class="font-mono-num font-medium">{{ course.courseCode }}</span>
               <span
-                class="lum-pill-tone font-mono-num inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                class="lum-pill-tone font-mono-num inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold"
               >
                 {{ t('courses.daysCount', { count: course.totalDays }) }}
               </span>
@@ -678,7 +678,7 @@ function handleDeletePersonalEvent(ev: PersonalCalendarEvent) {
                     <h3 class="font-display truncate text-sm font-bold text-[var(--lum-fg)]">
                       {{ ev.title }}
                     </h3>
-                    <div class="font-mono-num text-[11px] text-[var(--lum-muted)]">
+                    <div class="font-mono-num text-xs text-[var(--lum-muted)]">
                       {{ ev.startTime }} – {{ ev.endTime }}
                       <template v-if="ev.startDate !== ev.endDate">
                         · {{ ev.startDate }} → {{ ev.endDate }}
@@ -738,7 +738,7 @@ function handleDeletePersonalEvent(ev: PersonalCalendarEvent) {
                     size="sm"
                   />
                   <span
-                    class="lum-subtile font-mono-num rounded-full px-2.5 py-0.5 text-[11px] font-semibold text-[var(--lum-muted)]"
+                    class="lum-subtile font-mono-num rounded-full px-2.5 py-0.5 text-xs font-semibold text-[var(--lum-muted)]"
                   >
                     {{ entry.course.courseCode }}
                   </span>

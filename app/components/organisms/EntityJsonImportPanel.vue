@@ -252,7 +252,7 @@ async function runUniversalImport() {
         </p>
       </div>
       <span
-        class="tone-lilac lum-pill-tone font-mono-num inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold"
+        class="tone-lilac lum-pill-tone font-mono-num inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold"
       >
         <UIcon name="i-lucide-file-code" class="size-3.5" aria-hidden="true" />
         luminovia.v1
@@ -286,7 +286,7 @@ async function runUniversalImport() {
           <span
             v-for="chip in detailChips"
             :key="chip.key"
-            class="tone-mint lum-pill-tone font-mono-num inline-flex items-center rounded-full px-3 py-0.5 text-[11px] font-semibold"
+            class="tone-mint lum-pill-tone font-mono-num inline-flex items-center rounded-full px-3 py-0.5 text-xs font-semibold"
           >
             {{ chip.key }}: {{ chip.value }}
           </span>

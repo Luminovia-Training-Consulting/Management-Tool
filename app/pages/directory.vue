@@ -611,7 +611,7 @@ const safeTone = (tone: LuminoviaTone | undefined): LuminoviaTone => sharedSafeT
             </p>
             <div
               v-if="lec.city"
-              class="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--lum-muted)]"
+              class="inline-flex items-center gap-1 text-xs font-medium text-[var(--lum-muted)]"
             >
               <UIcon name="i-lucide-map-pin" class="size-3.5 shrink-0" aria-hidden="true" />
               <span>{{ lec.city }}</span>
@@ -622,9 +622,7 @@ const safeTone = (tone: LuminoviaTone | undefined): LuminoviaTone => sharedSafeT
             <div
               class="lum-subtile flex flex-wrap items-center justify-between gap-2 rounded-2xl p-2.5"
             >
-              <div
-                class="text-[10px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
-              >
+              <div class="text-xs font-semibold tracking-wide text-[var(--lum-muted)] uppercase">
                 {{ t('directory.ratingsHeading') }}
                 <span v-if="lec.ratingCount > 0" class="font-mono-num ml-1 opacity-80"
                   >({{ lec.ratingCount }})</span
@@ -635,9 +633,7 @@ const safeTone = (tone: LuminoviaTone | undefined): LuminoviaTone => sharedSafeT
 
             <div class="grid gap-2" :class="isManagement ? 'grid-cols-2' : 'grid-cols-1'">
               <div class="lum-subtile rounded-2xl p-2.5">
-                <div
-                  class="text-[10px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
-                >
+                <div class="text-xs font-semibold tracking-wide text-[var(--lum-muted)] uppercase">
                   {{ t('finance.coursesCount') }}
                 </div>
                 <div class="font-mono-num mt-0.5 text-sm font-bold text-[var(--lum-fg)]">
@@ -645,9 +641,7 @@ const safeTone = (tone: LuminoviaTone | undefined): LuminoviaTone => sharedSafeT
                 </div>
               </div>
               <div v-if="isManagement" class="lum-subtile rounded-2xl p-2.5">
-                <div
-                  class="text-[10px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
-                >
+                <div class="text-xs font-semibold tracking-wide text-[var(--lum-muted)] uppercase">
                   {{ t('courses.payoutRule') }}
                 </div>
                 <div class="font-mono-num mt-0.5 truncate text-xs font-bold text-[var(--lum-fg)]">
@@ -731,7 +725,7 @@ const safeTone = (tone: LuminoviaTone | undefined): LuminoviaTone => sharedSafeT
 
           <p
             v-if="comp.description"
-            class="relative line-clamp-2 text-xs leading-relaxed text-[var(--lum-muted)]"
+            class="relative line-clamp-2 text-sm leading-relaxed text-[var(--lum-muted)]"
           >
             {{ comp.description }}
           </p>
@@ -739,7 +733,7 @@ const safeTone = (tone: LuminoviaTone | undefined): LuminoviaTone => sharedSafeT
           <div class="relative grid grid-cols-1 gap-2 sm:grid-cols-2">
             <div class="lum-subtile rounded-2xl p-2.5">
               <div
-                class="flex items-center gap-1 text-[10px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
+                class="flex items-center gap-1 text-xs font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
               >
                 <UIcon name="i-lucide-user" class="size-3 shrink-0" aria-hidden="true" />
                 <span class="truncate">{{ t('directory.contactPerson') }}</span>
@@ -750,7 +744,7 @@ const safeTone = (tone: LuminoviaTone | undefined): LuminoviaTone => sharedSafeT
             </div>
             <div class="lum-subtile rounded-2xl p-2.5">
               <div
-                class="flex items-center gap-1 text-[10px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
+                class="flex items-center gap-1 text-xs font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
               >
                 <UIcon name="i-lucide-mail" class="size-3 shrink-0" aria-hidden="true" />
                 <span class="truncate">{{ t('common.email') }}</span>

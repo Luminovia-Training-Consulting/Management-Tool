@@ -502,9 +502,9 @@ const profitSharePercent = (row: FinanceChartAdminPerCompany): number =>
     <!-- KPI Row -->
     <section class="grid grid-cols-1 gap-3.5 sm:gap-4 @xl:grid-cols-2 @4xl:grid-cols-4">
       <template v-if="loading">
-        <div v-for="i in 4" :key="i" class="lum-card h-28 p-5">
-          <div class="shimmer-bar h-4 w-24 rounded" />
-          <div class="shimmer-bar mt-4 h-7 w-28 rounded" />
+        <div v-for="i in 4" :key="i" class="surface-bento tone-slate h-32 rounded-3xl p-5">
+          <div class="shimmer-bar h-4 w-24 rounded-full" />
+          <div class="shimmer-bar mt-5 h-8 w-32 rounded-full" />
         </div>
       </template>
       <KpiToneTile
@@ -595,9 +595,7 @@ const profitSharePercent = (row: FinanceChartAdminPerCompany): number =>
               :key="m.label"
               class="lum-subtile rounded-2xl p-3"
             >
-              <div
-                class="text-[10px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
-              >
+              <div class="text-xs font-semibold tracking-wide text-[var(--lum-muted)] uppercase">
                 {{ m.label }}
               </div>
               <div class="font-mono-num mt-0.5 text-sm font-bold text-[var(--lum-fg)]">
@@ -612,9 +610,7 @@ const profitSharePercent = (row: FinanceChartAdminPerCompany): number =>
               :key="m.label"
               class="lum-subtile rounded-2xl p-3"
             >
-              <div
-                class="text-[10px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
-              >
+              <div class="text-xs font-semibold tracking-wide text-[var(--lum-muted)] uppercase">
                 {{ m.label }}
               </div>
               <div class="mt-0.5"><MoneyText :cents="m.cents" :muted="m.muted" /></div>
@@ -667,17 +663,13 @@ const profitSharePercent = (row: FinanceChartAdminPerCompany): number =>
           </div>
           <div class="relative grid grid-cols-2 gap-2.5">
             <div class="lum-subtile rounded-2xl p-3">
-              <div
-                class="text-[10px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
-              >
+              <div class="text-xs font-semibold tracking-wide text-[var(--lum-muted)] uppercase">
                 {{ t('finance.revenue') }}
               </div>
               <div class="mt-0.5"><MoneyText :cents="row.totalSpendCents" /></div>
             </div>
             <div class="lum-subtile rounded-2xl p-3">
-              <div
-                class="text-[10px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
-              >
+              <div class="text-xs font-semibold tracking-wide text-[var(--lum-muted)] uppercase">
                 {{ t('finance.profit') }}
               </div>
               <div class="mt-0.5">
@@ -744,9 +736,7 @@ const profitSharePercent = (row: FinanceChartAdminPerCompany): number =>
           </div>
           <div class="relative grid grid-cols-2 gap-2.5">
             <div class="lum-subtile rounded-2xl p-3">
-              <div
-                class="text-[10px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
-              >
+              <div class="text-xs font-semibold tracking-wide text-[var(--lum-muted)] uppercase">
                 {{ t('finance.coursesCount') }}
               </div>
               <div class="font-mono-num mt-0.5 text-sm font-bold text-[var(--lum-fg)]">
@@ -754,9 +744,7 @@ const profitSharePercent = (row: FinanceChartAdminPerCompany): number =>
               </div>
             </div>
             <div class="lum-subtile rounded-2xl p-3">
-              <div
-                class="text-[10px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
-              >
+              <div class="text-xs font-semibold tracking-wide text-[var(--lum-muted)] uppercase">
                 {{ t('finance.daysCount') }}
               </div>
               <div class="font-mono-num mt-0.5 text-sm font-bold text-[var(--lum-fg)]">

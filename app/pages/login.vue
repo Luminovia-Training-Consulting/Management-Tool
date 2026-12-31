@@ -73,11 +73,11 @@ async function submitLogin() {
 
     <!-- Crisp Executive Sign-In Card -->
     <section
-      class="relative w-full overflow-hidden rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface)] bg-[radial-gradient(14rem_10rem_at_98%_0%,rgba(29,78,216,0.065),transparent_72%)] p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_16px_40px_-20px_rgba(15,23,42,0.12)] sm:p-8 dark:bg-[radial-gradient(14rem_10rem_at_98%_0%,rgba(96,165,250,0.09),transparent_72%)] dark:shadow-[0_20px_48px_-20px_rgba(0,0,0,0.65)]"
+      class="relative w-full overflow-hidden rounded-[24px] border border-[color-mix(in_oklab,var(--lum-primary)_26%,var(--lum-hairline))] bg-[var(--lum-surface)] bg-[radial-gradient(120%_100%_at_8%_0%,rgba(23,73,181,0.10),transparent_62%),radial-gradient(90%_90%_at_96%_100%,rgba(8,102,78,0.08),transparent_60%)] p-6 shadow-[0_2px_8px_rgba(20,35,59,0.05),0_20px_44px_-20px_rgba(20,35,59,0.14)] sm:p-8 dark:bg-[radial-gradient(120%_100%_at_8%_0%,rgba(168,198,255,0.14),transparent_62%),radial-gradient(90%_90%_at_96%_100%,rgba(114,234,198,0.10),transparent_60%)] dark:shadow-[0_24px_52px_-20px_rgba(0,0,0,0.65)]"
     >
       <span
         aria-hidden="true"
-        class="pointer-events-none absolute inset-x-0 top-0 h-[3px] bg-gradient-to-r from-blue-600 via-sky-500 to-emerald-400 opacity-90"
+        class="pointer-events-none absolute inset-x-0 top-0 h-[3.5px] bg-gradient-to-r from-[#0758ff] via-sky-500 to-emerald-400 opacity-95"
       />
       <div class="relative mb-6 space-y-1">
         <h1

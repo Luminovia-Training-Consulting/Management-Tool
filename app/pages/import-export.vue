@@ -170,7 +170,7 @@ const exportCards = computed(() => {
     >
       <template #actions>
         <span
-          class="lum-glass-pill font-mono-num inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-semibold text-[var(--lum-muted)]"
+          class="lum-glass-pill font-mono-num inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold text-[var(--lum-muted)]"
         >
           <UIcon name="i-lucide-folder-sync" class="size-3.5 text-[var(--lum-primary)]" />
           /data/imports/*.json · Auto-Ingest (30d)
@@ -244,14 +244,14 @@ const exportCards = computed(() => {
               <UIcon :name="card.icon" class="size-5.5" />
             </span>
             <span
-              class="lum-pill-tone font-mono-num inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
+              class="lum-pill-tone font-mono-num inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold"
             >
               {{ card.schema ?? 'luminovia.v1' }}
             </span>
           </div>
           <div>
             <h2 class="font-display text-lg font-bold text-[var(--lum-fg)]">{{ card.label }}</h2>
-            <p class="mt-1 text-xs leading-relaxed text-[var(--lum-muted)]">
+            <p class="mt-1.5 text-sm leading-relaxed text-[var(--lum-muted)]">
               {{ card.description ?? t('importExport.exportEntityDesc') }}
             </p>
           </div>

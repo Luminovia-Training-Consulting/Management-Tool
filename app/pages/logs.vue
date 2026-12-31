@@ -257,7 +257,7 @@ async function deleteJob(job: JobRow) {
           </button>
         </div>
         <span
-          class="inline-flex items-center gap-1.5 rounded-full border border-[var(--lum-hairline)] bg-[var(--lum-surface)]/75 px-3 py-1 font-mono text-[11px] font-semibold text-[var(--lum-muted)]"
+          class="inline-flex items-center gap-1.5 rounded-full border border-[var(--lum-hairline)] bg-[var(--lum-surface)]/75 px-3 py-1 font-mono text-xs font-semibold text-[var(--lum-muted)]"
         >
           <UIcon name="i-lucide-file-json-2" class="size-3.5 text-[var(--lum-primary)]" />
           /data/logs/audit.jsonl · 30d Auto-Cleanup · SQLite WAL
@@ -297,7 +297,8 @@ async function deleteJob(job: JobRow) {
           <article
             v-for="entry in auditLogs"
             :key="entry.id"
-            class="tone-slate surface-bento flex flex-col justify-between gap-3 rounded-3xl p-4 sm:p-5"
+            :class="`tone-${auditEntityTone(entry.entityType)}`"
+            class="surface-bento flex flex-col justify-between gap-3 rounded-3xl p-4 sm:p-5"
           >
             <div class="flex flex-wrap items-start justify-between gap-2">
               <div class="flex min-w-0 flex-wrap items-center gap-2">
@@ -308,16 +309,16 @@ async function deleteJob(job: JobRow) {
                 />
                 <span
                   :class="`tone-${auditEntityTone(entry.entityType)}`"
-                  class="lum-pill-tone font-mono-num inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
+                  class="lum-pill-tone font-mono-num inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold"
                 >
                   {{ entry.action }}
                 </span>
-                <span class="font-mono-num text-[11px] font-medium text-[var(--lum-muted)]">
+                <span class="font-mono-num text-xs font-medium text-[var(--lum-muted)]">
                   {{ entry.entityType }}
                 </span>
               </div>
               <span
-                class="lum-subtile font-mono-num inline-flex shrink-0 items-center px-2.5 py-0.5 text-[11px] whitespace-nowrap text-[var(--lum-muted)]"
+                class="lum-subtile font-mono-num inline-flex shrink-0 items-center px-2.5 py-0.5 text-xs whitespace-nowrap text-[var(--lum-muted)]"
                 style="border-radius: 9999px"
               >
                 {{ entry.createdAt.slice(0, 19).replace('T', ' ') }}
@@ -361,111 +362,113 @@ async function deleteJob(job: JobRow) {
           v-if="!loading && jobs.length === 0"
           icon="i-lucide-inbox"
           :title="locale === 'en' ? 'No mail jobs queued' : 'Keine E-Mail-Jobs vorhanden'"
-          tone="slate"
+          tone="sky"
         />
         <div
           v-else
           tabindex="0"
           role="region"
           :aria-label="t('logs.tabJobs')"
-          class="lum-table-region tone-slate surface-bento overflow-x-auto rounded-3xl p-3 sm:p-4"
+          class="lum-table-region tone-sky surface-bento overflow-x-auto rounded-3xl p-3 sm:p-4"
         >
-          <table
-            class="w-full min-w-[820px] border-separate border-spacing-y-2.5 text-left text-xs"
-          >
-            <thead>
-              <tr>
-                <th
-                  class="px-4 py-2 font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
-                >
-                  {{ t('logs.timestamp') }}
-                </th>
-                <th
-                  class="px-4 py-2 font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
-                >
-                  {{ t('common.status') }}
-                </th>
-                <th
-                  class="px-4 py-2 font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
-                >
-                  {{ t('common.email') }}
-                </th>
-                <th
-                  class="px-4 py-2 font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
-                >
-                  {{ t('support.ticketSubject') }}
-                </th>
-                <th
-                  class="px-4 py-2 text-right font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
-                >
-                  {{ locale === 'en' ? 'Attempts' : 'Versuche' }}
-                </th>
-                <th
-                  class="px-4 py-2 text-right font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
-                >
-                  {{ t('common.actions') }}
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="job in jobs" :key="job.id" class="group">
-                <td
-                  class="font-mono-num border-y border-l border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 whitespace-nowrap text-[var(--lum-muted)] transition-colors first:rounded-l-2xl group-hover:bg-[var(--lum-accent)]/25"
-                >
-                  {{ job.createdAt.slice(0, 19).replace('T', ' ') }}
-                </td>
-                <td
-                  class="border-y border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 transition-colors group-hover:bg-[var(--lum-accent)]/25"
-                >
-                  <CourseStatusBadge :status="job.status" />
-                </td>
-                <td
-                  class="font-mono-num border-y border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 text-[var(--lum-fg)] transition-colors group-hover:bg-[var(--lum-accent)]/25"
-                >
-                  {{ job.payload?.to ?? '—' }}
-                </td>
-                <td
-                  class="border-y border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 text-[var(--lum-fg)] transition-colors group-hover:bg-[var(--lum-accent)]/25"
-                >
-                  <div class="font-medium">{{ job.payload?.subject ?? job.type }}</div>
-                  <div v-if="job.lastError" class="mt-0.5 text-[11px] text-[var(--lum-danger)]">
-                    {{ job.lastError }}
-                  </div>
-                </td>
-                <td
-                  class="font-mono-num border-y border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 text-right text-[var(--lum-muted)] transition-colors group-hover:bg-[var(--lum-accent)]/25"
-                >
-                  {{ job.attempts }} / {{ job.maxAttempts }}
-                </td>
-                <td
-                  class="border-y border-r border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 text-right transition-colors last:rounded-r-2xl group-hover:bg-[var(--lum-accent)]/25"
-                >
-                  <div class="inline-flex items-center gap-1">
-                    <UButton
-                      color="primary"
-                      variant="soft"
-                      size="xs"
-                      icon="i-lucide-refresh-cw"
-                      class="rounded-full"
-                      :loading="busyJobId === job.id"
-                      :aria-label="locale === 'en' ? 'Retry job' : 'Erneut senden'"
-                      @click="retryJob(job)"
-                    />
-                    <UButton
-                      color="error"
-                      variant="soft"
-                      size="xs"
-                      icon="i-lucide-trash-2"
-                      class="rounded-full"
-                      :loading="busyJobId === job.id"
-                      :aria-label="t('common.delete')"
-                      @click="deleteJob(job)"
-                    />
-                  </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
+          <div class="rounded-2xl bg-[var(--lum-surface)] p-2 sm:p-3">
+            <table
+              class="w-full min-w-[820px] border-separate border-spacing-y-2 text-left text-xs"
+            >
+              <thead>
+                <tr>
+                  <th
+                    class="px-4 py-2 font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+                  >
+                    {{ t('logs.timestamp') }}
+                  </th>
+                  <th
+                    class="px-4 py-2 font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+                  >
+                    {{ t('common.status') }}
+                  </th>
+                  <th
+                    class="px-4 py-2 font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+                  >
+                    {{ t('common.email') }}
+                  </th>
+                  <th
+                    class="px-4 py-2 font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+                  >
+                    {{ t('support.ticketSubject') }}
+                  </th>
+                  <th
+                    class="px-4 py-2 text-right font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+                  >
+                    {{ locale === 'en' ? 'Attempts' : 'Versuche' }}
+                  </th>
+                  <th
+                    class="px-4 py-2 text-right font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+                  >
+                    {{ t('common.actions') }}
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="job in jobs" :key="job.id" class="group">
+                  <td
+                    class="font-mono-num border-y border-l border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 whitespace-nowrap text-[var(--lum-muted)] transition-colors first:rounded-l-2xl group-hover:bg-[var(--lum-accent)]/25"
+                  >
+                    {{ job.createdAt.slice(0, 19).replace('T', ' ') }}
+                  </td>
+                  <td
+                    class="border-y border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 transition-colors group-hover:bg-[var(--lum-accent)]/25"
+                  >
+                    <CourseStatusBadge :status="job.status" />
+                  </td>
+                  <td
+                    class="font-mono-num border-y border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 text-[var(--lum-fg)] transition-colors group-hover:bg-[var(--lum-accent)]/25"
+                  >
+                    {{ job.payload?.to ?? '—' }}
+                  </td>
+                  <td
+                    class="border-y border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 text-[var(--lum-fg)] transition-colors group-hover:bg-[var(--lum-accent)]/25"
+                  >
+                    <div class="font-medium">{{ job.payload?.subject ?? job.type }}</div>
+                    <div v-if="job.lastError" class="mt-0.5 text-xs text-[var(--lum-danger)]">
+                      {{ job.lastError }}
+                    </div>
+                  </td>
+                  <td
+                    class="font-mono-num border-y border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 text-right text-[var(--lum-muted)] transition-colors group-hover:bg-[var(--lum-accent)]/25"
+                  >
+                    {{ job.attempts }} / {{ job.maxAttempts }}
+                  </td>
+                  <td
+                    class="border-y border-r border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 text-right transition-colors last:rounded-r-2xl group-hover:bg-[var(--lum-accent)]/25"
+                  >
+                    <div class="inline-flex items-center gap-1">
+                      <UButton
+                        color="primary"
+                        variant="soft"
+                        size="xs"
+                        icon="i-lucide-refresh-cw"
+                        class="rounded-full"
+                        :loading="busyJobId === job.id"
+                        :aria-label="locale === 'en' ? 'Retry job' : 'Erneut senden'"
+                        @click="retryJob(job)"
+                      />
+                      <UButton
+                        color="error"
+                        variant="soft"
+                        size="xs"
+                        icon="i-lucide-trash-2"
+                        class="rounded-full"
+                        :loading="busyJobId === job.id"
+                        :aria-label="t('common.delete')"
+                        @click="deleteJob(job)"
+                      />
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </template>
     </template>

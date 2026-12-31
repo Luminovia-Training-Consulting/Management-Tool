@@ -106,7 +106,7 @@ const hasChipsRow = computed(() => props.chips.length > 0)
               <span>{{ t('common.filter') }}</span>
               <span
                 v-if="activeCount > 0"
-                class="font-mono-num grid size-4.5 place-items-center rounded-full bg-[var(--lum-primary)] px-1 text-[10px] font-bold text-[var(--lum-primary-fg)]"
+                class="font-mono-num grid size-5 place-items-center rounded-full bg-[var(--lum-primary)] px-1 text-xs leading-none font-bold text-[var(--lum-primary-fg)]"
               >
                 {{ activeCount }}
               </span>
@@ -128,7 +128,7 @@ const hasChipsRow = computed(() => props.chips.length > 0)
                   <button
                     v-if="activeCount > 0"
                     type="button"
-                    class="cursor-pointer rounded-full px-2 py-0.5 text-[11px] font-semibold text-[var(--lum-primary)] transition-colors hover:bg-[var(--lum-accent)] focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)] focus-visible:outline-none"
+                    class="cursor-pointer rounded-full px-2 py-0.5 text-xs font-semibold text-[var(--lum-primary)] transition-colors hover:bg-[var(--lum-accent)] focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)] focus-visible:outline-none"
                     @click="emit('reset')"
                   >
                     {{ resetLabel }}
@@ -157,7 +157,7 @@ const hasChipsRow = computed(() => props.chips.length > 0)
         :class="
           chip.tone ? `tone-${chip.tone} lum-pill-tone` : 'lum-glass-pill text-[var(--lum-fg)]'
         "
-        class="inline-flex items-center gap-1 rounded-full py-0.5 pr-0.5 pl-2.5 text-[11px] font-semibold"
+        class="inline-flex items-center gap-1 rounded-full py-0.5 pr-0.5 pl-2.5 text-xs font-semibold"
       >
         <UIcon v-if="chip.icon" :name="chip.icon" class="size-3 shrink-0" aria-hidden="true" />
         <span class="max-w-48 truncate">{{ chip.label }}</span>
@@ -178,7 +178,7 @@ const hasChipsRow = computed(() => props.chips.length > 0)
       <button
         v-if="activeCount > 1"
         type="button"
-        class="cursor-pointer rounded-full px-2.5 py-0.5 text-[11px] font-semibold text-[var(--lum-muted)] underline-offset-2 transition-colors hover:text-[var(--lum-primary)] hover:underline focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)] focus-visible:outline-none"
+        class="cursor-pointer rounded-full px-2.5 py-0.5 text-xs font-semibold text-[var(--lum-muted)] underline-offset-2 transition-colors hover:text-[var(--lum-primary)] hover:underline focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)] focus-visible:outline-none"
         @click="emit('reset')"
       >
         {{ resetLabel }}

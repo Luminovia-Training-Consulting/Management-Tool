@@ -220,7 +220,7 @@ onBeforeUnmount(() => {
             <div class="max-w-32 truncate text-xs leading-tight font-semibold text-[var(--lum-fg)]">
               {{ user.name }}
             </div>
-            <div class="max-w-32 truncate text-[10px] leading-tight text-[var(--lum-muted)]">
+            <div class="max-w-32 truncate text-xs leading-tight text-[var(--lum-muted)]">
               {{ roleLabel }}
             </div>
           </div>
@@ -247,7 +247,7 @@ onBeforeUnmount(() => {
                 <div class="font-display truncate text-sm leading-tight font-bold">
                   {{ user.name }}
                 </div>
-                <div class="truncate text-[11px] text-[var(--lum-muted)]">
+                <div class="truncate text-xs text-[var(--lum-muted)]">
                   {{ user.email }}
                 </div>
                 <UBadge :color="roleBadgeColor" variant="subtle" size="xs" class="mt-1">
@@ -259,7 +259,7 @@ onBeforeUnmount(() => {
             <!-- Language Segmented Toggle -->
             <div class="space-y-1.5 px-1 pt-0.5">
               <div
-                class="flex items-center justify-between text-[11px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
+                class="flex items-center justify-between text-xs font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
               >
                 <span class="flex items-center gap-1.5">
                   <UIcon name="i-lucide-languages" class="size-3.5" aria-hidden="true" />
@@ -286,7 +286,7 @@ onBeforeUnmount(() => {
                   @click="chooseLocale(opt.value)"
                 >
                   <span>{{ opt.label }}</span>
-                  <span class="font-sans text-[11px] font-medium opacity-80">{{ opt.aria }}</span>
+                  <span class="font-sans text-xs font-medium opacity-80">{{ opt.aria }}</span>
                 </button>
               </div>
             </div>
@@ -294,7 +294,7 @@ onBeforeUnmount(() => {
             <!-- Theme Segmented Toggle -->
             <div class="space-y-1.5 px-1">
               <div
-                class="flex items-center gap-1.5 text-[11px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
+                class="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
               >
                 <UIcon name="i-lucide-palette" class="size-3.5" aria-hidden="true" />
                 {{ t('accountPrefs.themeLabel') }}
@@ -309,7 +309,7 @@ onBeforeUnmount(() => {
                   :key="opt.value"
                   type="button"
                   :aria-pressed="themePreference === opt.value"
-                  class="flex cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1.5 text-[11px] font-semibold transition-all focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)] focus-visible:outline-none"
+                  class="flex cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1.5 text-xs font-semibold transition-all focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)] focus-visible:outline-none"
                   :class="
                     themePreference === opt.value
                       ? 'bg-[var(--lum-surface)] text-[var(--lum-primary)] shadow-sm ring-1 ring-[var(--lum-hairline)] dark:bg-[var(--lum-elevated)]'
@@ -455,15 +455,12 @@ onBeforeUnmount(() => {
                 </span>
                 <span class="min-w-0">
                   <span class="block truncate font-medium">{{ item.title }}</span>
-                  <span
-                    v-if="item.subtitle"
-                    class="block truncate text-[11px] text-[var(--lum-muted)]"
-                  >
+                  <span v-if="item.subtitle" class="block truncate text-xs text-[var(--lum-muted)]">
                     {{ item.subtitle }}
                   </span>
                 </span>
               </span>
-              <span class="flex shrink-0 items-center gap-1.5 text-[11px] text-[var(--lum-muted)]">
+              <span class="flex shrink-0 items-center gap-1.5 text-xs text-[var(--lum-muted)]">
                 <span
                   :class="`tone-${item.tone}`"
                   class="lum-pill-tone hidden rounded-full px-2 py-0.5 font-semibold sm:inline-flex"

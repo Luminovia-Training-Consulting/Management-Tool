@@ -59,10 +59,10 @@ const installCtaLabel = computed(() => {
       <LuminoviaLogo size="sm" class="shrink-0" />
 
       <div class="min-w-0 flex-1">
-        <div class="font-display truncate text-xs font-bold text-[var(--lum-fg)]">
+        <div class="font-display truncate text-sm font-bold text-[var(--lum-fg)]">
           {{ locale === 'en' ? 'Install Luminovia App' : 'Luminovia als App installieren' }}
         </div>
-        <p class="mt-0.5 line-clamp-2 text-[11px] leading-snug text-[var(--lum-muted)]">
+        <p class="mt-0.5 line-clamp-2 text-xs leading-snug text-[var(--lum-muted)]">
           {{ bannerSubtitle }}
         </p>
       </div>

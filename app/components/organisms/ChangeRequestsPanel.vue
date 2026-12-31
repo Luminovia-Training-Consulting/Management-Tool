@@ -187,7 +187,7 @@ defineExpose({ reload: load })
           {{ requests.length }}
         </UBadge>
       </div>
-      <span v-if="isManagement" class="font-mono text-[11px] text-[var(--lum-muted)]"
+      <span v-if="isManagement" class="font-mono text-xs text-[var(--lum-muted)]"
         >change-requests.json</span
       >
     </div>
@@ -204,7 +204,7 @@ defineExpose({ reload: load })
               {{ typeLabel(req.requestType) }}
             </UBadge>
             <span class="text-xs font-semibold text-[var(--lum-fg)]">{{ req.companyName }}</span>
-            <span v-if="req.courseCode" class="font-mono-num text-[11px] text-[var(--lum-muted)]">
+            <span v-if="req.courseCode" class="font-mono-num text-xs text-[var(--lum-muted)]">
               · {{ req.courseCode }}
             </span>
           </div>

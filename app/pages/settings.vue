@@ -256,7 +256,7 @@ async function executeDatasetReset() {
               <p class="text-xs text-[var(--lum-muted)]">{{ t('settings.smtpDesc') }}</p>
             </div>
           </div>
-          <span v-if="updatedAt" class="font-mono-num text-[11px] text-[var(--lum-muted)]">
+          <span v-if="updatedAt" class="font-mono-num text-xs text-[var(--lum-muted)]">
             {{ updatedAt.slice(0, 16).replace('T', ' ') }}
           </span>
         </div>
@@ -289,7 +289,7 @@ async function executeDatasetReset() {
               v-model="form.smtpSecure"
               :label="locale === 'en' ? 'Direct TLS/SSL (Port 465)' : 'Direktes TLS/SSL (Port 465)'"
             />
-            <span class="text-[11px] text-[var(--lum-muted)]">
+            <span class="text-xs text-[var(--lum-muted)]">
               {{
                 locale === 'en'
                   ? 'Enable for Port 465 (SMTPS). Leave unchecked for Port 587 (STARTTLS).'

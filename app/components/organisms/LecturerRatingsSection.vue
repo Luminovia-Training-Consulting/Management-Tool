@@ -166,7 +166,7 @@ async function removeRating(ratingId: string) {
                 readonly
                 size="sm"
               />
-              <div class="truncate text-[11px] font-medium text-[var(--lum-muted)]">
+              <div class="truncate text-xs font-medium text-[var(--lum-muted)]">
                 {{ r.authorName }} ·
                 <span class="font-mono-num">{{ r.createdAt.slice(0, 10) }}</span>
               </div>

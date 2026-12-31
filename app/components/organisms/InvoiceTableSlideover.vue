@@ -357,45 +357,45 @@ function statusTone(status: InvoiceStatus): 'yellow' | 'mint' | 'pink' | 'slate'
           <tr>
             <th
               scope="col"
-              class="px-4 py-1.5 text-[11px] font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+              class="px-4 py-1.5 text-xs font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
             >
               {{ t('finance.invoiceNumber') }}
             </th>
             <th
               v-if="showManagementControls"
               scope="col"
-              class="px-4 py-1.5 text-[11px] font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+              class="px-4 py-1.5 text-xs font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
             >
               {{ t('courses.lecturer') }}
             </th>
             <th
               scope="col"
-              class="px-4 py-1.5 text-[11px] font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+              class="px-4 py-1.5 text-xs font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
             >
               {{ t('finance.linkedCourse') }}
             </th>
             <th
               scope="col"
-              class="px-4 py-1.5 text-right text-[11px] font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+              class="px-4 py-1.5 text-right text-xs font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
             >
               {{ t('finance.amount') }}
             </th>
             <th
               scope="col"
-              class="px-4 py-1.5 text-[11px] font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+              class="px-4 py-1.5 text-xs font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
             >
               {{ t('common.status') }}
             </th>
             <th
               scope="col"
-              class="px-4 py-1.5 text-[11px] font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+              class="px-4 py-1.5 text-xs font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
             >
               {{ locale === 'en' ? 'Date / Due' : 'Datum / Fälligkeit' }}
             </th>
             <th
               v-if="showManagementControls"
               scope="col"
-              class="px-4 py-1.5 text-right text-[11px] font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+              class="px-4 py-1.5 text-right text-xs font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
             >
               {{ t('common.actions') }}
             </th>
@@ -474,7 +474,7 @@ function statusTone(status: InvoiceStatus): 'yellow' | 'mint' | 'pink' | 'slate'
               :class="!showManagementControls ? 'border-r last:rounded-r-2xl' : ''"
             >
               <div>{{ inv.createdAt.slice(0, 10) }}</div>
-              <div v-if="inv.dueDate" class="text-[11px] font-semibold text-[var(--lum-fg)]">
+              <div v-if="inv.dueDate" class="text-xs font-semibold text-[var(--lum-fg)]">
                 {{ locale === 'en' ? 'Due:' : 'Fällig:' }} {{ inv.dueDate }}
               </div>
             </td>

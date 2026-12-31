@@ -32,7 +32,7 @@ const colorModeAriaLabel = computed(() =>
           "
           @click="toggleLocale"
         >
-          <span class="font-mono-num text-[11px] font-semibold">{{ locale.toUpperCase() }}</span>
+          <span class="font-mono-num text-xs font-semibold">{{ locale.toUpperCase() }}</span>
         </UButton>
         <span class="h-4 w-px bg-[var(--lum-hairline)]" aria-hidden="true" />
         <UColorModeButton
@@ -52,7 +52,7 @@ const colorModeAriaLabel = computed(() =>
     </main>
 
     <footer
-      class="relative z-10 px-4 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] text-center text-[11px] text-[var(--lum-muted)]/75"
+      class="relative z-10 px-4 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] text-center text-xs text-[var(--lum-muted)]/75"
     >
       {{ t('brand.version') }}
       <code class="font-mono-num tracking-wider text-[var(--lum-muted)]">{{ commitHash }}</code>

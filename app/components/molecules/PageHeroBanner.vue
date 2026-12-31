@@ -26,17 +26,18 @@ const safeTone = computed<LuminoviaTone>(() => normalizeTone(props.tone, 'blue')
     <div class="relative min-w-0 space-y-2">
       <span
         v-if="eyebrow"
-        class="lum-pill-tone inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold tracking-wider uppercase"
+        class="lum-pill-tone inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold tracking-wider uppercase"
       >
         <span class="size-1.5 rounded-full bg-[var(--tone)]" aria-hidden="true" />
         {{ eyebrow }}
       </span>
-      <h1
-        class="font-display text-xl font-bold tracking-tight text-[var(--lum-fg)] sm:text-2xl lg:text-3xl"
-      >
+      <h1 class="font-display text-2xl font-bold tracking-tight text-[var(--lum-fg)] sm:text-3xl">
         {{ title }}
       </h1>
-      <p v-if="subtitle" class="max-w-2xl text-sm leading-relaxed text-[var(--lum-muted)]">
+      <p
+        v-if="subtitle"
+        class="max-w-2xl text-sm leading-relaxed text-[var(--lum-muted)] sm:text-base"
+      >
         {{ subtitle }}
       </p>
     </div>
