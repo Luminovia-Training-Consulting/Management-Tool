@@ -144,12 +144,32 @@ export function createZipArchive(entries: ZipEntryInput[]): Uint8Array {
 
 const MAX_EXTRACTED_ENTRY_BYTES = 10 * 1024 * 1024
 const MAX_TOTAL_EXTRACTED_BYTES = 50 * 1024 * 1024
+const MAX_TOTAL_ZIP_ENTRIES = 2_000
+const DEFAULT_MAX_ZIP_DEPTH = 2
 
-/**
- * Pure TypeScript ZIP reader supporting Stored (0) and Deflate (8) entries.
- * Extracts and JSON-parses all non-hidden .json files inside the archive.
- */
-export function extractJsonFilesFromZip(zipBytes: Uint8Array): ExtractedJsonEntry[] {
+export interface ExtractZipOptions {
+  maxDepth?: number
+  maxEntries?: number
+  maxEntryBytes?: number
+  maxTotalBytes?: number
+}
+
+interface ZipExtractionState {
+  totalEntries: number
+  totalBytes: number
+  maxDepth: number
+  maxEntries: number
+  maxEntryBytes: number
+  maxTotalBytes: number
+  results: ExtractedJsonEntry[]
+}
+
+function extractZipRecursive(
+  zipBytes: Uint8Array,
+  prefix: string,
+  depth: number,
+  state: ZipExtractionState,
+): void {
   if (zipBytes.length < 22) {
     throw new Error('Invalid ZIP archive: file too small')
   }
@@ -167,13 +187,16 @@ export function extractJsonFilesFromZip(zipBytes: Uint8Array): ExtractedJsonEntr
     throw new Error('Invalid ZIP archive: missing end of central directory record')
   }
 
-  const totalEntries = readU16(zipBytes, eocdOffset + 10)
+  const archiveEntries = readU16(zipBytes, eocdOffset + 10)
   const centralDirOffset = readU32(zipBytes, eocdOffset + 16)
   let cursor = centralDirOffset
-  let totalBytes = 0
-  const results: ExtractedJsonEntry[] = []
 
-  for (let i = 0; i < totalEntries; i++) {
+  for (let i = 0; i < archiveEntries; i++) {
+    state.totalEntries += 1
+    if (state.totalEntries > state.maxEntries) {
+      throw new Error(`ZIP archive exceeds maximum total entry count (${state.maxEntries})`)
+    }
+
     if (cursor + 46 > zipBytes.length || readU32(zipBytes, cursor) !== 0x02014b50) {
       throw new Error('Invalid ZIP archive: corrupt central directory entry')
     }
@@ -186,33 +209,52 @@ export function extractJsonFilesFromZip(zipBytes: Uint8Array): ExtractedJsonEntr
     const commentLength = readU16(zipBytes, cursor + 32)
     const localHeaderOffset = readU32(zipBytes, cursor + 42)
 
+    const nextCursor = cursor + 46 + fileNameLength + extraLength + commentLength
+    if (nextCursor > zipBytes.length) {
+      throw new Error('Invalid ZIP archive: corrupt central directory entry')
+    }
+
     const entryPath = decoder
       .decode(zipBytes.subarray(cursor + 46, cursor + 46 + fileNameLength))
       .replaceAll('\\', '/')
-    cursor += 46 + fileNameLength + extraLength + commentLength
+    cursor = nextCursor
 
-    // Skip directories, __MACOSX metadata, dotfiles, and non-JSON files
-    const basename = entryPath.split('/').pop() || ''
+    // Skip directories, __MACOSX metadata, dotfiles, and path-traversal entries
+    const segments = entryPath.split('/')
+    const basename = segments[segments.length - 1] || ''
     if (
       entryPath.endsWith('/') ||
+      entryPath.startsWith('/') ||
       entryPath.startsWith('__MACOSX/') ||
       entryPath.includes('/__MACOSX/') ||
+      segments.includes('..') ||
       entryPath.includes('..') ||
-      basename.startsWith('.') ||
-      !entryPath.toLowerCase().endsWith('.json')
+      basename.startsWith('.')
     ) {
       continue
     }
 
-    if (uncompressedSize > MAX_EXTRACTED_ENTRY_BYTES) {
-      throw new Error(`ZIP entry ${entryPath} exceeds 10 MB limit`)
+    const lowerPath = entryPath.toLowerCase()
+    const isJson = lowerPath.endsWith('.json')
+    const isNestedZip = lowerPath.endsWith('.zip') && depth < state.maxDepth
+    if (!isJson && !isNestedZip) {
+      continue
+    }
+
+    const displayPath = prefix ? `${prefix}::${entryPath}` : entryPath
+
+    if (
+      uncompressedSize > state.maxEntryBytes ||
+      (compressionMethod === 0 && compressedSize > state.maxEntryBytes)
+    ) {
+      throw new Error(`ZIP entry ${displayPath} exceeds 10 MB limit`)
     }
 
     if (
       localHeaderOffset + 30 > zipBytes.length ||
       readU32(zipBytes, localHeaderOffset) !== 0x04034b50
     ) {
-      throw new Error(`Invalid ZIP local header for ${entryPath}`)
+      throw new Error(`Invalid ZIP local header for ${displayPath}`)
     }
 
     const localNameLen = readU16(zipBytes, localHeaderOffset + 26)
@@ -220,7 +262,7 @@ export function extractJsonFilesFromZip(zipBytes: Uint8Array): ExtractedJsonEntr
     const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen
     const dataEnd = dataStart + compressedSize
     if (dataEnd > zipBytes.length) {
-      throw new Error(`Truncated ZIP entry data for ${entryPath}`)
+      throw new Error(`Truncated ZIP entry data for ${displayPath}`)
     }
 
     const compressedSlice = zipBytes.subarray(dataStart, dataEnd)
@@ -229,21 +271,49 @@ export function extractJsonFilesFromZip(zipBytes: Uint8Array): ExtractedJsonEntr
       rawBytes = compressedSlice
     } else if (compressionMethod === 8) {
       rawBytes = new Uint8Array(
-        inflateRawSync(compressedSlice, { maxOutputLength: MAX_EXTRACTED_ENTRY_BYTES }),
+        inflateRawSync(compressedSlice, { maxOutputLength: state.maxEntryBytes }),
       )
     } else {
-      throw new Error(`Unsupported ZIP compression method ${compressionMethod} in ${entryPath}`)
+      throw new Error(`Unsupported ZIP compression method ${compressionMethod} in ${displayPath}`)
     }
 
-    totalBytes += rawBytes.length
-    if (totalBytes > MAX_TOTAL_EXTRACTED_BYTES) {
+    if (rawBytes.length > state.maxEntryBytes) {
+      throw new Error(`ZIP entry ${displayPath} exceeds 10 MB limit`)
+    }
+
+    state.totalBytes += rawBytes.length
+    if (state.totalBytes > state.maxTotalBytes) {
       throw new Error('ZIP archive exceeds maximum total extracted size (50 MB)')
     }
 
-    const content = decoder.decode(rawBytes)
-    const parsed = JSON.parse(content)
-    results.push({ path: entryPath, content, parsed })
+    if (isNestedZip) {
+      extractZipRecursive(rawBytes, displayPath, depth + 1, state)
+    } else {
+      const content = decoder.decode(rawBytes)
+      const parsed = JSON.parse(content)
+      state.results.push({ path: displayPath, content, parsed })
+    }
   }
+}
 
-  return results
+/**
+ * Pure TypeScript ZIP reader supporting Stored (0) and Deflate (8) entries.
+ * Extracts and JSON-parses all non-hidden .json files across directories and nested .zip archives
+ * (bounded to maxDepth = 2 with shared cumulative entry-count and uncompressed-byte limits).
+ */
+export function extractJsonFilesFromZip(
+  zipBytes: Uint8Array,
+  options: ExtractZipOptions = {},
+): ExtractedJsonEntry[] {
+  const state: ZipExtractionState = {
+    totalEntries: 0,
+    totalBytes: 0,
+    maxDepth: Math.max(0, options.maxDepth ?? DEFAULT_MAX_ZIP_DEPTH),
+    maxEntries: Math.max(1, options.maxEntries ?? MAX_TOTAL_ZIP_ENTRIES),
+    maxEntryBytes: Math.max(1, options.maxEntryBytes ?? MAX_EXTRACTED_ENTRY_BYTES),
+    maxTotalBytes: Math.max(1, options.maxTotalBytes ?? MAX_TOTAL_EXTRACTED_BYTES),
+    results: [],
+  }
+  extractZipRecursive(zipBytes, '', 0, state)
+  return state.results
 }

@@ -1,7 +1,11 @@
-import { importCourseItemSchema } from '../../../shared/schemas/import-export'
+import { isManagementRole } from '../../../shared/schemas/common'
+import {
+  IMPORT_EXPORT_SCHEMA_VERSION,
+  importCourseItemSchema,
+} from '../../../shared/schemas/import-export'
 import type { ImportCourseItem } from '../../../shared/schemas/import-export'
 import { extractJsonFilesFromZip } from '../../../shared/utils/zip'
-import { handleApiError, requireActor, safeFilename } from '../../utils/api'
+import { handleApiError, requireActor, safeFilename, toHttpStatusMessage } from '../../utils/api'
 
 const MAX_IMPORT_BYTES = 20 * 1024 * 1024
 
@@ -20,22 +24,44 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
-function extractRawItems(sourceFile: string, parsed: unknown): unknown[] {
+function badRequest(message: string, statusCode = 400): never {
+  throw createError({
+    statusCode,
+    statusMessage: toHttpStatusMessage(message),
+    message,
+  })
+}
+
+function unwrapLuminoviaV1Candidates(
+  sourceFile: string,
+  parsed: unknown,
+  parseErrors: ParseErrorEntry[],
+): unknown[] {
   if (Array.isArray(parsed)) {
     return parsed
   }
+
   if (!isPlainObject(parsed)) {
+    return [parsed]
+  }
+
+  const leafName = sourceFile.split(/::|\//).pop()?.toLowerCase() ?? ''
+  if (
+    leafName === 'manifest.json' &&
+    !Array.isArray(parsed.items) &&
+    !Array.isArray(parsed.courses) &&
+    !(isPlainObject(parsed.data) && Array.isArray(parsed.data.courses)) &&
+    !Array.isArray(parsed.sessions)
+  ) {
     return []
   }
 
-  // Skip export archive metadata manifests that do not contain course records.
-  const baseName = sourceFile.split('/').pop()?.toLowerCase() ?? ''
-  if (
-    baseName === 'manifest.json' &&
-    !Array.isArray(parsed.items) &&
-    !Array.isArray(parsed.courses) &&
-    !Array.isArray(parsed.sessions)
-  ) {
+  if (parsed.schemaVersion !== undefined && parsed.schemaVersion !== IMPORT_EXPORT_SCHEMA_VERSION) {
+    parseErrors.push({
+      sourceFile,
+      index: 0,
+      message: `schemaVersion: Expected "${IMPORT_EXPORT_SCHEMA_VERSION}"`,
+    })
     return []
   }
 
@@ -48,8 +74,20 @@ function extractRawItems(sourceFile: string, parsed: unknown): unknown[] {
   if (isPlainObject(parsed.data) && Array.isArray(parsed.data.courses)) {
     return parsed.data.courses
   }
-
   return [parsed]
+}
+
+function prepareLuminoviaV1Candidate(raw: unknown): unknown {
+  if (!isPlainObject(raw)) {
+    return raw
+  }
+  if (
+    raw.targetMode === undefined &&
+    (raw.status === 'draft' || raw.status === 'published' || raw.status === 'assigned')
+  ) {
+    return { ...raw, targetMode: raw.status }
+  }
+  return raw
 }
 
 function collectSources(
@@ -58,9 +96,22 @@ function collectSources(
   parseErrors: ParseErrorEntry[],
 ): void {
   for (const source of sources) {
-    const rawItems = extractRawItems(source.sourceFile, source.parsed)
+    const rawItems = unwrapLuminoviaV1Candidates(source.sourceFile, source.parsed, parseErrors)
     for (let idx = 0; idx < rawItems.length; idx += 1) {
-      const candidate = rawItems[idx]
+      const candidate = prepareLuminoviaV1Candidate(rawItems[idx])
+      if (
+        isPlainObject(candidate) &&
+        candidate.schemaVersion !== undefined &&
+        candidate.schemaVersion !== IMPORT_EXPORT_SCHEMA_VERSION
+      ) {
+        parseErrors.push({
+          sourceFile: source.sourceFile,
+          index: idx,
+          message: `schemaVersion: Expected "${IMPORT_EXPORT_SCHEMA_VERSION}"`,
+        })
+        continue
+      }
+
       const result = importCourseItemSchema.safeParse(candidate)
       if (!result.success) {
         parseErrors.push({
@@ -86,11 +137,8 @@ function collectSources(
 export default defineEventHandler(async (event) => {
   try {
     const actor = await requireActor(event)
-    if (actor.role !== 'admin' && actor.role !== 'company') {
-      throw createError({
-        statusCode: 403,
-        statusMessage: 'Only admins and companies can import courses',
-      })
+    if (!isManagementRole(actor.role) && actor.role !== 'company') {
+      badRequest('Only management and companies can import courses', 403)
     }
 
     const contentType = (getRequestHeader(event, 'content-type') ?? '').toLowerCase()
@@ -102,22 +150,13 @@ export default defineEventHandler(async (event) => {
       const parts = await readMultipartFormData(event)
       const filePart = parts?.find((p) => p.name === 'file' && Boolean(p.filename))
       if (!filePart || !filePart.filename) {
-        throw createError({
-          statusCode: 400,
-          statusMessage: 'Missing import file (.zip or .json)',
-        })
+        badRequest('Missing import file (.zip or .json)')
       }
       if (filePart.data.byteLength === 0) {
-        throw createError({
-          statusCode: 400,
-          statusMessage: 'Import file is empty',
-        })
+        badRequest('Import file is empty')
       }
       if (filePart.data.byteLength > MAX_IMPORT_BYTES) {
-        throw createError({
-          statusCode: 400,
-          statusMessage: 'Import file exceeds maximum allowed size of 20 MB',
-        })
+        badRequest('Import file exceeds maximum allowed size of 20 MB')
       }
 
       const filename = safeFilename(filePart.filename)
@@ -130,34 +169,22 @@ export default defineEventHandler(async (event) => {
             sources.push({ sourceFile: entry.path, parsed: entry.parsed })
           }
         } catch (error) {
-          throw createError({
-            statusCode: 400,
-            statusMessage: error instanceof Error ? error.message : 'Invalid ZIP archive',
-          })
+          badRequest(error instanceof Error ? error.message : 'Invalid ZIP archive')
         }
       } else if (lower.endsWith('.json')) {
         try {
           const parsed = JSON.parse(filePart.data.toString('utf8')) as unknown
           sources.push({ sourceFile: filename, parsed })
         } catch {
-          throw createError({
-            statusCode: 400,
-            statusMessage: `Invalid JSON in file "${filename}"`,
-          })
+          badRequest(`Invalid JSON in file "${filename}"`)
         }
       } else {
-        throw createError({
-          statusCode: 400,
-          statusMessage: 'Only .zip and .json files are supported for import',
-        })
+        badRequest('Only .zip and .json files are supported for import')
       }
     } else {
       const body = await readBody(event).catch(() => undefined)
       if (!isPlainObject(body) || !('json' in body)) {
-        throw createError({
-          statusCode: 400,
-          statusMessage: 'Expected multipart file upload or JSON body with "json" field',
-        })
+        badRequest('Expected multipart file upload or JSON body with "json" field')
       }
 
       let parsed: unknown = body.json
@@ -165,10 +192,7 @@ export default defineEventHandler(async (event) => {
         try {
           parsed = JSON.parse(parsed) as unknown
         } catch {
-          throw createError({
-            statusCode: 400,
-            statusMessage: 'Invalid JSON payload string',
-          })
+          badRequest('Invalid JSON payload string')
         }
       }
       sources.push({ sourceFile: 'inline.json', parsed })

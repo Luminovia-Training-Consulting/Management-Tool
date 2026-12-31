@@ -38,8 +38,10 @@ export const users = sqliteTable(
     id: text('id').primaryKey(),
     email: text('email').notNull().unique(),
     name: text('name').notNull(),
-    role: text('role', { enum: ['admin', 'lecturer', 'company'] }).notNull(),
+    role: text('role', { enum: ['admin', 'manager', 'lecturer', 'company'] }).notNull(),
     companyId: text('company_id').references(() => companies.id, { onDelete: 'set null' }),
+    isLecturer: integer('is_lecturer', { mode: 'boolean' }).notNull().default(false),
+    canBookCourses: integer('can_book_courses', { mode: 'boolean' }).notNull().default(false),
     passwordHash: text('password_hash').notNull(),
     bio: text('bio').notNull().default(''),
     avatarFileId: text('avatar_file_id'),
@@ -107,6 +109,8 @@ export const courseTemplates = sqliteTable(
     }),
     title: text('title').notNull(),
     description: text('description').notNull(),
+    className: text('class_name').notNull().default(''),
+    labelsJson: text('labels_json').notNull().default('[]'),
     requiresExam: integer('requires_exam', { mode: 'boolean' }).notNull().default(false),
     requiresCertification: integer('requires_certification', { mode: 'boolean' })
       .notNull()
@@ -145,6 +149,8 @@ export const courses = sqliteTable(
     templateId: text('template_id').references(() => courseTemplates.id, { onDelete: 'set null' }),
     title: text('title').notNull(),
     description: text('description').notNull(),
+    className: text('class_name').notNull().default(''),
+    labelsJson: text('labels_json').notNull().default('[]'),
     status: text('status', {
       enum: ['draft', 'published', 'assigned', 'completed', 'cancelled'],
     })
@@ -242,6 +248,7 @@ export const invoices = sqliteTable(
       .notNull()
       .default('open'),
     notes: text('notes').notNull().default(''),
+    dueDate: text('due_date'),
     paidAt: text('paid_at'),
     paidByUserId: text('paid_by_user_id').references(() => users.id, { onDelete: 'set null' }),
     createdAt: text('created_at').notNull(),
@@ -249,6 +256,7 @@ export const invoices = sqliteTable(
   },
   (table) => [
     index('invoices_lecturer_idx').on(table.lecturerId),
+    index('invoices_course_idx').on(table.courseId),
     index('invoices_status_idx').on(table.status),
   ],
 )
@@ -282,6 +290,9 @@ export const supportTickets = sqliteTable(
     authorUserId: text('author_user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
+    assignedToUserId: text('assigned_to_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
     subject: text('subject').notNull(),
     category: text('category', { enum: ['course', 'billing', 'technical', 'account'] })
       .notNull()
@@ -401,6 +412,41 @@ export const notifications = sqliteTable(
   ],
 )
 
+export const courseLabels = sqliteTable(
+  'course_labels',
+  {
+    id: text('id').primaryKey(),
+    name: text('name').notNull().unique(),
+    tone: text('tone', { enum: LABEL_TONES }).notNull().default('blue'),
+    companyId: text('company_id').references(() => companies.id, { onDelete: 'cascade' }),
+    createdByUserId: text('created_by_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [index('course_labels_company_idx').on(table.companyId)],
+)
+
+export const calendarEvents = sqliteTable(
+  'calendar_events',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    description: text('description').notNull().default(''),
+    startDate: text('start_date').notNull(),
+    endDate: text('end_date').notNull(),
+    startTime: text('start_time').notNull().default('09:00'),
+    endTime: text('end_time').notNull().default('10:00'),
+    tone: text('tone', { enum: LABEL_TONES }).notNull().default('sky'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [index('calendar_events_user_start_idx').on(table.userId, table.startDate)],
+)
+
 export const companiesRelations = relations(companies, ({ many }) => ({
   users: many(users),
   templates: many(courseTemplates),
@@ -408,6 +454,7 @@ export const companiesRelations = relations(companies, ({ many }) => ({
   blocks: many(companyLecturerBlocks),
   files: many(files),
   ratings: many(ratings),
+  labels: many(courseLabels),
 }))
 
 export const usersRelations = relations(users, ({ one, many }) => ({
@@ -428,9 +475,12 @@ export const usersRelations = relations(users, ({ one, many }) => ({
   paidInvoices: many(invoices, { relationName: 'invoicePayer' }),
   receivedRatings: many(ratings, { relationName: 'ratedLecturer' }),
   authoredRatings: many(ratings, { relationName: 'ratingAuthor' }),
-  supportTickets: many(supportTickets),
+  supportTickets: many(supportTickets, { relationName: 'ticketAuthor' }),
+  assignedTickets: many(supportTickets, { relationName: 'ticketAssignee' }),
   supportMessages: many(supportMessages),
   notifications: many(notifications),
+  createdLabels: many(courseLabels),
+  calendarEvents: many(calendarEvents),
 }))
 
 export const lecturerProfilesRelations = relations(lecturerProfiles, ({ one }) => ({
@@ -559,6 +609,12 @@ export const supportTicketsRelations = relations(supportTickets, ({ one, many })
   author: one(users, {
     fields: [supportTickets.authorUserId],
     references: [users.id],
+    relationName: 'ticketAuthor',
+  }),
+  assignedTo: one(users, {
+    fields: [supportTickets.assignedToUserId],
+    references: [users.id],
+    relationName: 'ticketAssignee',
   }),
   messages: many(supportMessages),
 }))
@@ -577,6 +633,24 @@ export const supportMessagesRelations = relations(supportMessages, ({ one }) => 
 export const notificationsRelations = relations(notifications, ({ one }) => ({
   user: one(users, {
     fields: [notifications.userId],
+    references: [users.id],
+  }),
+}))
+
+export const courseLabelsRelations = relations(courseLabels, ({ one }) => ({
+  company: one(companies, {
+    fields: [courseLabels.companyId],
+    references: [companies.id],
+  }),
+  createdBy: one(users, {
+    fields: [courseLabels.createdByUserId],
+    references: [users.id],
+  }),
+}))
+
+export const calendarEventsRelations = relations(calendarEvents, ({ one }) => ({
+  user: one(users, {
+    fields: [calendarEvents.userId],
     references: [users.id],
   }),
 }))
@@ -601,3 +675,5 @@ export type JobRow = typeof jobs.$inferSelect
 export type NewJobRow = typeof jobs.$inferInsert
 export type SystemSettingRow = typeof systemSettings.$inferSelect
 export type NotificationRow = typeof notifications.$inferSelect
+export type CourseLabelRow = typeof courseLabels.$inferSelect
+export type CalendarEventRow = typeof calendarEvents.$inferSelect

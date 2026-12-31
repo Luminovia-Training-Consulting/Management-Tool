@@ -12,6 +12,7 @@ interface SystemSettingsDto {
   defaultLocale: 'de' | 'en'
   defaultColorMode: 'light' | 'dark' | 'system'
   defaultOnboardingPassword: string
+  defaultPlatformShareBps?: number
   updatedAt: string | null
 }
 
@@ -41,6 +42,7 @@ const form = reactive({
   defaultLocale: 'de' as 'de' | 'en',
   defaultColorMode: 'light' as 'light' | 'dark' | 'system',
   defaultOnboardingPassword: '',
+  defaultPlatformSharePercent: 50,
 })
 
 const testEmail = ref('')
@@ -62,6 +64,12 @@ const colorModeItems = computed(() => [
   { label: t('accountPrefs.themeSystem'), value: 'system' },
 ])
 
+const clampedSharePercent = computed(() => {
+  const num = Number(form.defaultPlatformSharePercent)
+  if (!Number.isFinite(num)) return 50
+  return Math.min(100, Math.max(0, Math.round(num * 100) / 100))
+})
+
 function applyDto(dto: SystemSettingsDto) {
   form.smtpHost = dto.smtpHost ?? ''
   form.smtpPort = Number(dto.smtpPort) || 587
@@ -75,6 +83,11 @@ function applyDto(dto: SystemSettingsDto) {
       ? dto.defaultColorMode
       : 'light'
   form.defaultOnboardingPassword = dto.defaultOnboardingPassword ?? ''
+  const rawBps =
+    typeof dto.defaultPlatformShareBps === 'number' && Number.isFinite(dto.defaultPlatformShareBps)
+      ? dto.defaultPlatformShareBps
+      : 5000
+  form.defaultPlatformSharePercent = Math.round((rawBps / 100) * 100) / 100
   smtpPassSet.value = Boolean(dto.smtpPassSet)
   smtpConfigured.value = Boolean(dto.smtpConfigured)
   updatedAt.value = dto.updatedAt ?? null
@@ -104,6 +117,7 @@ async function saveSettings(section: 'smtp' | 'defaults') {
   if (section === 'smtp') savingSmtp.value = true
   else savingDefaults.value = true
   try {
+    const defaultPlatformShareBps = Math.round(clampedSharePercent.value * 100)
     const dto = await $fetch<SystemSettingsDto>('/api/admin/settings', {
       method: 'PUT',
       body: {
@@ -117,6 +131,7 @@ async function saveSettings(section: 'smtp' | 'defaults') {
         defaultLocale: form.defaultLocale,
         defaultColorMode: form.defaultColorMode,
         defaultOnboardingPassword: form.defaultOnboardingPassword,
+        defaultPlatformShareBps,
       },
     })
     applyDto(dto)
@@ -420,25 +435,48 @@ async function executeDatasetReset() {
             </UFormField>
           </div>
 
-          <UFormField
-            :label="
-              locale === 'en'
-                ? 'Default onboarding password (optional)'
-                : 'Standard-Onboarding-Passwort (optional)'
-            "
-          >
-            <UInput
-              v-model="form.defaultOnboardingPassword"
-              type="password"
-              autocomplete="new-password"
-              :placeholder="
-                locale === 'en'
-                  ? 'Optional fallback for newly created accounts'
-                  : 'Optionales Startpasswort für neue Accounts'
+          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <UFormField
+              :label="
+                locale === 'en' ? 'Default platform share (%)' : 'Standard-Plattformanteil (%)'
               "
-              class="w-full"
-            />
-          </UFormField>
+              :help="
+                locale === 'en'
+                  ? `Platform: ${clampedSharePercent}% · Default lecturer share: ${Math.round((100 - clampedSharePercent) * 100) / 100}%`
+                  : `Plattform: ${clampedSharePercent}% · Standard-Dozentenanteil: ${Math.round((100 - clampedSharePercent) * 100) / 100}%`
+              "
+            >
+              <UInput
+                v-model.number="form.defaultPlatformSharePercent"
+                type="number"
+                min="0"
+                max="100"
+                step="0.5"
+                icon="i-lucide-percent"
+                class="font-mono-num w-full"
+              />
+            </UFormField>
+
+            <UFormField
+              :label="
+                locale === 'en'
+                  ? 'Default onboarding password (optional)'
+                  : 'Standard-Onboarding-Passwort (optional)'
+              "
+            >
+              <UInput
+                v-model="form.defaultOnboardingPassword"
+                type="password"
+                autocomplete="new-password"
+                :placeholder="
+                  locale === 'en'
+                    ? 'Optional fallback for newly created accounts'
+                    : 'Optionales Startpasswort für neue Accounts'
+                "
+                class="w-full"
+              />
+            </UFormField>
+          </div>
 
           <div class="flex justify-end">
             <UButton

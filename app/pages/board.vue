@@ -1,14 +1,18 @@
 <script setup lang="ts">
-import type { LuminoviaTone } from '#shared/schemas/common'
+import { LUMINOVIA_TONES, type LuminoviaTone } from '#shared/schemas/common'
+import type { FilterChipItem } from '~/components/molecules/GlassFilterBar.vue'
 import type { CourseItem } from '~/components/organisms/CourseCardGrid.vue'
+import type { WizardLabelOption } from '~/components/organisms/CourseWizardModal.vue'
 
 const { locale, t } = useLocale()
-const { isCompany } = useAuthSession()
+const { isCompany, isLecturer, isDualLecturer, canBookCourses } = useAuthSession()
 
 const courses = ref<CourseItem[]>([])
+const labels = ref<WizardLabelOption[]>([])
 const loading = ref(true)
 const search = ref('')
 const selectedCompanyId = ref<string>('all')
+const selectedLabel = ref<string>('all')
 
 const selectedCourse = ref<CourseItem | null>(null)
 const detailOpen = ref(false)
@@ -16,10 +20,14 @@ const detailOpen = ref(false)
 async function loadBoard() {
   loading.value = true
   try {
-    const res = await $fetch<CourseItem[]>('/api/courses', {
-      query: { scope: 'job_board', status: 'published' },
-    })
+    const [res, lblRes] = await Promise.all([
+      $fetch<CourseItem[]>('/api/courses', {
+        query: { scope: 'job_board', status: 'published' },
+      }),
+      $fetch<WizardLabelOption[]>('/api/labels').catch(() => []),
+    ])
     courses.value = Array.isArray(res) ? res : []
+    labels.value = Array.isArray(lblRes) ? lblRes : []
   } catch {
     courses.value = []
   } finally {
@@ -28,6 +36,23 @@ async function loadBoard() {
 }
 
 onMounted(loadBoard)
+
+const labelToneMap = computed<Record<string, LuminoviaTone>>(() => {
+  const map: Record<string, LuminoviaTone> = {}
+  for (const l of labels.value) {
+    map[l.name] = l.tone
+    map[l.name.toLowerCase()] = l.tone
+  }
+  return map
+})
+
+function resolveLabelTone(name: string): LuminoviaTone {
+  const mapped = labelToneMap.value[name] ?? labelToneMap.value[name.toLowerCase()]
+  if (mapped && LUMINOVIA_TONES.includes(mapped)) return mapped
+  let hash = 0
+  for (let i = 0; i < name.length; i += 1) hash = (hash * 31 + name.charCodeAt(i)) >>> 0
+  return LUMINOVIA_TONES[hash % LUMINOVIA_TONES.length] ?? 'blue'
+}
 
 const companyFilters = computed(() => {
   const seen = new Map<string, { id: string; name: string; code: string; tone: LuminoviaTone }>()
@@ -43,6 +68,63 @@ const companyFilters = computed(() => {
   }
   return Array.from(seen.values())
 })
+
+const labelFilters = computed<string[]>(() => {
+  const seen = new Map<string, string>()
+  for (const c of courses.value) {
+    for (const lbl of c.labels ?? []) {
+      if (!seen.has(lbl.toLowerCase())) seen.set(lbl.toLowerCase(), lbl)
+    }
+  }
+  for (const l of labels.value) {
+    if (!seen.has(l.name.toLowerCase())) seen.set(l.name.toLowerCase(), l.name)
+  }
+  return Array.from(seen.values()).sort((a, b) => a.localeCompare(b))
+})
+
+const companySelectItems = computed(() => [
+  { label: `${t('common.all')} (${courses.value.length})`, value: 'all' },
+  ...companyFilters.value.map((c) => ({ label: `${c.code} · ${c.name}`, value: c.id })),
+])
+
+const labelSelectItems = computed(() => [
+  { label: `${t('common.all')} (${t('courses.labels')})`, value: 'all' },
+  ...labelFilters.value.map((name) => ({ label: name, value: name })),
+])
+
+const activeChips = computed<FilterChipItem[]>(() => {
+  const list: FilterChipItem[] = []
+  if (selectedCompanyId.value !== 'all') {
+    const comp = companyFilters.value.find((c) => c.id === selectedCompanyId.value)
+    if (comp) {
+      list.push({
+        key: 'company',
+        label: `${comp.code} · ${comp.name}`,
+        tone: comp.tone,
+        icon: 'i-lucide-building-2',
+      })
+    }
+  }
+  if (selectedLabel.value !== 'all') {
+    list.push({
+      key: 'label',
+      label: selectedLabel.value,
+      tone: resolveLabelTone(selectedLabel.value),
+      icon: 'i-lucide-tag',
+    })
+  }
+  return list
+})
+
+function resetFilters() {
+  selectedCompanyId.value = 'all'
+  selectedLabel.value = 'all'
+}
+
+function removeFilterChip(key: string) {
+  if (key === 'company') selectedCompanyId.value = 'all'
+  if (key === 'label') selectedLabel.value = 'all'
+}
 
 const totalTeachingDays = computed(() =>
   courses.value.reduce((sum, c) => sum + (c.totalDays || 0), 0),
@@ -79,12 +161,19 @@ const filteredCourses = computed(() => {
   const q = search.value.trim().toLowerCase()
   return courses.value
     .filter((c) => selectedCompanyId.value === 'all' || c.companyId === selectedCompanyId.value)
+    .filter(
+      (c) =>
+        selectedLabel.value === 'all' ||
+        (c.labels ?? []).some((l) => l.toLowerCase() === selectedLabel.value.toLowerCase()),
+    )
     .filter((c) => {
       if (!q) return true
       return (
         c.title.toLowerCase().includes(q) ||
         c.courseCode.toLowerCase().includes(q) ||
         c.description.toLowerCase().includes(q) ||
+        (c.className ?? '').toLowerCase().includes(q) ||
+        (c.labels ?? []).some((l) => l.toLowerCase().includes(q)) ||
         c.companyName.toLowerCase().includes(q)
       )
     })
@@ -155,6 +244,35 @@ function handleEdit() {
     </div>
 
     <template v-else>
+      <!-- Glass info banner when lecturer account is awaiting booking approval -->
+      <div
+        v-if="(isLecturer || isDualLecturer) && !canBookCourses"
+        role="status"
+        class="lum-glass-panel tone-yellow flex flex-col items-start justify-between gap-3 rounded-2xl p-4 sm:flex-row sm:items-center"
+      >
+        <div class="flex items-start gap-3">
+          <ToneAvatarOrb icon="i-lucide-shield-alert" tone="yellow" size="md" />
+          <div class="space-y-0.5">
+            <div class="text-xs font-bold text-[var(--lum-fg)]">
+              {{ t('directory.bookingLocked') }}
+            </div>
+            <p class="text-xs leading-relaxed text-[var(--lum-muted)]">
+              {{ t('courses.bookingPendingBanner') }}
+            </p>
+          </div>
+        </div>
+        <UButton
+          to="/profile"
+          color="neutral"
+          variant="soft"
+          size="xs"
+          icon="i-lucide-user-check"
+          class="shrink-0 rounded-full"
+        >
+          {{ t('nav.profile') }}
+        </UButton>
+      </div>
+
       <!-- 3-Tile Bento Summary Strip -->
       <section class="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <template v-if="loading">
@@ -179,52 +297,41 @@ function handleEdit() {
         />
       </section>
 
-      <!-- Search & Company Filter Capsule -->
-      <div
-        class="lum-card flex flex-col gap-3 rounded-3xl p-4 sm:flex-row sm:items-center sm:justify-between"
+      <!-- Sleek Frosted Glass Filter Toolbar -->
+      <GlassFilterBar
+        v-model:search="search"
+        :active-count="activeChips.length"
+        :chips="activeChips"
+        @reset="resetFilters"
+        @remove-chip="removeFilterChip"
       >
-        <UInput
-          v-model="search"
-          icon="i-lucide-search"
-          :placeholder="t('common.search')"
-          class="w-full sm:max-w-sm"
-        />
+        <template #filters>
+          <UFormField :label="t('courses.company')">
+            <USelect
+              v-model="selectedCompanyId"
+              :items="companySelectItems"
+              value-key="value"
+              size="sm"
+              class="w-full"
+            />
+          </UFormField>
 
-        <div class="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            class="cursor-pointer rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-all focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)]/40 focus-visible:outline-none"
-            :class="
-              selectedCompanyId === 'all'
-                ? 'border-[var(--lum-primary)] bg-[var(--lum-accent)] text-[var(--lum-primary)]'
-                : 'border-[var(--lum-hairline)] bg-[var(--lum-surface)] text-[var(--lum-muted)] hover:text-[var(--lum-fg)]'
-            "
-            @click="selectedCompanyId = 'all'"
-          >
-            {{ t('common.all') }} ({{ courses.length }})
-          </button>
-          <button
-            v-for="comp in companyFilters"
-            :key="comp.id"
-            type="button"
-            :class="[
-              `tone-${comp.tone}`,
-              selectedCompanyId === comp.id
-                ? 'lum-pill-tone ring-2 ring-[var(--tone)]/40'
-                : 'border-[var(--lum-hairline)] bg-[var(--lum-surface)] text-[var(--lum-muted)] hover:text-[var(--lum-fg)]',
-            ]"
-            class="inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-all focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)]/40 focus-visible:outline-none"
-            @click="selectedCompanyId = comp.id"
-          >
-            <span class="size-1.5 shrink-0 rounded-full bg-[var(--tone)]" aria-hidden="true" />
-            {{ comp.code }} · {{ comp.name }}
-          </button>
-        </div>
-      </div>
+          <UFormField :label="t('courses.labels')">
+            <USelect
+              v-model="selectedLabel"
+              :items="labelSelectItems"
+              value-key="value"
+              size="sm"
+              class="w-full"
+            />
+          </UFormField>
+        </template>
+      </GlassFilterBar>
 
       <CourseCardGrid
         :courses="filteredCourses"
         :loading="loading"
+        :label-tones="labelToneMap"
         show-claim-hint
         @select="openCourse"
       />
@@ -232,6 +339,7 @@ function handleEdit() {
       <CourseDetailModal
         v-model:open="detailOpen"
         :course="selectedCourse"
+        :label-tones="labelToneMap"
         @updated="loadBoard"
         @deleted="loadBoard"
         @edit="handleEdit"

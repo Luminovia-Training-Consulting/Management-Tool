@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, eq, like } from 'drizzle-orm'
+import { and, eq, like, or } from 'drizzle-orm'
 import { z } from 'zod'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
@@ -18,7 +18,7 @@ import {
   wikiArticles,
 } from '../db/schema'
 import { createCompanySchema } from '../../shared/schemas/auth'
-import { payoutModeSchema } from '../../shared/schemas/common'
+import { isManagementRole, isoDateSchema, payoutModeSchema } from '../../shared/schemas/common'
 import { courseTemplateSchema } from '../../shared/schemas/courses'
 import { invoiceStatusSchema } from '../../shared/schemas/finance'
 import {
@@ -35,6 +35,7 @@ import { nowUtcIso } from '../../shared/utils/dates'
 import { DaoError, insertAuditLogInTx } from './audit.dao'
 import type { DbOrTx, SessionActor } from './audit.dao'
 import { computeCourseSchedule, createCourseInTx, hasLecturerOverlapInTx } from './courses.dao'
+import { resolveOrCreateImportCompanyInTx } from './import-export.dao'
 import { createTemplateInTx } from './templates.dao'
 
 export interface UniversalImportResult {
@@ -160,6 +161,7 @@ const importInvoiceItemSchema = z.object({
   fileId: z.string().trim().min(1).nullable().optional(),
   amountCents: z.number().int().min(1).max(500_000_000),
   status: invoiceStatusSchema.default('open'),
+  dueDate: isoDateSchema.nullable().optional(),
   notes: z.string().trim().max(1000).default(''),
   paidAt: z.string().nullable().optional(),
   paidByUserId: z.string().trim().min(1).nullable().optional(),
@@ -221,6 +223,7 @@ const importLecturerItemSchema = z.object({
   email: z.string().trim().email().max(200),
   name: z.string().trim().min(2).max(160),
   isActive: z.boolean().default(true),
+  canBookCourses: z.boolean().optional(),
   headline: z.string().trim().max(240).default(''),
   bio: z.string().trim().max(4000).default(''),
   qualificationsText: z.string().trim().max(4000).default(''),
@@ -234,19 +237,17 @@ const importLecturerItemSchema = z.object({
 
 function resolveAdminCompanyIdInTx(
   tx: DbOrTx,
+  actor: SessionActor,
   companyId?: string | null,
   companyCode?: string | null,
+  companyName?: string | null,
 ): string {
-  const byId = existingIdOrNull(tx, companies, companyId)
-  if (byId) return byId
-  if (companyCode) {
-    const byCode = tx
-      .select({ id: companies.id })
-      .from(companies)
-      .where(eq(companies.code, companyCode.trim().toUpperCase()))
-      .get()
-    if (byCode) return byCode.id
-  }
+  const resolved = resolveOrCreateImportCompanyInTx(tx, actor, {
+    itemCompanyId: companyId,
+    companyCode,
+    companyName,
+  })
+  if (resolved) return resolved
   const fallback = tx.select({ id: companies.id }).from(companies).limit(1).get()
   if (!fallback) {
     throw new DaoError(400, 'COMPANY_REQUIRED', 'No company exists in the database for import')
@@ -260,11 +261,12 @@ function resolveLecturerIdInTx(
   lecturerEmail?: string | null,
   activeOnly = false,
 ): string | null {
+  const isLecturerFilter = or(eq(users.role, 'lecturer'), eq(users.isLecturer, true))
   if (lecturerId) {
     const found = tx
       .select({ id: users.id, isActive: users.isActive })
       .from(users)
-      .where(and(eq(users.id, lecturerId), eq(users.role, 'lecturer')))
+      .where(and(eq(users.id, lecturerId), isLecturerFilter))
       .get()
     if (found && (!activeOnly || found.isActive)) return found.id
   }
@@ -272,7 +274,7 @@ function resolveLecturerIdInTx(
     const byEmail = tx
       .select({ id: users.id, isActive: users.isActive })
       .from(users)
-      .where(and(eq(users.email, lecturerEmail.trim().toLowerCase()), eq(users.role, 'lecturer')))
+      .where(and(eq(users.email, lecturerEmail.trim().toLowerCase()), isLecturerFilter))
       .get()
     if (byEmail && (!activeOnly || byEmail.isActive)) return byEmail.id
   }
@@ -379,7 +381,7 @@ function importLecturerItemsInTx(
 
     let lecturerId: string
     if (existing) {
-      if (existing.role !== 'lecturer') {
+      if (existing.role !== 'lecturer' && !existing.isLecturer) {
         throw new DaoError(
           409,
           'EMAIL_ROLE_CONFLICT',
@@ -388,7 +390,12 @@ function importLecturerItemsInTx(
       }
       lecturerId = existing.id
       tx.update(users)
-        .set({ name: input.name.trim(), isActive: input.isActive, updatedAt: nowIso })
+        .set({
+          name: input.name.trim(),
+          isActive: input.isActive,
+          ...(input.canBookCourses !== undefined ? { canBookCourses: input.canBookCourses } : {}),
+          updatedAt: nowIso,
+        })
         .where(eq(users.id, existing.id))
         .run()
     } else {
@@ -400,6 +407,8 @@ function importLecturerItemsInTx(
           name: input.name.trim(),
           role: 'lecturer',
           companyId: null,
+          isLecturer: true,
+          canBookCourses: input.canBookCourses ?? true,
           passwordHash: fallbackPasswordHash,
           isActive: input.isActive,
           sessionVersion: 1,
@@ -442,6 +451,7 @@ function importLecturerItemsInTx(
 }
 
 function importTemplateItemsInTx(tx: DbOrTx, actor: SessionActor, rawItems: unknown[]): number {
+  const isMgmt = isManagementRole(actor.role)
   let count = 0
   for (let i = 0; i < rawItems.length; i += 1) {
     const raw = rawItems[i]
@@ -453,21 +463,23 @@ function importTemplateItemsInTx(tx: DbOrTx, actor: SessionActor, rawItems: unkn
     )
     const companyCode =
       isPlainObject(raw) && typeof raw.companyCode === 'string' ? raw.companyCode : null
+    const companyName =
+      isPlainObject(raw) && typeof raw.companyName === 'string' ? raw.companyName : null
     const companyId =
       actor.role === 'company'
         ? actor.companyId
-        : resolveAdminCompanyIdInTx(tx, input.companyId, companyCode)
+        : resolveAdminCompanyIdInTx(tx, actor, input.companyId, companyCode, companyName)
     if (!companyId) {
       throw new DaoError(400, 'COMPANY_REQUIRED', `Template item #${i + 1} requires a company`)
     }
     createTemplateInTx(tx, actor, {
       ...input,
       companyId,
-      lecturerPayoutOverrideMode:
-        actor.role === 'admin' ? input.lecturerPayoutOverrideMode : 'auto',
-      lecturerPayoutOverrideValue:
-        actor.role === 'admin' ? (input.lecturerPayoutOverrideValue ?? null) : null,
-      internalNotes: actor.role === 'admin' ? input.internalNotes : '',
+      className: input.className ?? '',
+      labels: input.labels ?? [],
+      lecturerPayoutOverrideMode: isMgmt ? input.lecturerPayoutOverrideMode : 'auto',
+      lecturerPayoutOverrideValue: isMgmt ? (input.lecturerPayoutOverrideValue ?? null) : null,
+      internalNotes: isMgmt ? input.internalNotes : '',
     })
     count += 1
   }
@@ -475,6 +487,7 @@ function importTemplateItemsInTx(tx: DbOrTx, actor: SessionActor, rawItems: unkn
 }
 
 function importCourseItemsInTx(tx: DbOrTx, actor: SessionActor, rawItems: unknown[]): number {
+  const isMgmt = isManagementRole(actor.role)
   let count = 0
   for (let i = 0; i < rawItems.length; i += 1) {
     const raw = rawItems[i]
@@ -487,7 +500,7 @@ function importCourseItemsInTx(tx: DbOrTx, actor: SessionActor, rawItems: unknow
     const companyId =
       actor.role === 'company'
         ? actor.companyId
-        : resolveAdminCompanyIdInTx(tx, item.companyId, item.companyCode)
+        : resolveAdminCompanyIdInTx(tx, actor, item.companyId, item.companyCode, item.companyName)
     if (!companyId) {
       throw new DaoError(400, 'COMPANY_REQUIRED', `Course item #${i + 1} requires a company`)
     }
@@ -541,6 +554,8 @@ function importCourseItemsInTx(tx: DbOrTx, actor: SessionActor, rawItems: unknow
       templateId: null,
       title: item.title,
       description: item.description,
+      className: item.className ?? '',
+      labels: item.labels ?? [],
       status,
       requiresExam: item.requiresExam,
       requiresCertification: item.requiresCertification,
@@ -548,9 +563,9 @@ function importCourseItemsInTx(tx: DbOrTx, actor: SessionActor, rawItems: unknow
       credentialsProvided: item.credentialsProvided,
       meetingLink: item.meetingLink ?? null,
       companyPriceCents: item.companyPriceCents,
-      lecturerPayoutMode: actor.role === 'admin' ? item.lecturerPayoutMode : 'auto',
-      lecturerPayoutValue: actor.role === 'admin' ? (item.lecturerPayoutValue ?? null) : null,
-      internalNotes: actor.role === 'admin' ? item.internalNotes : '',
+      lecturerPayoutMode: isMgmt ? item.lecturerPayoutMode : 'auto',
+      lecturerPayoutValue: isMgmt ? (item.lecturerPayoutValue ?? null) : null,
+      internalNotes: isMgmt ? item.internalNotes : '',
       sessions: item.sessions,
       saveAsTemplate: false,
     })
@@ -565,6 +580,7 @@ function importInvoiceItemsInTx(
   rawItems: unknown[],
   nowIso: string,
 ): number {
+  const isMgmt = isManagementRole(actor.role)
   let count = 0
   for (let i = 0; i < rawItems.length; i += 1) {
     const item = parseItem(
@@ -578,7 +594,8 @@ function importInvoiceItemsInTx(
     const lecturerId =
       actor.role === 'lecturer'
         ? actor.id
-        : resolveLecturerIdInTx(tx, item.lecturerId, item.lecturerEmail, false)
+        : (resolveLecturerIdInTx(tx, item.lecturerId, item.lecturerEmail, false) ??
+          (actor.isLecturer ? actor.id : null))
     if (!lecturerId) {
       throw new DaoError(
         400,
@@ -587,7 +604,7 @@ function importInvoiceItemsInTx(
       )
     }
 
-    const status = actor.role === 'admin' ? item.status : 'open'
+    const status = isMgmt ? item.status : 'open'
     tx.insert(invoices)
       .values({
         id: item.id ?? randomUUID(),
@@ -597,10 +614,10 @@ function importInvoiceItemsInTx(
         fileId: existingIdOrNull(tx, files, item.fileId),
         amountCents: item.amountCents,
         status,
+        dueDate: item.dueDate ?? null,
         notes: item.notes.trim(),
-        paidAt: actor.role === 'admin' && status === 'paid' ? (item.paidAt ?? nowIso) : null,
-        paidByUserId:
-          actor.role === 'admin' ? existingIdOrNull(tx, users, item.paidByUserId) : null,
+        paidAt: isMgmt && status === 'paid' ? (item.paidAt ?? nowIso) : null,
+        paidByUserId: isMgmt ? existingIdOrNull(tx, users, item.paidByUserId) : null,
         createdAt: item.createdAt ?? nowIso,
         updatedAt: item.updatedAt ?? nowIso,
       })
@@ -664,6 +681,7 @@ function importTicketItemsInTx(
   rawItems: unknown[],
   nowIso: string,
 ): number {
+  const isMgmt = isManagementRole(actor.role)
   let count = 0
   for (let i = 0; i < rawItems.length; i += 1) {
     const item = parseItem(
@@ -689,19 +707,17 @@ function importTicketItemsInTx(
       .values({
         id: ticketId,
         ticketCode: rawCode && !codeExists ? rawCode : generateImportTicketCodeInTx(tx),
-        authorUserId:
-          actor.role === 'admin'
-            ? (existingIdOrNull(tx, users, item.authorUserId) ?? actor.id)
-            : actor.id,
+        authorUserId: isMgmt
+          ? (existingIdOrNull(tx, users, item.authorUserId) ?? actor.id)
+          : actor.id,
         subject: item.subject.trim(),
         category: item.category,
         priority: item.priority,
-        status:
-          actor.role === 'admin'
+        status: isMgmt
+          ? item.status
+          : item.status === 'resolved' || item.status === 'closed'
             ? item.status
-            : item.status === 'resolved' || item.status === 'closed'
-              ? item.status
-              : 'open',
+            : 'open',
         createdAt: item.createdAt ?? nowIso,
         updatedAt: item.updatedAt ?? nowIso,
       })
@@ -713,10 +729,9 @@ function importTicketItemsInTx(
         .values({
           id: msg.id ?? randomUUID(),
           ticketId,
-          authorUserId:
-            actor.role === 'admin' ? existingIdOrNull(tx, users, msg.authorUserId) : actor.id,
-          authorName: actor.role === 'admin' ? msg.authorName?.trim() || actor.name : actor.name,
-          authorRole: actor.role === 'admin' ? msg.authorRole?.trim() || actor.role : actor.role,
+          authorUserId: isMgmt ? existingIdOrNull(tx, users, msg.authorUserId) : actor.id,
+          authorName: isMgmt ? msg.authorName?.trim() || actor.name : actor.name,
+          authorRole: isMgmt ? msg.authorRole?.trim() || actor.role : actor.role,
           body: msg.body.trim(),
           createdAt: msg.createdAt ?? nowIso,
         })
@@ -771,8 +786,9 @@ export function importEntityEnvelope(
     'Invalid import envelope',
   )
   const nowIso = nowUtcIso()
+  const isMgmt = isManagementRole(actor.role)
   const needsLecturerHash =
-    actor.role === 'admin' && (envelope.entity === 'lecturers' || envelope.entity === 'bundle')
+    isMgmt && (envelope.entity === 'lecturers' || envelope.entity === 'bundle')
   const fallbackPasswordHash = needsLecturerHash
     ? Bun.password.hashSync('ChangeMe-Luminovia2027!', { algorithm: 'argon2id' })
     : ''
@@ -782,8 +798,8 @@ export function importEntityEnvelope(
       const details: Record<string, number> = {}
       switch (envelope.entity) {
         case 'wiki': {
-          if (actor.role !== 'admin')
-            throw new DaoError(403, 'FORBIDDEN', 'Only admins can import wiki articles')
+          if (!isMgmt)
+            throw new DaoError(403, 'FORBIDDEN', 'Only management can import wiki articles')
           details.wiki = importWikiItemsInTx(
             tx,
             extractEntityItems(envelope.items, envelope.data, 'wiki'),
@@ -792,8 +808,7 @@ export function importEntityEnvelope(
           break
         }
         case 'companies': {
-          if (actor.role !== 'admin')
-            throw new DaoError(403, 'FORBIDDEN', 'Only admins can import companies')
+          if (!isMgmt) throw new DaoError(403, 'FORBIDDEN', 'Only management can import companies')
           details.companies = importCompanyItemsInTx(
             tx,
             extractEntityItems(envelope.items, envelope.data, 'companies'),
@@ -802,8 +817,7 @@ export function importEntityEnvelope(
           break
         }
         case 'lecturers': {
-          if (actor.role !== 'admin')
-            throw new DaoError(403, 'FORBIDDEN', 'Only admins can import lecturers')
+          if (!isMgmt) throw new DaoError(403, 'FORBIDDEN', 'Only management can import lecturers')
           details.lecturers = importLecturerItemsInTx(
             tx,
             extractEntityItems(envelope.items, envelope.data, 'lecturers'),
@@ -882,24 +896,27 @@ export function importEntityEnvelope(
             )
           }
           const d = envelope.data
-          if (actor.role === 'admin' && Array.isArray(d.companies))
+          if (isMgmt && Array.isArray(d.companies))
             details.companies = importCompanyItemsInTx(tx, d.companies, nowIso)
-          if (actor.role === 'admin' && Array.isArray(d.lecturers))
+          if (isMgmt && Array.isArray(d.lecturers))
             details.lecturers = importLecturerItemsInTx(
               tx,
               d.lecturers,
               fallbackPasswordHash,
               nowIso,
             )
-          if (actor.role === 'admin' && Array.isArray(d.wiki))
+          if (isMgmt && Array.isArray(d.wiki))
             details.wiki = importWikiItemsInTx(tx, d.wiki, nowIso)
-          if ((actor.role === 'admin' || actor.role === 'company') && Array.isArray(d.templates))
+          if ((isMgmt || actor.role === 'company') && Array.isArray(d.templates))
             details.templates = importTemplateItemsInTx(tx, actor, d.templates)
-          if ((actor.role === 'admin' || actor.role === 'company') && Array.isArray(d.courses))
+          if ((isMgmt || actor.role === 'company') && Array.isArray(d.courses))
             details.courses = importCourseItemsInTx(tx, actor, d.courses)
-          if ((actor.role === 'admin' || actor.role === 'lecturer') && Array.isArray(d.invoices))
+          if (
+            (isMgmt || actor.role === 'lecturer' || actor.isLecturer) &&
+            Array.isArray(d.invoices)
+          )
             details.invoices = importInvoiceItemsInTx(tx, actor, d.invoices, nowIso)
-          if ((actor.role === 'admin' || actor.role === 'company') && Array.isArray(d.ratings))
+          if ((isMgmt || actor.role === 'company') && Array.isArray(d.ratings))
             details.ratings = importRatingItemsInTx(tx, actor, d.ratings, nowIso)
           if (Array.isArray(d.tickets))
             details.tickets = importTicketItemsInTx(tx, actor, d.tickets, nowIso)

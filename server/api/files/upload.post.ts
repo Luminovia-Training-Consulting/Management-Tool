@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, unlinkSync, writeFileSync } from 'node:fs'
 import { extname, join } from 'node:path'
-import { fileCategorySchema } from '../../../shared/schemas/common'
+import { fileCategorySchema, isManagementRole } from '../../../shared/schemas/common'
 import { createFileRecord } from '../../dao/files.dao'
 import {
   assertPathInsideDir,
@@ -122,7 +122,9 @@ export default defineEventHandler(async (event) => {
 
     const label = readPartText(parts, 'label')?.slice(0, 160)
     const courseId = readPartText(parts, 'courseId')
-    const ownerUserId = actor.role === 'admin' ? readPartText(parts, 'ownerUserId') : undefined
+    const ownerUserId = isManagementRole(actor.role)
+      ? readPartText(parts, 'ownerUserId')
+      : undefined
 
     const filesDir = getSafeFilesDir()
     const storedName = `${randomUUID()}${safeExt}`

@@ -21,7 +21,7 @@ interface FinanceSummary {
 }
 
 const { locale, t } = useLocale()
-const { user, isAdmin, isLecturer, isCompany } = useAuthSession()
+const { user, isManagement, isLecturer, isCompany } = useAuthSession()
 
 const courses = ref<CourseItem[]>([])
 const summary = ref<FinanceSummary | null>(null)
@@ -73,7 +73,7 @@ const kpis = computed(() => {
     s?.avgRating !== null && s?.avgRating !== undefined ? `${s.avgRating.toFixed(1)} / 5` : '–'
   const allYearsLabel = t('finance.allYears')
 
-  if (isAdmin.value) {
+  if (isManagement.value) {
     return [
       {
         label: t('dashboard.activeCourses'),
@@ -184,7 +184,7 @@ const kpis = computed(() => {
 })
 
 const quickLinks = computed(() => {
-  if (isAdmin.value) {
+  if (isManagement.value) {
     return [
       {
         to: '/courses',
@@ -276,7 +276,7 @@ function handleEditFromDetail() {
     >
       <template #actions>
         <UButton
-          v-if="isAdmin || isCompany"
+          v-if="isManagement || isCompany"
           to="/courses?new=1"
           class="btn-brand-gradient"
           icon="i-lucide-plus"

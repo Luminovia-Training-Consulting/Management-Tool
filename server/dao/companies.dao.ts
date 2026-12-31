@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, asc, count, desc, eq, inArray, notInArray } from 'drizzle-orm'
+import { and, asc, count, desc, eq, inArray, notInArray, or } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import {
@@ -22,15 +22,17 @@ import type {
   CreateCompanyInput,
   UpdateCompanyInput,
 } from '../../shared/schemas/auth'
+import { isManagementRole } from '../../shared/schemas/common'
 import type { LuminoviaTone } from '../../shared/schemas/common'
 import { nowUtcIso } from '../../shared/utils/dates'
 import {
   DaoError,
   enqueueEmailsInTx,
-  getActiveAdminEmailsInTx,
+  getActiveManagementEmailsInTx,
   insertAuditLogInTx,
   isSqliteUniqueError,
   requireAdmin,
+  requireManagement,
 } from './audit.dao'
 import type { SessionActor } from './audit.dao'
 
@@ -90,7 +92,7 @@ export function mapCompanyDto(
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   }
-  if (actor.role === 'admin' || actor.role === 'company') {
+  if (isManagementRole(actor.role) || actor.role === 'company') {
     dto.blockedLecturerIds = blockedLecturerIds
   }
   return dto
@@ -99,7 +101,7 @@ export function mapCompanyDto(
 export function listCompanies(actor: SessionActor, db: AppDatabase = getDb().db): CompanyDto[] {
   let rows: CompanyRow[] = []
 
-  if (actor.role === 'admin') {
+  if (isManagementRole(actor.role)) {
     rows = db.select().from(companies).orderBy(asc(companies.name)).all()
   } else if (actor.role === 'company') {
     if (!actor.companyId) return []
@@ -134,7 +136,7 @@ export function listCompanies(actor: SessionActor, db: AppDatabase = getDb().db)
   }
 
   const blocksByCompany = new Map<string, string[]>()
-  if (actor.role === 'admin' || actor.role === 'company') {
+  if (isManagementRole(actor.role) || actor.role === 'company') {
     for (const b of db.select().from(companyLecturerBlocks).all()) {
       const list = blocksByCompany.get(b.companyId) ?? []
       list.push(b.lecturerId)
@@ -180,7 +182,7 @@ export function getCompanyById(
       ?.count ?? 0
 
   const blockedLecturerIds =
-    actor.role === 'admin' || actor.role === 'company'
+    isManagementRole(actor.role) || actor.role === 'company'
       ? db
           .select({ lecturerId: companyLecturerBlocks.lecturerId })
           .from(companyLecturerBlocks)
@@ -197,7 +199,7 @@ export function createCompany(
   input: CreateCompanyInput,
   db: AppDatabase = getDb().db,
 ): CompanyDto {
-  requireAdmin(actor)
+  requireManagement(actor)
   const normalizedCode = input.code.trim().toUpperCase()
 
   try {
@@ -285,7 +287,9 @@ export function updateCompany(
         }
 
         const nextCode =
-          actor.role === 'admin' && input.code ? input.code.trim().toUpperCase() : existing.code
+          isManagementRole(actor.role) && input.code
+            ? input.code.trim().toUpperCase()
+            : existing.code
         if (nextCode !== existing.code) {
           const conflict = tx
             .select({ id: companies.id })
@@ -302,9 +306,11 @@ export function updateCompany(
           .update(companies)
           .set({
             code: nextCode,
-            name: actor.role === 'admin' && input.name ? input.name.trim() : existing.name,
+            name: isManagementRole(actor.role) && input.name ? input.name.trim() : existing.name,
             labelTone:
-              actor.role === 'admin' && input.labelTone ? input.labelTone : existing.labelTone,
+              isManagementRole(actor.role) && input.labelTone
+                ? input.labelTone
+                : existing.labelTone,
             contactPerson: input.contactPerson
               ? input.contactPerson.trim()
               : existing.contactPerson,
@@ -369,7 +375,7 @@ export function updateCompanyStatus(
   isActive: boolean,
   db: AppDatabase = getDb().db,
 ): CompanyDto {
-  requireAdmin(actor)
+  requireManagement(actor)
   return db.transaction(
     (tx) => {
       const existing = tx.select().from(companies).where(eq(companies.id, companyId)).get()
@@ -570,7 +576,12 @@ export function blockLecturerForCompany(
       const lecturer = tx
         .select()
         .from(users)
-        .where(and(eq(users.id, input.lecturerId), eq(users.role, 'lecturer')))
+        .where(
+          and(
+            eq(users.id, input.lecturerId),
+            or(eq(users.role, 'lecturer'), eq(users.isLecturer, true)),
+          ),
+        )
         .get()
       if (!lecturer) {
         throw new DaoError(404, 'LECTURER_NOT_FOUND', 'Lecturer not found')
@@ -631,10 +642,10 @@ export function blockLecturerForCompany(
         nowIso,
       })
 
-      const adminEmails = getActiveAdminEmailsInTx(tx)
+      const managementEmails = getActiveManagementEmailsInTx(tx)
       enqueueEmailsInTx(
         tx,
-        adminEmails,
+        managementEmails,
         `[Luminovia] Dozent gesperrt: ${lecturer.name} (${company.name})`,
         `Unternehmen: ${company.name}\nDozent: ${lecturer.name} (${lecturer.email})\nDurchgeführt von: ${actor.name} (${actor.email})\nGrund: ${reason || 'Nicht angegeben'}\n\nDer Dozent sieht ab sofort keine offenen Kurse dieses Unternehmens mehr.`,
         undefined,

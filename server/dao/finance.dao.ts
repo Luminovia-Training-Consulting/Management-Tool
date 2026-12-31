@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, desc, eq } from 'drizzle-orm'
+import { and, desc, eq, ne, or } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import { companies, courses, files, invoices, ratings, users } from '../db/schema'
@@ -10,8 +10,10 @@ import type {
   UpdateInvoiceInput,
   UpdateInvoiceStatusInput,
 } from '../../shared/schemas/finance'
+import { isManagementRole } from '../../shared/schemas/common'
 import type { LuminoviaTone } from '../../shared/schemas/common'
 import {
+  daysBetweenBerlinDates,
   formatBerlinDate,
   nowUtcIso,
   STANDARD_WORKING_DAYS_PER_YEAR,
@@ -20,14 +22,25 @@ import {
   DaoError,
   enqueueEmailInTx,
   enqueueEmailsInTx,
-  getActiveAdminEmailsInTx,
+  getActiveManagementEmailsInTx,
   insertAuditLogInTx,
   requireAdmin,
+  requireManagement,
 } from './audit.dao'
 import type { SessionActor } from './audit.dao'
 
 export { createRating, deleteRating, listRatings, updateRating } from './ratings.dao'
 export type { RatingDto } from './ratings.dao'
+
+export type InvoiceUrgency =
+  | 'paid'
+  | 'rejected'
+  | 'overdue'
+  | 'immediate'
+  | 'very_important'
+  | 'due_soon'
+  | 'important'
+  | 'normal'
 
 export interface InvoiceDto {
   id: string
@@ -44,6 +57,8 @@ export interface InvoiceDto {
   amountCents: number
   status: InvoiceStatus
   notes: string
+  dueDate: string | null
+  urgency: InvoiceUrgency
   paidAt: string | null
   paidByUserId: string | null
   createdAt: string
@@ -142,6 +157,23 @@ export type FinanceSummaryDto =
   | LecturerFinanceSummaryDto
   | CompanyFinanceSummaryDto
 
+export function computeInvoiceUrgency(
+  status: InvoiceStatus,
+  dueDate: string | null,
+  todayBerlin: string = formatBerlinDate(),
+): InvoiceUrgency {
+  if (status === 'paid') return 'paid'
+  if (status === 'rejected') return 'rejected'
+  if (!dueDate) return 'normal'
+  const days = daysBetweenBerlinDates(todayBerlin, dueDate)
+  if (days < 0) return 'overdue'
+  if (days <= 1) return 'immediate'
+  if (days <= 3) return 'very_important'
+  if (days <= 7) return 'due_soon'
+  if (days <= 14) return 'important'
+  return 'normal'
+}
+
 function avgStars(list: number[]): number | null {
   if (list.length === 0) return null
   return Math.round((list.reduce((a, b) => a + b, 0) / list.length) * 10) / 10
@@ -157,9 +189,11 @@ function buildInvoiceDto(
   userMap: Map<string, { name: string; email: string; avatarFileId: string | null }>,
   courseMap: Map<string, { courseCode: string; title: string }>,
   fileMap: Map<string, string>,
+  todayBerlin: string,
 ): InvoiceDto {
   const lec = userMap.get(row.lecturerId)
   const course = row.courseId ? courseMap.get(row.courseId) : undefined
+  const dueDate = row.dueDate ?? null
   return {
     id: row.id,
     invoiceNumber: row.invoiceNumber,
@@ -175,6 +209,8 @@ function buildInvoiceDto(
     amountCents: row.amountCents,
     status: row.status,
     notes: row.notes,
+    dueDate,
+    urgency: computeInvoiceUrgency(row.status, dueDate, todayBerlin),
     paidAt: row.paidAt,
     paidByUserId: row.paidByUserId,
     createdAt: row.createdAt,
@@ -205,6 +241,7 @@ function loadInvoiceDtoInTx(
         .where(eq(files.id, row.fileId))
         .get()
     : undefined
+  const dueDate = row.dueDate ?? null
   return {
     id: row.id,
     invoiceNumber: row.invoiceNumber,
@@ -220,6 +257,8 @@ function loadInvoiceDtoInTx(
     amountCents: row.amountCents,
     status: row.status,
     notes: row.notes,
+    dueDate,
+    urgency: computeInvoiceUrgency(row.status, dueDate),
     paidAt: row.paidAt,
     paidByUserId: row.paidByUserId,
     createdAt: row.createdAt,
@@ -227,13 +266,17 @@ function loadInvoiceDtoInTx(
   }
 }
 
-export function listInvoices(actor: SessionActor, db: AppDatabase = getDb().db): InvoiceDto[] {
+export function listInvoices(
+  actor: SessionActor,
+  db: AppDatabase = getDb().db,
+  scope?: 'platform' | 'personal',
+): InvoiceDto[] {
   if (actor.role === 'company') {
     throw new DaoError(403, 'FORBIDDEN', 'Companies cannot access lecturer payout invoices')
   }
 
   const rows =
-    actor.role === 'admin'
+    isManagementRole(actor.role) && scope !== 'personal'
       ? db.select().from(invoices).orderBy(desc(invoices.createdAt)).all()
       : db
           .select()
@@ -269,8 +312,12 @@ export function listInvoices(actor: SessionActor, db: AppDatabase = getDb().db):
       .map((f) => [f.id, f.originalName]),
   )
 
-  return rows.map((row) => buildInvoiceDto(row, userMap, courseMap, fileMap))
+  const todayBerlin = formatBerlinDate()
+  return rows.map((row) => buildInvoiceDto(row, userMap, courseMap, fileMap, todayBerlin))
 }
+
+const ALREADY_INVOICED_MSG =
+  'Für diesen Kurs existiert bereits eine Rechnung. Bitte lösche zuerst die bestehende Rechnung, um eine neue hochzuladen.'
 
 export function createInvoice(
   actor: SessionActor,
@@ -281,14 +328,20 @@ export function createInvoice(
   if (actor.role === 'company') {
     throw new DaoError(403, 'FORBIDDEN', 'Companies cannot submit lecturer invoices')
   }
-  const lecturerId = actor.role === 'admin' && lecturerIdOverride ? lecturerIdOverride : actor.id
+  const isMgmt = isManagementRole(actor.role)
+  if (!isMgmt && actor.role !== 'lecturer' && !actor.isLecturer) {
+    throw new DaoError(403, 'FORBIDDEN', 'Only lecturers can submit payout invoices')
+  }
+  const lecturerId = isMgmt && lecturerIdOverride ? lecturerIdOverride : actor.id
 
   return db.transaction(
     (tx) => {
       const lecturer = tx
         .select({ id: users.id })
         .from(users)
-        .where(and(eq(users.id, lecturerId), eq(users.role, 'lecturer')))
+        .where(
+          and(eq(users.id, lecturerId), or(eq(users.role, 'lecturer'), eq(users.isLecturer, true))),
+        )
         .get()
       if (!lecturer) {
         throw new DaoError(404, 'LECTURER_NOT_FOUND', 'Lecturer not found')
@@ -303,8 +356,16 @@ export function createInvoice(
         if (!course) {
           throw new DaoError(404, 'COURSE_NOT_FOUND', 'Linked course not found')
         }
-        if (actor.role === 'lecturer' && course.lecturerId !== actor.id) {
+        if (!isMgmt && course.lecturerId !== actor.id) {
           throw new DaoError(403, 'FORBIDDEN', 'You can only invoice courses assigned to you')
+        }
+        const existingForCourse = tx
+          .select({ id: invoices.id })
+          .from(invoices)
+          .where(eq(invoices.courseId, input.courseId))
+          .get()
+        if (existingForCourse) {
+          throw new DaoError(409, 'COURSE_ALREADY_INVOICED', ALREADY_INVOICED_MSG)
         }
       }
 
@@ -317,7 +378,7 @@ export function createInvoice(
         if (!file) {
           throw new DaoError(404, 'FILE_NOT_FOUND', 'Attached invoice file not found')
         }
-        if (actor.role === 'lecturer' && file.ownerUserId !== actor.id) {
+        if (!isMgmt && file.ownerUserId !== actor.id) {
           throw new DaoError(403, 'FORBIDDEN', 'You can only attach your own invoice file')
         }
       }
@@ -335,6 +396,7 @@ export function createInvoice(
           amountCents: input.amountCents,
           status: 'open',
           notes: input.notes.trim(),
+          dueDate: input.dueDate ?? null,
           paidAt: null,
           paidByUserId: null,
           createdAt: nowIso,
@@ -353,17 +415,22 @@ export function createInvoice(
         entityType: 'invoice',
         entityId: id,
         summary: `Submitted invoice ${row.invoiceNumber} (${row.amountCents} cents)`,
-        details: { lecturerId, courseId: row.courseId, amountCents: row.amountCents },
+        details: {
+          lecturerId,
+          courseId: row.courseId,
+          amountCents: row.amountCents,
+          dueDate: row.dueDate,
+        },
         nowIso,
       })
 
       const dto = loadInvoiceDtoInTx(tx, row)
-      const adminEmails = getActiveAdminEmailsInTx(tx)
+      const managementEmails = getActiveManagementEmailsInTx(tx)
       enqueueEmailsInTx(
         tx,
-        adminEmails,
+        managementEmails,
         `[Luminovia] Neue Rechnung eingereicht: ${row.invoiceNumber}`,
-        `Dozent: ${dto.lecturerName} (${dto.lecturerEmail})\nRechnungsnummer: ${row.invoiceNumber}\nBetrag: ${(row.amountCents / 100).toFixed(2)} EUR${dto.courseTitle ? `\nKurs: ${dto.courseTitle} (${dto.courseCode})` : ''}`,
+        `Dozent: ${dto.lecturerName} (${dto.lecturerEmail})\nRechnungsnummer: ${row.invoiceNumber}\nBetrag: ${(row.amountCents / 100).toFixed(2)} EUR${dto.dueDate ? `\nFällig bis: ${dto.dueDate}` : ''}${dto.courseTitle ? `\nKurs: ${dto.courseTitle} (${dto.courseCode})` : ''}`,
         undefined,
         nowIso,
       )
@@ -380,7 +447,7 @@ export function updateInvoiceStatus(
   input: UpdateInvoiceStatusInput,
   db: AppDatabase = getDb().db,
 ): InvoiceDto {
-  requireAdmin(actor)
+  requireManagement(actor)
 
   return db.transaction(
     (tx) => {
@@ -442,7 +509,7 @@ export function updateInvoiceByAdmin(
   input: UpdateInvoiceInput,
   db: AppDatabase = getDb().db,
 ): InvoiceDto {
-  requireAdmin(actor)
+  requireManagement(actor)
 
   return db.transaction(
     (tx) => {
@@ -460,6 +527,14 @@ export function updateInvoiceByAdmin(
           .get()
         if (!course) {
           throw new DaoError(404, 'COURSE_NOT_FOUND', 'Linked course not found')
+        }
+        const duplicateForCourse = tx
+          .select({ id: invoices.id })
+          .from(invoices)
+          .where(and(eq(invoices.courseId, nextCourseId), ne(invoices.id, invoiceId)))
+          .get()
+        if (duplicateForCourse) {
+          throw new DaoError(409, 'COURSE_ALREADY_INVOICED', ALREADY_INVOICED_MSG)
         }
       }
 
@@ -485,6 +560,7 @@ export function updateInvoiceByAdmin(
             input.invoiceNumber !== undefined ? input.invoiceNumber.trim() : existing.invoiceNumber,
           amountCents: input.amountCents !== undefined ? input.amountCents : existing.amountCents,
           courseId: nextCourseId,
+          dueDate: input.dueDate !== undefined ? input.dueDate : existing.dueDate,
           status: nextStatus,
           notes: input.notes !== undefined ? input.notes.trim() : existing.notes,
           paidAt,
@@ -509,6 +585,7 @@ export function updateInvoiceByAdmin(
           invoiceNumber: updated.invoiceNumber,
           amountCents: updated.amountCents,
           courseId: updated.courseId,
+          dueDate: updated.dueDate,
           status: updated.status,
           fields: Object.keys(input),
         },
@@ -586,6 +663,7 @@ export function getFinanceSummary(
   actor: SessionActor,
   year?: number,
   db: AppDatabase = getDb().db,
+  scope?: 'platform' | 'personal',
 ): FinanceSummaryDto {
   const yearPrefix = year ? `${year}-` : null
   const allCourses = db
@@ -600,7 +678,7 @@ export function getFinanceSummary(
     .filter((inv) => !yearPrefix || inv.createdAt.startsWith(yearPrefix))
   const allRatings = db.select().from(ratings).all()
 
-  if (actor.role === 'admin') {
+  if (isManagementRole(actor.role) && scope !== 'personal') {
     const billable = allCourses.filter((c) => c.status === 'assigned' || c.status === 'completed')
     const nonCancelled = allCourses.filter((c) => c.status !== 'cancelled')
     const totalRevenueCents = billable.reduce((s, c) => s + c.companyPriceCents, 0)
@@ -608,7 +686,11 @@ export function getFinanceSummary(
     const openInvs = allInvoices.filter((i) => i.status === 'open')
     const paidInvs = allInvoices.filter((i) => i.status === 'paid')
 
-    const lecturers = db.select().from(users).where(eq(users.role, 'lecturer')).all()
+    const lecturers = db
+      .select()
+      .from(users)
+      .where(or(eq(users.role, 'lecturer'), eq(users.isLecturer, true)))
+      .all()
     const perLecturer = lecturers.map((lec) => {
       const lecCourses = billable.filter((c) => c.lecturerId === lec.id)
       const taughtDays = lecCourses.reduce((s, c) => s + c.totalDays, 0)
@@ -690,7 +772,7 @@ export function getFinanceSummary(
     }
   }
 
-  if (actor.role === 'lecturer') {
+  if (actor.role === 'lecturer' || (isManagementRole(actor.role) && scope === 'personal')) {
     const ownCourses = allCourses.filter((c) => c.lecturerId === actor.id)
     const billable = ownCourses.filter((c) => c.status === 'assigned' || c.status === 'completed')
     const ownInvs = allInvoices.filter((i) => i.lecturerId === actor.id)

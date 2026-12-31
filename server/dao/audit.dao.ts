@@ -4,6 +4,7 @@ import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import { auditLogs, companies, jobs, notifications, users } from '../db/schema'
 import type { AuditLogRow, JobRow } from '../db/schema'
+import { isManagementRole } from '../../shared/schemas/common'
 import type { UserRole } from '../../shared/schemas/common'
 import type { NotificationCategory } from '../../shared/schemas/notifications'
 import { nowUtcIso } from '../../shared/utils/dates'
@@ -17,6 +18,8 @@ export interface SessionActor {
   name: string
   role: UserRole
   companyId: string | null
+  isLecturer?: boolean
+  canBookCourses?: boolean
 }
 
 export class DaoError extends Error {
@@ -54,11 +57,17 @@ export interface AuditLogDto {
   createdAt: string
 }
 
+export interface EmailAttachmentRef {
+  fileId: string
+  filename?: string
+}
+
 export interface EmailOutboxInput {
   to: string
   subject: string
   text: string
   html?: string
+  attachments?: EmailAttachmentRef[]
   runAfterIso?: string
   nowIso?: string
   category?: NotificationCategory
@@ -78,6 +87,12 @@ export function safeJsonParse<T>(raw: string, fallback: T): T {
 export function requireAdmin(actor: SessionActor): void {
   if (actor.role !== 'admin') {
     throw new DaoError(403, 'FORBIDDEN', 'Admin privileges are required for this action')
+  }
+}
+
+export function requireManagement(actor: SessionActor): void {
+  if (!isManagementRole(actor.role)) {
+    throw new DaoError(403, 'FORBIDDEN', 'Management privileges are required for this action')
   }
 }
 
@@ -237,6 +252,9 @@ export function enqueueEmailInTx(tx: DbOrTx, input: EmailOutboxInput): JobRow {
         subject: input.subject,
         text: input.text,
         html: input.html,
+        ...(input.attachments && input.attachments.length > 0
+          ? { attachments: input.attachments }
+          : {}),
       }),
       status: 'pending',
       attempts: 0,
@@ -268,7 +286,12 @@ export function enqueueEmailsInTx(
   text: string,
   html?: string,
   nowIso?: string,
-  options?: { category?: NotificationCategory; link?: string; skipInApp?: boolean },
+  options?: {
+    category?: NotificationCategory
+    link?: string
+    skipInApp?: boolean
+    attachments?: EmailAttachmentRef[]
+  },
 ): number {
   const seen = new Set<string>()
   const notifiedUserIds = new Set<string>()
@@ -286,6 +309,7 @@ export function enqueueEmailsInTx(
       subject,
       text,
       html,
+      attachments: options?.attachments,
       nowIso: ts,
       category: options?.category,
       link: options?.link,
@@ -306,12 +330,21 @@ export function getActiveAdminEmailsInTx(tx: DbOrTx): string[] {
     .map((row) => row.email)
 }
 
+export function getActiveManagementEmailsInTx(tx: DbOrTx): string[] {
+  return tx
+    .select({ email: users.email })
+    .from(users)
+    .where(and(inArray(users.role, ['admin', 'manager']), eq(users.isActive, true)))
+    .all()
+    .map((row) => row.email)
+}
+
 export function listAuditLogs(
   actor: SessionActor,
   limit = 100,
   db: AppDatabase = getDb().db,
 ): AuditLogDto[] {
-  requireAdmin(actor)
+  requireManagement(actor)
   const boundedLimit = Math.max(1, Math.min(1000, Math.floor(limit)))
   const rows = db
     .select()

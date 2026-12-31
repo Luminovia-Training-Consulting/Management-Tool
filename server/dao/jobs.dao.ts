@@ -5,7 +5,13 @@ import type { AppDatabase } from '../db/client'
 import { jobs } from '../db/schema'
 import type { JobRow } from '../db/schema'
 import { nowUtcIso } from '../../shared/utils/dates'
-import { DaoError, insertAuditLogInTx, requireAdmin, safeJsonParse } from './audit.dao'
+import {
+  DaoError,
+  insertAuditLogInTx,
+  requireAdmin,
+  requireManagement,
+  safeJsonParse,
+} from './audit.dao'
 import type { SessionActor } from './audit.dao'
 
 export interface EnqueueJobInput {
@@ -211,7 +217,7 @@ export function retryJobByAdmin(
   jobId: string,
   db: AppDatabase = getDb().db,
 ): JobDto {
-  requireAdmin(actor)
+  requireManagement(actor)
   return db.transaction(
     (tx) => {
       const existing = requireJob(tx, jobId)

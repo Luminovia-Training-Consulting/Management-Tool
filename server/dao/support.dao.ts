@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, asc, desc, eq, like } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, like } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import { supportMessages, supportTickets, users, wikiArticles } from '../db/schema'
@@ -14,15 +14,17 @@ import type {
   WikiArticleInput,
   WikiCategory,
 } from '../../shared/schemas/support'
+import { isManagementRole } from '../../shared/schemas/common'
 import type { LuminoviaTone } from '../../shared/schemas/common'
 import { nowUtcIso } from '../../shared/utils/dates'
 import {
   DaoError,
   enqueueEmailInTx,
   enqueueEmailsInTx,
-  getActiveAdminEmailsInTx,
+  getActiveManagementEmailsInTx,
   insertAuditLogInTx,
   requireAdmin,
+  requireManagement,
 } from './audit.dao'
 import type { DbOrTx, SessionActor } from './audit.dao'
 
@@ -45,6 +47,9 @@ export interface SupportTicketDto {
   authorEmail: string
   authorRole: string
   authorAvatarFileId: string | null
+  assignedToUserId: string | null
+  assignedToName: string | null
+  assignedToAvatarFileId: string | null
   subject: string
   category: TicketCategory
   priority: TicketPriority
@@ -126,7 +131,9 @@ function mapTicketDto(
   messageCount: number,
   messages?: SupportMessageRow[],
   avatarMap?: Map<string, string | null>,
+  assignedTo?: { name: string; avatarFileId?: string | null } | null,
 ): SupportTicketDto {
+  const assignedToUserId = row.assignedToUserId ?? null
   const dto: SupportTicketDto = {
     id: row.id,
     ticketCode: row.ticketCode,
@@ -135,6 +142,11 @@ function mapTicketDto(
     authorEmail: author?.email ?? '',
     authorRole: author?.role ?? 'unknown',
     authorAvatarFileId: author?.avatarFileId ?? avatarMap?.get(row.authorUserId) ?? null,
+    assignedToUserId,
+    assignedToName: assignedTo?.name ?? null,
+    assignedToAvatarFileId:
+      assignedTo?.avatarFileId ??
+      (assignedToUserId ? (avatarMap?.get(assignedToUserId) ?? null) : null),
     subject: row.subject,
     category: row.category,
     priority: row.priority,
@@ -147,6 +159,19 @@ function mapTicketDto(
     dto.messages = messages.map((m) => mapMessageDto(m, avatarMap))
   }
   return dto
+}
+
+function loadAssigneeInTx(
+  tx: DbOrTx,
+  assignedToUserId: string | null | undefined,
+): { name: string; avatarFileId: string | null } | null {
+  if (!assignedToUserId) return null
+  const row = tx
+    .select({ name: users.name, avatarFileId: users.avatarFileId })
+    .from(users)
+    .where(eq(users.id, assignedToUserId))
+    .get()
+  return row ? { name: row.name, avatarFileId: row.avatarFileId ?? null } : null
 }
 
 function mapWikiDto(row: WikiArticleRow): WikiArticleDto {
@@ -169,11 +194,14 @@ function mapWikiDto(row: WikiArticleRow): WikiArticleDto {
 export function listTickets(actor: SessionActor, db: AppDatabase = getDb().db): SupportTicketDto[] {
   const rows = db.query.supportTickets
     .findMany({
-      where: actor.role === 'admin' ? undefined : eq(supportTickets.authorUserId, actor.id),
+      where: isManagementRole(actor.role) ? undefined : eq(supportTickets.authorUserId, actor.id),
       orderBy: [desc(supportTickets.updatedAt)],
       with: {
         author: {
           columns: { name: true, email: true, role: true, avatarFileId: true },
+        },
+        assignedTo: {
+          columns: { name: true, avatarFileId: true },
         },
         messages: {
           columns: { id: true },
@@ -182,7 +210,16 @@ export function listTickets(actor: SessionActor, db: AppDatabase = getDb().db): 
     })
     .sync()
 
-  return rows.map((row) => mapTicketDto(row, row.author ?? undefined, row.messages.length))
+  return rows.map((row) =>
+    mapTicketDto(
+      row,
+      row.author ?? undefined,
+      row.messages.length,
+      undefined,
+      undefined,
+      row.assignedTo ?? null,
+    ),
+  )
 }
 
 export function getTicketById(
@@ -197,6 +234,9 @@ export function getTicketById(
         author: {
           columns: { name: true, email: true, role: true, avatarFileId: true },
         },
+        assignedTo: {
+          columns: { name: true, avatarFileId: true },
+        },
         messages: {
           orderBy: [asc(supportMessages.createdAt)],
         },
@@ -207,7 +247,7 @@ export function getTicketById(
   if (!row) {
     throw new DaoError(404, 'TICKET_NOT_FOUND', 'Support ticket not found')
   }
-  if (actor.role !== 'admin' && row.authorUserId !== actor.id) {
+  if (!isManagementRole(actor.role) && row.authorUserId !== actor.id) {
     throw new DaoError(403, 'FORBIDDEN', 'You can only view your own support tickets')
   }
 
@@ -217,6 +257,7 @@ export function getTicketById(
     row.messages.length,
     row.messages,
     getAvatarMap(db),
+    row.assignedTo ?? null,
   )
 }
 
@@ -237,6 +278,7 @@ export function createTicket(
           id,
           ticketCode,
           authorUserId: actor.id,
+          assignedToUserId: null,
           subject: input.subject.trim(),
           category: input.category,
           priority: input.priority,
@@ -265,10 +307,10 @@ export function createTicket(
         .returning()
         .get()
 
-      const adminEmails = getActiveAdminEmailsInTx(tx)
+      const managementEmails = getActiveManagementEmailsInTx(tx)
       enqueueEmailsInTx(
         tx,
-        adminEmails,
+        managementEmails,
         `[Luminovia Support] Neues Ticket ${ticketCode}: ${created.subject}`,
         `Von: ${actor.name} (${actor.email}, ${actor.role})\nKategorie: ${created.category}\nPriorität: ${created.priority}\n\n${input.body.trim()}`,
         undefined,
@@ -304,6 +346,7 @@ export function createTicket(
         firstMessage ? 1 : 0,
         firstMessage ? [firstMessage] : [],
         avatarMap,
+        null,
       )
     },
     { behavior: 'immediate' },
@@ -322,7 +365,8 @@ export function replyToTicket(
       if (!ticket) {
         throw new DaoError(404, 'TICKET_NOT_FOUND', 'Support ticket not found')
       }
-      if (actor.role !== 'admin' && ticket.authorUserId !== actor.id) {
+      const isMgmt = isManagementRole(actor.role)
+      if (!isMgmt && ticket.authorUserId !== actor.id) {
         throw new DaoError(403, 'FORBIDDEN', 'You can only reply to your own support tickets')
       }
 
@@ -340,7 +384,7 @@ export function replyToTicket(
         .run()
 
       const nextStatus: TicketStatus =
-        actor.role === 'admin' && ticket.status === 'open' ? 'in_progress' : ticket.status
+        isMgmt && ticket.status === 'open' ? 'in_progress' : ticket.status
 
       const updated = tx
         .update(supportTickets)
@@ -360,7 +404,7 @@ export function replyToTicket(
         .where(eq(users.id, ticket.authorUserId))
         .get()
 
-      if (actor.role === 'admin' && author) {
+      if (isMgmt && author) {
         enqueueEmailInTx(tx, {
           to: author.email,
           subject: `[Luminovia Support] Antwort auf Ticket ${ticket.ticketCode}: ${ticket.subject}`,
@@ -368,10 +412,10 @@ export function replyToTicket(
           nowIso,
         })
       } else {
-        const adminEmails = getActiveAdminEmailsInTx(tx)
+        const managementEmails = getActiveManagementEmailsInTx(tx)
         enqueueEmailsInTx(
           tx,
-          adminEmails,
+          managementEmails,
           `[Luminovia Support] Rückmeldung zu Ticket ${ticket.ticketCode}: ${ticket.subject}`,
           `Von: ${actor.name} (${actor.email})\n\n${input.body.trim()}`,
           undefined,
@@ -395,8 +439,16 @@ export function replyToTicket(
         .where(eq(supportMessages.ticketId, ticketId))
         .orderBy(asc(supportMessages.createdAt))
         .all()
+      const finalRow = updated ?? ticket
 
-      return mapTicketDto(updated ?? ticket, author, messages.length, messages, getAvatarMap(tx))
+      return mapTicketDto(
+        finalRow,
+        author,
+        messages.length,
+        messages,
+        getAvatarMap(tx),
+        loadAssigneeInTx(tx, finalRow.assignedToUserId),
+      )
     },
     { behavior: 'immediate' },
   )
@@ -414,18 +466,61 @@ export function updateTicketStatus(
       if (!ticket) {
         throw new DaoError(404, 'TICKET_NOT_FOUND', 'Support ticket not found')
       }
+      const isMgmt = isManagementRole(actor.role)
       const isMetadataEdit =
-        input.subject !== undefined || input.category !== undefined || input.priority !== undefined
+        input.subject !== undefined ||
+        input.category !== undefined ||
+        input.priority !== undefined ||
+        input.assignedToUserId !== undefined
 
-      if (actor.role !== 'admin') {
+      if (!isMgmt) {
         if (ticket.authorUserId !== actor.id) {
           throw new DaoError(403, 'FORBIDDEN', 'You can only update your own support tickets')
         }
         if (isMetadataEdit) {
-          throw new DaoError(403, 'FORBIDDEN', 'Only admins can edit ticket metadata')
+          throw new DaoError(403, 'FORBIDDEN', 'Only management can edit ticket metadata')
         }
         if (input.status !== 'resolved' && input.status !== 'closed') {
           throw new DaoError(403, 'FORBIDDEN', 'Users may only resolve or close their own tickets')
+        }
+      }
+
+      let nextAssignedToUserId: string | null = ticket.assignedToUserId
+      let assigneeUser:
+        | { id: string; name: string; email: string; avatarFileId: string | null }
+        | undefined
+      if (input.assignedToUserId !== undefined) {
+        if (input.assignedToUserId === null) {
+          nextAssignedToUserId = null
+        } else {
+          const foundAssignee = tx
+            .select({
+              id: users.id,
+              name: users.name,
+              email: users.email,
+              avatarFileId: users.avatarFileId,
+            })
+            .from(users)
+            .where(
+              and(
+                eq(users.id, input.assignedToUserId),
+                inArray(users.role, ['admin', 'manager']),
+                eq(users.isActive, true),
+              ),
+            )
+            .get()
+          if (!foundAssignee) {
+            throw new DaoError(
+              400,
+              'INVALID_ASSIGNEE',
+              'Tickets können nur aktiven Administratoren oder Managern zugewiesen werden.',
+            )
+          }
+          nextAssignedToUserId = foundAssignee.id
+          assigneeUser = {
+            ...foundAssignee,
+            avatarFileId: foundAssignee.avatarFileId ?? null,
+          }
         }
       }
 
@@ -442,6 +537,7 @@ export function updateTicketStatus(
           subject: nextSubject,
           category: nextCategory,
           priority: nextPriority,
+          assignedToUserId: nextAssignedToUserId,
           updatedAt: nowIso,
         })
         .where(eq(supportTickets.id, ticketId))
@@ -460,7 +556,7 @@ export function updateTicketStatus(
         .get()
 
       if (input.status !== undefined) {
-        if (actor.role === 'admin' && author) {
+        if (isMgmt && author) {
           enqueueEmailInTx(tx, {
             to: author.email,
             subject: `[Luminovia Support] Ticket ${ticket.ticketCode} Status: ${nextStatus}`,
@@ -468,10 +564,10 @@ export function updateTicketStatus(
             nowIso,
           })
         } else {
-          const adminEmails = getActiveAdminEmailsInTx(tx)
+          const managementEmails = getActiveManagementEmailsInTx(tx)
           enqueueEmailsInTx(
             tx,
-            adminEmails,
+            managementEmails,
             `[Luminovia Support] Ticket ${ticket.ticketCode} Status: ${nextStatus}`,
             `${actor.name} hat den Status von Ticket ${ticket.ticketCode} auf "${nextStatus}" geändert.`,
             undefined,
@@ -480,21 +576,48 @@ export function updateTicketStatus(
         }
       }
 
+      const assignmentChanged =
+        input.assignedToUserId !== undefined && nextAssignedToUserId !== ticket.assignedToUserId
+      if (assignmentChanged && assigneeUser) {
+        enqueueEmailInTx(tx, {
+          to: assigneeUser.email,
+          subject: `[Luminovia Support] Ticket zugewiesen ${ticket.ticketCode}: ${nextSubject}`,
+          text: `Hallo ${assigneeUser.name},\n\ndas Support-Ticket ${ticket.ticketCode} ("${nextSubject}") wurde Ihnen von ${actor.name} zugewiesen.\nPriorität: ${nextPriority}\nStatus: ${nextStatus}`,
+          nowIso,
+          category: 'support',
+          link: '/support',
+        })
+      }
+
       insertAuditLogInTx(tx, {
         actor,
         action:
-          isMetadataEdit && input.status === undefined ? 'ticket.updated' : 'ticket.status_updated',
+          assignmentChanged && input.status === undefined
+            ? 'ticket.assigned'
+            : isMetadataEdit && input.status === undefined
+              ? 'ticket.updated'
+              : 'ticket.status_updated',
         entityType: 'support_ticket',
         entityId: ticketId,
-        summary: isMetadataEdit
-          ? `Updated ticket ${ticket.ticketCode}`
-          : `Updated ticket ${ticket.ticketCode} status to ${nextStatus}`,
+        summary: assignmentChanged
+          ? nextAssignedToUserId
+            ? `Assigned ticket ${ticket.ticketCode} to ${assigneeUser?.name ?? nextAssignedToUserId}`
+            : `Unassigned ticket ${ticket.ticketCode}`
+          : isMetadataEdit && input.status === undefined
+            ? `Updated ticket ${ticket.ticketCode}`
+            : `Updated ticket ${ticket.ticketCode} status to ${nextStatus}`,
         details: {
           previousStatus: ticket.status,
           nextStatus,
           ...(input.subject !== undefined ? { subject: nextSubject } : {}),
           ...(input.category !== undefined ? { category: nextCategory } : {}),
           ...(input.priority !== undefined ? { priority: nextPriority } : {}),
+          ...(input.assignedToUserId !== undefined
+            ? {
+                previousAssignedToUserId: ticket.assignedToUserId,
+                assignedToUserId: nextAssignedToUserId,
+              }
+            : {}),
         },
         nowIso,
       })
@@ -505,8 +628,16 @@ export function updateTicketStatus(
         .where(eq(supportMessages.ticketId, ticketId))
         .orderBy(asc(supportMessages.createdAt))
         .all()
+      const finalRow = updated ?? ticket
 
-      return mapTicketDto(updated ?? ticket, author, messages.length, messages, getAvatarMap(tx))
+      return mapTicketDto(
+        finalRow,
+        author,
+        messages.length,
+        messages,
+        getAvatarMap(tx),
+        assigneeUser ?? loadAssigneeInTx(tx, finalRow.assignedToUserId),
+      )
     },
     { behavior: 'immediate' },
   )
@@ -571,8 +702,16 @@ export function deleteTicketMessage(
         .where(eq(supportMessages.ticketId, ticketId))
         .orderBy(asc(supportMessages.createdAt))
         .all()
+      const finalRow = updated ?? ticket
 
-      return mapTicketDto(updated ?? ticket, author, messages.length, messages, getAvatarMap(tx))
+      return mapTicketDto(
+        finalRow,
+        author,
+        messages.length,
+        messages,
+        getAvatarMap(tx),
+        loadAssigneeInTx(tx, finalRow.assignedToUserId),
+      )
     },
     { behavior: 'immediate' },
   )
@@ -640,7 +779,7 @@ export function upsertWikiArticle(
   input: WikiArticleInput,
   db: AppDatabase = getDb().db,
 ): WikiArticleDto {
-  requireAdmin(actor)
+  requireManagement(actor)
 
   return db.transaction(
     (tx) => {

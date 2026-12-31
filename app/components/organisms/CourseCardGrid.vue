@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import type {
-  AccessType,
-  CoursePayoutMode,
-  CourseStatus,
-  LuminoviaTone,
+import {
+  LUMINOVIA_TONES,
+  type AccessType,
+  type CoursePayoutMode,
+  type CourseStatus,
+  type LuminoviaTone,
 } from '#shared/schemas/common'
 
 export interface CourseSessionItem {
@@ -31,6 +32,8 @@ export interface CourseItem {
   templateId: string | null
   title: string
   description: string
+  className?: string
+  labels?: string[]
   status: CourseStatus
   requiresExam: boolean
   requiresCertification: boolean
@@ -51,6 +54,7 @@ export interface CourseItem {
   lecturerPayoutValue?: number | null
   lecturerFeeCents?: number
   marginCents?: number
+  platformSharePercent?: number
   internalNotes?: string
   isOpenJob?: boolean
   hasConflict?: boolean
@@ -63,12 +67,14 @@ const props = withDefaults(
     emptyTitle?: string
     emptyDescription?: string
     showClaimHint?: boolean
+    labelTones?: Record<string, LuminoviaTone>
   }>(),
   {
     loading: false,
     emptyTitle: undefined,
     emptyDescription: undefined,
     showClaimHint: false,
+    labelTones: () => ({}),
   },
 )
 
@@ -77,11 +83,38 @@ const emit = defineEmits<{
 }>()
 
 const { locale, t } = useLocale()
-const { isAdmin, isCompany, isLecturer } = useAuthSession()
+const { isManagement, isCompany, isLecturer, isDualLecturer } = useAuthSession()
 
 function formatDateRange(start: string, end: string): string {
   if (!start) return ''
   return start === end ? start : `${start} – ${end}`
+}
+
+function resolveLabelTone(label: string): LuminoviaTone {
+  const mapped = props.labelTones[label] ?? props.labelTones[label.toLowerCase()]
+  if (mapped && LUMINOVIA_TONES.includes(mapped)) return mapped
+  let hash = 0
+  for (let i = 0; i < label.length; i += 1) {
+    hash = (hash * 31 + label.charCodeAt(i)) >>> 0
+  }
+  return LUMINOVIA_TONES[hash % LUMINOVIA_TONES.length] ?? 'blue'
+}
+
+function resolvePlatformSharePercent(course: CourseItem): number | null {
+  if (
+    typeof course.platformSharePercent === 'number' &&
+    Number.isFinite(course.platformSharePercent)
+  ) {
+    return Math.round(course.platformSharePercent)
+  }
+  if (
+    typeof course.companyPriceCents === 'number' &&
+    course.companyPriceCents > 0 &&
+    typeof course.marginCents === 'number'
+  ) {
+    return Math.round((course.marginCents / course.companyPriceCents) * 100)
+  }
+  return null
 }
 </script>
 
@@ -169,13 +202,24 @@ function formatDateRange(start: string, end: string): string {
           </p>
         </div>
 
-        <!-- Company pill + conflict indicator -->
-        <div class="flex flex-wrap items-center gap-2">
+        <!-- Company pill + className badge + conflict indicator -->
+        <div class="flex flex-wrap items-center gap-1.5">
           <CompanyToneBadge
             :name="course.companyName"
             :code="course.companyCode"
             :tone="course.companyTone"
           />
+          <span
+            v-if="course.className?.trim()"
+            class="lum-glass-pill font-mono-num inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold text-[var(--lum-fg)]"
+          >
+            <UIcon
+              name="i-lucide-users"
+              class="size-3 text-[var(--lum-primary)]"
+              aria-hidden="true"
+            />
+            <span>{{ locale === 'en' ? 'Class' : 'Klasse' }}: {{ course.className.trim() }}</span>
+          </span>
           <UBadge
             v-if="course.hasConflict"
             color="error"
@@ -186,6 +230,22 @@ function formatDateRange(start: string, end: string): string {
           >
             {{ locale === 'en' ? 'Conflict' : 'Konflikt' }}
           </UBadge>
+        </div>
+
+        <!-- Topic labels micro-pills -->
+        <div
+          v-if="course.labels && course.labels.length > 0"
+          class="flex flex-wrap items-center gap-1.5"
+        >
+          <span
+            v-for="lbl in course.labels"
+            :key="lbl"
+            :class="`tone-${resolveLabelTone(lbl)}`"
+            class="lum-pill-tone inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold"
+          >
+            <UIcon name="i-lucide-tag" class="size-2.5 shrink-0" aria-hidden="true" />
+            <span class="max-w-36 truncate">{{ lbl }}</span>
+          </span>
         </div>
 
         <!-- Dual meta sub-tiles -->
@@ -215,12 +275,30 @@ function formatDateRange(start: string, end: string): string {
                 {{ course.lecturerName ?? t('courses.unassigned') }}
               </span>
             </div>
-            <span
-              class="font-mono-num inline-flex w-fit items-center rounded-full bg-[var(--lum-surface-muted)] px-2 py-0.5 text-[10px] font-semibold text-[var(--lum-muted)]"
-            >
-              {{ course.sessions.length }}
-              {{ course.sessions.length === 1 ? 'Block' : locale === 'en' ? 'Blocks' : 'Blöcke' }}
-            </span>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span
+                v-if="isManagement"
+                class="inline-flex w-fit items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                :class="
+                  course.lecturerId
+                    ? 'bg-emerald-500/14 text-[var(--lum-success)]'
+                    : 'bg-amber-500/14 text-[var(--lum-warning)]'
+                "
+              >
+                <span
+                  class="size-1.5 rounded-full"
+                  :class="course.lecturerId ? 'bg-[var(--lum-success)]' : 'bg-[var(--lum-warning)]'"
+                  aria-hidden="true"
+                />
+                {{ course.lecturerId ? t('statuses.assigned') : t('statuses.open') }}
+              </span>
+              <span
+                class="font-mono-num inline-flex w-fit items-center rounded-full bg-[var(--lum-surface-muted)] px-2 py-0.5 text-[10px] font-semibold text-[var(--lum-muted)]"
+              >
+                {{ course.sessions.length }}
+                {{ course.sessions.length === 1 ? 'Block' : locale === 'en' ? 'Blocks' : 'Blöcke' }}
+              </span>
+            </div>
           </div>
         </div>
 
@@ -274,7 +352,7 @@ function formatDateRange(start: string, end: string): string {
       >
         <div class="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
           <div
-            v-if="(isAdmin || isCompany) && typeof course.companyPriceCents === 'number'"
+            v-if="(isManagement || isCompany) && typeof course.companyPriceCents === 'number'"
             class="space-y-0.5"
           >
             <div class="text-[10px] font-semibold tracking-wider text-[var(--lum-muted)] uppercase">
@@ -284,7 +362,7 @@ function formatDateRange(start: string, end: string): string {
           </div>
 
           <div
-            v-if="(isAdmin || isLecturer) && typeof course.lecturerFeeCents === 'number'"
+            v-if="(isManagement || isLecturer) && typeof course.lecturerFeeCents === 'number'"
             class="space-y-0.5"
           >
             <div class="text-[10px] font-semibold tracking-wider text-[var(--lum-muted)] uppercase">
@@ -293,11 +371,19 @@ function formatDateRange(start: string, end: string): string {
             <MoneyText :cents="course.lecturerFeeCents" class="text-sm" />
           </div>
 
-          <div v-if="isAdmin && typeof course.marginCents === 'number'" class="space-y-0.5">
+          <div v-if="isManagement && typeof course.marginCents === 'number'" class="space-y-0.5">
             <div class="text-[10px] font-semibold tracking-wider text-[var(--lum-muted)] uppercase">
-              {{ t('courses.margin') }}
+              {{ t('courses.platformShare') }}
             </div>
-            <MoneyText :cents="course.marginCents" class="text-sm text-[var(--lum-success)]" />
+            <div class="flex items-center gap-1.5">
+              <MoneyText :cents="course.marginCents" class="text-sm text-[var(--lum-success)]" />
+              <span
+                v-if="resolvePlatformSharePercent(course) !== null"
+                class="font-mono-num rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-[var(--lum-success)]"
+              >
+                {{ resolvePlatformSharePercent(course) }}%
+              </span>
+            </div>
           </div>
         </div>
 
@@ -305,7 +391,7 @@ function formatDateRange(start: string, end: string): string {
           class="lum-pill-tone inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold transition-transform group-hover:translate-x-0.5"
         >
           {{
-            showClaimHint && isLecturer && course.isOpenJob
+            showClaimHint && (isLecturer || isDualLecturer) && course.isOpenJob
               ? locale === 'en'
                 ? 'Inspect & Claim'
                 : 'Prüfen & übernehmen'

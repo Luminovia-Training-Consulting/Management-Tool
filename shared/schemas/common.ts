@@ -1,9 +1,17 @@
 import { z } from 'zod'
 
-export const USER_ROLES = ['admin', 'lecturer', 'company'] as const
+export const USER_ROLES = ['admin', 'manager', 'lecturer', 'company'] as const
 export type UserRole = (typeof USER_ROLES)[number]
 
 export const userRoleSchema = z.enum(USER_ROLES)
+
+export function isManagementRole(role?: string | null): boolean {
+  return role === 'admin' || role === 'manager'
+}
+
+export function isAdminRole(role?: string | null): boolean {
+  return role === 'admin'
+}
 
 export const LUMINOVIA_TONES = [
   'blue',

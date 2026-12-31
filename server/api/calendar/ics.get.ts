@@ -1,6 +1,6 @@
 import ical from 'ical-generator'
 import { BERLIN_TIMEZONE } from '../../../shared/utils/dates'
-import { findUserByIcsToken, listCoursesForIcs } from '../../dao/users.dao'
+import { findUserByIcsToken, listCalendarEvents, listCoursesForIcs } from '../../dao/calendar.dao'
 import { handleApiError, requireActor } from '../../utils/api'
 
 export default defineEventHandler(async (event) => {
@@ -17,6 +17,7 @@ export default defineEventHandler(async (event) => {
     }
 
     const courses = listCoursesForIcs(user)
+    const personalEvents = listCalendarEvents(user)
     const calendar = ical({
       name: 'Luminovia Schedule',
       timezone: BERLIN_TIMEZONE,
@@ -52,6 +53,19 @@ export default defineEventHandler(async (event) => {
               : undefined,
         })
       }
+    }
+
+    for (const ev of personalEvents) {
+      const startTime = ev.startTime || '09:00'
+      const endTime = ev.endTime || '10:00'
+      calendar.createEvent({
+        id: `calendar-event-${ev.id}`,
+        start: `${ev.startDate}T${startTime}:00`,
+        end: `${ev.endDate}T${endTime}:00`,
+        timezone: BERLIN_TIMEZONE,
+        summary: ev.title,
+        description: ev.description || undefined,
+      })
     }
 
     setResponseHeader(event, 'Content-Type', 'text/calendar; charset=utf-8')

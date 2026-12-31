@@ -1,7 +1,18 @@
 <script setup lang="ts">
 import { euroToCentsSchema } from '#shared/schemas/common'
 import type { InvoiceStatus } from '#shared/schemas/finance'
+import { daysBetweenBerlinDates, formatBerlinDate } from '#shared/utils/dates'
 import { formatApiError } from '~/utils/error'
+
+export type InvoiceUrgency =
+  | 'paid'
+  | 'overdue'
+  | 'immediate'
+  | 'very_important'
+  | 'due_soon'
+  | 'important'
+  | 'normal'
+  | 'rejected'
 
 export interface InvoiceItem {
   id: string
@@ -17,6 +28,8 @@ export interface InvoiceItem {
   fileName: string | null
   amountCents: number
   status: InvoiceStatus
+  dueDate?: string | null
+  urgency?: InvoiceUrgency | string
   notes: string
   paidAt: string | null
   paidByUserId: string | null
@@ -24,13 +37,26 @@ export interface InvoiceItem {
   updatedAt: string
 }
 
+const VALID_URGENCIES = new Set<InvoiceUrgency>([
+  'paid',
+  'overdue',
+  'immediate',
+  'very_important',
+  'due_soon',
+  'important',
+  'normal',
+  'rejected',
+])
+
 const props = withDefaults(
   defineProps<{
     invoices: InvoiceItem[]
     loading?: boolean
+    personalView?: boolean
   }>(),
   {
     loading: false,
+    personalView: false,
   },
 )
 
@@ -39,24 +65,113 @@ const emit = defineEmits<{
 }>()
 
 const { locale, t } = useLocale()
-const { isAdmin } = useAuthSession()
+const { isAdmin, isManagement } = useAuthSession()
 const toast = useToast()
 
 const selected = ref<InvoiceItem | null>(null)
 const inspectorOpen = ref(false)
 const editNumber = ref('')
 const editAmountEuro = ref('')
+const editDueDate = ref('')
 const editStatus = ref<InvoiceStatus>('open')
 const actionNotes = ref('')
 const busy = ref(false)
+const togglingId = ref<string | null>(null)
 const deleteConfirmOpen = ref(false)
 const deleting = ref(false)
+
+const showManagementControls = computed(() => isManagement.value && !props.personalView)
 
 const statusItems = computed(() => [
   { label: t('statuses.open'), value: 'open' },
   { label: t('statuses.paid'), value: 'paid' },
   { label: t('statuses.rejected'), value: 'rejected' },
 ])
+
+function resolveUrgency(inv: InvoiceItem): InvoiceUrgency {
+  if (inv.status === 'paid') return 'paid'
+  if (inv.status === 'rejected') return 'rejected'
+  if (inv.urgency && VALID_URGENCIES.has(inv.urgency as InvoiceUrgency)) {
+    return inv.urgency as InvoiceUrgency
+  }
+  if (!inv.dueDate) return 'normal'
+  const diff = daysBetweenBerlinDates(formatBerlinDate(), inv.dueDate)
+  if (diff < 0) return 'overdue'
+  if (diff <= 1) return 'immediate'
+  if (diff <= 3) return 'very_important'
+  if (diff <= 7) return 'due_soon'
+  if (diff <= 14) return 'important'
+  return 'normal'
+}
+
+function urgencyMeta(inv: InvoiceItem): {
+  key: InvoiceUrgency
+  label: string
+  classes: string
+  dot: string
+} {
+  const key = resolveUrgency(inv)
+  const en = locale.value === 'en'
+  switch (key) {
+    case 'paid':
+      return {
+        key,
+        label: en ? 'Paid' : 'Bezahlt',
+        classes: 'border-emerald-500/35 bg-emerald-500/14 text-emerald-800 dark:text-emerald-200',
+        dot: 'bg-emerald-500',
+      }
+    case 'overdue':
+      return {
+        key,
+        label: en ? 'Overdue' : 'Überfällig',
+        classes: 'border-rose-500/40 bg-rose-500/16 text-rose-800 dark:text-rose-200',
+        dot: 'bg-rose-500',
+      }
+    case 'immediate':
+      return {
+        key,
+        label: en ? 'Pay immediately' : 'Sofort bezahlen',
+        classes: 'border-red-500/40 bg-red-500/15 text-red-800 dark:text-red-200',
+        dot: 'bg-red-500',
+      }
+    case 'very_important':
+      return {
+        key,
+        label: en ? 'Very important' : 'Sehr wichtig',
+        classes: 'border-orange-500/40 bg-orange-500/15 text-orange-800 dark:text-orange-200',
+        dot: 'bg-orange-500',
+      }
+    case 'due_soon':
+      return {
+        key,
+        label: en ? 'Due within 1 week' : 'In 1 Woche fällig',
+        classes: 'border-amber-500/40 bg-amber-500/15 text-amber-800 dark:text-amber-200',
+        dot: 'bg-amber-500',
+      }
+    case 'important':
+      return {
+        key,
+        label: en ? 'Important' : 'Wichtig',
+        classes: 'border-violet-500/35 bg-violet-500/14 text-violet-800 dark:text-violet-200',
+        dot: 'bg-violet-500',
+      }
+    case 'rejected':
+      return {
+        key,
+        label: en ? 'Rejected' : 'Abgelehnt',
+        classes: 'border-rose-400/35 bg-rose-500/10 text-rose-800 dark:text-rose-200',
+        dot: 'bg-rose-500',
+      }
+    case 'normal':
+    default:
+      return {
+        key: 'normal',
+        label: en ? 'Open · Normal' : 'Offen · Nicht dringend',
+        classes: 'border-sky-500/30 bg-sky-500/12 text-sky-800 dark:text-sky-200',
+        dot: 'bg-sky-500',
+      }
+  }
+}
 
 function formatEuroInput(cents: number): string {
   return (cents / 100).toFixed(2).replace('.', locale.value === 'de' ? ',' : '.')
@@ -66,13 +181,14 @@ function openInvoice(inv: InvoiceItem) {
   selected.value = inv
   editNumber.value = inv.invoiceNumber
   editAmountEuro.value = formatEuroInput(inv.amountCents)
+  editDueDate.value = inv.dueDate ?? ''
   editStatus.value = inv.status
   actionNotes.value = inv.notes ?? ''
   inspectorOpen.value = true
 }
 
 async function saveInvoiceChanges() {
-  if (!selected.value || !isAdmin.value) return
+  if (!selected.value || !isManagement.value) return
   const parsedAmount = euroToCentsSchema.safeParse(editAmountEuro.value)
   if (!editNumber.value.trim() || !parsedAmount.success || parsedAmount.data <= 0) {
     toast.add({
@@ -91,6 +207,7 @@ async function saveInvoiceChanges() {
       body: {
         invoiceNumber: editNumber.value.trim(),
         amountCents: parsedAmount.data,
+        dueDate: editDueDate.value.trim() || null,
         status: editStatus.value,
         notes: actionNotes.value.trim(),
       },
@@ -108,26 +225,57 @@ async function saveInvoiceChanges() {
   }
 }
 
-async function markPaid() {
-  if (!selected.value || !isAdmin.value) return
-  busy.value = true
+async function markPaid(target?: InvoiceItem) {
+  const inv = target ?? selected.value
+  if (!inv || !isManagement.value) return
+  if (target) togglingId.value = inv.id
+  else busy.value = true
   try {
-    await $fetch(`/api/invoices/${selected.value.id}/pay`, {
+    await $fetch(`/api/invoices/${inv.id}/pay`, {
       method: 'POST',
-      body: { notes: actionNotes.value.trim() || undefined },
+      body: { notes: !target ? actionNotes.value.trim() || undefined : undefined },
     })
     toast.add({ color: 'success', title: t('finance.invoicePaid') })
-    inspectorOpen.value = false
+    if (!target) inspectorOpen.value = false
     emit('updated')
   } catch (err) {
     toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   } finally {
+    togglingId.value = null
+    busy.value = false
+  }
+}
+
+async function markOpen(target?: InvoiceItem) {
+  const inv = target ?? selected.value
+  if (!inv || !isManagement.value) return
+  if (target) togglingId.value = inv.id
+  else busy.value = true
+  try {
+    await $fetch(`/api/invoices/${inv.id}/status`, {
+      method: 'PATCH',
+      body: {
+        status: 'open',
+        ...(!target && actionNotes.value.trim() ? { notes: actionNotes.value.trim() } : {}),
+      },
+    })
+    toast.add({
+      color: 'success',
+      title:
+        locale.value === 'en' ? 'Invoice set back to Open.' : 'Rechnung wieder auf Offen gesetzt.',
+    })
+    if (!target) inspectorOpen.value = false
+    emit('updated')
+  } catch (err) {
+    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
+  } finally {
+    togglingId.value = null
     busy.value = false
   }
 }
 
 async function markRejected() {
-  if (!selected.value || !isAdmin.value) return
+  if (!selected.value || !isManagement.value) return
   busy.value = true
   try {
     await $fetch(`/api/invoices/${selected.value.id}/status`, {
@@ -145,6 +293,11 @@ async function markRejected() {
   } finally {
     busy.value = false
   }
+}
+
+function promptDeleteFromRow(inv: InvoiceItem) {
+  selected.value = inv
+  deleteConfirmOpen.value = true
 }
 
 async function confirmDeleteInvoice() {
@@ -200,39 +353,52 @@ function statusTone(status: InvoiceStatus): 'yellow' | 'mint' | 'pink' | 'slate'
       :aria-label="t('nav.finance')"
       class="lum-table-region tone-mint surface-bento rounded-3xl p-3 sm:p-4"
     >
-      <table class="w-full min-w-[680px] border-separate border-spacing-y-2.5 text-left text-sm">
+      <table class="w-full min-w-[760px] border-separate border-spacing-y-2.5 text-left text-sm">
         <thead>
           <tr>
             <th
+              scope="col"
               class="px-4 py-1.5 text-[11px] font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
             >
               {{ t('finance.invoiceNumber') }}
             </th>
             <th
-              v-if="isAdmin"
+              v-if="showManagementControls"
+              scope="col"
               class="px-4 py-1.5 text-[11px] font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
             >
               {{ t('courses.lecturer') }}
             </th>
             <th
+              scope="col"
               class="px-4 py-1.5 text-[11px] font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
             >
               {{ t('finance.linkedCourse') }}
             </th>
             <th
+              scope="col"
               class="px-4 py-1.5 text-right text-[11px] font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
             >
               {{ t('finance.amount') }}
             </th>
             <th
+              scope="col"
               class="px-4 py-1.5 text-[11px] font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
             >
               {{ t('common.status') }}
             </th>
             <th
+              scope="col"
               class="px-4 py-1.5 text-[11px] font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
             >
-              {{ t('common.date') }}
+              {{ locale === 'en' ? 'Date / Due' : 'Datum / Fälligkeit' }}
+            </th>
+            <th
+              v-if="showManagementControls"
+              scope="col"
+              class="px-4 py-1.5 text-right text-[11px] font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+            >
+              {{ t('common.actions') }}
             </th>
           </tr>
         </thead>
@@ -257,7 +423,7 @@ function statusTone(status: InvoiceStatus): 'yellow' | 'mint' | 'pink' | 'slate'
               </div>
             </td>
             <td
-              v-if="isAdmin"
+              v-if="showManagementControls"
               class="border-y border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 font-medium text-[var(--lum-fg)] transition-colors group-hover:bg-[var(--lum-accent)]/25"
             >
               <div class="flex items-center gap-2">
@@ -286,12 +452,74 @@ function statusTone(status: InvoiceStatus): 'yellow' | 'mint' | 'pink' | 'slate'
             <td
               class="border-y border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 transition-colors group-hover:bg-[var(--lum-accent)]/25"
             >
-              <CourseStatusBadge :status="inv.status" />
+              <div class="flex flex-wrap items-center gap-1.5">
+                <CourseStatusBadge
+                  v-if="inv.status === 'open' && urgencyMeta(inv).key !== 'normal'"
+                  :status="inv.status"
+                />
+                <span
+                  class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap"
+                  :class="urgencyMeta(inv).classes"
+                >
+                  <span
+                    class="size-1.5 shrink-0 rounded-full"
+                    :class="urgencyMeta(inv).dot"
+                    aria-hidden="true"
+                  />
+                  {{ urgencyMeta(inv).label }}
+                </span>
+              </div>
             </td>
             <td
-              class="font-mono-num border-y border-r border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 text-xs text-[var(--lum-muted)] transition-colors last:rounded-r-2xl group-hover:bg-[var(--lum-accent)]/25"
+              class="font-mono-num border-y border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 text-xs text-[var(--lum-muted)] transition-colors group-hover:bg-[var(--lum-accent)]/25"
+              :class="!showManagementControls ? 'border-r last:rounded-r-2xl' : ''"
             >
-              {{ inv.createdAt.slice(0, 10) }}
+              <div>{{ inv.createdAt.slice(0, 10) }}</div>
+              <div v-if="inv.dueDate" class="text-[11px] font-semibold text-[var(--lum-fg)]">
+                {{ locale === 'en' ? 'Due:' : 'Fällig:' }} {{ inv.dueDate }}
+              </div>
+            </td>
+            <td
+              v-if="showManagementControls"
+              class="border-y border-r border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 text-right transition-colors last:rounded-r-2xl group-hover:bg-[var(--lum-accent)]/25"
+              @click.stop
+            >
+              <div class="inline-flex items-center justify-end gap-1">
+                <UButton
+                  v-if="inv.status !== 'paid'"
+                  color="success"
+                  variant="soft"
+                  size="xs"
+                  icon="i-lucide-check-circle-2"
+                  class="rounded-full"
+                  :loading="togglingId === inv.id"
+                  @click="markPaid(inv)"
+                >
+                  {{ locale === 'en' ? 'Pay' : 'Bezahlen' }}
+                </UButton>
+                <UButton
+                  v-else
+                  color="neutral"
+                  variant="soft"
+                  size="xs"
+                  icon="i-lucide-rotate-ccw"
+                  class="rounded-full"
+                  :loading="togglingId === inv.id"
+                  @click="markOpen(inv)"
+                >
+                  {{ locale === 'en' ? 'Reopen' : 'Reaktivieren' }}
+                </UButton>
+                <UButton
+                  v-if="isAdmin"
+                  color="error"
+                  variant="ghost"
+                  size="xs"
+                  icon="i-lucide-trash-2"
+                  class="rounded-full"
+                  :aria-label="locale === 'en' ? 'Delete invoice' : 'Rechnung löschen'"
+                  @click="promptDeleteFromRow(inv)"
+                />
+              </div>
             </td>
           </tr>
         </tbody>
@@ -305,8 +533,24 @@ function statusTone(status: InvoiceStatus): 'yellow' | 'mint' | 'pink' | 'slate'
     >
       <template #body>
         <div v-if="selected" class="space-y-4">
-          <div class="flex items-center justify-between gap-2">
-            <CourseStatusBadge :status="selected.status" />
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <CourseStatusBadge :status="selected.status" />
+              <span
+                v-if="
+                  urgencyMeta(selected).key !== 'paid' && urgencyMeta(selected).key !== 'rejected'
+                "
+                class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold"
+                :class="urgencyMeta(selected).classes"
+              >
+                <span
+                  class="size-1.5 shrink-0 rounded-full"
+                  :class="urgencyMeta(selected).dot"
+                  aria-hidden="true"
+                />
+                {{ urgencyMeta(selected).label }}
+              </span>
+            </div>
             <MoneyText :cents="selected.amountCents" class="text-2xl" />
           </div>
 
@@ -329,6 +573,14 @@ function statusTone(status: InvoiceStatus): 'yellow' | 'mint' | 'pink' | 'slate'
               <span class="font-mono-num text-[var(--lum-fg)]">{{
                 selected.createdAt.slice(0, 10)
               }}</span>
+            </div>
+            <div v-if="selected.dueDate" class="flex justify-between gap-2">
+              <span class="text-[var(--lum-muted)]">
+                {{ locale === 'en' ? 'Due date' : 'Fälligkeitsdatum' }}
+              </span>
+              <span class="font-mono-num font-semibold text-[var(--lum-fg)]">
+                {{ selected.dueDate }}
+              </span>
             </div>
             <div v-if="selected.paidAt" class="flex justify-between gap-2">
               <span class="text-[var(--lum-muted)]">{{ t('finance.paidAt') }}</span>
@@ -361,13 +613,13 @@ function statusTone(status: InvoiceStatus): 'yellow' | 'mint' | 'pink' | 'slate'
             </UButton>
           </div>
 
-          <div v-if="!isAdmin && selected.notes" class="lum-subtile rounded-2xl p-3.5 text-xs">
+          <div v-if="!isManagement && selected.notes" class="lum-subtile rounded-2xl p-3.5 text-xs">
             <div class="mb-1 font-semibold text-[var(--lum-muted)]">{{ t('common.notes') }}</div>
             <p class="whitespace-pre-line text-[var(--lum-fg)]">{{ selected.notes }}</p>
           </div>
 
-          <!-- Admin Edit Form -->
-          <div v-if="isAdmin" class="space-y-3 border-t border-[var(--lum-hairline)] pt-4">
+          <!-- Management Edit Form (Admin & Manager) -->
+          <div v-if="isManagement" class="space-y-3 border-t border-[var(--lum-hairline)] pt-4">
             <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <UFormField :label="t('finance.invoiceNumber')">
                 <UInput v-model="editNumber" class="font-mono-num w-full" />
@@ -376,9 +628,19 @@ function statusTone(status: InvoiceStatus): 'yellow' | 'mint' | 'pink' | 'slate'
                 <UInput v-model="editAmountEuro" class="font-mono-num w-full" />
               </UFormField>
             </div>
-            <UFormField :label="t('common.status')">
-              <USelect v-model="editStatus" :items="statusItems" value-key="value" class="w-full" />
-            </UFormField>
+            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <UFormField :label="t('common.status')">
+                <USelect
+                  v-model="editStatus"
+                  :items="statusItems"
+                  value-key="value"
+                  class="w-full"
+                />
+              </UFormField>
+              <UFormField :label="locale === 'en' ? 'Due date' : 'Fälligkeitsdatum'">
+                <UInput v-model="editDueDate" type="date" class="font-mono-num w-full" />
+              </UFormField>
+            </div>
             <UFormField :label="t('common.notes')">
               <UTextarea v-model="actionNotes" :rows="3" class="w-full" />
             </UFormField>
@@ -398,9 +660,19 @@ function statusTone(status: InvoiceStatus): 'yellow' | 'mint' | 'pink' | 'slate'
                 variant="soft"
                 icon="i-lucide-check-circle"
                 :loading="busy"
-                @click="markPaid"
+                @click="markPaid()"
               >
                 {{ t('finance.markPaid') }}
+              </UButton>
+              <UButton
+                v-else
+                color="warning"
+                variant="soft"
+                icon="i-lucide-rotate-ccw"
+                :loading="busy"
+                @click="markOpen()"
+              >
+                {{ locale === 'en' ? 'Set back to Open' : 'Wieder auf Offen setzen' }}
               </UButton>
               <UButton
                 v-if="selected.status !== 'rejected'"
@@ -426,7 +698,7 @@ function statusTone(status: InvoiceStatus): 'yellow' | 'mint' | 'pink' | 'slate'
             icon="i-lucide-trash-2"
             @click="deleteConfirmOpen = true"
           >
-            {{ t('common.delete') }}
+            {{ locale === 'en' ? 'Delete invoice' : 'Rechnung löschen' }}
           </UButton>
           <span v-else />
           <UButton color="neutral" variant="outline" @click="inspectorOpen = false">
@@ -441,8 +713,8 @@ function statusTone(status: InvoiceStatus): 'yellow' | 'mint' | 'pink' | 'slate'
       :title="locale === 'en' ? 'Delete invoice?' : 'Rechnung löschen?'"
       :description="
         locale === 'en'
-          ? 'The invoice and its unreferenced PDF file will be permanently deleted.'
-          : 'Die Rechnung und eine nicht anderweitig referenzierte PDF-Datei werden dauerhaft gelöscht.'
+          ? 'Deleting this invoice unlocks the linked course so the lecturer can submit a replacement invoice.'
+          : 'Durch das Löschen wird der verknüpfte Kurs wieder freigegeben, sodass eine Ersatzrechnung eingereicht werden kann.'
       "
       danger
       :loading="deleting"

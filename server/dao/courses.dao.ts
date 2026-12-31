@@ -12,11 +12,8 @@ import {
   users,
 } from '../db/schema'
 import type { CompanyRow, CourseRow, CourseSessionRow, LecturerProfileRow } from '../db/schema'
-import type {
-  CourseSessionInput,
-  CreateCourseInput,
-  UpdateCourseInput,
-} from '../../shared/schemas/courses'
+import type { CreateCourseInput, UpdateCourseInput } from '../../shared/schemas/courses'
+import { isManagementRole } from '../../shared/schemas/common'
 import type {
   AccessType,
   CoursePayoutMode,
@@ -24,10 +21,8 @@ import type {
   LuminoviaTone,
 } from '../../shared/schemas/common'
 import {
-  addBerlinDays,
   classifyCourseTimeline,
   COMPANY_DELETE_MIN_DAYS_BEFORE,
-  countInclusiveDays,
   daysBetweenBerlinDates,
   formatBerlinDate,
   nowUtcIso,
@@ -39,17 +34,26 @@ import {
   DaoError,
   enqueueEmailInTx,
   enqueueEmailsInTx,
-  getActiveAdminEmailsInTx,
+  getActiveManagementEmailsInTx,
   insertAuditLogInTx,
+  safeJsonParse,
 } from './audit.dao'
 import type { DbOrTx, SessionActor } from './audit.dao'
+import {
+  computeCourseSchedule,
+  notifyAvailableLecturersInTx,
+  validateAssignedLecturerInTx,
+} from './course-workflow.dao'
+import type { ComputedSchedule } from './course-workflow.dao'
+import { ensureLabelsExistInTx } from './labels.dao'
+import { getDefaultPlatformShareBps } from './settings.dao'
 
-import { notifyAvailableLecturersInTx, validateAssignedLecturerInTx } from './course-workflow.dao'
-
+export type { ComputedSchedule } from './course-workflow.dao'
 export {
   cancelCourseByLecturer,
   claimCourse,
   completeCourse,
+  computeCourseSchedule,
   deleteCourse,
   enqueueDueCourseReminders,
   rejectLecturerFromCourse,
@@ -80,6 +84,8 @@ export interface CourseDto {
   templateId: string | null
   title: string
   description: string
+  className: string
+  labels: string[]
   status: CourseStatus
   requiresExam: boolean
   requiresCertification: boolean
@@ -95,12 +101,13 @@ export interface CourseDto {
   sessions: CourseSessionDto[]
   createdAt: string
   updatedAt: string
-  // Admin-only fields (companyPriceCents/marginCents/internalNotes never present for lecturer; fee/margin/notes never for company)
+  // Management-only fields (strictly stripped for company/lecturer per 3-role privacy matrix)
   companyPriceCents?: number
   lecturerPayoutMode?: CoursePayoutMode
   lecturerPayoutValue?: number | null
   lecturerFeeCents?: number
   marginCents?: number
+  platformSharePercent?: number
   internalNotes?: string
   // Lecturer helper flags
   isOpenJob?: boolean
@@ -116,65 +123,6 @@ export interface CourseFilters {
   search?: string
   fromDate?: string
   toDate?: string
-}
-
-export interface ComputedSchedule {
-  firstStartDate: string
-  lastEndDate: string
-  totalDays: number
-  sortedSessions: Array<{
-    startDate: string
-    endDate: string
-    startTime: string
-    endTime: string
-    label: string
-    sortOrder: number
-  }>
-}
-
-export function computeCourseSchedule(sessions: CourseSessionInput[]): ComputedSchedule {
-  if (sessions.length === 0) {
-    throw new DaoError(400, 'SESSIONS_REQUIRED', 'At least one course session is required')
-  }
-  const sorted = [...sessions].sort(
-    (a, b) =>
-      a.startDate.localeCompare(b.startDate) ||
-      a.startTime.localeCompare(b.startTime) ||
-      a.endDate.localeCompare(b.endDate),
-  )
-  let firstStartDate = sorted[0]!.startDate
-  let lastEndDate = sorted[0]!.endDate
-  const uniqueDates = new Set<string>()
-  let fallbackTotal = 0
-  let useFallback = false
-
-  for (const s of sorted) {
-    if (s.endDate < s.startDate) {
-      throw new DaoError(400, 'INVALID_SESSION_RANGE', 'Session endDate must be >= startDate')
-    }
-    if (s.startDate < firstStartDate) firstStartDate = s.startDate
-    if (s.endDate > lastEndDate) lastEndDate = s.endDate
-    const days = countInclusiveDays(s.startDate, s.endDate)
-    if (days > 366 || useFallback) {
-      useFallback = true
-      fallbackTotal += days
-    } else {
-      for (let i = 0; i < days; i++) uniqueDates.add(addBerlinDays(s.startDate, i))
-    }
-  }
-  return {
-    firstStartDate,
-    lastEndDate,
-    totalDays: Math.max(1, useFallback ? fallbackTotal : uniqueDates.size),
-    sortedSessions: sorted.map((s, idx) => ({
-      startDate: s.startDate,
-      endDate: s.endDate,
-      startTime: s.startTime || '09:00',
-      endTime: s.endTime || '17:00',
-      label: s.label?.trim() ?? '',
-      sortOrder: idx,
-    })),
-  }
 }
 
 export function generateCourseCodeInTx(tx: DbOrTx, year = 2027): string {
@@ -231,11 +179,11 @@ export function resolveCourseLecturerFeeInTx(
       .where(eq(lecturerProfiles.userId, params.lecturerId))
       .get()
   }
-  if (!profile && !params.lecturerId) return 0
+  const fallbackBps = Math.max(0, 10000 - getDefaultPlatformShareBps(tx as AppDatabase))
   return computeLecturerFeeCents({
     companyPriceCents: params.companyPriceCents,
     mode: profile?.payoutMode ?? 'percent',
-    value: profile?.payoutValue ?? 5000,
+    value: profile?.payoutValue ?? fallbackBps,
     totalDays: params.totalDays,
   })
 }
@@ -321,6 +269,12 @@ function getBlockedCompanyIdsForLecturer(db: DbOrTx, lecturerId: string): Set<st
   )
 }
 
+interface LecturerPreviewContext {
+  profile: LecturerProfileRow | undefined
+  assignedSessions: CourseSessionRow[]
+  fallbackBps: number
+}
+
 function mapCourseDto(
   actor: SessionActor,
   course: CourseRow,
@@ -328,10 +282,7 @@ function mapCourseDto(
   lecturer: { name: string; avatarFileId?: string | null } | null,
   sessions: CourseSessionRow[],
   todayBerlin: string,
-  lecturerContext?: {
-    profile: LecturerProfileRow | undefined
-    assignedSessions: CourseSessionRow[]
-  },
+  lecturerContext?: LecturerPreviewContext,
 ): CourseDto {
   const base: CourseDto = {
     id: course.id,
@@ -347,6 +298,8 @@ function mapCourseDto(
     templateId: course.templateId,
     title: course.title,
     description: course.description,
+    className: course.className,
+    labels: safeJsonParse<string[]>(course.labelsJson, []),
     status: course.status,
     requiresExam: course.requiresExam,
     requiresCertification: course.requiresCertification,
@@ -373,13 +326,27 @@ function mapCourseDto(
     updatedAt: course.updatedAt,
   }
 
-  if (actor.role === 'admin') {
+  if (isManagementRole(actor.role)) {
+    const marginCents = course.companyPriceCents - course.lecturerFeeCents
     base.companyPriceCents = course.companyPriceCents
     base.lecturerPayoutMode = course.lecturerPayoutMode
     base.lecturerPayoutValue = course.lecturerPayoutValue
     base.lecturerFeeCents = course.lecturerFeeCents
-    base.marginCents = course.companyPriceCents - course.lecturerFeeCents
+    base.marginCents = marginCents
+    base.platformSharePercent =
+      course.companyPriceCents > 0
+        ? Math.round((marginCents / course.companyPriceCents) * 1000) / 10
+        : 100
     base.internalNotes = course.internalNotes
+    if (actor.isLecturer) {
+      const isOpenJob = course.status === 'published' && course.lecturerId === null
+      base.isOpenJob = isOpenJob
+      base.hasConflict = isOpenJob
+        ? (lecturerContext?.assignedSessions ?? []).some((ex) =>
+            sessions.some((cand) => sessionsOverlap(ex, cand)),
+          )
+        : false
+    }
     return base
   }
   if (actor.role === 'company') {
@@ -390,21 +357,24 @@ function mapCourseDto(
   const isOpenJob = course.status === 'published' && course.lecturerId === null
   base.isOpenJob = isOpenJob
   if (isOpenJob) {
-    const hasOverride =
-      course.lecturerPayoutMode !== 'auto' &&
+    const overrideMode =
+      course.lecturerPayoutMode !== 'auto' ? course.lecturerPayoutMode : undefined
+    const overrideValue =
+      overrideMode !== undefined &&
       course.lecturerPayoutValue !== null &&
       course.lecturerPayoutValue !== undefined
+        ? course.lecturerPayoutValue
+        : undefined
     const profile = lecturerContext?.profile
     const mode =
-      course.lecturerPayoutMode !== 'auto' &&
-      course.lecturerPayoutValue !== null &&
-      course.lecturerPayoutValue !== undefined
-        ? course.lecturerPayoutMode
+      overrideMode !== undefined && overrideValue !== undefined
+        ? overrideMode
         : (profile?.payoutMode ?? 'percent')
+    const fallbackBps = lecturerContext?.fallbackBps ?? 5000
     base.lecturerFeeCents = computeLecturerFeeCents({
       companyPriceCents: course.companyPriceCents,
       mode,
-      value: hasOverride ? course.lecturerPayoutValue! : (profile?.payoutValue ?? 5000),
+      value: overrideValue ?? profile?.payoutValue ?? fallbackBps,
       totalDays: course.totalDays,
     })
     base.hasConflict = (lecturerContext?.assignedSessions ?? []).some((existing) =>
@@ -435,10 +405,8 @@ export function loadCourseDtoInTx(tx: DbOrTx, actor: SessionActor, courseId: str
     .orderBy(asc(courseSessions.sortOrder), asc(courseSessions.startDate))
     .all()
 
-  let lecturerContext:
-    | { profile: LecturerProfileRow | undefined; assignedSessions: CourseSessionRow[] }
-    | undefined
-  if (actor.role === 'lecturer') {
+  let lecturerContext: LecturerPreviewContext | undefined
+  if (actor.role === 'lecturer' || actor.isLecturer) {
     const profile = tx
       .select()
       .from(lecturerProfiles)
@@ -459,7 +427,8 @@ export function loadCourseDtoInTx(tx: DbOrTx, actor: SessionActor, courseId: str
             .where(inArray(courseSessions.courseId, assignedIds))
             .all()
         : []
-    lecturerContext = { profile, assignedSessions }
+    const fallbackBps = Math.max(0, 10000 - getDefaultPlatformShareBps(tx as AppDatabase))
+    lecturerContext = { profile, assignedSessions, fallbackBps }
   }
   return mapCourseDto(
     actor,
@@ -489,10 +458,12 @@ export function listCourses(
     .sync()
   if (allRows.length === 0) return []
 
+  const needsLecturerCtx = actor.role === 'lecturer' || Boolean(actor.isLecturer)
   let blockedCompanyIds = new Set<string>()
   let lecturerProfile: LecturerProfileRow | undefined
   const lecturerAssignedSessions: CourseSessionRow[] = []
-  if (actor.role === 'lecturer') {
+  const fallbackBps = needsLecturerCtx ? Math.max(0, 10000 - getDefaultPlatformShareBps(db)) : 5000
+  if (needsLecturerCtx) {
     blockedCompanyIds = getBlockedCompanyIdsForLecturer(db, actor.id)
     lecturerProfile = db.query.lecturerProfiles
       .findFirst({ where: eq(lecturerProfiles.userId, actor.id) })
@@ -517,6 +488,15 @@ export function listCourses(
         if (!isMine && !isOpenVisible) return false
         if (filters?.scope === 'job_board' && !isOpenVisible) return false
         if (filters?.scope === 'mine' && !isMine) return false
+      } else if (isManagementRole(actor.role)) {
+        if (filters?.scope === 'mine' && c.lecturerId !== actor.id) return false
+        if (filters?.scope === 'job_board') {
+          const openJob =
+            c.status === 'published' &&
+            c.lecturerId === null &&
+            (!actor.isLecturer || !blockedCompanyIds.has(c.companyId))
+          if (!openJob) return false
+        }
       }
       if (filters?.status && c.status !== filters.status) return false
       if (filters?.companyId && c.companyId !== filters.companyId) return false
@@ -534,6 +514,8 @@ export function listCourses(
           c.title.toLowerCase().includes(searchLower) ||
           c.courseCode.toLowerCase().includes(searchLower) ||
           c.description.toLowerCase().includes(searchLower) ||
+          c.className.toLowerCase().includes(searchLower) ||
+          c.labelsJson.toLowerCase().includes(searchLower) ||
           (c.company?.name.toLowerCase().includes(searchLower) ?? false) ||
           (c.lecturer?.name.toLowerCase().includes(searchLower) ?? false)
         if (!hit) return false
@@ -548,8 +530,8 @@ export function listCourses(
         c.lecturer ?? null,
         c.sessions,
         todayBerlin,
-        actor.role === 'lecturer'
-          ? { profile: lecturerProfile, assignedSessions: lecturerAssignedSessions }
+        needsLecturerCtx
+          ? { profile: lecturerProfile, assignedSessions: lecturerAssignedSessions, fallbackBps }
           : undefined,
       ),
     )
@@ -613,16 +595,16 @@ export function createCourseInTx(
     })
   }
 
-  const lecturerPayoutMode: CoursePayoutMode =
-    actor.role === 'admin'
-      ? input.lecturerPayoutMode
-      : (trustedTemplateMeta?.lecturerPayoutMode ?? 'auto')
-  const lecturerPayoutValue =
-    actor.role === 'admin'
-      ? (input.lecturerPayoutValue ?? null)
-      : (trustedTemplateMeta?.lecturerPayoutValue ?? null)
-  const internalNotes =
-    actor.role === 'admin' ? input.internalNotes.trim() : (trustedTemplateMeta?.internalNotes ?? '')
+  const isMgmt = isManagementRole(actor.role)
+  const lecturerPayoutMode: CoursePayoutMode = isMgmt
+    ? input.lecturerPayoutMode
+    : (trustedTemplateMeta?.lecturerPayoutMode ?? 'auto')
+  const lecturerPayoutValue = isMgmt
+    ? (input.lecturerPayoutValue ?? null)
+    : (trustedTemplateMeta?.lecturerPayoutValue ?? null)
+  const internalNotes = isMgmt
+    ? input.internalNotes.trim()
+    : (trustedTemplateMeta?.internalNotes ?? '')
   const lecturerFeeCents = resolveCourseLecturerFeeInTx(tx, {
     companyPriceCents: input.companyPriceCents,
     totalDays: schedule.totalDays,
@@ -639,10 +621,19 @@ export function createCourseInTx(
 
   const nowIso = nowUtcIso()
   const courseId = randomUUID()
+  const normalizedLabels = ensureLabelsExistInTx(
+    tx,
+    input.labels ?? [],
+    companyId,
+    actor.id,
+    nowIso,
+  )
   const baseFields = {
     companyId,
     title: input.title.trim(),
     description: input.description.trim(),
+    className: (input.className ?? '').trim(),
+    labelsJson: JSON.stringify(normalizedLabels),
     requiresExam: input.requiresExam,
     requiresCertification: input.requiresCertification,
     accessType: input.accessType,
@@ -703,7 +694,7 @@ export function createCourseInTx(
   if (status === 'published' || status === 'assigned') {
     enqueueEmailsInTx(
       tx,
-      [...getActiveAdminEmailsInTx(tx), company.contactEmail],
+      [...getActiveManagementEmailsInTx(tx), company.contactEmail],
       `[Luminovia] Kurs ${status === 'published' ? 'veröffentlicht' : 'zugewiesen'}: ${createdCourse.title} (${courseCode})`,
       `Kurs: ${createdCourse.title} (${courseCode})\nUnternehmen: ${company.name}\nStatus: ${status}\nZeitraum: ${createdCourse.firstStartDate} bis ${createdCourse.lastEndDate} (${createdCourse.totalDays} Tage)`,
       undefined,
@@ -756,8 +747,8 @@ export function updateCourse(
         throw new DaoError(403, 'FORBIDDEN', 'You can only edit your own company courses')
       }
 
-      const nextCompanyId =
-        actor.role === 'admin' && input.companyId ? input.companyId : existing.companyId
+      const isMgmt = isManagementRole(actor.role)
+      const nextCompanyId = isMgmt && input.companyId ? input.companyId : existing.companyId
       const company = tx.select().from(companies).where(eq(companies.id, nextCompanyId)).get()
       if (!company) throw new DaoError(404, 'COMPANY_NOT_FOUND', 'Company not found')
 
@@ -823,15 +814,15 @@ export function updateCourse(
 
       const nextPrice = input.companyPriceCents ?? existing.companyPriceCents
       const nextPayoutMode: CoursePayoutMode =
-        actor.role === 'admin' && input.lecturerPayoutMode !== undefined
+        isMgmt && input.lecturerPayoutMode !== undefined
           ? input.lecturerPayoutMode
           : existing.lecturerPayoutMode
       const nextPayoutValue =
-        actor.role === 'admin' && input.lecturerPayoutValue !== undefined
+        isMgmt && input.lecturerPayoutValue !== undefined
           ? input.lecturerPayoutValue
           : existing.lecturerPayoutValue
       const nextNotes =
-        actor.role === 'admin' && input.internalNotes !== undefined
+        isMgmt && input.internalNotes !== undefined
           ? input.internalNotes.trim()
           : existing.internalNotes
       const nextFee = resolveCourseLecturerFeeInTx(tx, {
@@ -843,6 +834,10 @@ export function updateCourse(
       })
 
       const nowIso = nowUtcIso()
+      const nextLabelsJson =
+        input.labels !== undefined
+          ? JSON.stringify(ensureLabelsExistInTx(tx, input.labels, nextCompanyId, actor.id, nowIso))
+          : existing.labelsJson
       const updated = tx
         .update(courses)
         .set({
@@ -851,6 +846,8 @@ export function updateCourse(
           title: input.title !== undefined ? input.title.trim() : existing.title,
           description:
             input.description !== undefined ? input.description.trim() : existing.description,
+          className: input.className !== undefined ? input.className.trim() : existing.className,
+          labelsJson: nextLabelsJson,
           status: nextStatus,
           requiresExam: input.requiresExam ?? existing.requiresExam,
           requiresCertification: input.requiresCertification ?? existing.requiresCertification,
@@ -894,7 +891,7 @@ export function updateCourse(
       if (existing.status === 'draft' && updated.status === 'published' && !updated.lecturerId) {
         enqueueEmailsInTx(
           tx,
-          [...getActiveAdminEmailsInTx(tx), company.contactEmail],
+          [...getActiveManagementEmailsInTx(tx), company.contactEmail],
           `[Luminovia] Kurs veröffentlicht: ${updated.title} (${updated.courseCode})`,
           `Der Kurs "${updated.title}" (${updated.courseCode}) wurde im Job Board veröffentlicht.`,
           undefined,
@@ -924,7 +921,7 @@ export function updateCourse(
         if (existing.status === 'draft') {
           enqueueEmailsInTx(
             tx,
-            [...getActiveAdminEmailsInTx(tx), company.contactEmail],
+            [...getActiveManagementEmailsInTx(tx), company.contactEmail],
             `[Luminovia] Kurs angelegt & zugewiesen: ${updated.title} (${updated.courseCode})`,
             `Der Kurs "${updated.title}" (${updated.courseCode}) wurde für ${company.name} angelegt und direkt an ${assignedLecturer?.name ?? updated.lecturerId} zugewiesen.`,
             undefined,

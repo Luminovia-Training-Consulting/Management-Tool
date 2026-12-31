@@ -1,7 +1,13 @@
 <script setup lang="ts">
-import { euroToCentsSchema, type LuminoviaTone, type PayoutModeType } from '#shared/schemas/common'
+import {
+  euroToCentsSchema,
+  type LuminoviaTone,
+  type PayoutModeType,
+  type UserRole,
+} from '#shared/schemas/common'
 import { formatPayoutRule } from '#shared/utils/money'
 import type { LecturerRatingItem } from '~/components/organisms/LecturerRatingsSection.vue'
+import { formatApiError } from '~/utils/error'
 
 export interface DirectoryCompanyOption {
   id: string
@@ -9,9 +15,6 @@ export interface DirectoryCompanyOption {
   name: string
   labelTone: LuminoviaTone
 }
-
-type LecturerRating = LecturerRatingItem
-
 interface LecturerFile {
   id: string
   category: 'cv' | 'qualification' | 'invoice' | 'material' | 'avatar'
@@ -23,7 +26,6 @@ interface LecturerFile {
   canDelete?: boolean
   createdAt: string
 }
-
 interface LecturerBlock {
   id: string
   companyId: string
@@ -32,11 +34,13 @@ interface LecturerBlock {
   reason: string
   createdAt: string
 }
-
 interface LecturerDetail {
   id: string
   email: string
   name: string
+  role?: UserRole
+  isLecturer?: boolean
+  canBookCourses?: boolean
   avatarFileId?: string | null
   isActive: boolean
   headline: string
@@ -54,43 +58,40 @@ interface LecturerDetail {
   isBlockedByCompany?: boolean
   blockReason?: string | null
   blockedByCompanyIds?: string[]
-  ratings: LecturerRating[]
+  ratings: LecturerRatingItem[]
   files: LecturerFile[]
   blocks?: LecturerBlock[]
 }
 
 const open = defineModel<boolean>('open', { default: false })
-
-const props = defineProps<{
-  lecturerId: string | null
-  companies: DirectoryCompanyOption[]
-}>()
-
-const emit = defineEmits<{
-  updated: []
-}>()
+const props = defineProps<{ lecturerId: string | null; companies: DirectoryCompanyOption[] }>()
+const emit = defineEmits<{ updated: [] }>()
 
 const { locale, t } = useLocale()
-const { user, isAdmin, isCompany } = useAuthSession()
+const { user, isAdmin, isManagement, isCompany } = useAuthSession()
 const toast = useToast()
+const tr = (de: string, en: string) => (locale.value === 'en' ? en : de)
 
 const detail = ref<LecturerDetail | null>(null)
-const loading = ref(false)
-const errorMsg = ref<string | null>(null)
-const previewOpen = ref(false)
-const previewFile = ref<LecturerFile | null>(null)
-const togglingStatus = ref(false)
-const deleteConfirmOpen = ref(false)
-const deletingAccount = ref(false)
+const ui = reactive({
+  loading: false,
+  errorMsg: null as string | null,
+  previewOpen: false,
+  previewFile: null as LecturerFile | null,
+  togglingStatus: false,
+  togglingBooking: false,
+  deleteConfirmOpen: false,
+  deletingAccount: false,
+  payoutMode: 'percent' as PayoutModeType,
+  payoutRaw: '50',
+  savingPayout: false,
+  profileEditOpen: false,
+  savingProfile: false,
+  blockCompanyId: '',
+  blockReason: '',
+  savingBlock: false,
+})
 
-// Admin payout editor
-const payoutMode = ref<PayoutModeType>('percent')
-const payoutRaw = ref('50')
-const savingPayout = ref(false)
-
-// Admin profile editor
-const profileEditOpen = ref(false)
-const savingProfile = ref(false)
 const profileForm = reactive({
   name: '',
   headline: '',
@@ -102,81 +103,77 @@ const profileForm = reactive({
   website: '',
 })
 
-// Block form
-const blockCompanyId = ref<string>('')
-const blockReason = ref('')
-const savingBlock = ref(false)
+const canToggleLockOnTarget = computed(() => {
+  if (!detail.value || !isManagement.value || detail.value.id === user.value?.id) return false
+  return isAdmin.value || detail.value.role !== 'admin'
+})
+const payoutValueLabel = computed(() =>
+  ui.payoutMode === 'percent'
+    ? t('courses.payoutPercent')
+    : ui.payoutMode === 'daily'
+      ? t('courses.payoutDaily')
+      : t('courses.payoutFixed'),
+)
 
-async function toggleAccountStatus() {
-  if (!detail.value || !isAdmin.value) return
-  togglingStatus.value = true
-  try {
-    await $fetch(`/api/users/${detail.value.id}/status`, {
-      method: 'PATCH',
-      body: { isActive: !detail.value.isActive },
-    })
-    toast.add({
-      color: 'success',
-      title: detail.value.isActive
-        ? locale.value === 'en'
-          ? 'Account locked.'
-          : 'Konto gesperrt.'
-        : locale.value === 'en'
-          ? 'Account unlocked.'
-          : 'Konto entsperrt.',
-    })
-    await fetchDetail()
-    emit('updated')
-  } catch (err) {
-    const e = err as { data?: { message?: string }; message?: string }
-    toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Update failed' })
-  } finally {
-    togglingStatus.value = false
-  }
-}
-
-async function confirmDeleteAccount() {
-  if (!detail.value || !isAdmin.value) return
-  deletingAccount.value = true
-  try {
-    await $fetch(`/api/users/${detail.value.id}`, { method: 'DELETE' })
-    toast.add({
-      color: 'success',
-      title: locale.value === 'en' ? 'Account deleted.' : 'Konto gelöscht.',
-    })
-    deleteConfirmOpen.value = false
-    open.value = false
-    emit('updated')
-  } catch (err) {
-    const e = err as { data?: { message?: string }; message?: string }
-    toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Delete failed' })
-  } finally {
-    deletingAccount.value = false
-  }
-}
-
-function openFilePreview(file: LecturerFile) {
-  previewFile.value = file
-  previewOpen.value = true
-}
+const headerBadges = computed(() => {
+  const d = detail.value
+  if (!d) return []
+  type BadgeColor = 'primary' | 'success' | 'warning' | 'error' | 'neutral'
+  const items: Array<{ label: string; color: BadgeColor; icon?: string } | false> = [
+    Boolean(d.role && d.role !== 'lecturer') && {
+      label: tr('Dual-Account (Dozent)', 'Dual Role (Lecturer)'),
+      color: 'primary',
+      icon: 'i-lucide-graduation-cap',
+    },
+    {
+      label: d.canBookCourses ? t('directory.bookingActive') : t('directory.bookingLocked'),
+      color: d.canBookCourses ? 'success' : 'warning',
+      icon: d.canBookCourses ? 'i-lucide-calendar-check' : 'i-lucide-clock',
+    },
+    !d.isActive && {
+      label: tr('Konto gesperrt', 'Account locked'),
+      color: 'error',
+      icon: 'i-lucide-lock',
+    },
+    d.isBlockedByCompany
+      ? { label: t('directory.blockedBadge'), color: 'error', icon: 'i-lucide-ban' }
+      : { label: `${d.assignedCoursesCount} ${t('finance.coursesCount')}`, color: 'neutral' },
+  ]
+  return items.filter((x): x is Exclude<typeof x, false> => Boolean(x))
+})
 
 const safeWebsite = computed<string | null>(() => {
   const raw = detail.value?.website?.trim()
   if (!raw) return null
   try {
-    const parsed = new URL(raw)
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.toString() : null
+    const u = new URL(raw)
+    return u.protocol === 'https:' || u.protocol === 'http:' ? u.toString() : null
   } catch {
     return null
   }
 })
+
+const contactRows = computed(() => {
+  const d = detail.value
+  if (!d) return []
+  return [
+    { icon: 'i-lucide-mail', text: d.email, mono: false },
+    d.phone ? { icon: 'i-lucide-phone', text: d.phone, mono: true } : null,
+    d.city ? { icon: 'i-lucide-map-pin', text: d.city, mono: false } : null,
+  ].filter((r): r is { icon: string; text: string; mono: boolean } => Boolean(r))
+})
+
+const contactEditFields = computed(() => [
+  { key: 'phone' as const, label: t('common.phone') },
+  { key: 'city' as const, label: tr('Stadt', 'City') },
+  { key: 'website' as const, label: tr('Webseite', 'Website') },
+])
 
 const payoutModeItems = computed(() => [
   { label: t('courses.payoutPercent'), value: 'percent' },
   { label: t('courses.payoutFixed'), value: 'fixed' },
   { label: t('courses.payoutDaily'), value: 'daily' },
 ])
-
 const unblockedCompanies = computed(() => {
   const blockedIds = new Set(detail.value?.blockedByCompanyIds ?? [])
   return props.companies
@@ -185,30 +182,134 @@ const unblockedCompanies = computed(() => {
 })
 
 function syncPayoutFromDetail(data: LecturerDetail) {
-  payoutMode.value = data.payoutMode ?? 'percent'
-  if (payoutMode.value === 'percent') {
-    payoutRaw.value = String((data.payoutValue ?? 5000) / 100)
-  } else {
-    payoutRaw.value = ((data.payoutValue ?? 0) / 100)
-      .toFixed(2)
-      .replace('.', locale.value === 'de' ? ',' : '.')
-  }
+  ui.payoutMode = data.payoutMode ?? 'percent'
+  ui.payoutRaw =
+    ui.payoutMode === 'percent'
+      ? String((data.payoutValue ?? 5000) / 100)
+      : ((data.payoutValue ?? 0) / 100).toFixed(2).replace('.', locale.value === 'de' ? ',' : '.')
 }
 
 function syncProfileFromDetail(data: LecturerDetail) {
-  profileForm.name = data.name
-  profileForm.headline = data.headline ?? ''
-  profileForm.bio = data.bio ?? ''
-  profileForm.qualificationsText = data.qualificationsText ?? ''
-  profileForm.skillsRaw = (data.skills ?? []).join(', ')
-  profileForm.phone = data.phone ?? ''
-  profileForm.city = data.city ?? ''
-  profileForm.website = data.website ?? ''
+  Object.assign(profileForm, {
+    name: data.name,
+    headline: data.headline ?? '',
+    bio: data.bio ?? '',
+    qualificationsText: data.qualificationsText ?? '',
+    skillsRaw: (data.skills ?? []).join(', '),
+    phone: data.phone ?? '',
+    city: data.city ?? '',
+    website: data.website ?? '',
+  })
+}
+
+async function fetchDetail() {
+  if (!props.lecturerId) {
+    detail.value = null
+    return
+  }
+  ui.loading = true
+  ui.errorMsg = null
+  ui.profileEditOpen = false
+  try {
+    const res = await $fetch<LecturerDetail>(`/api/lecturers/${props.lecturerId}`)
+    detail.value = res
+    syncPayoutFromDetail(res)
+    syncProfileFromDetail(res)
+    ui.blockCompanyId =
+      props.companies.find((c) => !(res.blockedByCompanyIds ?? []).includes(c.id))?.id ?? ''
+  } catch (err) {
+    ui.errorMsg = formatApiError(err, locale.value)
+  } finally {
+    ui.loading = false
+  }
+}
+
+watch(
+  () => [open.value, props.lecturerId],
+  ([isOpen]) => {
+    if (isOpen && props.lecturerId) fetchDetail()
+  },
+)
+
+async function toggleAccountStatus() {
+  if (!detail.value || !canToggleLockOnTarget.value) return
+  ui.togglingStatus = true
+  try {
+    await $fetch(`/api/users/${detail.value.id}/status`, {
+      method: 'PATCH',
+      body: { isActive: !detail.value.isActive },
+    })
+    toast.add({
+      color: 'success',
+      title: detail.value.isActive
+        ? tr('Konto gesperrt.', 'Account locked.')
+        : tr('Konto entsperrt.', 'Account unlocked.'),
+    })
+    await fetchDetail()
+    emit('updated')
+  } catch (err) {
+    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
+  } finally {
+    ui.togglingStatus = false
+  }
+}
+
+async function applyPayoutUpdate(
+  body: { payoutMode: PayoutModeType; payoutValue: number; canBookCourses?: boolean },
+  title: string,
+) {
+  if (!detail.value) return
+  const updated = await $fetch<LecturerDetail>(`/api/lecturers/${detail.value.id}/payout`, {
+    method: 'PUT',
+    body,
+  })
+  detail.value = updated
+  syncPayoutFromDetail(updated)
+  toast.add({ color: 'success', title })
+  emit('updated')
+}
+
+async function toggleCanBookCourses() {
+  if (!detail.value || !isManagement.value) return
+  const nextVal = !detail.value.canBookCourses
+  ui.togglingBooking = true
+  try {
+    await applyPayoutUpdate(
+      {
+        payoutMode: detail.value.payoutMode ?? 'percent',
+        payoutValue: detail.value.payoutValue ?? 5000,
+        canBookCourses: nextVal,
+      },
+      nextVal
+        ? tr('Kursbuchung freigeschaltet.', 'Course booking approved.')
+        : tr('Kursbuchung deaktiviert.', 'Course booking revoked.'),
+    )
+  } catch (err) {
+    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
+  } finally {
+    ui.togglingBooking = false
+  }
+}
+
+async function confirmDeleteAccount() {
+  if (!detail.value || !isAdmin.value) return
+  ui.deletingAccount = true
+  try {
+    await $fetch(`/api/users/${detail.value.id}`, { method: 'DELETE' })
+    toast.add({ color: 'success', title: tr('Konto gelöscht.', 'Account deleted.') })
+    ui.deleteConfirmOpen = false
+    open.value = false
+    emit('updated')
+  } catch (err) {
+    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
+  } finally {
+    ui.deletingAccount = false
+  }
 }
 
 async function saveLecturerProfile() {
-  if (!detail.value || !isAdmin.value) return
-  savingProfile.value = true
+  if (!detail.value || !isManagement.value) return
+  ui.savingProfile = true
   try {
     const skills = profileForm.skillsRaw
       .split(',')
@@ -229,95 +330,43 @@ async function saveLecturerProfile() {
     })
     detail.value = updated
     syncProfileFromDetail(updated)
-    profileEditOpen.value = false
+    ui.profileEditOpen = false
     toast.add({
       color: 'success',
-      title: locale.value === 'en' ? 'Lecturer profile updated.' : 'Dozentenprofil aktualisiert.',
+      title: tr('Dozentenprofil aktualisiert.', 'Lecturer profile updated.'),
     })
     emit('updated')
   } catch (err) {
-    const e = err as { data?: { message?: string }; message?: string }
-    toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Save failed' })
+    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   } finally {
-    savingProfile.value = false
+    ui.savingProfile = false
   }
-}
-
-async function fetchDetail() {
-  if (!props.lecturerId) {
-    detail.value = null
-    return
-  }
-  loading.value = true
-  errorMsg.value = null
-  profileEditOpen.value = false
-  try {
-    const res = await $fetch<LecturerDetail>(`/api/lecturers/${props.lecturerId}`)
-    detail.value = res
-    syncPayoutFromDetail(res)
-    syncProfileFromDetail(res)
-    const firstUnblocked = props.companies.find(
-      (c) => !(res.blockedByCompanyIds ?? []).includes(c.id),
-    )
-    blockCompanyId.value = firstUnblocked?.id ?? ''
-  } catch (err) {
-    const e = err as { data?: { message?: string }; message?: string }
-    errorMsg.value = e?.data?.message ?? e?.message ?? 'Failed to load lecturer'
-  } finally {
-    loading.value = false
-  }
-}
-
-watch(
-  () => [open.value, props.lecturerId],
-  ([isOpen]) => {
-    if (isOpen && props.lecturerId) {
-      fetchDetail()
-    }
-  },
-)
-
-function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
 async function savePayoutRule() {
-  if (!detail.value || !isAdmin.value) return
+  if (!detail.value || !isManagement.value) return
   let valueInt: number | null = null
-  if (payoutMode.value === 'percent') {
-    const num = Number(payoutRaw.value.replace(',', '.').trim())
-    if (Number.isFinite(num) && num >= 0 && num <= 100) {
-      valueInt = Math.round(num * 100)
-    }
+  if (ui.payoutMode === 'percent') {
+    const num = Number(ui.payoutRaw.replace(',', '.').trim())
+    if (Number.isFinite(num) && num >= 0 && num <= 100) valueInt = Math.round(num * 100)
   } else {
-    const parsed = euroToCentsSchema.safeParse(payoutRaw.value)
+    const parsed = euroToCentsSchema.safeParse(ui.payoutRaw)
     if (parsed.success) valueInt = parsed.data
   }
   if (valueInt === null) {
-    toast.add({
-      color: 'error',
-      title: locale.value === 'en' ? 'Invalid payout value' : 'Ungültiger Vergütungswert',
-    })
+    toast.add({ color: 'error', title: tr('Ungültiger Vergütungswert', 'Invalid payout value') })
     return
   }
-
-  savingPayout.value = true
+  ui.savingPayout = true
   try {
-    const updated = await $fetch<LecturerDetail>(`/api/lecturers/${detail.value.id}/payout`, {
-      method: 'PUT',
-      body: { payoutMode: payoutMode.value, payoutValue: valueInt },
-    })
-    detail.value = updated
-    syncPayoutFromDetail(updated)
-    toast.add({ color: 'success', title: t('directory.payoutUpdated') })
-    emit('updated')
+    await applyPayoutUpdate(
+      { payoutMode: ui.payoutMode, payoutValue: valueInt },
+      t('directory.payoutUpdated'),
+    )
   } catch (err) {
-    const e = err as { data?: { message?: string }; message?: string }
-    toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Save failed' })
+    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   } finally {
-    savingPayout.value = false
+    ui.savingPayout = false
   }
 }
 
@@ -327,56 +376,49 @@ async function deleteFile(fileId: string) {
     toast.add({ color: 'success', title: t('profile.fileDeleted') })
     await fetchDetail()
   } catch (err) {
-    const e = err as { data?: { message?: string }; message?: string }
-    toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Delete failed' })
+    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   }
 }
 
-async function blockForCompany(companyId: string) {
+async function setCompanyBlock(companyId: string, blocked: boolean) {
   if (!detail.value || !companyId) return
-  savingBlock.value = true
+  ui.savingBlock = true
   try {
-    await $fetch(`/api/companies/${companyId}/blocks`, {
-      method: 'POST',
-      body: { lecturerId: detail.value.id, reason: blockReason.value.trim() },
-    })
-    blockReason.value = ''
-    toast.add({
-      color: 'success',
-      title:
-        locale.value === 'en'
-          ? 'Lecturer blocked for company.'
-          : 'Dozent für Unternehmen gesperrt.',
-    })
+    if (blocked) {
+      await $fetch(`/api/companies/${companyId}/blocks`, {
+        method: 'POST',
+        body: { lecturerId: detail.value.id, reason: ui.blockReason.trim() },
+      })
+      ui.blockReason = ''
+    } else {
+      await $fetch(`/api/companies/${companyId}/blocks/${detail.value.id}`, { method: 'DELETE' })
+    }
+    const title = blocked
+      ? tr('Dozent für Unternehmen gesperrt.', 'Lecturer blocked for company.')
+      : tr('Sperre aufgehoben.', 'Block lifted.')
+    toast.add({ color: 'success', title })
     await fetchDetail()
     emit('updated')
   } catch (err) {
-    const e = err as { data?: { message?: string }; message?: string }
-    toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Block failed' })
+    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   } finally {
-    savingBlock.value = false
+    ui.savingBlock = false
   }
 }
 
-async function unblockForCompany(companyId: string) {
-  if (!detail.value || !companyId) return
-  savingBlock.value = true
-  try {
-    await $fetch(`/api/companies/${companyId}/blocks/${detail.value.id}`, {
-      method: 'DELETE',
-    })
-    toast.add({
-      color: 'success',
-      title: locale.value === 'en' ? 'Block lifted.' : 'Sperre aufgehoben.',
-    })
-    await fetchDetail()
-    emit('updated')
-  } catch (err) {
-    const e = err as { data?: { message?: string }; message?: string }
-    toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Unblock failed' })
-  } finally {
-    savingBlock.value = false
-  }
+function openFilePreview(file: LecturerFile) {
+  ui.previewFile = file
+  ui.previewOpen = true
+}
+const formatSize = (b: number) =>
+  b < 1024
+    ? `${b} B`
+    : b < 1048576
+      ? `${(b / 1024).toFixed(1)} KB`
+      : `${(b / 1048576).toFixed(1)} MB`
+async function onRatingsUpdated() {
+  await fetchDetail()
+  emit('updated')
 }
 </script>
 
@@ -388,22 +430,20 @@ async function unblockForCompany(companyId: string) {
     :ui="{ content: 'sm:max-w-xl' }"
   >
     <template #body>
-      <div v-if="loading" class="space-y-4">
+      <div v-if="ui.loading" class="space-y-4">
         <div class="shimmer-bar h-20 rounded-2xl" />
         <div class="shimmer-bar h-32 rounded-2xl" />
-        <div class="shimmer-bar h-28 rounded-2xl" />
       </div>
 
       <UAlert
-        v-else-if="errorMsg"
+        v-else-if="ui.errorMsg"
         color="error"
         variant="subtle"
         icon="i-lucide-alert-triangle"
-        :title="errorMsg"
+        :title="ui.errorMsg"
       />
 
       <div v-else-if="detail" class="space-y-5">
-        <!-- Profile Header Card -->
         <div
           class="space-y-3 rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)] p-4"
         >
@@ -418,79 +458,55 @@ async function unblockForCompany(companyId: string) {
               <div class="min-w-0">
                 <div class="flex items-center gap-2">
                   <StarRatingInput :model-value="detail.avgRating ?? 0" readonly size="sm" />
-                  <span class="font-mono-num text-xs text-[var(--lum-muted)]">
-                    ({{ detail.ratingCount }})
-                  </span>
+                  <span class="font-mono-num text-xs text-[var(--lum-muted)]"
+                    >({{ detail.ratingCount }})</span
+                  >
                 </div>
                 <div class="mt-1 flex flex-wrap items-center gap-1.5">
                   <UBadge
-                    v-if="!detail.isActive"
-                    color="error"
+                    v-for="b in headerBadges"
+                    :key="b.label"
+                    :color="b.color"
                     variant="subtle"
                     size="xs"
-                    icon="i-lucide-lock"
+                    :icon="b.icon"
                   >
-                    {{ locale === 'en' ? 'Account locked' : 'Konto gesperrt' }}
-                  </UBadge>
-                  <UBadge
-                    v-if="detail.isBlockedByCompany"
-                    color="error"
-                    variant="subtle"
-                    size="xs"
-                    icon="i-lucide-ban"
-                  >
-                    {{ t('directory.blockedBadge') }}
-                  </UBadge>
-                  <UBadge v-else color="success" variant="subtle" size="xs">
-                    {{ detail.assignedCoursesCount }} {{ t('finance.coursesCount') }}
+                    {{ b.label }}
                   </UBadge>
                 </div>
               </div>
             </div>
-            <div v-if="isAdmin" class="flex flex-wrap items-center gap-1.5">
+
+            <div v-if="isManagement" class="flex flex-wrap items-center gap-1.5">
               <UButton
+                v-if="canToggleLockOnTarget"
                 :color="detail.isActive ? 'warning' : 'success'"
                 variant="soft"
                 size="xs"
                 :icon="detail.isActive ? 'i-lucide-lock' : 'i-lucide-lock-open'"
                 class="rounded-full"
-                :loading="togglingStatus"
+                :loading="ui.togglingStatus"
                 @click="toggleAccountStatus"
               >
-                {{
-                  detail.isActive
-                    ? locale === 'en'
-                      ? 'Lock'
-                      : 'Sperren'
-                    : locale === 'en'
-                      ? 'Unlock'
-                      : 'Entsperren'
-                }}
+                {{ detail.isActive ? tr('Sperren', 'Lock') : tr('Entsperren', 'Unlock') }}
               </UButton>
               <UButton
+                v-if="isAdmin && detail.id !== user?.id"
                 color="error"
                 variant="soft"
                 size="xs"
                 icon="i-lucide-trash-2"
                 class="rounded-full"
                 :aria-label="t('common.delete')"
-                @click="deleteConfirmOpen = true"
+                @click="ui.deleteConfirmOpen = true"
               />
             </div>
           </div>
 
           <div class="space-y-1.5 text-sm text-[var(--lum-fg)]">
-            <div class="flex items-center gap-2">
-              <UIcon name="i-lucide-mail" class="size-4 text-[var(--lum-muted)]" />
-              <span class="truncate">{{ detail.email }}</span>
-            </div>
-            <div v-if="detail.phone" class="flex items-center gap-2">
-              <UIcon name="i-lucide-phone" class="size-4 text-[var(--lum-muted)]" />
-              <span class="font-mono-num">{{ detail.phone }}</span>
-            </div>
-            <div v-if="detail.city" class="flex items-center gap-2">
-              <UIcon name="i-lucide-map-pin" class="size-4 text-[var(--lum-muted)]" />
-              <span>{{ detail.city }}</span>
+            <div v-for="row in contactRows" :key="row.icon" class="flex items-center gap-2">
+              <UIcon :name="row.icon" class="size-4 text-[var(--lum-muted)]" />
+              <span class="truncate" :class="row.mono ? 'font-mono-num' : ''">{{ row.text }}</span>
             </div>
             <div v-if="safeWebsite" class="flex items-center gap-2">
               <UIcon name="i-lucide-globe" class="size-4 text-[var(--lum-muted)]" />
@@ -499,9 +515,8 @@ async function unblockForCompany(companyId: string) {
                 target="_blank"
                 rel="noopener noreferrer"
                 class="truncate font-medium text-[var(--lum-primary)] underline underline-offset-2"
+                >{{ safeWebsite }}</a
               >
-                {{ safeWebsite }}
-              </a>
             </div>
           </div>
 
@@ -531,71 +546,106 @@ async function unblockForCompany(companyId: string) {
               color="neutral"
               variant="subtle"
               size="xs"
+              >{{ skill }}</UBadge
             >
-              {{ skill }}
-            </UBadge>
           </div>
         </div>
 
-        <!-- Admin Edit Lecturer Profile -->
+        <!-- Management Quick Booking Approval Card -->
         <div
-          v-if="isAdmin"
+          v-if="isManagement"
+          :class="detail.canBookCourses ? 'tone-mint' : 'tone-yellow'"
+          class="lum-glass-panel flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4"
+        >
+          <div class="space-y-0.5">
+            <div class="flex items-center gap-1.5 text-xs font-bold text-[var(--lum-fg)]">
+              <UIcon
+                :name="detail.canBookCourses ? 'i-lucide-calendar-check' : 'i-lucide-clock'"
+                class="size-4"
+                :class="
+                  detail.canBookCourses ? 'text-[var(--lum-success)]' : 'text-[var(--lum-warning)]'
+                "
+                aria-hidden="true"
+              />
+              <span>{{ t('directory.canBookCourses') }}</span>
+            </div>
+            <p class="text-[11px] text-[var(--lum-muted)]">
+              {{
+                detail.canBookCourses ? t('directory.bookingActive') : t('directory.bookingLocked')
+              }}
+            </p>
+          </div>
+          <UButton
+            :color="detail.canBookCourses ? 'warning' : 'success'"
+            variant="soft"
+            size="xs"
+            :icon="detail.canBookCourses ? 'i-lucide-shield-off' : 'i-lucide-shield-check'"
+            class="rounded-full"
+            :loading="ui.togglingBooking"
+            @click="toggleCanBookCourses"
+          >
+            {{
+              detail.canBookCourses
+                ? tr('Freischaltung entziehen', 'Revoke approval')
+                : tr('Jetzt freischalten', 'Approve booking')
+            }}
+          </UButton>
+        </div>
+
+        <!-- Management Edit Lecturer Profile -->
+        <div
+          v-if="isManagement"
           class="space-y-3 rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface)] p-4"
         >
           <div class="flex items-center justify-between gap-2">
             <h3 class="font-display text-sm font-bold text-[var(--lum-fg)]">
-              {{ locale === 'en' ? 'Edit lecturer profile' : 'Dozentenprofil bearbeiten' }}
+              {{ tr('Dozentenprofil bearbeiten', 'Edit lecturer profile') }}
             </h3>
             <UButton
               color="primary"
               variant="soft"
               size="xs"
-              :icon="profileEditOpen ? 'i-lucide-chevron-up' : 'i-lucide-pencil'"
+              :icon="ui.profileEditOpen ? 'i-lucide-chevron-up' : 'i-lucide-pencil'"
               class="rounded-full"
-              @click="profileEditOpen = !profileEditOpen"
+              @click="ui.profileEditOpen = !ui.profileEditOpen"
             >
-              {{ profileEditOpen ? t('common.close') : t('common.edit') }}
+              {{ ui.profileEditOpen ? t('common.close') : t('common.edit') }}
             </UButton>
           </div>
 
-          <div v-if="profileEditOpen" class="space-y-3 border-t border-[var(--lum-hairline)] pt-3">
+          <div
+            v-if="ui.profileEditOpen"
+            class="space-y-3 border-t border-[var(--lum-hairline)] pt-3"
+          >
             <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <UFormField :label="t('common.name')" required>
-                <UInput v-model="profileForm.name" class="w-full" />
-              </UFormField>
-              <UFormField :label="locale === 'en' ? 'Headline' : 'Profiltitel'">
-                <UInput v-model="profileForm.headline" class="w-full" />
-              </UFormField>
+              <UFormField :label="t('common.name')" required
+                ><UInput v-model="profileForm.name" class="w-full"
+              /></UFormField>
+              <UFormField :label="tr('Profiltitel', 'Headline')"
+                ><UInput v-model="profileForm.headline" class="w-full"
+              /></UFormField>
             </div>
             <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <UFormField :label="t('common.phone')">
-                <UInput v-model="profileForm.phone" class="w-full" />
-              </UFormField>
-              <UFormField :label="locale === 'en' ? 'City' : 'Stadt'">
-                <UInput v-model="profileForm.city" class="w-full" />
-              </UFormField>
-              <UFormField :label="locale === 'en' ? 'Website' : 'Webseite'">
-                <UInput v-model="profileForm.website" class="w-full" />
+              <UFormField v-for="f in contactEditFields" :key="f.key" :label="f.label">
+                <UInput v-model="profileForm[f.key]" class="w-full" />
               </UFormField>
             </div>
-            <UFormField
-              :label="locale === 'en' ? 'Skills (comma-separated)' : 'Skills (Komma-getrennt)'"
-            >
-              <UInput v-model="profileForm.skillsRaw" class="w-full" />
-            </UFormField>
-            <UFormField :label="locale === 'en' ? 'Qualifications' : 'Qualifikationen'">
-              <UTextarea v-model="profileForm.qualificationsText" :rows="2" class="w-full" />
-            </UFormField>
-            <UFormField :label="locale === 'en' ? 'Short bio' : 'Kurzprofil'">
-              <UTextarea v-model="profileForm.bio" :rows="2" class="w-full" />
-            </UFormField>
+            <UFormField :label="tr('Skills (Komma-getrennt)', 'Skills (comma-separated)')"
+              ><UInput v-model="profileForm.skillsRaw" class="w-full"
+            /></UFormField>
+            <UFormField :label="tr('Qualifikationen', 'Qualifications')"
+              ><UTextarea v-model="profileForm.qualificationsText" :rows="2" class="w-full"
+            /></UFormField>
+            <UFormField :label="tr('Kurzprofil', 'Short bio')"
+              ><UTextarea v-model="profileForm.bio" :rows="2" class="w-full"
+            /></UFormField>
             <div class="flex justify-end">
               <UButton
                 color="primary"
                 size="sm"
                 icon="i-lucide-save"
                 class="rounded-full"
-                :loading="savingProfile"
+                :loading="ui.savingProfile"
                 :disabled="!profileForm.name.trim()"
                 @click="saveLecturerProfile"
               >
@@ -605,9 +655,9 @@ async function unblockForCompany(companyId: string) {
           </div>
         </div>
 
-        <!-- Admin Individual Payout Rule -->
+        <!-- Management Individual Payout Rule -->
         <div
-          v-if="isAdmin"
+          v-if="isManagement"
           class="space-y-3 rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface)] p-4"
         >
           <div class="flex items-center justify-between gap-2">
@@ -621,57 +671,45 @@ async function unblockForCompany(companyId: string) {
               {{ formatPayoutRule(detail.payoutMode, detail.payoutValue, locale) }}
             </span>
           </div>
-
           <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <UFormField :label="t('courses.payoutRule')">
-              <USelect
-                v-model="payoutMode"
+            <UFormField :label="t('courses.payoutRule')"
+              ><USelect
+                v-model="ui.payoutMode"
                 :items="payoutModeItems"
                 value-key="value"
                 class="w-full"
-              />
-            </UFormField>
-            <UFormField
-              :label="
-                payoutMode === 'percent'
-                  ? t('courses.payoutPercent')
-                  : payoutMode === 'daily'
-                    ? t('courses.payoutDaily')
-                    : t('courses.payoutFixed')
-              "
-            >
-              <UInput v-model="payoutRaw" class="font-mono-num w-full" />
-            </UFormField>
+            /></UFormField>
+            <UFormField :label="payoutValueLabel"
+              ><UInput v-model="ui.payoutRaw" class="font-mono-num w-full"
+            /></UFormField>
           </div>
-
           <div class="flex justify-end">
             <UButton
               color="primary"
               variant="soft"
               size="sm"
               icon="i-lucide-save"
-              :loading="savingPayout"
+              :loading="ui.savingPayout"
               @click="savePayoutRule"
+              >{{ t('common.save') }}</UButton
             >
-              {{ t('common.save') }}
-            </UButton>
           </div>
         </div>
 
-        <!-- Block / Unblock Section -->
+        <!-- Company & Management Block / Unblock Section -->
         <div
-          v-if="isCompany && user?.companyId"
+          v-if="(isCompany && user?.companyId) || isManagement"
           class="space-y-3 rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface)] p-4"
         >
           <h3 class="font-display text-sm font-bold text-[var(--lum-fg)]">
             {{
-              detail.isBlockedByCompany
+              isCompany && detail.isBlockedByCompany
                 ? t('directory.unblockLecturer')
                 : t('directory.blockLecturer')
             }}
           </h3>
 
-          <div v-if="detail.isBlockedByCompany" class="space-y-2">
+          <div v-if="isCompany && user?.companyId && detail.isBlockedByCompany" class="space-y-2">
             <p v-if="detail.blockReason" class="text-xs text-[var(--lum-muted)]">
               {{ detail.blockReason }}
             </p>
@@ -680,41 +718,14 @@ async function unblockForCompany(companyId: string) {
               variant="soft"
               size="sm"
               icon="i-lucide-check-circle"
-              :loading="savingBlock"
-              @click="unblockForCompany(user.companyId!)"
+              :loading="ui.savingBlock"
+              @click="setCompanyBlock(user.companyId, false)"
             >
               {{ t('directory.unblockLecturer') }}
             </UButton>
           </div>
 
-          <div v-else class="space-y-2.5">
-            <UInput
-              v-model="blockReason"
-              class="w-full"
-              :placeholder="locale === 'en' ? 'Reason (optional)…' : 'Grund (optional)…'"
-            />
-            <UButton
-              color="error"
-              variant="soft"
-              size="sm"
-              icon="i-lucide-ban"
-              :loading="savingBlock"
-              @click="blockForCompany(user.companyId!)"
-            >
-              {{ t('directory.blockLecturer') }}
-            </UButton>
-          </div>
-        </div>
-
-        <div
-          v-if="isAdmin"
-          class="space-y-3 rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface)] p-4"
-        >
-          <h3 class="font-display text-sm font-bold text-[var(--lum-fg)]">
-            {{ t('directory.blockLecturer') }}
-          </h3>
-
-          <div v-if="(detail.blocks ?? []).length > 0" class="space-y-2">
+          <div v-if="isManagement && (detail.blocks ?? []).length > 0" class="space-y-2">
             <div
               v-for="b in detail.blocks"
               :key="b.id"
@@ -728,41 +739,53 @@ async function unblockForCompany(companyId: string) {
                 color="neutral"
                 variant="outline"
                 size="xs"
-                :loading="savingBlock"
-                @click="unblockForCompany(b.companyId)"
+                :loading="ui.savingBlock"
+                @click="setCompanyBlock(b.companyId, false)"
               >
                 {{ t('directory.unblockLecturer') }}
               </UButton>
             </div>
           </div>
 
-          <div v-if="unblockedCompanies.length > 0" class="space-y-2">
+          <div
+            v-if="
+              (isCompany && user?.companyId && !detail.isBlockedByCompany) ||
+              (isManagement && unblockedCompanies.length > 0)
+            "
+            class="space-y-2.5"
+          >
             <USelect
-              v-model="blockCompanyId"
+              v-if="isManagement"
+              v-model="ui.blockCompanyId"
               :items="unblockedCompanies"
               value-key="value"
               class="w-full"
             />
             <UInput
-              v-model="blockReason"
+              v-model="ui.blockReason"
               class="w-full"
-              :placeholder="locale === 'en' ? 'Reason (optional)…' : 'Grund (optional)…'"
+              :placeholder="tr('Grund (optional)…', 'Reason (optional)…')"
             />
             <UButton
               color="error"
               variant="soft"
               size="sm"
               icon="i-lucide-ban"
-              :disabled="!blockCompanyId"
-              :loading="savingBlock"
-              @click="blockForCompany(blockCompanyId)"
+              :disabled="isManagement && !ui.blockCompanyId"
+              :loading="ui.savingBlock"
+              @click="
+                setCompanyBlock(
+                  isCompany && user?.companyId ? user.companyId : ui.blockCompanyId,
+                  true,
+                )
+              "
             >
               {{ t('directory.blockLecturer') }}
             </UButton>
           </div>
         </div>
 
-        <!-- Files (CV & Qualifications) -->
+        <!-- Files -->
         <div class="space-y-2.5">
           <h3 class="font-display text-sm font-bold text-[var(--lum-fg)]">
             {{ t('directory.filesHeading') }}
@@ -809,7 +832,7 @@ async function unblockForCompany(companyId: string) {
                   :aria-label="t('common.download')"
                 />
                 <UButton
-                  v-if="isAdmin"
+                  v-if="isManagement"
                   color="error"
                   variant="ghost"
                   size="xs"
@@ -822,33 +845,26 @@ async function unblockForCompany(companyId: string) {
           </div>
         </div>
 
-        <!-- Ratings List, Add, Edit & Delete -->
         <LecturerRatingsSection
           :lecturer-id="detail.id"
           :ratings="detail.ratings"
-          @updated="
-            async () => {
-              await fetchDetail()
-              emit('updated')
-            }
-          "
+          @updated="onRatingsUpdated"
         />
       </div>
     </template>
 
     <template #footer>
       <div class="flex w-full justify-end">
-        <UButton color="neutral" variant="outline" @click="open = false">
-          {{ t('common.close') }}
-        </UButton>
+        <UButton color="neutral" variant="outline" @click="open = false">{{
+          t('common.close')
+        }}</UButton>
       </div>
     </template>
   </USlideover>
 
-  <FilePreviewModal v-model:open="previewOpen" :file="previewFile" />
-
+  <FilePreviewModal v-model:open="ui.previewOpen" :file="ui.previewFile" />
   <ConfirmActionModal
-    v-model:open="deleteConfirmOpen"
+    v-model:open="ui.deleteConfirmOpen"
     :title="t('common.confirmDeleteTitle')"
     :description="
       detail
@@ -856,7 +872,7 @@ async function unblockForCompany(companyId: string) {
         : t('common.confirmDeleteDesc')
     "
     danger
-    :loading="deletingAccount"
+    :loading="ui.deletingAccount"
     @confirm="confirmDeleteAccount"
   />
 </template>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 const { locale, t } = useLocale()
-const { isAdmin, isCompany } = useAuthSession()
+const { isManagement, isCompany } = useAuthSession()
 
 interface CompanyOpt {
   id: string
@@ -18,7 +18,7 @@ const activeTab = ref<'import' | 'universal' | 'export'>('import')
 const companies = ref<CompanyOpt[]>([])
 const lecturers = ref<LecturerOpt[]>([])
 
-const canImport = computed(() => isAdmin.value || isCompany.value)
+const canImport = computed(() => isManagement.value || isCompany.value)
 
 async function loadOptions() {
   if (!canImport.value) {
@@ -89,7 +89,7 @@ const exportCards = computed(() => {
     },
   ]
 
-  if (isAdmin.value || isCompany.value) {
+  if (isManagement.value || isCompany.value) {
     cards.splice(1, 0, {
       entity: 'templates',
       label: locale.value === 'en' ? 'Templates' : 'Vorlagen',
@@ -116,8 +116,8 @@ const exportCards = computed(() => {
       },
     )
   }
-  if (isAdmin.value || !isCompany.value) {
-    cards.splice(isAdmin.value || isCompany.value ? 5 : 3, 0, {
+  if (isManagement.value || !isCompany.value) {
+    cards.splice(isManagement.value || isCompany.value ? 5 : 3, 0, {
       entity: 'invoices',
       label: locale.value === 'en' ? 'Invoices' : 'Rechnungen',
       href: '/api/export/invoices',
@@ -125,7 +125,7 @@ const exportCards = computed(() => {
       tone: 'slate',
     })
   }
-  if (isAdmin.value) {
+  if (isManagement.value) {
     cards.push({
       entity: 'logs',
       label: locale.value === 'en' ? 'Audit Logs & Jobs' : 'Audit-Logs & Jobs',

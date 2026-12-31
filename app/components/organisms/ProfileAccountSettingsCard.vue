@@ -12,27 +12,17 @@ const confirmPassword = ref('')
 const savingPassword = ref(false)
 const passwordError = ref<string | null>(null)
 
-const localeModel = computed<AppLocale>({
-  get: () => locale.value,
-  set: (next) => setLocale(next),
-})
+const themePreference = computed(() => colorMode.preference || 'light')
 
-const themeModel = computed<string>({
-  get: () => colorMode.preference || 'light',
-  set: (next) => {
-    colorMode.preference = next
-  },
-})
-
-const localeOptions = [
-  { label: 'Deutsch (Standard)', value: 'de' },
-  { label: 'English', value: 'en' },
+const localeOptions: { value: AppLocale; code: string; label: string }[] = [
+  { value: 'de', code: 'DE', label: 'Deutsch' },
+  { value: 'en', code: 'EN', label: 'English' },
 ]
 
 const themeOptions = computed(() => [
-  { label: t('accountPrefs.themeLight'), value: 'light' },
-  { label: t('accountPrefs.themeDark'), value: 'dark' },
-  { label: t('accountPrefs.themeSystem'), value: 'system' },
+  { value: 'light', icon: 'i-lucide-sun', label: t('accountPrefs.themeLight') },
+  { value: 'dark', icon: 'i-lucide-moon', label: t('accountPrefs.themeDark') },
+  { value: 'system', icon: 'i-lucide-monitor', label: t('accountPrefs.themeSystem') },
 ])
 
 async function submitPasswordChange() {
@@ -77,9 +67,9 @@ async function submitPasswordChange() {
 </script>
 
 <template>
-  <div class="tone-lilac surface-tile relative space-y-5 overflow-hidden rounded-3xl p-6">
+  <div class="tone-lilac lum-glass-panel relative space-y-5 overflow-hidden rounded-3xl p-6">
     <span
-      class="pointer-events-none absolute -top-12 -right-12 size-36 rounded-full opacity-20 blur-2xl"
+      class="pointer-events-none absolute -top-14 -right-14 size-44 rounded-full opacity-22 blur-3xl"
       style="background: var(--tone)"
       aria-hidden="true"
     />
@@ -94,14 +84,66 @@ async function submitPasswordChange() {
       </div>
     </div>
 
-    <div class="relative grid grid-cols-1 gap-3">
-      <UFormField :label="t('accountPrefs.languageLabel')">
-        <USelect v-model="localeModel" :items="localeOptions" value-key="value" class="w-full" />
-      </UFormField>
+    <div class="relative space-y-4">
+      <!-- Language Segmented Glass Control -->
+      <div class="space-y-1.5">
+        <div class="flex items-center gap-1.5 text-xs font-semibold text-[var(--lum-fg)]">
+          <UIcon name="i-lucide-languages" class="size-3.5 text-[var(--tone)]" aria-hidden="true" />
+          <span>{{ t('accountPrefs.languageLabel') }}</span>
+        </div>
+        <div
+          role="group"
+          :aria-label="t('accountPrefs.languageLabel')"
+          class="grid grid-cols-2 gap-1.5 rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)]/70 p-1 backdrop-blur-sm"
+        >
+          <button
+            v-for="opt in localeOptions"
+            :key="opt.value"
+            type="button"
+            :aria-pressed="locale === opt.value"
+            class="flex cursor-pointer items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold transition-all focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)] focus-visible:outline-none"
+            :class="
+              locale === opt.value
+                ? 'bg-[var(--lum-surface)] text-[var(--lum-primary)] shadow-sm ring-1 ring-[var(--lum-hairline)]'
+                : 'text-[var(--lum-muted)] hover:text-[var(--lum-fg)]'
+            "
+            @click="setLocale(opt.value)"
+          >
+            <span class="font-mono-num">{{ opt.code }}</span>
+            <span class="font-medium opacity-85">{{ opt.label }}</span>
+          </button>
+        </div>
+      </div>
 
-      <UFormField :label="t('accountPrefs.themeLabel')">
-        <USelect v-model="themeModel" :items="themeOptions" value-key="value" class="w-full" />
-      </UFormField>
+      <!-- Theme Segmented Glass Control -->
+      <div class="space-y-1.5">
+        <div class="flex items-center gap-1.5 text-xs font-semibold text-[var(--lum-fg)]">
+          <UIcon name="i-lucide-palette" class="size-3.5 text-[var(--tone)]" aria-hidden="true" />
+          <span>{{ t('accountPrefs.themeLabel') }}</span>
+        </div>
+        <div
+          role="group"
+          :aria-label="t('accountPrefs.themeLabel')"
+          class="grid grid-cols-3 gap-1.5 rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)]/70 p-1 backdrop-blur-sm"
+        >
+          <button
+            v-for="opt in themeOptions"
+            :key="opt.value"
+            type="button"
+            :aria-pressed="themePreference === opt.value"
+            class="flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl px-1 py-2 text-[11px] font-semibold transition-all focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)] focus-visible:outline-none"
+            :class="
+              themePreference === opt.value
+                ? 'bg-[var(--lum-surface)] text-[var(--lum-primary)] shadow-sm ring-1 ring-[var(--lum-hairline)]'
+                : 'text-[var(--lum-muted)] hover:text-[var(--lum-fg)]'
+            "
+            @click="colorMode.preference = opt.value"
+          >
+            <UIcon :name="opt.icon" class="size-4" aria-hidden="true" />
+            <span class="max-w-full truncate">{{ opt.label }}</span>
+          </button>
+        </div>
+      </div>
     </div>
 
     <form
@@ -161,7 +203,7 @@ async function submitPasswordChange() {
         block
         color="primary"
         icon="i-lucide-shield-check"
-        class="rounded-full"
+        class="btn-brand-gradient rounded-full"
         :loading="savingPassword"
       >
         {{ t('accountPrefs.changePasswordBtn') }}

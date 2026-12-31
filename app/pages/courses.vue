@@ -1,24 +1,32 @@
 <script setup lang="ts">
+import { LUMINOVIA_TONES, type LuminoviaTone } from '#shared/schemas/common'
+import type { FilterChipItem } from '~/components/molecules/GlassFilterBar.vue'
 import type { CourseItem } from '~/components/organisms/CourseCardGrid.vue'
 import type {
   WizardCompanyOption,
+  WizardLabelOption,
   WizardLecturerOption,
   WizardTemplateOption,
 } from '~/components/organisms/CourseWizardModal.vue'
+import { formatApiError } from '~/utils/error'
 
 const route = useRoute()
 const { locale, t } = useLocale()
-const { isAdmin, isCompany, isLecturer } = useAuthSession()
+const { user, isManagement, isCompany, isLecturer, isDualLecturer } = useAuthSession()
 const toast = useToast()
 
 const activeTab = ref<'current' | 'upcoming' | 'past' | 'draft' | 'all' | 'templates'>('all')
+const managementScope = ref<'all' | 'mine'>('all')
 const search = ref('')
 const selectedCompanyId = ref<string>('all')
+const selectedLabel = ref<string>('all')
+const selectedClassName = ref<string>('all')
 
 const courses = ref<CourseItem[]>([])
 const templates = ref<WizardTemplateOption[]>([])
 const companies = ref<WizardCompanyOption[]>([])
 const lecturers = ref<WizardLecturerOption[]>([])
+const labels = ref<WizardLabelOption[]>([])
 const loading = ref(true)
 
 const selectedCourse = ref<CourseItem | null>(null)
@@ -34,7 +42,14 @@ const deleteTplOpen = ref(false)
 const deleteTplTarget = ref<WizardTemplateOption | null>(null)
 const deletingTpl = ref(false)
 
-const canManage = computed(() => isAdmin.value || isCompany.value)
+// Labels Manager Modal
+const labelsModalOpen = ref(false)
+const newLabelName = ref('')
+const newLabelTone = ref<LuminoviaTone>('blue')
+const creatingLabel = ref(false)
+const deletingLabelId = ref<string | null>(null)
+
+const canManage = computed(() => isManagement.value || isCompany.value)
 
 const tabs = computed(() => {
   const base: Array<{ key: typeof activeTab.value; label: string }> = [
@@ -52,11 +67,27 @@ const tabs = computed(() => {
   return base
 })
 
+async function loadLabels() {
+  try {
+    const res = await $fetch<WizardLabelOption[]>('/api/labels')
+    labels.value = Array.isArray(res) ? res : []
+  } catch {
+    labels.value = []
+  }
+}
+
 async function loadAll() {
   loading.value = true
   try {
-    const courseQuery = isLecturer.value ? { scope: 'mine' } : undefined
-    const reqs: Promise<unknown>[] = [$fetch<CourseItem[]>('/api/courses', { query: courseQuery })]
+    const courseQuery = isLecturer.value
+      ? { scope: 'mine' }
+      : isManagement.value && isDualLecturer.value && managementScope.value === 'mine'
+        ? { scope: 'mine' }
+        : undefined
+    const reqs: Promise<unknown>[] = [
+      $fetch<CourseItem[]>('/api/courses', { query: courseQuery }),
+      $fetch<WizardLabelOption[]>('/api/labels').catch(() => []),
+    ]
     if (canManage.value) {
       reqs.push(
         $fetch<WizardTemplateOption[]>('/api/templates').catch(() => []),
@@ -64,12 +95,17 @@ async function loadAll() {
         $fetch<WizardLecturerOption[]>('/api/lecturers').catch(() => []),
       )
     }
-    const [cRes, tRes, coRes, lRes] = await Promise.all(reqs)
+    const [cRes, lblRes, tRes, coRes, lRes] = await Promise.all(reqs)
     courses.value = Array.isArray(cRes) ? (cRes as CourseItem[]) : []
+    labels.value = Array.isArray(lblRes) ? (lblRes as WizardLabelOption[]) : []
     if (canManage.value) {
       templates.value = Array.isArray(tRes) ? (tRes as WizardTemplateOption[]) : []
       companies.value = Array.isArray(coRes) ? (coRes as WizardCompanyOption[]) : []
       lecturers.value = Array.isArray(lRes) ? (lRes as WizardLecturerOption[]) : []
+    }
+    if (selectedCourse.value) {
+      const refreshed = courses.value.find((c) => c.id === selectedCourse.value?.id)
+      if (refreshed) selectedCourse.value = refreshed
     }
   } catch {
     courses.value = []
@@ -78,6 +114,10 @@ async function loadAll() {
   }
 }
 
+watch(managementScope, () => {
+  loadAll()
+})
+
 onMounted(async () => {
   await loadAll()
   if (route.query.new === '1' && canManage.value) {
@@ -85,8 +125,28 @@ onMounted(async () => {
   }
 })
 
+const labelToneMap = computed<Record<string, LuminoviaTone>>(() => {
+  const map: Record<string, LuminoviaTone> = {}
+  for (const l of labels.value) {
+    map[l.name] = l.tone
+    map[l.name.toLowerCase()] = l.tone
+  }
+  return map
+})
+
+function resolveLabelTone(name: string): LuminoviaTone {
+  const mapped = labelToneMap.value[name] ?? labelToneMap.value[name.toLowerCase()]
+  if (mapped && LUMINOVIA_TONES.includes(mapped)) return mapped
+  let hash = 0
+  for (let i = 0; i < name.length; i += 1) hash = (hash * 31 + name.charCodeAt(i)) >>> 0
+  return LUMINOVIA_TONES[hash % LUMINOVIA_TONES.length] ?? 'blue'
+}
+
 const companyFilters = computed(() => {
-  const seen = new Map<string, { id: string; code: string; name: string; tone: string }>()
+  const seen = new Map<string, { id: string; code: string; name: string; tone: LuminoviaTone }>()
+  for (const co of companies.value) {
+    seen.set(co.id, { id: co.id, code: co.code, name: co.name, tone: co.labelTone })
+  }
   for (const c of courses.value) {
     if (!seen.has(c.companyId)) {
       seen.set(c.companyId, {
@@ -100,6 +160,92 @@ const companyFilters = computed(() => {
   return Array.from(seen.values())
 })
 
+const labelFilters = computed<string[]>(() => {
+  const seen = new Map<string, string>()
+  for (const l of labels.value) seen.set(l.name.toLowerCase(), l.name)
+  for (const c of courses.value) {
+    for (const lbl of c.labels ?? []) {
+      if (!seen.has(lbl.toLowerCase())) seen.set(lbl.toLowerCase(), lbl)
+    }
+  }
+  for (const tpl of templates.value) {
+    for (const lbl of tpl.labels ?? []) {
+      if (!seen.has(lbl.toLowerCase())) seen.set(lbl.toLowerCase(), lbl)
+    }
+  }
+  return Array.from(seen.values()).sort((a, b) => a.localeCompare(b))
+})
+
+const classFilters = computed<string[]>(() => {
+  const seen = new Set<string>()
+  for (const c of courses.value) {
+    if (c.className?.trim()) seen.add(c.className.trim())
+  }
+  for (const tpl of templates.value) {
+    if (tpl.className?.trim()) seen.add(tpl.className.trim())
+  }
+  return Array.from(seen).sort((a, b) => a.localeCompare(b))
+})
+
+const companySelectItems = computed(() => [
+  { label: `${t('common.all')} (${t('courses.company')})`, value: 'all' },
+  ...companyFilters.value.map((c) => ({ label: `${c.code} · ${c.name}`, value: c.id })),
+])
+
+const labelSelectItems = computed(() => [
+  { label: `${t('common.all')} (${t('courses.labels')})`, value: 'all' },
+  ...labelFilters.value.map((name) => ({ label: name, value: name })),
+])
+
+const classSelectItems = computed(() => [
+  { label: `${t('common.all')} (${t('courses.className')})`, value: 'all' },
+  ...classFilters.value.map((cls) => ({ label: cls, value: cls })),
+])
+
+const activeChips = computed<FilterChipItem[]>(() => {
+  const list: FilterChipItem[] = []
+  if (selectedCompanyId.value !== 'all') {
+    const comp = companyFilters.value.find((c) => c.id === selectedCompanyId.value)
+    if (comp) {
+      list.push({
+        key: 'company',
+        label: `${comp.code} · ${comp.name}`,
+        tone: comp.tone,
+        icon: 'i-lucide-building-2',
+      })
+    }
+  }
+  if (selectedLabel.value !== 'all') {
+    list.push({
+      key: 'label',
+      label: selectedLabel.value,
+      tone: resolveLabelTone(selectedLabel.value),
+      icon: 'i-lucide-tag',
+    })
+  }
+  if (selectedClassName.value !== 'all') {
+    list.push({
+      key: 'class',
+      label: `${locale.value === 'en' ? 'Class' : 'Klasse'}: ${selectedClassName.value}`,
+      tone: 'sky',
+      icon: 'i-lucide-users',
+    })
+  }
+  return list
+})
+
+function resetFilters() {
+  selectedCompanyId.value = 'all'
+  selectedLabel.value = 'all'
+  selectedClassName.value = 'all'
+}
+
+function removeFilterChip(key: string) {
+  if (key === 'company') selectedCompanyId.value = 'all'
+  if (key === 'label') selectedLabel.value = 'all'
+  if (key === 'class') selectedClassName.value = 'all'
+}
+
 const filteredCourses = computed(() => {
   const q = search.value.trim().toLowerCase()
   return courses.value
@@ -111,6 +257,15 @@ const filteredCourses = computed(() => {
       return true
     })
     .filter((c) => selectedCompanyId.value === 'all' || c.companyId === selectedCompanyId.value)
+    .filter(
+      (c) =>
+        selectedLabel.value === 'all' ||
+        (c.labels ?? []).some((l) => l.toLowerCase() === selectedLabel.value.toLowerCase()),
+    )
+    .filter(
+      (c) =>
+        selectedClassName.value === 'all' || (c.className ?? '').trim() === selectedClassName.value,
+    )
     .filter((c) => {
       if (!q) return true
       return (
@@ -118,6 +273,8 @@ const filteredCourses = computed(() => {
         c.courseCode.toLowerCase().includes(q) ||
         c.description.toLowerCase().includes(q) ||
         c.companyName.toLowerCase().includes(q) ||
+        (c.className ?? '').toLowerCase().includes(q) ||
+        (c.labels ?? []).some((l) => l.toLowerCase().includes(q)) ||
         (c.lecturerName ?? '').toLowerCase().includes(q)
       )
     })
@@ -129,12 +286,24 @@ const filteredTemplates = computed(() => {
   const q = search.value.trim().toLowerCase()
   return templates.value
     .filter((tpl) => selectedCompanyId.value === 'all' || tpl.companyId === selectedCompanyId.value)
+    .filter(
+      (tpl) =>
+        selectedLabel.value === 'all' ||
+        (tpl.labels ?? []).some((l) => l.toLowerCase() === selectedLabel.value.toLowerCase()),
+    )
+    .filter(
+      (tpl) =>
+        selectedClassName.value === 'all' ||
+        (tpl.className ?? '').trim() === selectedClassName.value,
+    )
     .filter((tpl) => {
       if (!q) return true
       return (
         tpl.title.toLowerCase().includes(q) ||
         tpl.description.toLowerCase().includes(q) ||
-        tpl.companyName.toLowerCase().includes(q)
+        tpl.companyName.toLowerCase().includes(q) ||
+        (tpl.className ?? '').toLowerCase().includes(q) ||
+        (tpl.labels ?? []).some((l) => l.toLowerCase().includes(q))
       )
     })
 })
@@ -203,10 +372,53 @@ async function handleDeleteTemplate() {
     deleteTplTarget.value = null
     await loadAll()
   } catch (err) {
-    const e = err as { data?: { message?: string }; message?: string }
-    toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Delete failed' })
+    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   } finally {
     deletingTpl.value = false
+  }
+}
+
+function canDeleteLabel(lbl: WizardLabelOption): boolean {
+  if (isManagement.value) return true
+  if (isCompany.value && user.value?.companyId) return lbl.companyId === user.value.companyId
+  return false
+}
+
+async function handleCreateLabel() {
+  const name = newLabelName.value.trim()
+  if (!name) return
+  creatingLabel.value = true
+  try {
+    await $fetch('/api/labels', {
+      method: 'POST',
+      body: { name, tone: newLabelTone.value },
+    })
+    newLabelName.value = ''
+    toast.add({
+      color: 'success',
+      title: locale.value === 'en' ? 'Label created.' : 'Label angelegt.',
+    })
+    await loadLabels()
+  } catch (err) {
+    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
+  } finally {
+    creatingLabel.value = false
+  }
+}
+
+async function handleDeleteLabel(id: string) {
+  deletingLabelId.value = id
+  try {
+    await $fetch(`/api/labels/${id}`, { method: 'DELETE' })
+    toast.add({
+      color: 'success',
+      title: locale.value === 'en' ? 'Label deleted.' : 'Label gelöscht.',
+    })
+    await loadLabels()
+  } catch (err) {
+    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
+  } finally {
+    deletingLabelId.value = null
   }
 }
 </script>
@@ -220,85 +432,129 @@ async function handleDeleteTemplate() {
       tone="blue"
     >
       <template #actions>
-        <div v-if="canManage" class="flex flex-wrap items-center gap-2">
-          <UButton
-            v-if="activeTab === 'templates'"
-            color="neutral"
-            variant="outline"
-            icon="i-lucide-bookmark-plus"
-            class="rounded-full"
-            @click="openCreateTemplate"
+        <div class="flex flex-wrap items-center gap-2">
+          <!-- Dual-Role Scope Toggle Pill for Management + Lecturer -->
+          <div
+            v-if="isManagement && isDualLecturer"
+            class="lum-glass-pill inline-flex items-center gap-1 rounded-full p-1"
           >
-            {{ locale === 'en' ? 'New template' : 'Vorlage anlegen' }}
-          </UButton>
-          <UButton class="btn-brand-gradient" icon="i-lucide-plus" @click="openCreateWizard">
-            {{ t('courses.newCourse') }}
-          </UButton>
+            <button
+              type="button"
+              class="cursor-pointer rounded-full px-3 py-1 text-xs font-semibold transition-all"
+              :class="
+                managementScope === 'all'
+                  ? 'bg-[var(--lum-primary)] text-[var(--lum-primary-fg)] shadow-xs'
+                  : 'text-[var(--lum-muted)] hover:text-[var(--lum-fg)]'
+              "
+              @click="managementScope = 'all'"
+            >
+              {{ t('courses.scopeAll') }}
+            </button>
+            <button
+              type="button"
+              class="cursor-pointer rounded-full px-3 py-1 text-xs font-semibold transition-all"
+              :class="
+                managementScope === 'mine'
+                  ? 'bg-[var(--lum-primary)] text-[var(--lum-primary-fg)] shadow-xs'
+                  : 'text-[var(--lum-muted)] hover:text-[var(--lum-fg)]'
+              "
+              @click="managementScope = 'mine'"
+            >
+              {{ t('courses.scopeMine') }}
+            </button>
+          </div>
+
+          <template v-if="canManage">
+            <UButton
+              v-if="activeTab === 'templates'"
+              color="neutral"
+              variant="outline"
+              icon="i-lucide-bookmark-plus"
+              class="rounded-full"
+              @click="openCreateTemplate"
+            >
+              {{ locale === 'en' ? 'New template' : 'Vorlage anlegen' }}
+            </UButton>
+            <UButton class="btn-brand-gradient" icon="i-lucide-plus" @click="openCreateWizard">
+              {{ t('courses.newCourse') }}
+            </UButton>
+          </template>
         </div>
       </template>
     </PageHeroBanner>
 
-    <!-- Tabs -->
-    <div
-      class="inline-flex max-w-full flex-wrap items-center gap-1 rounded-full border border-[var(--lum-hairline)] bg-[var(--lum-surface)] p-1.5"
+    <!-- Sleek Frosted Glass Filter Toolbar -->
+    <GlassFilterBar
+      v-model:search="search"
+      :active-count="activeChips.length"
+      :chips="activeChips"
+      @reset="resetFilters"
+      @remove-chip="removeFilterChip"
     >
-      <button
-        v-for="tab in tabs"
-        :key="tab.key"
-        type="button"
-        class="cursor-pointer rounded-full px-4 py-2 text-xs font-semibold transition-all focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)]/40 focus-visible:outline-none"
-        :class="
-          activeTab === tab.key
-            ? 'bg-[var(--lum-accent)] text-[var(--lum-primary)] shadow-xs'
-            : 'text-[var(--lum-muted)] hover:bg-[var(--lum-surface-muted)] hover:text-[var(--lum-fg)]'
-        "
-        @click="activeTab = tab.key"
-      >
-        {{ tab.label }}
-      </button>
-    </div>
-
-    <!-- Search & Company Filters -->
-    <div
-      class="lum-card flex flex-col gap-3 rounded-3xl p-4 sm:flex-row sm:items-center sm:justify-between"
-    >
-      <UInput
-        v-model="search"
-        icon="i-lucide-search"
-        :placeholder="t('common.search')"
-        class="w-full sm:max-w-sm"
-      />
-      <div v-if="companyFilters.length > 1" class="flex flex-wrap items-center gap-2">
+      <template #tabs>
         <button
+          v-for="tab in tabs"
+          :key="tab.key"
           type="button"
-          class="cursor-pointer rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-all focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)]/40 focus-visible:outline-none"
+          class="shrink-0 cursor-pointer rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)]/40 focus-visible:outline-none"
           :class="
-            selectedCompanyId === 'all'
-              ? 'border-[var(--lum-primary)] bg-[var(--lum-accent)] text-[var(--lum-primary)]'
-              : 'border-[var(--lum-hairline)] bg-[var(--lum-surface)] text-[var(--lum-muted)] hover:text-[var(--lum-fg)]'
+            activeTab === tab.key
+              ? 'bg-[var(--lum-accent)] text-[var(--lum-primary)] shadow-xs'
+              : 'text-[var(--lum-muted)] hover:bg-[var(--lum-surface-muted)]/70 hover:text-[var(--lum-fg)]'
           "
-          @click="selectedCompanyId = 'all'"
+          @click="activeTab = tab.key"
         >
-          {{ t('common.all') }}
+          {{ tab.label }}
         </button>
+      </template>
+
+      <template v-if="canManage" #actions>
         <button
-          v-for="comp in companyFilters"
-          :key="comp.id"
           type="button"
-          :class="[
-            `tone-${comp.tone}`,
-            selectedCompanyId === comp.id
-              ? 'lum-pill-tone ring-2 ring-[var(--tone)]/40'
-              : 'border-[var(--lum-hairline)] bg-[var(--lum-surface)] text-[var(--lum-muted)] hover:text-[var(--lum-fg)]',
-          ]"
-          class="inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-all focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)]/40 focus-visible:outline-none"
-          @click="selectedCompanyId = comp.id"
+          class="lum-glass-pill inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold text-[var(--lum-fg)] focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)] focus-visible:outline-none"
+          @click="labelsModalOpen = true"
         >
-          <span class="size-1.5 shrink-0 rounded-full bg-[var(--tone)]" aria-hidden="true" />
-          {{ comp.code }}
+          <UIcon
+            name="i-lucide-tags"
+            class="size-3.5 text-[var(--lum-primary)]"
+            aria-hidden="true"
+          />
+          <span>Labels</span>
         </button>
-      </div>
-    </div>
+      </template>
+
+      <template #filters>
+        <UFormField v-if="companyFilters.length > 1" :label="t('courses.company')">
+          <USelect
+            v-model="selectedCompanyId"
+            :items="companySelectItems"
+            value-key="value"
+            size="sm"
+            class="w-full"
+          />
+        </UFormField>
+
+        <UFormField :label="t('courses.labels')">
+          <USelect
+            v-model="selectedLabel"
+            :items="labelSelectItems"
+            value-key="value"
+            size="sm"
+            class="w-full"
+          />
+        </UFormField>
+
+        <UFormField :label="t('courses.className')">
+          <USelect
+            v-model="selectedClassName"
+            :items="classSelectItems"
+            value-key="value"
+            size="sm"
+            class="w-full"
+          />
+        </UFormField>
+      </template>
+    </GlassFilterBar>
 
     <!-- Templates Tab Grid -->
     <template v-if="activeTab === 'templates' && canManage">
@@ -352,13 +608,39 @@ async function handleDeleteTemplate() {
               </p>
             </div>
 
-            <div class="flex flex-wrap items-center gap-2">
+            <div class="flex flex-wrap items-center gap-1.5">
               <CompanyToneBadge
                 :name="tpl.companyName"
                 :code="tpl.companyCode"
                 :tone="tpl.companyTone"
               />
+              <span
+                v-if="tpl.className?.trim()"
+                class="lum-glass-pill font-mono-num inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold text-[var(--lum-fg)]"
+              >
+                <UIcon
+                  name="i-lucide-users"
+                  class="size-3 text-[var(--lum-primary)]"
+                  aria-hidden="true"
+                />
+                <span>{{ tpl.className.trim() }}</span>
+              </span>
               <CourseStatusBadge status="template" />
+            </div>
+
+            <div
+              v-if="tpl.labels && tpl.labels.length > 0"
+              class="flex flex-wrap items-center gap-1.5"
+            >
+              <span
+                v-for="lbl in tpl.labels"
+                :key="lbl"
+                :class="`tone-${resolveLabelTone(lbl)}`"
+                class="lum-pill-tone inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold"
+              >
+                <UIcon name="i-lucide-tag" class="size-2.5 shrink-0" aria-hidden="true" />
+                <span>{{ lbl }}</span>
+              </span>
             </div>
 
             <div class="flex flex-wrap items-center gap-1.5">
@@ -461,7 +743,13 @@ async function handleDeleteTemplate() {
     </template>
 
     <!-- Courses Card Grid -->
-    <CourseCardGrid v-else :courses="filteredCourses" :loading="loading" @select="openCourse">
+    <CourseCardGrid
+      v-else
+      :courses="filteredCourses"
+      :loading="loading"
+      :label-tones="labelToneMap"
+      @select="openCourse"
+    >
       <template v-if="canManage" #emptyAction>
         <UButton color="primary" icon="i-lucide-plus" @click="openCreateWizard">
           {{ t('courses.newCourse') }}
@@ -472,6 +760,7 @@ async function handleDeleteTemplate() {
     <CourseDetailModal
       v-model:open="detailOpen"
       :course="selectedCourse"
+      :label-tones="labelToneMap"
       @updated="loadAll"
       @deleted="loadAll"
       @edit="openEditWizard"
@@ -487,9 +776,101 @@ async function handleDeleteTemplate() {
       :companies="companies"
       :lecturers="lecturers"
       :templates="templates"
+      :available-labels="labels"
       @saved="loadAll"
       @template-saved="loadAll"
+      @company-created="loadAll"
     />
+
+    <!-- Labels Manager Modal -->
+    <UModal
+      v-model:open="labelsModalOpen"
+      :title="t('courses.manageLabels')"
+      :description="t('courses.labels')"
+    >
+      <template #body>
+        <div class="space-y-4">
+          <form
+            class="lum-glass-panel space-y-3 rounded-2xl p-3.5"
+            @submit.prevent="handleCreateLabel"
+          >
+            <div class="flex items-center gap-2">
+              <UInput
+                v-model="newLabelName"
+                size="sm"
+                class="flex-1"
+                :placeholder="
+                  locale === 'en' ? 'New label (e.g. Cloud, AI)…' : 'Neues Label (z. B. Cloud, KI)…'
+                "
+              />
+              <UButton
+                type="submit"
+                color="primary"
+                size="sm"
+                icon="i-lucide-plus"
+                class="rounded-full"
+                :disabled="!newLabelName.trim()"
+                :loading="creatingLabel"
+              >
+                {{ t('common.create') }}
+              </UButton>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button
+                v-for="tone in LUMINOVIA_TONES"
+                :key="tone"
+                type="button"
+                :aria-label="tone"
+                :aria-pressed="newLabelTone === tone"
+                :class="[
+                  `tone-${tone}`,
+                  newLabelTone === tone
+                    ? 'ring-2 ring-[var(--tone)] ring-offset-1 ring-offset-[var(--lum-surface)]'
+                    : 'opacity-70 hover:opacity-100',
+                ]"
+                class="lum-pill-tone inline-flex h-6 cursor-pointer items-center gap-1 rounded-full px-2 text-[10px] font-semibold capitalize"
+                @click="newLabelTone = tone"
+              >
+                <span class="size-2 rounded-full bg-[var(--tone)]" aria-hidden="true" />
+                {{ tone }}
+              </button>
+            </div>
+          </form>
+
+          <p v-if="labels.length === 0" class="py-4 text-center text-xs text-[var(--lum-muted)]">
+            {{ t('common.noResults') }}
+          </p>
+          <div v-else class="flex flex-wrap items-center gap-2">
+            <span
+              v-for="lbl in labels"
+              :key="lbl.id"
+              :class="`tone-${lbl.tone}`"
+              class="lum-pill-tone inline-flex items-center gap-1.5 rounded-full py-1 pr-2 pl-3 text-xs font-semibold"
+            >
+              <UIcon name="i-lucide-tag" class="size-3 shrink-0" aria-hidden="true" />
+              <span>{{ lbl.name }}</span>
+              <button
+                v-if="canDeleteLabel(lbl)"
+                type="button"
+                :aria-label="`${t('common.delete')} ${lbl.name}`"
+                :disabled="deletingLabelId === lbl.id"
+                class="grid size-4.5 cursor-pointer place-items-center rounded-full opacity-75 hover:bg-black/10 hover:opacity-100 dark:hover:bg-white/15"
+                @click="handleDeleteLabel(lbl.id)"
+              >
+                <UIcon name="i-lucide-x" class="size-3" aria-hidden="true" />
+              </button>
+            </span>
+          </div>
+        </div>
+      </template>
+      <template #footer>
+        <div class="flex w-full justify-end">
+          <UButton color="neutral" variant="outline" @click="labelsModalOpen = false">
+            {{ t('common.close') }}
+          </UButton>
+        </div>
+      </template>
+    </UModal>
 
     <ConfirmActionModal
       v-model:open="deleteTplOpen"

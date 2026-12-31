@@ -3,7 +3,7 @@ import { updateInvoiceStatus } from '../../../dao/finance.dao'
 import {
   handleApiError,
   parseWithSchema,
-  requireAdminActor,
+  requireManagementActor,
   requireRouteParam,
 } from '../../../utils/api'
 
@@ -15,7 +15,7 @@ const payInvoiceSchema = z
 
 export default defineEventHandler(async (event) => {
   try {
-    const actor = await requireAdminActor(event)
+    const actor = await requireManagementActor(event)
     const id = requireRouteParam(event, 'id')
     const rawBody = await readBody(event).catch(() => undefined)
     const input = parseWithSchema(payInvoiceSchema, rawBody)

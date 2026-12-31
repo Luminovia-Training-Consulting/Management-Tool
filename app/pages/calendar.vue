@@ -1,31 +1,67 @@
 <script setup lang="ts">
+import { LUMINOVIA_TONES, type LuminoviaTone } from '#shared/schemas/common'
 import { formatBerlinDate } from '#shared/utils/dates'
+import type { PersonalCalendarEvent } from '~/components/organisms/CalendarView.vue'
 import type { CourseItem } from '~/components/organisms/CourseCardGrid.vue'
+import { formatApiError } from '~/utils/error'
 
 const { locale, t } = useLocale()
-const { isLecturer } = useAuthSession()
+const { user, isManagement, isLecturer } = useAuthSession()
+const toast = useToast()
 
+const calendarScope = ref<'all' | 'mine'>('all')
 const courses = ref<CourseItem[]>([])
+const personalEvents = ref<PersonalCalendarEvent[]>([])
 const loading = ref(true)
 const selectedCourse = ref<CourseItem | null>(null)
 const detailOpen = ref(false)
 
-async function loadCourses() {
+// Personal Event Create / Edit / Delete state
+const eventModalOpen = ref(false)
+const editingEventId = ref<string | null>(null)
+const savingEvent = ref(false)
+const deleteConfirmOpen = ref(false)
+const eventToDelete = ref<PersonalCalendarEvent | null>(null)
+const deletingEvent = ref(false)
+
+const eventForm = reactive({
+  title: '',
+  startDate: formatBerlinDate(),
+  endDate: formatBerlinDate(),
+  startTime: '09:00',
+  endTime: '10:30',
+  tone: 'sky' as LuminoviaTone,
+  description: '',
+})
+
+async function loadCalendarData() {
   loading.value = true
   try {
     const courseQuery = isLecturer.value ? { scope: 'mine' } : undefined
-    const res = await $fetch<CourseItem[]>('/api/courses', { query: courseQuery })
-    courses.value = Array.isArray(res) ? res : []
+    const [courseRes, eventsRes] = await Promise.all([
+      $fetch<CourseItem[]>('/api/courses', { query: courseQuery }).catch(() => []),
+      $fetch<PersonalCalendarEvent[]>('/api/calendar/events').catch(() => []),
+    ])
+    courses.value = Array.isArray(courseRes) ? courseRes : []
+    personalEvents.value = Array.isArray(eventsRes) ? eventsRes : []
   } catch {
     courses.value = []
+    personalEvents.value = []
   } finally {
     loading.value = false
   }
 }
 
-onMounted(loadCourses)
+onMounted(loadCalendarData)
 
-const activeCourses = computed(() => courses.value.filter((c) => c.status !== 'cancelled'))
+const scopedCourses = computed(() => {
+  if (isManagement.value && calendarScope.value === 'mine') {
+    return courses.value.filter((c) => c.lecturerId && c.lecturerId === user.value?.id)
+  }
+  return courses.value
+})
+
+const activeCourses = computed(() => scopedCourses.value.filter((c) => c.status !== 'cancelled'))
 
 const totalScheduledDays = computed(() =>
   activeCourses.value.reduce((acc, c) => acc + (c.totalDays || 0), 0),
@@ -50,6 +86,132 @@ function handleEdit() {
   detailOpen.value = false
   navigateTo('/courses')
 }
+
+function openCreatePersonalEvent(defaultDate?: string) {
+  const ymd = defaultDate || formatBerlinDate()
+  editingEventId.value = null
+  eventForm.title = ''
+  eventForm.startDate = ymd
+  eventForm.endDate = ymd
+  eventForm.startTime = '09:00'
+  eventForm.endTime = '10:30'
+  eventForm.tone = 'sky'
+  eventForm.description = ''
+  eventModalOpen.value = true
+}
+
+function openEditPersonalEvent(ev: PersonalCalendarEvent) {
+  editingEventId.value = ev.id
+  eventForm.title = ev.title
+  eventForm.startDate = ev.startDate
+  eventForm.endDate = ev.endDate
+  eventForm.startTime = ev.startTime
+  eventForm.endTime = ev.endTime
+  eventForm.tone = ev.tone
+  eventForm.description = ev.description ?? ''
+  eventModalOpen.value = true
+}
+
+function promptDeletePersonalEvent(ev: PersonalCalendarEvent) {
+  eventToDelete.value = ev
+  eventModalOpen.value = false
+  deleteConfirmOpen.value = true
+}
+
+function promptDeleteFromModal() {
+  if (!editingEventId.value) return
+  const target = personalEvents.value.find((e) => e.id === editingEventId.value)
+  if (!target) return
+  promptDeletePersonalEvent(target)
+}
+
+watch(
+  () => eventForm.startDate,
+  (nextStart) => {
+    if (eventForm.endDate < nextStart) {
+      eventForm.endDate = nextStart
+    }
+  },
+)
+
+async function savePersonalEvent() {
+  if (!eventForm.title.trim()) {
+    toast.add({
+      color: 'error',
+      title: locale.value === 'en' ? 'Please enter a title.' : 'Bitte einen Titel eingeben.',
+    })
+    return
+  }
+  if (eventForm.endDate < eventForm.startDate) {
+    toast.add({
+      color: 'error',
+      title:
+        locale.value === 'en'
+          ? 'End date must be on or after start date.'
+          : 'Enddatum darf nicht vor dem Startdatum liegen.',
+    })
+    return
+  }
+
+  savingEvent.value = true
+  try {
+    const payload = {
+      title: eventForm.title.trim(),
+      startDate: eventForm.startDate,
+      endDate: eventForm.endDate,
+      startTime: eventForm.startTime || '09:00',
+      endTime: eventForm.endTime || '10:00',
+      tone: eventForm.tone,
+      description: eventForm.description.trim(),
+    }
+    if (editingEventId.value) {
+      await $fetch(`/api/calendar/events/${editingEventId.value}`, {
+        method: 'PUT',
+        body: payload,
+      })
+      toast.add({
+        color: 'success',
+        title: locale.value === 'en' ? 'Personal event updated.' : 'Eigener Termin aktualisiert.',
+      })
+    } else {
+      await $fetch('/api/calendar/events', {
+        method: 'POST',
+        body: payload,
+      })
+      toast.add({
+        color: 'success',
+        title: locale.value === 'en' ? 'Personal event saved.' : 'Eigener Termin gespeichert.',
+      })
+    }
+    eventModalOpen.value = false
+    await loadCalendarData()
+  } catch (err) {
+    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
+  } finally {
+    savingEvent.value = false
+  }
+}
+
+async function confirmDeletePersonalEvent() {
+  if (!eventToDelete.value) return
+  deletingEvent.value = true
+  try {
+    await $fetch(`/api/calendar/events/${eventToDelete.value.id}`, {
+      method: 'DELETE',
+    })
+    toast.add({
+      color: 'success',
+      title: locale.value === 'en' ? 'Personal event deleted.' : 'Eigener Termin gelöscht.',
+    })
+    deleteConfirmOpen.value = false
+    eventToDelete.value = null
+    await loadCalendarData()
+  } catch (err) {
+    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
+  } finally {
+    deletingEvent.value = false
+  }
+}
 </script>
 
 <template>
@@ -71,10 +233,50 @@ function handleEdit() {
         >
           {{ t('calendar.icsExport') }}
         </UButton>
+        <UButton
+          class="btn-brand-gradient rounded-full px-4"
+          icon="i-lucide-calendar-plus"
+          @click="openCreatePersonalEvent()"
+        >
+          {{ locale === 'en' ? '+ Personal Event' : '+ Eigener Termin' }}
+        </UButton>
       </template>
     </PageHeroBanner>
 
-    <!-- Read-only Calendar Bento Summary Strip (uses KpiToneTile <p>, never <h2>) -->
+    <!-- Management Scope Segmented Glass Tabs (NO <h2> here so CalendarView h2 stays first) -->
+    <div
+      v-if="isManagement"
+      class="lum-glass-panel inline-flex flex-wrap items-center gap-1.5 rounded-full p-1.5"
+    >
+      <button
+        type="button"
+        class="inline-flex cursor-pointer items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold transition-all"
+        :class="
+          calendarScope === 'all'
+            ? 'btn-brand-gradient text-white shadow-xs'
+            : 'text-[var(--lum-muted)] hover:bg-[var(--lum-surface-muted)] hover:text-[var(--lum-fg)]'
+        "
+        @click="calendarScope = 'all'"
+      >
+        <UIcon name="i-lucide-layers" class="size-3.5" aria-hidden="true" />
+        {{ locale === 'en' ? 'All Courses' : 'Alle Kurse' }}
+      </button>
+      <button
+        type="button"
+        class="inline-flex cursor-pointer items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold transition-all"
+        :class="
+          calendarScope === 'mine'
+            ? 'btn-brand-gradient text-white shadow-xs'
+            : 'text-[var(--lum-muted)] hover:bg-[var(--lum-surface-muted)] hover:text-[var(--lum-fg)]'
+        "
+        @click="calendarScope = 'mine'"
+      >
+        <UIcon name="i-lucide-user-check" class="size-3.5" aria-hidden="true" />
+        {{ locale === 'en' ? 'My Events & Courses' : 'Meine Termine & Kurse' }}
+      </button>
+    </div>
+
+    <!-- Calendar Bento Summary Strip (uses KpiToneTile <p>, never <h2>) -->
     <section class="grid grid-cols-1 gap-4 sm:grid-cols-3">
       <template v-if="loading">
         <div v-for="i in 3" :key="i" class="surface-bento h-32 rounded-3xl p-5">
@@ -86,7 +288,15 @@ function handleEdit() {
         <KpiToneTile
           :label="locale === 'en' ? 'Scheduled courses' : 'Kurse im Kalender'"
           :value="activeCourses.length"
-          :sub="locale === 'en' ? 'Read-only view' : 'Reine Terminübersicht'"
+          :sub="
+            personalEvents.length > 0
+              ? locale === 'en'
+                ? `+ ${personalEvents.length} personal event(s)`
+                : `+ ${personalEvents.length} eigene(r) Termin(e)`
+              : locale === 'en'
+                ? 'Schedule overview'
+                : 'Terminübersicht'
+          "
           icon="i-lucide-calendar-days"
           tone="sky"
           mono
@@ -110,14 +320,144 @@ function handleEdit() {
       </template>
     </section>
 
-    <CalendarView :courses="courses" :loading="loading" @select-course="openCourse" />
+    <CalendarView
+      :courses="scopedCourses"
+      :personal-events="personalEvents"
+      :loading="loading"
+      @select-course="openCourse"
+      @create-event-for-date="openCreatePersonalEvent"
+      @edit-event="openEditPersonalEvent"
+      @delete-event="promptDeletePersonalEvent"
+    />
 
     <CourseDetailModal
       v-model:open="detailOpen"
       :course="selectedCourse"
-      @updated="loadCourses"
-      @deleted="loadCourses"
+      @updated="loadCalendarData"
+      @deleted="loadCalendarData"
       @edit="handleEdit"
+    />
+
+    <!-- Personal Calendar Event Create / Edit Glass Modal -->
+    <UModal
+      v-model:open="eventModalOpen"
+      :title="
+        editingEventId
+          ? locale === 'en'
+            ? 'Edit Personal Event'
+            : 'Eigenen Termin bearbeiten'
+          : locale === 'en'
+            ? 'Personal Event'
+            : 'Eigener Termin'
+      "
+      :description="
+        locale === 'en'
+          ? 'Visible only in your personal Luminovia calendar.'
+          : 'Nur in deinem persönlichen Luminovia-Kalender sichtbar.'
+      "
+    >
+      <template #body>
+        <div class="space-y-4">
+          <UFormField :label="t('common.title')" required>
+            <UInput
+              v-model="eventForm.title"
+              class="w-full"
+              :placeholder="
+                locale === 'en'
+                  ? 'e.g. Prep block, Vacation, Client call'
+                  : 'z. B. Vorbereitung, Urlaub, Abstimmung'
+              "
+            />
+          </UFormField>
+
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <UFormField :label="t('courses.startDate')" required>
+              <UInput v-model="eventForm.startDate" type="date" class="font-mono-num w-full" />
+            </UFormField>
+            <UFormField :label="t('courses.endDate')" required>
+              <UInput v-model="eventForm.endDate" type="date" class="font-mono-num w-full" />
+            </UFormField>
+          </div>
+
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <UFormField :label="t('courses.startTime')">
+              <UInput v-model="eventForm.startTime" type="time" class="font-mono-num w-full" />
+            </UFormField>
+            <UFormField :label="t('courses.endTime')">
+              <UInput v-model="eventForm.endTime" type="time" class="font-mono-num w-full" />
+            </UFormField>
+          </div>
+
+          <div class="space-y-1.5">
+            <span class="block text-sm font-medium text-[var(--lum-fg)]">
+              {{ t('directory.labelTone') }}
+            </span>
+            <div class="flex flex-wrap gap-2">
+              <button
+                v-for="tone in LUMINOVIA_TONES"
+                :key="tone"
+                type="button"
+                :class="[
+                  `tone-${tone}`,
+                  eventForm.tone === tone
+                    ? 'lum-pill-tone ring-2 ring-[var(--tone)]/45'
+                    : 'border-[var(--lum-hairline)] bg-[var(--lum-surface)] text-[var(--lum-muted)] hover:text-[var(--lum-fg)]',
+                ]"
+                class="inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold capitalize transition-all"
+                @click="eventForm.tone = tone"
+              >
+                <span class="size-2 rounded-full bg-[var(--tone)]" aria-hidden="true" />
+                {{ tone }}
+              </button>
+            </div>
+          </div>
+
+          <UFormField :label="t('common.description')">
+            <UTextarea v-model="eventForm.description" :rows="3" class="w-full" />
+          </UFormField>
+        </div>
+      </template>
+
+      <template #footer>
+        <div class="flex w-full items-center justify-between gap-2">
+          <UButton
+            v-if="editingEventId"
+            color="error"
+            variant="ghost"
+            icon="i-lucide-trash-2"
+            @click="promptDeleteFromModal"
+          >
+            {{ t('common.delete') }}
+          </UButton>
+          <span v-else />
+          <div class="flex items-center gap-2">
+            <UButton color="neutral" variant="outline" @click="eventModalOpen = false">
+              {{ t('common.cancel') }}
+            </UButton>
+            <UButton
+              color="primary"
+              icon="i-lucide-check"
+              :loading="savingEvent"
+              @click="savePersonalEvent"
+            >
+              {{ t('common.save') }}
+            </UButton>
+          </div>
+        </div>
+      </template>
+    </UModal>
+
+    <ConfirmActionModal
+      v-model:open="deleteConfirmOpen"
+      :title="locale === 'en' ? 'Delete personal event?' : 'Eigenen Termin löschen?'"
+      :description="
+        locale === 'en'
+          ? 'This personal calendar entry will be permanently removed.'
+          : 'Dieser persönliche Kalendereintrag wird dauerhaft entfernt.'
+      "
+      danger
+      :loading="deletingEvent"
+      @confirm="confirmDeletePersonalEvent"
     />
   </div>
 </template>

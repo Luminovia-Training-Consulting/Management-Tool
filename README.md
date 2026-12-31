@@ -5,28 +5,28 @@
 Zentrale Full-Stack-Plattform auf einem einzelnen VPS zur Steuerung von Weiterbildungskursen, Dozenten, Partnerunternehmen, Abrechnungen, Dokumenten und Support – entwickelt für **Luminovia Training & Consulting**.
 
 - **Sprache / Locale:** Deutsch & Englisch (`DE`/`EN`) mit `Europe/Berlin`-Zeitzone
-- **Design:** Luminovia 2027 („Porcelain Canvas · Signature Navy Rail · Optical Cobalt“) in Hell & Dunkel (`Light`/`Dark`)
+- **Design:** Luminovia 2027 Luminous Glassmorphism („Ambient Aurora Canvas · Midnight Glass Rail · Optical Cobalt“) in Hell, Dunkel & System (`Light`/`Dark`/`System`)
 - **Architektur:** Siehe [AGENTS.md](./AGENTS.md) und [`docs/`](./docs/architecture.md)
 
 ---
 
 ## Kernfunktionen (Core Features)
 
-- **Multi-Role Login & RBAC:** Rollenbasierte Anmeldung für **Management (`admin`)**, **Dozent (`lecturer`)** und **Unternehmen (`company`)** mit Argon2id-Passwörtern und `sessionVersion`-Widerruf.
-- **Profile & Dokumenten-Uploads:** Dozentenprofile mit Spezialisierung, Bio, Skills, Qualifikationen sowie geschützten CV- und Zertifikats-Uploads unter `/data/files`.
-- **Stellenbörse (`Job Board`):** Offene Ausschreibungen mit automatischer Kalender-Überschneidungsprüfung (`sessionsOverlap`), Sperrlisten-Filterung und verbindlicher Konditionsbestätigung vor Übernahme.
-- **Kursvorlagen & 3-Schritt-Wizard:** Wiederverwendbare `course_templates` und geführter Kursanlage-Wizard (`Grunddaten & Vorlage` → `Termine & Zugang` → `Vergütung & Veröffentlichung`).
-- **Monats-/Wochenkalender & Day Inspector:** Interaktive Terminansicht mit Tagesinspektor sowie persönlichem, token-geschütztem **ICS-Feed** (`ical-generator`).
-- **Bewertungen (1–5 Sterne):** Dozentenbewertungen nach Kursen mit asynchroner E-Mail-Benachrichtigung über die Outbox.
-- **Margen-geschützte Finanzen & Auslastung:** Rollengetrennte Umsatz-, Honorar-, Margen- und Auslastungsanalysen (Basis: 220 Arbeitstage/Jahr). `companyPriceCents`, `marginCents` und `internalNotes` werden strikt auf DAO-Ebene gefiltert.
-- **Rechnungs-PDF-Upload & „Bezahlt“-Workflow:** Dozenten laden Rechnungs-PDFs hoch (`open`); Management prüft, markiert als `paid` („Bezahlt“) oder `rejected` mit Audit-Log und E-Mail-Statusinfo.
-- **Individuelle Vergütungsmodelle:** Pro Dozent konfigurierbar als `percent` (Basispunkte, z. B. `5000` = 50 %), `fixed` (Festbetrag in Cent) oder `daily` (Tagessatz in Cent × Tage), pro Kurs optional überschreibbar (`auto` als Standard).
+- **4-Rollen-RBAC & Dual-Role-Dozenten:** Rollenbasierte Anmeldung für **Admin (`admin`)**, **Manager (`manager`)**, **Dozent (`lecturer`)** und **Unternehmen (`company`)** inkl. Dual-Role-Schalter (`isLecturer` mit `0 €` Honorar / `100 %` Plattformanteil), Argon2id-Passwörtern und `sessionVersion`-Widerruf.
+- **Profile, Freischaltung & Dokumenten-Uploads:** Dozentenprofile mit Spezialisierung, Bio, Skills, Qualifikationen, Management-Buchungsfreigabe (`canBookCourses`) sowie geschützten CV- und Zertifikats-Uploads unter `/data/files`.
+- **Stellenbörse (`Job Board`):** Offene Ausschreibungen mit automatischer Kalender-Überschneidungsprüfung (`sessionsOverlap`), Sperrlisten-Filterung, verbindlicher Konditionsbestätigung und automatischem CV-Anhang in der Buchungs-E-Mail an das Unternehmen.
+- **Kursvorlagen, Klassennamen, Themen-Labels & 3-Schritt-Wizard:** Wiederverwendbare `course_templates`, Klassenkürzel (`className`), farbcodierte `course_labels` (inkl. Auto-Anlage) und geführter Kursanlage-Wizard.
+- **Monats-/Wochenkalender, persönliche Termine & ICS-Feed:** Interaktive Terminansicht mit Tagesinspektor, eigenen Kalendereinträgen (`calendar_events`) sowie persönlichem, token-geschütztem **ICS-Feed** (`ical-generator`).
+- **Bewertungen (1–5 Sterne):** Dozentenbewertungen nach Kursen mit firmenübergreifender Anonymisierung und asynchroner E-Mail-Benachrichtigung über die Outbox.
+- **Margen-geschützte Finanzen, SVG-Charts & Auslastung:** Rollengetrennte Umsatz-, Honorar-, Margen- und Auslastungsanalysen (Basis: 220 Arbeitstage/Jahr) mit abhängigkeitsfreien SVG-Diagrammen. `companyPriceCents`, `marginCents`, `platformSharePercent` und `internalNotes` werden strikt auf DAO-Ebene gefiltert.
+- **1-Rechnung-pro-Kurs & 8-stufige Fälligkeits-Dringlichkeit:** Dozenten reichen pro Kurs genau eine aktive Rechnungs-PDF (`open`) mit optionalem `dueDate` ein; 8 automatische Dringlichkeitsstufen (`overdue`, `immediate`, `very_important`, `due_soon`, `important`, `normal`, `paid`, `rejected`) unterstützen die Prüfung.
+- **Individuelle Vergütungsmodelle & Plattformanteil:** Pro Dozent konfigurierbar als `percent` (Basispunkte, Standard aus `defaultPlatformShareBps`), `fixed` (Festbetrag in Cent) oder `daily` (Tagessatz in Cent × Tage), pro Kurs optional überschreibbar (`auto` als Standard).
 - **Unternehmens-Dozenten-Sperren:** Unternehmen/Management können Dozenten für einzelne Firmen sperren (`company_lecturer_blocks`); gesperrte Kurse erscheinen nicht in der Stellenbörse.
-- **Geführter JSON- & ZIP-Import/Export (`luminovia.v1`):** Vorschau, Validierung, Konflikt-/Zielmodus-Überschreibung (`draft`, `published`, `assigned`, `template`) und Batch-ZIP-Archive mit Sicherheitsschranken.
+- **Moderner JSON- & ZIP-Import/Export (`luminovia.v1`):** Vorschau, Validierung, Zielmodus-Überschreibung (`draft`, `published`, `assigned`, `template`), Einzel-JSON, Multi-JSON-ZIP sowie verschachtelte ZIP-in-ZIP-Archive inkl. Auto-Anlage fehlender Labels und Firmen.
 - **7-Tage-Vorab-Erinnerungen:** Automatische E-Mail-Erinnerung an Dozenten 7 Tage vor Kursstart über die persistente Job-Queue (`reminderSentAt`).
-- **Support-Tickets & zweisprachiges Wiki:** Internes Ticketsystem (`open`, `in_progress`, `resolved`, `closed`) plus DE/EN-Wissensdatenbank.
-- **Unveränderliche Audit-Logs:** Nachvollziehbare Protokollierung sicherheits- und geschäftsrelevanter Aktionen (`audit_logs`).
-- **Light/Dark & DE/EN:** Vollständig umschaltbares Theme und zweisprachige Benutzeroberfläche.
+- **Support-Tickets mit Zuweisung & 9 zweisprachige Wiki-Artikel:** Internes Ticketsystem (`open`, `in_progress`, `resolved`, `closed`) mit Bearbeiter-Zuweisung (`assignedToUserId`) plus 9 DE/EN-Wissensartikel.
+- **Unveränderliche Audit-Logs & In-App-Glocke:** Nachvollziehbare Protokollierung sicherheits- und geschäftsrelevanter Aktionen (`audit_logs`) und gespiegelte In-App-Benachrichtigungen (`notifications`).
+- **Light/Dark/System & DE/EN:** Schnell umschaltbar über das Profile Glass Pill Popover in der Topbar.
 
 ---
 
@@ -127,8 +127,8 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-- Der App-Container läuft als **Non-Root-Benutzer `bun`** (`.dockerignore` schließt `data`, `.git`, `.env*`, Tests und Doku aus), synchronisiert beim Start deklarativ das Drizzle-Schema (`server/plugins/01.bootstrap.ts`, 17 Tabellen, 0 Migrationsdateien) und stellt den Standard-Admin (`DEFAULT_ADMIN_EMAIL`, Standard `info@luminovia.org`) sicher.
-- **Admin-Einstellungen & Onboarding:** Über **`/settings`** verwaltet das Management SMTP-Einstellungen inkl. Live-Testmail, Standard-Sprache/-Theme, optionales Startpasswort sowie den geschützten Datensatz-Reset (`RESET LUMINOVIA`). Neue Benutzer können über einmalige RAM-Einladungslinks (**`/activate?token=...`**, 72h gültig) ihr Passwort selbst setzen; angemeldete Benutzer ändern ihr Passwort unter **`/profile`**.
+- Der App-Container läuft als **Non-Root-Benutzer `bun`** (`.dockerignore` schließt `data`, `.git`, `.env*`, Tests und Doku aus), synchronisiert beim Start deklarativ das Drizzle-Schema (`server/plugins/01.bootstrap.ts`, 19 Tabellen, 0 Migrationsdateien), legt die 9 zweisprachigen Standard-Wiki-Artikel an und stellt den Standard-Admin (`DEFAULT_ADMIN_EMAIL`, Standard `info@luminovia.org`) sicher.
+- **Admin-Einstellungen & Onboarding:** Über **`/settings`** verwaltet `admin` SMTP-Einstellungen inkl. Live-Testmail, Standard-Plattformanteil (`defaultPlatformShareBps`), Standard-Sprache/-Theme, optionales Startpasswort sowie den geschützten Datensatz-Reset (`RESET LUMINOVIA`). Neue Benutzer können über einmalige RAM-Einladungslinks (**`/activate?token=...`**, 72h gültig) ihr Passwort selbst setzen; angemeldete Benutzer ändern ihr Passwort unter **`/profile`**.
 - **CLI für Automationen & KI-Agenten:** `bun run cms health --json`, `stats`, `users list|create|invite`, `courses list`, `smtp status|set|test`, `export`, `import`, `dataset reset --confirm "RESET LUMINOVIA"` (lokal über DAOs oder remote via `--url https://cms.luminovia.org`).
 - Healthcheck: `GET /api/health` (prüft SQLite-Status, `journalMode`, `foreignKeys` und Zeitzone `Europe/Berlin`).
 - Caddy setzt `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Strict-Transport-Security` (HSTS) und `Permissions-Policy`.
@@ -138,12 +138,12 @@ docker compose up -d --build
 
 ## Dokumentation
 
-- [AGENTS.md](./AGENTS.md) — Verbindliche Architektur-Invarianten & 3-Rollen-Datenschutzmatrix
-- [docs/api.md](./docs/api.md) — Vollständige REST-API-Referenz (89 Endpunkte inkl. `/api/health` & `/api/openapi.json`)
-- [docs/architecture.md](./docs/architecture.md) — Systemarchitektur, Scheduler & ER-Diagramm (17 Tabellen)
+- [AGENTS.md](./AGENTS.md) — Verbindliche Architektur-Invarianten & 4-Rollen-Datenschutzmatrix
+- [docs/api.md](./docs/api.md) — Vollständige REST-API-Referenz (96 Endpunkte inkl. `/api/health` & `/api/openapi.json`)
+- [docs/architecture.md](./docs/architecture.md) — Systemarchitektur, Scheduler & ER-Diagramm (19 Tabellen)
 - [docs/workflows.md](./docs/workflows.md) — End-to-End-Prozesse, Fristen (14/7 Tage), Onboarding & Vergütung
 - [docs/json-schemas.md](./docs/json-schemas.md) — `luminovia.v1` JSON- & ZIP-Import/Export-Spezifikation
-- [docs/design-system-2027.md](./docs/design-system-2027.md) — Farben, 8 Töne, Typografie & 3 Layout-Archetypen
+- [docs/design-system-2027.md](./docs/design-system-2027.md) — 2027 Luminous Glassmorphism, 8 Töne, Typografie & 3 Layout-Archetypen
 - [SECURITY.md](./SECURITY.md) — Sicherheitsarchitektur & Schwachstellenmeldung
 - [CONTRIBUTING.md](./CONTRIBUTING.md) — Richtlinien für autorisierte Mitwirkende
 

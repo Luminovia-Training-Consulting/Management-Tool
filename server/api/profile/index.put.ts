@@ -16,7 +16,15 @@ export default defineEventHandler(async (event) => {
     const bodyObj =
       rawBody && typeof rawBody === 'object' ? (rawBody as Record<string, unknown>) : {}
 
-    if (actor.role === 'lecturer') {
+    const hasLecturerFields =
+      'headline' in bodyObj ||
+      'skills' in bodyObj ||
+      'qualificationsText' in bodyObj ||
+      'phone' in bodyObj ||
+      'city' in bodyObj ||
+      'website' in bodyObj
+
+    if (actor.role === 'lecturer' || (actor.isLecturer && hasLecturerFields)) {
       const input = parseWithSchema(updateLecturerProfileSchema, bodyObj)
       updateLecturerProfile(actor, input)
     } else if (actor.role === 'company') {

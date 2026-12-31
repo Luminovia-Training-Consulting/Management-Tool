@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { isoDateSchema } from './common'
 
 export const INVOICE_STATUSES = ['open', 'paid', 'rejected'] as const
 export type InvoiceStatus = (typeof INVOICE_STATUSES)[number]
@@ -9,6 +10,7 @@ export const createInvoiceSchema = z.object({
   courseId: z.string().trim().min(1).nullable().optional(),
   fileId: z.string().trim().min(1).nullable().optional(),
   amountCents: z.number().int().min(1, 'Invoice amount must be greater than zero').max(500_000_000),
+  dueDate: isoDateSchema.nullable().optional(),
   notes: z.string().trim().max(1000).default(''),
 })
 export type CreateInvoiceInput = z.infer<typeof createInvoiceSchema>
@@ -29,6 +31,7 @@ export const updateInvoiceSchema = z
       .max(500_000_000)
       .optional(),
     courseId: z.string().trim().min(1).nullable().optional(),
+    dueDate: isoDateSchema.nullable().optional(),
     status: invoiceStatusSchema.optional(),
     notes: z.string().trim().max(1000).optional(),
   })
@@ -37,6 +40,7 @@ export const updateInvoiceSchema = z
       data.invoiceNumber !== undefined ||
       data.amountCents !== undefined ||
       data.courseId !== undefined ||
+      data.dueDate !== undefined ||
       data.status !== undefined ||
       data.notes !== undefined,
     'At least one invoice field must be provided',

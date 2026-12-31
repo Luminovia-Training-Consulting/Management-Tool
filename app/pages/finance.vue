@@ -2,34 +2,13 @@
 import { euroToCentsSchema, type LuminoviaTone } from '#shared/schemas/common'
 import { formatEuroCents } from '#shared/utils/money'
 import type { CourseItem } from '~/components/organisms/CourseCardGrid.vue'
+import type {
+  FinanceChartAdminPerCompany,
+  FinanceChartAdminPerLecturer,
+  FinanceChartSummary,
+} from '~/components/organisms/FinanceAnalyticsCharts.vue'
 import type { InvoiceItem } from '~/components/organisms/InvoiceTableSlideover.vue'
 import { formatApiError } from '~/utils/error'
-
-interface AdminPerLecturer {
-  lecturerId: string
-  lecturerName: string
-  lecturerEmail: string
-  lecturerAvatarFileId?: string | null
-  coursesCount: number
-  taughtDays: number
-  totalFeeCents: number
-  paidCents: number
-  openInvoicesCents: number
-  utilizationPercent: number
-  avgRating: number | null
-  ratingCount: number
-}
-
-interface AdminPerCompany {
-  companyId: string
-  companyName: string
-  companyCode: string
-  labelTone: LuminoviaTone
-  logoFileId?: string | null
-  coursesCount: number
-  totalSpendCents: number
-  totalProfitCents: number
-}
 
 interface CompanyPerLecturer {
   lecturerId: string
@@ -41,27 +20,6 @@ interface CompanyPerLecturer {
   ratingCount: number
 }
 
-interface FinanceSummary {
-  role: 'admin' | 'lecturer' | 'company'
-  year: number | null
-  totalCourses: number
-  avgRating: number | null
-  totalRevenueCents?: number
-  totalLecturerFeesCents?: number
-  totalProfitCents?: number
-  openInvoicesCount?: number
-  openInvoicesCents?: number
-  paidInvoicesCents?: number
-  perLecturer?: Array<AdminPerLecturer | CompanyPerLecturer>
-  perCompany?: AdminPerCompany[]
-  totalEarnedCents?: number
-  paidCents?: number
-  taughtDays?: number
-  utilizationPercent?: number
-  totalSpendCents?: number
-  upcomingCourses?: number
-}
-
 interface LecturerOption {
   id: string
   name: string
@@ -69,13 +27,23 @@ interface LecturerOption {
 }
 
 const { locale, t } = useLocale()
-const { isAdmin, isLecturer, isCompany } = useAuthSession()
+const tr = (de: string, en: string) => (locale.value === 'en' ? en : de)
+const { user, isManagement, isLecturer, isCompany, isDualLecturer } = useAuthSession()
 const route = useRoute()
 const toast = useToast()
 
 const SENTINEL_NONE = '__none__'
-
+const financeScope = ref<'platform' | 'personal'>('platform')
 const selectedYear = ref('all')
+
+const isPersonalLecturerView = computed(
+  () =>
+    isLecturer.value ||
+    (isManagement.value && isDualLecturer.value && financeScope.value === 'personal'),
+)
+const isPlatformManagementView = computed(() => isManagement.value && !isPersonalLecturerView.value)
+const canSubmitInvoices = computed(() => isLecturer.value || isManagement.value)
+
 const yearOptions = computed(() => [
   { label: t('finance.allYears'), value: 'all' },
   { label: '2026', value: '2026' },
@@ -84,55 +52,93 @@ const yearOptions = computed(() => [
 ])
 
 const loading = ref(true)
-const summary = ref<FinanceSummary | null>(null)
+const summary = ref<FinanceChartSummary | null>(null)
 const invoices = ref<InvoiceItem[]>([])
 const selectableCourses = ref<CourseItem[]>([])
 const adminLecturers = ref<LecturerOption[]>([])
 
-// Create / Upload Invoice modal (Lecturer & Admin)
 const uploadOpen = ref(false)
 const uploading = ref(false)
 const invoiceNumber = ref('')
 const invoiceAmountEuro = ref('')
+const invoiceDueDate = ref('')
 const invoiceCourseId = ref<string>(SENTINEL_NONE)
 const invoiceLecturerId = ref<string>(SENTINEL_NONE)
 const invoiceNotes = ref('')
 const invoiceFile = ref<File | null>(null)
+const lastAutoAmount = ref('')
+const lastAutoNumber = ref('')
 
 function formatFeeEuroInput(cents: number): string {
   return (cents / 100).toFixed(2).replace('.', locale.value === 'de' ? ',' : '.')
 }
 
-const courseOptions = computed(() => [
-  {
-    label: locale.value === 'en' ? '— No linked course —' : '— Kein Kurs verknüpft —',
-    value: SENTINEL_NONE,
-  },
-  ...selectableCourses.value.map((c) => ({
-    label: `${c.courseCode} · ${c.title}`,
-    value: c.id,
-  })),
-])
+function buildSuggestedInvoiceNumber(course: CourseItem): string {
+  const yearPart = course.firstStartDate?.slice(0, 4) || String(new Date().getFullYear())
+  const suffix =
+    course.courseCode.split('-').pop() || String(invoices.value.length + 1).padStart(3, '0')
+  return `RE-${yearPart}-${suffix}`
+}
+
+const displayedInvoices = computed(() =>
+  isManagement.value && isDualLecturer.value && financeScope.value === 'personal'
+    ? invoices.value.filter((inv) => inv.lecturerId === user.value?.id)
+    : invoices.value,
+)
+
+const invoicedCourseIds = computed(
+  () =>
+    new Set(invoices.value.map((inv) => inv.courseId).filter((id): id is string => Boolean(id))),
+)
+
+const eligibleCourses = computed(() =>
+  selectableCourses.value.filter((c) => {
+    if (c.status !== 'assigned' && c.status !== 'completed') return false
+    if (isPersonalLecturerView.value && user.value?.id) {
+      return !c.lecturerId || c.lecturerId === user.value.id
+    }
+    return true
+  }),
+)
+
+const courseOptions = computed(() => {
+  const suffix = tr('(Bereits abgerechnet)', '(Already invoiced)')
+  return [
+    { label: tr('— Kein Kurs verknüpft —', '— No linked course —'), value: SENTINEL_NONE },
+    ...eligibleCourses.value.map((c) => {
+      const taken = invoicedCourseIds.value.has(c.id)
+      return {
+        label: taken ? `${c.courseCode} · ${c.title} ${suffix}` : `${c.courseCode} · ${c.title}`,
+        value: c.id,
+        disabled: taken,
+      }
+    }),
+  ]
+})
 
 const lecturerOptions = computed(() => [
-  {
-    label: locale.value === 'en' ? '— Select lecturer —' : '— Dozent wählen —',
-    value: SENTINEL_NONE,
-  },
-  ...adminLecturers.value.map((l) => ({
-    label: `${l.name} (${l.email})`,
-    value: l.id,
-  })),
+  { label: tr('— Dozent wählen —', '— Select lecturer —'), value: SENTINEL_NONE },
+  ...adminLecturers.value.map((l) => ({ label: `${l.name} (${l.email})`, value: l.id })),
 ])
 
 watch(invoiceCourseId, (courseId) => {
   if (courseId === SENTINEL_NONE) return
   const matched = selectableCourses.value.find((c) => c.id === courseId)
   if (!matched) return
-  if (!invoiceAmountEuro.value.trim() && typeof matched.lecturerFeeCents === 'number') {
-    invoiceAmountEuro.value = formatFeeEuroInput(matched.lecturerFeeCents)
+  if (
+    typeof matched.lecturerFeeCents === 'number' &&
+    (!invoiceAmountEuro.value.trim() || invoiceAmountEuro.value === lastAutoAmount.value)
+  ) {
+    const formatted = formatFeeEuroInput(matched.lecturerFeeCents)
+    invoiceAmountEuro.value = formatted
+    lastAutoAmount.value = formatted
   }
-  if (isAdmin.value && invoiceLecturerId.value === SENTINEL_NONE && matched.lecturerId) {
+  if (!invoiceNumber.value.trim() || invoiceNumber.value === lastAutoNumber.value) {
+    const suggested = buildSuggestedInvoiceNumber(matched)
+    invoiceNumber.value = suggested
+    lastAutoNumber.value = suggested
+  }
+  if (isPlatformManagementView.value && matched.lecturerId) {
     invoiceLecturerId.value = matched.lecturerId
   }
 })
@@ -140,27 +146,33 @@ watch(invoiceCourseId, (courseId) => {
 async function loadFinance() {
   loading.value = true
   try {
+    const query: Record<string, string | number> = {}
+    if (selectedYear.value !== 'all') query.year = Number(selectedYear.value)
+    if (isManagement.value && isDualLecturer.value && financeScope.value === 'personal') {
+      query.scope = 'personal'
+    }
+
     const reqs: Promise<unknown>[] = [
-      $fetch<FinanceSummary>('/api/finance/summary', {
-        query: selectedYear.value === 'all' ? undefined : { year: Number(selectedYear.value) },
+      $fetch<FinanceChartSummary>('/api/finance/summary', {
+        query: Object.keys(query).length > 0 ? query : undefined,
       }),
     ]
-    if (isAdmin.value || isLecturer.value) {
+    if (isManagement.value || isLecturer.value) {
       reqs.push($fetch<InvoiceItem[]>('/api/invoices').catch(() => []))
     }
     if (isLecturer.value) {
       reqs.push($fetch<CourseItem[]>('/api/courses', { query: { scope: 'mine' } }).catch(() => []))
-    } else if (isAdmin.value) {
+    } else if (isManagement.value) {
       reqs.push($fetch<CourseItem[]>('/api/courses').catch(() => []))
       reqs.push($fetch<LecturerOption[]>('/api/lecturers').catch(() => []))
     }
     const [sumRes, invRes, cRes, lecRes] = await Promise.all(reqs)
-    summary.value = sumRes as FinanceSummary
-    if (isAdmin.value || isLecturer.value) {
+    summary.value = sumRes as FinanceChartSummary
+    if (isManagement.value || isLecturer.value) {
       invoices.value = Array.isArray(invRes) ? (invRes as InvoiceItem[]) : []
       selectableCourses.value = Array.isArray(cRes) ? (cRes as CourseItem[]) : []
     }
-    if (isAdmin.value) {
+    if (isManagement.value) {
       adminLecturers.value = Array.isArray(lecRes) ? (lecRes as LecturerOption[]) : []
     }
   } catch {
@@ -173,30 +185,33 @@ async function loadFinance() {
 onMounted(async () => {
   await loadFinance()
   const rawCourseId = route.query.invoiceCourseId
-  if (
-    (isLecturer.value || isAdmin.value) &&
-    typeof rawCourseId === 'string' &&
-    rawCourseId.trim()
-  ) {
+  if (canSubmitInvoices.value && typeof rawCourseId === 'string' && rawCourseId.trim()) {
     const matched = selectableCourses.value.find((c) => c.id === rawCourseId.trim())
-    if (matched) {
+    if (matched && !invoicedCourseIds.value.has(matched.id)) {
+      if (isManagement.value && isDualLecturer.value && matched.lecturerId === user.value?.id) {
+        financeScope.value = 'personal'
+      }
       openUploadModal()
       invoiceCourseId.value = matched.id
-      if (isAdmin.value && matched.lecturerId) invoiceLecturerId.value = matched.lecturerId
+      if (isPlatformManagementView.value && matched.lecturerId) {
+        invoiceLecturerId.value = matched.lecturerId
+      }
       if (typeof matched.lecturerFeeCents === 'number') {
-        invoiceAmountEuro.value = formatFeeEuroInput(matched.lecturerFeeCents)
+        const formatted = formatFeeEuroInput(matched.lecturerFeeCents)
+        invoiceAmountEuro.value = formatted
+        lastAutoAmount.value = formatted
       }
     }
   }
 })
-watch(selectedYear, loadFinance)
+
+watch([selectedYear, financeScope], loadFinance)
 
 const kpis = computed(() => {
   const s = summary.value
   const avg =
     s?.avgRating !== null && s?.avgRating !== undefined ? `${s.avgRating.toFixed(1)}/5` : '–'
-
-  if (isAdmin.value) {
+  if (s?.role === 'admin' || (isPlatformManagementView.value && !s)) {
     return [
       {
         label: t('finance.revenue'),
@@ -225,8 +240,7 @@ const kpis = computed(() => {
       },
     ]
   }
-
-  if (isLecturer.value) {
+  if (s?.role === 'lecturer' || isPersonalLecturerView.value) {
     return [
       {
         label: t('dashboard.totalEarnings'),
@@ -254,7 +268,6 @@ const kpis = computed(() => {
       },
     ]
   }
-
   return [
     {
       label: t('dashboard.totalCost'),
@@ -274,12 +287,7 @@ const kpis = computed(() => {
       icon: 'i-lucide-calendar-days',
       tone: 'sky' as const,
     },
-    {
-      label: t('dashboard.avgRating'),
-      value: avg,
-      icon: 'i-lucide-star',
-      tone: 'yellow' as const,
-    },
+    { label: t('dashboard.avgRating'), value: avg, icon: 'i-lucide-star', tone: 'yellow' as const },
   ]
 })
 
@@ -291,8 +299,13 @@ function onPdfSelected(event: Event) {
 function openUploadModal() {
   invoiceNumber.value = ''
   invoiceAmountEuro.value = ''
+  invoiceDueDate.value = ''
+  lastAutoAmount.value = ''
+  lastAutoNumber.value = ''
   invoiceCourseId.value = SENTINEL_NONE
-  invoiceLecturerId.value = adminLecturers.value[0]?.id ?? SENTINEL_NONE
+  invoiceLecturerId.value = isPersonalLecturerView.value
+    ? (user.value?.id ?? SENTINEL_NONE)
+    : (adminLecturers.value[0]?.id ?? SENTINEL_NONE)
   invoiceNotes.value = ''
   invoiceFile.value = null
   uploadOpen.value = true
@@ -303,20 +316,33 @@ async function submitInvoice() {
   if (!invoiceNumber.value.trim() || !parsedAmount.success || parsedAmount.data <= 0) {
     toast.add({
       color: 'error',
-      title:
-        locale.value === 'en'
-          ? 'Enter invoice number and valid Euro amount.'
-          : 'Bitte Rechnungsnummer und gültigen Betrag eingeben.',
+      title: tr(
+        'Bitte Rechnungsnummer und gültigen Betrag eingeben.',
+        'Enter invoice number and valid Euro amount.',
+      ),
     })
     return
   }
-  if (isAdmin.value && invoiceLecturerId.value === SENTINEL_NONE) {
+  if (
+    invoiceCourseId.value !== SENTINEL_NONE &&
+    invoicedCourseIds.value.has(invoiceCourseId.value)
+  ) {
     toast.add({
       color: 'error',
-      title:
-        locale.value === 'en'
-          ? 'Please select a lecturer for this invoice.'
-          : 'Bitte wähle einen Dozenten für diese Rechnung aus.',
+      title: tr(
+        'Für diesen Kurs wurde bereits eine Rechnung eingereicht.',
+        'An invoice has already been submitted for this course.',
+      ),
+    })
+    return
+  }
+  if (isPlatformManagementView.value && invoiceLecturerId.value === SENTINEL_NONE) {
+    toast.add({
+      color: 'error',
+      title: tr(
+        'Bitte wähle einen Dozenten für diese Rechnung aus.',
+        'Please select a lecturer for this invoice.',
+      ),
     })
     return
   }
@@ -329,15 +355,19 @@ async function submitInvoice() {
       fd.append('file', invoiceFile.value)
       fd.append('category', 'invoice')
       fd.append('label', invoiceNumber.value.trim())
-      if (invoiceCourseId.value !== SENTINEL_NONE) {
-        fd.append('courseId', invoiceCourseId.value)
-      }
+      if (invoiceCourseId.value !== SENTINEL_NONE) fd.append('courseId', invoiceCourseId.value)
       const uploaded = await $fetch<{ id: string }>('/api/files/upload', {
         method: 'POST',
         body: fd,
       })
       fileId = uploaded.id
     }
+
+    const effectiveLecturerId = isPersonalLecturerView.value
+      ? user.value?.id
+      : invoiceLecturerId.value !== SENTINEL_NONE
+        ? invoiceLecturerId.value
+        : undefined
 
     await $fetch('/api/invoices', {
       method: 'POST',
@@ -346,10 +376,9 @@ async function submitInvoice() {
         courseId: invoiceCourseId.value === SENTINEL_NONE ? null : invoiceCourseId.value,
         fileId,
         amountCents: parsedAmount.data,
+        dueDate: invoiceDueDate.value.trim() || null,
         notes: invoiceNotes.value.trim(),
-        ...(isAdmin.value && invoiceLecturerId.value !== SENTINEL_NONE
-          ? { lecturerId: invoiceLecturerId.value }
-          : {}),
+        ...(isManagement.value && effectiveLecturerId ? { lecturerId: effectiveLecturerId } : {}),
       },
     })
 
@@ -363,24 +392,21 @@ async function submitInvoice() {
   }
 }
 
-const adminPerLecturer = computed<AdminPerLecturer[]>(() =>
-  isAdmin.value ? ((summary.value?.perLecturer ?? []) as AdminPerLecturer[]) : [],
+const adminPerLecturer = computed<FinanceChartAdminPerLecturer[]>(() =>
+  summary.value?.role === 'admin'
+    ? ((summary.value?.perLecturer ?? []) as FinanceChartAdminPerLecturer[])
+    : [],
 )
-
 const companyPerLecturer = computed<CompanyPerLecturer[]>(() =>
   isCompany.value ? ((summary.value?.perLecturer ?? []) as CompanyPerLecturer[]) : [],
 )
-
 const LECTURER_TONES: readonly LuminoviaTone[] = ['blue', 'mint', 'lilac', 'sky', 'peach', 'yellow']
-
-function lecturerTone(index: number): LuminoviaTone {
-  return LECTURER_TONES[index % LECTURER_TONES.length] ?? 'blue'
-}
-
-function profitSharePercent(row: AdminPerCompany): number {
-  if (!row.totalSpendCents || row.totalSpendCents <= 0) return 0
-  return Math.max(0, Math.min(100, (row.totalProfitCents / row.totalSpendCents) * 100))
-}
+const lecturerTone = (index: number): LuminoviaTone =>
+  LECTURER_TONES[index % LECTURER_TONES.length] ?? 'blue'
+const profitSharePercent = (row: FinanceChartAdminPerCompany): number =>
+  !row.totalSpendCents || row.totalSpendCents <= 0
+    ? 0
+    : Math.max(0, Math.min(100, (row.totalProfitCents / row.totalSpendCents) * 100))
 </script>
 
 <template>
@@ -403,7 +429,7 @@ function profitSharePercent(row: AdminPerCompany): number {
           {{ t('finance.exportJson') }}
         </UButton>
         <UButton
-          v-if="isAdmin || isLecturer"
+          v-if="canSubmitInvoices"
           class="btn-brand-gradient"
           icon="i-lucide-file-up"
           @click="openUploadModal"
@@ -413,7 +439,39 @@ function profitSharePercent(row: AdminPerCompany): number {
       </template>
     </PageHeroBanner>
 
-    <!-- Company Privacy Notice -->
+    <!-- Dual-Role Segmented Glass Switch -->
+    <div
+      v-if="isManagement && isDualLecturer"
+      class="lum-glass-panel inline-flex flex-wrap items-center gap-1.5 rounded-full p-1.5"
+    >
+      <button
+        type="button"
+        class="inline-flex cursor-pointer items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold transition-all"
+        :class="
+          financeScope === 'platform'
+            ? 'btn-brand-gradient text-white shadow-xs'
+            : 'text-[var(--lum-muted)] hover:bg-[var(--lum-surface-muted)] hover:text-[var(--lum-fg)]'
+        "
+        @click="financeScope = 'platform'"
+      >
+        <UIcon name="i-lucide-building-2" class="size-3.5" aria-hidden="true" />
+        {{ tr('Plattform-Gesamt', 'Platform Total') }}
+      </button>
+      <button
+        type="button"
+        class="inline-flex cursor-pointer items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold transition-all"
+        :class="
+          financeScope === 'personal'
+            ? 'btn-brand-gradient text-white shadow-xs'
+            : 'text-[var(--lum-muted)] hover:bg-[var(--lum-surface-muted)] hover:text-[var(--lum-fg)]'
+        "
+        @click="financeScope = 'personal'"
+      >
+        <UIcon name="i-lucide-graduation-cap" class="size-3.5" aria-hidden="true" />
+        {{ tr('Meine Dozenten-Finanzen', 'My Lecturer Finances') }}
+      </button>
+    </div>
+
     <UAlert
       v-if="isCompany"
       color="info"
@@ -421,14 +479,16 @@ function profitSharePercent(row: AdminPerCompany): number {
       icon="i-lucide-shield-check"
       class="rounded-2xl"
       :title="
-        locale === 'en'
-          ? 'Your course spend & lecturer evaluations'
-          : 'Übersicht deiner Kursausgaben & Dozentenbewertungen'
+        tr(
+          'Übersicht deiner Kursausgaben & Dozentenbewertungen',
+          'Your course spend & lecturer evaluations',
+        )
       "
       :description="
-        locale === 'en'
-          ? 'Payout invoices and internal fees are strictly private between lecturers and management.'
-          : 'Honorare und Auszahlungsrechnungen sind vertraulich und ausschließlich zwischen Dozenten und Management sichtbar.'
+        tr(
+          'Honorare und Auszahlungsrechnungen sind vertraulich und ausschließlich zwischen Dozenten und Management sichtbar.',
+          'Payout invoices and internal fees are strictly private between lecturers and management.',
+        )
       "
     />
 
@@ -453,47 +513,11 @@ function profitSharePercent(row: AdminPerCompany): number {
       />
     </section>
 
-    <!-- Lecturer Utilization Progress Bar -->
-    <section
-      v-if="isLecturer && summary"
-      class="tone-sky surface-tile relative space-y-4 overflow-hidden rounded-3xl p-6"
-    >
-      <span
-        class="pointer-events-none absolute -top-12 -right-12 size-40 rounded-full opacity-22 blur-2xl"
-        style="background: var(--tone)"
-        aria-hidden="true"
-      />
-      <div class="relative flex flex-wrap items-center justify-between gap-3">
-        <div class="flex items-center gap-3">
-          <ToneAvatarOrb icon="i-lucide-activity" tone="sky" size="lg" />
-          <div>
-            <h2 class="font-display text-base font-bold text-[var(--lum-fg)]">
-              {{
-                t('dashboard.utilization', {
-                  year: selectedYear === 'all' ? t('finance.allYears') : selectedYear,
-                })
-              }}
-            </h2>
-            <p class="font-mono-num text-xs text-[var(--lum-muted)]">
-              {{ summary.taughtDays ?? 0 }} / 220 {{ t('finance.daysCount') }}
-            </p>
-          </div>
-        </div>
-        <span class="lum-pill-tone font-mono-num rounded-full px-3 py-1 text-sm font-bold">
-          {{ (summary.utilizationPercent ?? 0).toFixed(1) }}%
-        </span>
-      </div>
-      <div class="relative">
-        <UProgress
-          :model-value="Math.min(100, summary.utilizationPercent ?? 0)"
-          color="info"
-          size="lg"
-        />
-      </div>
-    </section>
+    <!-- 2027 Luminous Glass SVG Analytics & Charts -->
+    <FinanceAnalyticsCharts v-if="!loading && summary" :summary="summary" />
 
-    <!-- Admin Per-Lecturer Breakdown -->
-    <section v-if="isAdmin && adminPerLecturer.length > 0" class="space-y-3">
+    <!-- Management Per-Lecturer Breakdown -->
+    <section v-if="summary?.role === 'admin' && adminPerLecturer.length > 0" class="space-y-3">
       <h2 class="font-display text-lg font-bold text-[var(--lum-fg)]">
         {{ t('finance.perLecturer') }}
       </h2>
@@ -513,7 +537,6 @@ function profitSharePercent(row: AdminPerCompany): number {
             style="background: var(--tone)"
             aria-hidden="true"
           />
-
           <div class="relative space-y-3">
             <div class="flex items-start gap-3">
               <ToneAvatarOrb
@@ -534,15 +557,14 @@ function profitSharePercent(row: AdminPerCompany): number {
                 </div>
               </div>
             </div>
-
             <div class="space-y-1.5">
               <div class="flex items-center justify-between text-xs">
                 <span class="font-semibold text-[var(--lum-muted)]">{{
                   t('finance.utilization')
                 }}</span>
-                <span class="font-mono-num font-bold text-[var(--tone)]">
-                  {{ row.utilizationPercent.toFixed(1) }}%
-                </span>
+                <span class="font-mono-num font-bold text-[var(--tone)]"
+                  >{{ row.utilizationPercent.toFixed(1) }}%</span
+                >
               </div>
               <div
                 role="progressbar"
@@ -563,51 +585,49 @@ function profitSharePercent(row: AdminPerCompany): number {
               </div>
             </div>
           </div>
-
           <div class="relative grid grid-cols-2 gap-2.5">
-            <div class="lum-subtile rounded-2xl p-3">
+            <div
+              v-for="m in [
+                { label: t('finance.coursesCount'), text: String(row.coursesCount) },
+                { label: t('finance.daysCount'), text: String(row.taughtDays) },
+              ]"
+              :key="m.label"
+              class="lum-subtile rounded-2xl p-3"
+            >
               <div
                 class="text-[10px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
               >
-                {{ t('finance.coursesCount') }}
+                {{ m.label }}
               </div>
               <div class="font-mono-num mt-0.5 text-sm font-bold text-[var(--lum-fg)]">
-                {{ row.coursesCount }}
+                {{ m.text }}
               </div>
             </div>
-            <div class="lum-subtile rounded-2xl p-3">
+            <div
+              v-for="m in [
+                { label: t('finance.lecturerCost'), cents: row.totalFeeCents, muted: false },
+                { label: t('statuses.paid'), cents: row.paidCents, muted: true },
+              ]"
+              :key="m.label"
+              class="lum-subtile rounded-2xl p-3"
+            >
               <div
                 class="text-[10px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
               >
-                {{ t('finance.daysCount') }}
+                {{ m.label }}
               </div>
-              <div class="font-mono-num mt-0.5 text-sm font-bold text-[var(--lum-fg)]">
-                {{ row.taughtDays }}
-              </div>
-            </div>
-            <div class="lum-subtile rounded-2xl p-3">
-              <div
-                class="text-[10px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
-              >
-                {{ t('finance.lecturerCost') }}
-              </div>
-              <div class="mt-0.5"><MoneyText :cents="row.totalFeeCents" /></div>
-            </div>
-            <div class="lum-subtile rounded-2xl p-3">
-              <div
-                class="text-[10px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
-              >
-                {{ t('statuses.paid') }}
-              </div>
-              <div class="mt-0.5"><MoneyText :cents="row.paidCents" muted /></div>
+              <div class="mt-0.5"><MoneyText :cents="m.cents" :muted="m.muted" /></div>
             </div>
           </div>
         </article>
       </div>
     </section>
 
-    <!-- Admin Per-Company Breakdown -->
-    <section v-if="isAdmin && (summary?.perCompany?.length ?? 0) > 0" class="space-y-3">
+    <!-- Management Per-Company Breakdown -->
+    <section
+      v-if="summary?.role === 'admin' && (summary?.perCompany?.length ?? 0) > 0"
+      class="space-y-3"
+    >
       <h2 class="font-display text-lg font-bold text-[var(--lum-fg)]">
         {{ t('finance.perCompany') }}
       </h2>
@@ -627,7 +647,6 @@ function profitSharePercent(row: AdminPerCompany): number {
             style="background: var(--tone)"
             aria-hidden="true"
           />
-
           <div class="relative flex items-start justify-between gap-3">
             <div class="flex min-w-0 items-center gap-3">
               <ToneAvatarOrb
@@ -650,7 +669,6 @@ function profitSharePercent(row: AdminPerCompany): number {
               {{ row.coursesCount }} {{ t('finance.coursesCount') }}
             </span>
           </div>
-
           <div class="relative grid grid-cols-2 gap-2.5">
             <div class="lum-subtile rounded-2xl p-3">
               <div
@@ -671,13 +689,12 @@ function profitSharePercent(row: AdminPerCompany): number {
               </div>
             </div>
           </div>
-
           <div class="relative space-y-1.5">
             <div class="flex items-center justify-between text-xs">
               <span class="font-semibold text-[var(--lum-muted)]">{{ t('finance.profit') }}</span>
-              <span class="font-mono-num font-bold text-[var(--lum-success)]">
-                {{ profitSharePercent(row).toFixed(1) }}%
-              </span>
+              <span class="font-mono-num font-bold text-[var(--lum-success)]"
+                >{{ profitSharePercent(row).toFixed(1) }}%</span
+              >
             </div>
             <div
               role="progressbar"
@@ -721,7 +738,6 @@ function profitSharePercent(row: AdminPerCompany): number {
             style="background: var(--tone)"
             aria-hidden="true"
           />
-
           <div class="relative flex items-start gap-3">
             <ToneAvatarOrb
               :name="row.lecturerName"
@@ -736,7 +752,6 @@ function profitSharePercent(row: AdminPerCompany): number {
               <StarRatingInput :model-value="row.avgRating ?? 0" readonly size="sm" />
             </div>
           </div>
-
           <div class="relative grid grid-cols-2 gap-2.5">
             <div class="lum-subtile rounded-2xl p-3">
               <div
@@ -763,38 +778,37 @@ function profitSharePercent(row: AdminPerCompany): number {
       </div>
     </section>
 
-    <!-- Invoices Table + Slideover (Admin & Lecturer ONLY) -->
-    <section v-if="isAdmin || isLecturer" class="space-y-3">
+    <!-- Invoices Table + Slideover -->
+    <section v-if="isManagement || isLecturer" class="space-y-3">
       <h2 class="font-display text-lg font-bold text-[var(--lum-fg)]">
-        {{ locale === 'en' ? 'Invoices' : 'Rechnungen' }}
+        {{ tr('Rechnungen', 'Invoices') }}
       </h2>
-      <InvoiceTableSlideover :invoices="invoices" :loading="loading" @updated="loadFinance" />
+      <InvoiceTableSlideover
+        :invoices="displayedInvoices"
+        :loading="loading"
+        :personal-view="isPersonalLecturerView"
+        @updated="loadFinance"
+      />
     </section>
 
-    <!-- Create / Upload Invoice Modal (Admin & Lecturer) -->
+    <!-- Streamlined 1-Invoice-per-Course Upload Modal -->
     <UModal v-model:open="uploadOpen" :title="t('finance.uploadInvoice')">
       <template #body>
         <div class="space-y-4">
-          <UFormField v-if="isAdmin" :label="t('courses.lecturer')" required>
+          <p class="lum-subtile rounded-2xl px-3.5 py-2.5 text-xs text-[var(--lum-muted)]">
+            {{
+              tr(
+                '1 Rechnung pro Kurs: Kurs wählen (Betrag & Nummer werden vorausgefüllt) → PDF wählen → Hochladen.',
+                '1 invoice per course: Select your course to auto-fill amount & invoice number, attach your PDF, and submit.',
+              )
+            }}
+          </p>
+          <UFormField v-if="isPlatformManagementView" :label="t('courses.lecturer')" required>
             <USelect
               v-model="invoiceLecturerId"
               :items="lecturerOptions"
               value-key="value"
               class="w-full"
-            />
-          </UFormField>
-          <UFormField :label="t('finance.invoiceNumber')" required>
-            <UInput
-              v-model="invoiceNumber"
-              class="font-mono-num w-full"
-              placeholder="RE-2027-001"
-            />
-          </UFormField>
-          <UFormField :label="t('finance.amount')" required>
-            <UInput
-              v-model="invoiceAmountEuro"
-              class="font-mono-num w-full"
-              placeholder="1.450,00"
             />
           </UFormField>
           <UFormField :label="t('finance.linkedCourse')">
@@ -805,16 +819,37 @@ function profitSharePercent(row: AdminPerCompany): number {
               class="w-full"
             />
           </UFormField>
-          <UFormField :label="t('finance.pdfFile')">
-            <input
-              id="invoice-pdf-file"
-              type="file"
-              accept="application/pdf,.pdf"
-              :aria-label="t('finance.pdfFile')"
-              class="block w-full rounded-xl border border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)] px-3 py-2 text-xs text-[var(--lum-fg)] file:mr-3 file:rounded-lg file:border-0 file:bg-[var(--lum-accent)] file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-[var(--lum-primary)]"
-              @change="onPdfSelected"
-            />
-          </UFormField>
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <UFormField :label="t('finance.invoiceNumber')" required>
+              <UInput
+                v-model="invoiceNumber"
+                class="font-mono-num w-full"
+                placeholder="RE-2027-001"
+              />
+            </UFormField>
+            <UFormField :label="t('finance.amount')" required>
+              <UInput
+                v-model="invoiceAmountEuro"
+                class="font-mono-num w-full"
+                placeholder="1.450,00"
+              />
+            </UFormField>
+          </div>
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <UFormField :label="t('finance.pdfFile')">
+              <input
+                id="invoice-pdf-file"
+                type="file"
+                accept="application/pdf,.pdf"
+                :aria-label="t('finance.pdfFile')"
+                class="block w-full rounded-xl border border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)] px-3 py-2 text-xs text-[var(--lum-fg)] file:mr-3 file:rounded-lg file:border-0 file:bg-[var(--lum-accent)] file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-[var(--lum-primary)]"
+                @change="onPdfSelected"
+              />
+            </UFormField>
+            <UFormField :label="tr('Fälligkeitsdatum (optional)', 'Due date (optional)')">
+              <UInput v-model="invoiceDueDate" type="date" class="font-mono-num w-full" />
+            </UFormField>
+          </div>
           <UFormField :label="t('common.notes')">
             <UTextarea v-model="invoiceNotes" :rows="2" class="w-full" />
           </UFormField>
@@ -822,17 +857,16 @@ function profitSharePercent(row: AdminPerCompany): number {
       </template>
       <template #footer>
         <div class="flex w-full justify-end gap-2">
-          <UButton color="neutral" variant="outline" @click="uploadOpen = false">
-            {{ t('common.cancel') }}
-          </UButton>
+          <UButton color="neutral" variant="outline" @click="uploadOpen = false">{{
+            t('common.cancel')
+          }}</UButton>
           <UButton
             color="primary"
             icon="i-lucide-upload"
             :loading="uploading"
             @click="submitInvoice"
+            >{{ t('common.upload') }}</UButton
           >
-            {{ t('common.upload') }}
-          </UButton>
         </div>
       </template>
     </UModal>

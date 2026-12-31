@@ -8,6 +8,8 @@ export interface AccountUserRow {
   role: UserRole
   companyId: string | null
   companyName: string | null
+  isLecturer?: boolean
+  canBookCourses?: boolean
   bio: string
   avatarFileId: string | null
   isActive: boolean
@@ -28,11 +30,14 @@ const emit = defineEmits<{
 }>()
 
 const { locale, t } = useLocale()
+const { isAdmin } = useAuthSession()
 
 function roleTone(role: UserRole): LuminoviaTone {
   switch (role) {
     case 'admin':
       return 'blue'
+    case 'manager':
+      return 'sky'
     case 'lecturer':
       return 'mint'
     case 'company':
@@ -40,15 +45,22 @@ function roleTone(role: UserRole): LuminoviaTone {
   }
 }
 
-function roleColor(role: UserRole): 'primary' | 'success' | 'info' {
+function roleColor(role: UserRole): 'primary' | 'info' | 'success' | 'warning' {
   switch (role) {
     case 'admin':
       return 'primary'
+    case 'manager':
+      return 'warning'
     case 'lecturer':
       return 'success'
     case 'company':
       return 'info'
   }
+}
+
+function canModifyTarget(acc: AccountUserRow): boolean {
+  if (isAdmin.value) return true
+  return acc.role !== 'admin'
 }
 </script>
 
@@ -129,9 +141,29 @@ function roleColor(role: UserRole): 'primary' | 'success' | 'info' {
           </UBadge>
         </div>
 
-        <div class="flex flex-wrap items-center gap-2">
+        <div class="flex flex-wrap items-center gap-1.5">
           <UBadge :color="roleColor(acc.role)" variant="subtle" size="xs" class="rounded-full">
             {{ t(`roles.${acc.role}`) }}
+          </UBadge>
+          <UBadge
+            v-if="acc.role !== 'lecturer' && acc.isLecturer"
+            color="success"
+            variant="subtle"
+            size="xs"
+            icon="i-lucide-graduation-cap"
+            class="rounded-full"
+          >
+            {{ locale === 'en' ? 'Dual Role (Lecturer)' : 'Dual-Account (Dozent)' }}
+          </UBadge>
+          <UBadge
+            v-if="acc.role === 'lecturer' || acc.isLecturer"
+            :color="acc.canBookCourses ? 'success' : 'warning'"
+            variant="subtle"
+            size="xs"
+            :icon="acc.canBookCourses ? 'i-lucide-calendar-check' : 'i-lucide-clock'"
+            class="rounded-full"
+          >
+            {{ acc.canBookCourses ? t('directory.bookingActive') : t('directory.bookingLocked') }}
           </UBadge>
           <span v-if="acc.companyName" class="truncate text-xs text-[var(--lum-muted)]">
             {{ acc.companyName }}
@@ -152,6 +184,7 @@ function roleColor(role: UserRole): 'primary' | 'success' | 'info' {
 
         <div class="flex items-center gap-1.5">
           <UButton
+            v-if="canModifyTarget(acc)"
             color="primary"
             variant="soft"
             size="xs"
@@ -162,6 +195,7 @@ function roleColor(role: UserRole): 'primary' | 'success' | 'info' {
             @click="emit('sendInvite', acc)"
           />
           <UButton
+            v-if="canModifyTarget(acc)"
             color="neutral"
             variant="soft"
             size="xs"
@@ -171,6 +205,7 @@ function roleColor(role: UserRole): 'primary' | 'success' | 'info' {
             @click="emit('editUser', acc)"
           />
           <UButton
+            v-if="canModifyTarget(acc)"
             :disabled="acc.id === currentUserId"
             :color="acc.isActive ? 'warning' : 'success'"
             variant="soft"
@@ -190,6 +225,7 @@ function roleColor(role: UserRole): 'primary' | 'success' | 'info' {
             }}
           </UButton>
           <UButton
+            v-if="isAdmin"
             :disabled="acc.id === currentUserId"
             color="error"
             variant="soft"

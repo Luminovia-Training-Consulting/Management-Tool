@@ -1,70 +1,66 @@
-# Luminovia Design System 2027
+# Luminovia Design System 2027 — Luminous Glassmorphism
 
-**Leitmotiv:** _Porcelain Canvas · Signature Navy Rail · Optical Cobalt · 8 Editorial Tones_
+**Leitmotiv:** _Ambient Aurora Mesh Canvas · Floating Midnight Glass Rail · Frosted Optical Glass · 8 Editorial Tones_
 
-Die verbindlichen CSS-Tokens liegen in [`app/assets/css/main.css`](../app/assets/css/main.css), die `@nuxt/ui` v4 Komponenten-Defaults in [`app/app.config.ts`](../app/app.config.ts).
+Die verbindlichen CSS-Tokens und Glas-Rezepte liegen in [`app/assets/css/main.css`](../app/assets/css/main.css), die `@nuxt/ui` v4 Komponenten-Defaults in [`app/app.config.ts`](../app/app.config.ts) und die Nuxt-4-View-Transition-Optimierungen (`experimental.viewTransition: true`) in [`nuxt.config.ts`](../nuxt.config.ts).
 
 ---
 
-## 1. Farbpalette (Porcelain / Navy / Cobalt)
+## 1. Farbpalette & Luminous Glass Tokens
 
-### Core Tokens (Light & Dark)
+### Core & Frosted Glass Tokens (Light & Dark)
 
-| Token                 | Light (Porcelain) | Dark      | Verwendung                        |
-| --------------------- | ----------------- | --------- | --------------------------------- |
-| `--lum-canvas`        | `#f6f8fb`         | `#0f141f` | Seiten-Hintergrund                |
-| `--lum-bg`            | `#f9fafc`         | `#131926` | Weicher Arbeitsbereich            |
-| `--lum-surface`       | `#ffffff`         | `#1a2233` | Karten, Tabellen, Modals          |
-| `--lum-surface-muted` | `#f1f4f9`         | `#202a3d` | Subtile Container & Shimmer-Basis |
-| `--lum-elevated`      | `#ffffff`         | `#243047` | Abgehobene Popover / Slideover    |
-| `--lum-hairline`      | `#dce3ee`         | `#2e3a52` | Feine Rahmenlinien                |
-| `--lum-fg`            | `#14233b`         | `#f1f4fb` | Primärtext                        |
-| `--lum-muted`         | `#4a5870`         | `#b6c3d8` | Sekundärtext & Labels             |
-| `--lum-primary`       | `#1749b5`         | `#a8c6ff` | Primäraktion & Links              |
-| `--lum-primary-fg`    | `#ffffff`         | `#122341` | Text auf Primärfarbe              |
-| `--lum-secondary`     | `#ebf1fa`         | `#2a3448` | Sekundärflächen                   |
-| `--lum-accent`        | `#dfe9ff`         | `#30446d` | Akzent-Highlights                 |
+| Token                        | Light (Aurora Porcelain)    | Dark (Midnight Obsidian)    | Verwendung                                              |
+| ---------------------------- | --------------------------- | --------------------------- | ------------------------------------------------------- |
+| `--lum-canvas`               | `#eef3fb`                   | `#080d1a`                   | Basis des `.lum-app-canvas` Aurora-Hintergrunds         |
+| `--lum-bg`                   | `#f6f9fe`                   | `#0c1324`                   | Weicher Arbeitsbereich                                  |
+| `--lum-surface`              | `#ffffff`                   | `#131c31`                   | Solide Referenzfläche                                   |
+| `--lum-surface-glass`        | `rgba(255, 255, 255, 0.72)` | `rgba(17, 25, 45, 0.66)`    | Transluzente Karten, Topbar & Bento-Flächen             |
+| `--lum-surface-glass-strong` | `rgba(255, 255, 255, 0.86)` | `rgba(20, 30, 54, 0.84)`    | Hover-Zustand & schwebende `.lum-glass-popover`-Flächen |
+| `--lum-surface-muted`        | `#ebf1fa`                   | `#1b2640`                   | Subtile Container & Shimmer-Basis                       |
+| `--lum-elevated`             | `#ffffff`                   | `#1f2d4b`                   | Abgehobene Modals / Slideovers                          |
+| `--lum-hairline`             | `rgba(20, 35, 59, 0.10)`    | `rgba(186, 206, 240, 0.14)` | Feine Haarlinien                                        |
+| `--lum-glass-border`         | `rgba(255, 255, 255, 0.82)` | `rgba(255, 255, 255, 0.12)` | Lichtbrechende Glaskante                                |
+| `--lum-glass-highlight`      | `rgba(255, 255, 255, 0.94)` | `rgba(255, 255, 255, 0.16)` | Oberer `inset`-Glanzlichtsaum                           |
+| `--lum-fg`                   | `#101e36`                   | `#f2f5fc`                   | Primärtext                                              |
+| `--lum-muted`                | `#42516b`                   | `#b2c1db`                   | Sekundärtext & Labels                                   |
+| `--lum-primary`              | `#0f4fe0`                   | `#9bc0ff`                   | Primäraktion & Fokusringe                               |
+| `--lum-primary-fg`           | `#ffffff`                   | `#0b1a36`                   | Text auf Primärfarbe                                    |
 
-### Brand, Navy Sidebar & Semantische Statusfarben
+### Brand, Floating Midnight Glass Rail & Semantische Statusfarben
 
 | Token                | Light     | Dark      | Verwendung                                                                |
 | -------------------- | --------- | --------- | ------------------------------------------------------------------------- |
 | `--lum-brand`        | `#0758ff` | `#0758ff` | Optical Cobalt (einziger CTA-Verlauf pro Seite via `.btn-brand-gradient`) |
-| `--lum-brand-deep`   | `#0648d8` | `#0648d8` | Endpunkt `.btn-brand-gradient`                                            |
-| `--lum-sidebar-from` | `#0c2047` | `#0c2047` | Signature Navy Rail (Start)                                               |
-| `--lum-sidebar-to`   | `#102345` | `#102345` | Signature Navy Rail (Ende)                                                |
-| `--lum-success`      | `#066647` | `#72eac6` | Bezahlt, Bestätigt, Erfolgreich                                           |
-| `--lum-warning`      | `#855000` | `#ffd57b` | Offen, Frist-Hinweis, Wartend                                             |
-| `--lum-info`         | `#0b6288` | `#78c8f5` | Information, Laufend                                                      |
-| `--lum-danger`       | `#a8293c` | `#ffa5b7` | Gesperrt, Abgelehnt, Storniert, Fehler                                    |
-
-**Signature Sidebar Color Drops** (`.sidebar-surface`):
-
-- `--lum-blob-blue`: `#4264ec`
-- `--lum-blob-mint`: `#b8edd9`
-- `--lum-blob-yellow`: `#ffdb76`
-- `--lum-blob-coral`: `#ffae9a`
+| `--lum-brand-deep`   | `#4f46e5` | `#4f46e5` | Indigo-Endpunkt von `.btn-brand-gradient`                                 |
+| `--lum-sidebar-from` | `#0a1736` | `#0a1736` | Floating Midnight Glass Rail (Start)                                      |
+| `--lum-sidebar-mid`  | `#0e1f47` | `#0e1f47` | Floating Midnight Glass Rail (Mitte)                                      |
+| `--lum-sidebar-to`   | `#0b1838` | `#0b1838` | Floating Midnight Glass Rail (Ende)                                       |
+| `--lum-success`      | `#04684d` | `#64ebc4` | Bezahlt, Bestätigt, Freigeschaltet                                        |
+| `--lum-warning`      | `#824b00` | `#ffd773` | Offen, Frist-/Fälligkeits-Warnung, Wartend                                |
+| `--lum-info`         | `#065d91` | `#6ec6fa` | Information, Laufend                                                      |
+| `--lum-danger`       | `#a32345` | `#ff9eb6` | Überfällig, Gesperrt, Abgelehnt, Storniert, Fehler                        |
 
 ---
 
-## 2. Die 8 redaktionellen Töne (Editorial Tones)
+## 2. Die 8 redaktionellen Töne (Editorial Tones — WCAG AA auf Glas)
 
-Jedes Unternehmen (`companies.labelTone`) und Wiki-Thema (`wiki_articles.tone`) referenziert einen der 8 semantischen Töne über `.tone-<name>`:
+Jedes Unternehmen (`companies.labelTone`), Themen-Label (`course_labels.tone`), persönlicher Kalendereintrag (`calendar_events.tone`) und Wiki-Thema (`wiki_articles.tone`) referenziert einen der 8 semantischen Töne über `.tone-<name>`:
 
 | Ton      | Klasse         | Light Hex | Dark Hex  |
 | -------- | -------------- | --------- | --------- |
-| `blue`   | `.tone-blue`   | `#1749b5` | `#a8c6ff` |
-| `sky`    | `.tone-sky`    | `#0e5e96` | `#70c1ff` |
-| `mint`   | `.tone-mint`   | `#08664e` | `#72eac6` |
-| `yellow` | `.tone-yellow` | `#805100` | `#ffd57b` |
-| `peach`  | `.tone-peach`  | `#9b4519` | `#ffb985` |
-| `lilac`  | `.tone-lilac`  | `#6643ac` | `#cfb6ff` |
-| `pink`   | `.tone-pink`   | `#9c364b` | `#ffa5b7` |
-| `slate`  | `.tone-slate`  | `#485972` | `#b4c2d8` |
+| `blue`   | `.tone-blue`   | `#0f4fe0` | `#9bc0ff` |
+| `sky`    | `.tone-sky`    | `#05619f` | `#66c7ff` |
+| `mint`   | `.tone-mint`   | `#046b51` | `#64ebc4` |
+| `yellow` | `.tone-yellow` | `#824d00` | `#ffd773` |
+| `peach`  | `.tone-peach`  | `#9d4017` | `#ffb27e` |
+| `lilac`  | `.tone-lilac`  | `#5e38b8` | `#cbb0ff` |
+| `pink`   | `.tone-pink`   | `#a1254e` | `#ff9eb6` |
+| `slate`  | `.tone-slate`  | `#3f516c` | `#b4c4de` |
 
 ---
 
-## 3. Typografie & Bewegung
+## 3. Typografie, Bewegung & View Transitions
 
 | Rolle                  | Font-Stack                                                                   | Besonderheiten                                                                     |
 | ---------------------- | ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
@@ -72,40 +68,42 @@ Jedes Unternehmen (`companies.labelTone`) und Wiki-Thema (`wiki_articles.tone`) 
 | **Body / UI**          | `'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif`               | `font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11'`                            |
 | **Zahlen / Code**      | `'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace`           | `.font-mono-num` mit `font-variant-numeric: tabular-nums` für Beträge, IDs & Daten |
 
-- **Bewegungskurve:** `--ease-spring: cubic-bezier(0.22, 1, 0.36, 1)`.
-- **Barrierefreiheit:** `@media (prefers-reduced-motion: reduce)` reduziert alle Animationen und Übergänge auf `0.01ms`.
+- **Bewegungskurve & Routenwechsel:** `--ease-spring: cubic-bezier(0.22, 1, 0.36, 1)` kombiniert mit der nativen **View Transitions API** (`experimental.viewTransition: true`).
+- **Barrierefreiheit:** `@media (prefers-reduced-motion: reduce)` reduziert sämtliche Animationen und Übergänge auf `0.01ms`; `@media (forced-colors: active)` setzt `1px solid CanvasText`-Rahmen auf allen Glas- und Bento-Flächen.
 
 ---
 
-## 4. Oberflächen-Rezepte & `@nuxt/ui` v4 Defaults
+## 4. 2027 Luminous Glassmorphism Rezepte & Scrollbars
 
-- **`.btn-brand-gradient`**: Höchstens **eine** prominente Cobalt-Primäraktion pro Seite.
-- **`.lum-card` / `.lum-card-interactive`**: `border-radius: 1.5rem`, dezenter Hairline-Rand, sanftes Anheben beim Hover.
-- **`.surface-hero` / `.surface-tile` / `.surface-bento`**: Farbige, abgerundete Bento-Flächen (`1.5rem`–`1.75rem`) aus `--tone` via `color-mix(in oklab, ...)` (`--hero-wash: 15%/20%`, `--tint-wash: 8%/12%`, `--tint-wash-strong: 13%/18%` für Light/Dark) inkl. `*-interactive`-Hover-Physik.
-- **`.lum-orb` & `.lum-subtile`**: Runde Monogramm-/Icon-Orbs (`border-radius: 9999px`) und sanfte innere Kapsel-Kacheln (`1rem`).
-- **`.lum-pill-tone` / `.lum-event-pill`**: Firmen- und Kalender-Markierungen mit `3px` linker Akzentkante.
-- **`.lum-table-region`**: Horizontales Scrollen mit Sticky-`<thead>`, `container-type: inline-size` und schwebenden abgerundeten Zeilen-Kacheln (`border-separate border-spacing-y-2.5`).
-- **Barrierefreiheit:** `@media (forced-colors: active)` erzwingt klare `1px solid CanvasText`-Rahmen auf allen Bento-Flächen.
-- **Komponenten-Defaults (`app/app.config.ts`)**: `colors.primary: 'blue'`, `colors.neutral: 'slate'`, Buttons/Inputs/Selects mit `min-h-10 rounded-xl`, Cards `rounded-3xl`, Modals `rounded-3xl`, Badges `rounded-full`.
-
----
-
-## 5. Die 3 festen Layout-Archetypen
-
-Jede Ansicht in der Applikation folgt genau einem von drei wiederkehrenden Interaktionsmustern:
-
-| Archetyp                        | Struktur                                                                                                                                                                                       | Typische Ansichten                                                                                                     |
-| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| **1. Card Grid + Modal**        | Such-/Filterleiste oben, responsives farbiges Bento-Kartenraster mit `.tone-*`-Akzenten; Detailansicht, Konditionsbestätigung oder Bearbeitung öffnet zentriertes `UModal` (`rounded-3xl`).    | Dashboard, Stellenbörse, Kurse & Vorlagen, Verzeichnis (Dozenten, Firmen, Dateien), Zweisprachiges Wiki, Export-Karten |
-| **2. Table + Slideover**        | Kompakter Tabellenbereich (`.lum-table-region`, schwebende abgerundete Zeilen-Kacheln, Tabular-Zahlen in `JetBrains Mono`); Zeilenklick öffnet seitliches `USlideover` mit Aktionen & Verlauf. | Rechnungen, Support-Tickets, Mail-Outbox (Logs & Auswertungen als Bento-Tile-Grids)                                    |
-| **3. Guided Multi-Step Wizard** | Geführter Schritt-für-Schritt-Prozess mit klarem Fortschritt, Validierung je Schritt, Vorschau und expliziter Bestätigung am Ende.                                                             | 3-Schritt-Kursanlage (`Grunddaten` → `Termine & Zugang` → `Vergütung & Veröffentlichung`), JSON-/ZIP-Import-Assistent  |
+- **`.lum-app-canvas` (Ambient Aurora Mesh):** Fixiertes `::before`-Mehrpunkt-Radialgeflecht (Blau, Violett, Mint, Amber, Cyan), das den transluzenten Glasflächen reale Tiefen- und Lichtbrechung verleiht.
+- **Floating Midnight Glass Rail (`.sidebar-surface` + `.lum-glass-nav-active`):** Schwebende, abgerundete Navigation (`AppNavySidebar.vue`) mit mehrschichtiger Aurora-Lumineszenz, feinem `inset`-Glanzlicht und hinterleuchteter aktiver Glas-Pille (`backdrop-filter: blur(12px)`).
+- **Optical Glass Primitives:**
+  - `.lum-glass-topbar`: Schwebende Kopfzeile (`blur(22px) saturate(180%)`) mit Breadcrumb/Kontext, Benachrichtigungsglocke und Profile Glass Pill.
+  - `.lum-glass-panel` & `.lum-card` / `.lum-card-interactive`: Gefrostete Karten (`blur(20px–22px)`, `border-radius: 1.5rem`) mit Lichtkante und sanftem Hover-Lift.
+  - `.lum-glass-popover` & `.lum-glass-pill`: Stark gefrostete Popover-Flächen (`blur(28px) saturate(190%)`) und interaktive Kapsel-Buttons.
+  - `.surface-hero` / `.surface-tile` / `.surface-bento` & `.lum-bento-glow`: Ton-gefärbte Glas-Bento-Flächen (`color-mix(in oklab, ...)`) mit radialem Top-Glow beim Hover.
+- **Dünne High-Contrast-Scrollbars (`.lum-scrollbar` / `.lum-scrollbar-dark`):**
+  - Nutzt standardkonformes `scrollbar-width: thin` und `scrollbar-color` mit `>= 3:1` Kontrast (`#64748b` Light / `#7f95bc` Dark) sowie `@media (prefers-contrast: more)` Maximal-Kontrast und einem gekapselten `@supports not (scrollbar-color: auto)` WebKit-Fallback (`6px` Pillen-Thumb).
+  - **Scroll-State Edge Shadows:** `container-type: scroll-state` blendet über `@container scroll-state(scrollable: block-start | block-end)` (mit `animation-timeline: scroll()` Fallback) dezente, klebrige Schattenkanten oben und unten ein, sobald weiterer Inhalt scrollbar ist.
 
 ---
 
-## 6. 3-Tier Light Atomic UI
+## 5. Schlüssel-Komponenten (Filter, Profil-Popover & SVG-Analytics)
 
-1. **Atoms:** `@nuxt/ui` v4 Primitives direkt verwenden (`UButton`, `UCard`, `UBadge`, `UModal`, `USlideover`, `UInput`, `USelect`, …) — keine unnötigen Wrapper-Kopien.
-2. **Molecules (`app/components/molecules/`):** Kleine, fokussierte Domänen-Bausteine (`ToneAvatarOrb`, `KpiToneTile`, `PageHeroBanner`, Status-/Ton-Badges, Währungs-/Datumsanzeige).
-3. **Organisms (`app/components/organisms/`):** Zusammengesetzte Business-Widgets (z. B. Kalender + Day Inspector, Kurs-Wizard, Import-Vorschau, Rechnungs-Panel).
+1. **`GlassFilterBar` ([`app/components/molecules/GlassFilterBar.vue`](../app/components/molecules/GlassFilterBar.vue)):** Einheitliche, gefrostete Such-, Status-, Themen-Label- (`course_labels`), Zeitraum- und Sortierleiste mit aktivem Filterzähler und Ein-Klick-Reset über Kurse, Stellenbörse, Verzeichnis, Rechnungen und Support hinweg.
+2. **Profile Glass Pill Popover ([`app/components/organisms/AppGlassTopbar.vue`](../app/components/organisms/AppGlassTopbar.vue)):** Kompakte Avatar-/Rollen-Glas-Pille in der Topbar, deren `.lum-glass-popover` Kontoinformationen, Schnellzugriff auf **`/profile`**, den direkten **`DE`/`EN`-Sprachumschalter** sowie die **`Light` / `Dark` / `System`-Farbmoduswahl** und den Logout bündelt.
+3. **Abhängigkeitsfreie SVG Finance & Utilization Charts ([`app/components/organisms/FinanceAnalyticsCharts.vue`](../app/components/organisms/FinanceAnalyticsCharts.vue)):** Reine, responsive Vektor-Diagramme ohne externe Chart-Bibliotheken für monatliche Umsatz-/Honorar-/Margen-Zeitreihen, Kosten-/Gewinn-Donuts und Dozenten-Auslastungsbalken (220-Arbeitstage-Basis) mit tabellarischen `JetBrains Mono`-Werten und Light/Dark-adaptiven `.tone-*`-Farben.
 
-Alle Komponenten müssen sowohl in **Light & Dark** als auch in **Deutsch & Englisch** (`shared/i18n/messages.ts`) sauber funktionieren.
+---
+
+## 6. Die 3 festen Layout-Archetypen & 3-Tier Atomic UI
+
+| Archetyp                        | Struktur                                                                                                                                                                              | Typische Ansichten                                                                                                        |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| **1. Card Grid + Modal**        | `GlassFilterBar` oben, responsives Glas-Bento-Kartenraster mit `.tone-*`-Akzenten; Detailansicht, Konditionsbestätigung oder Bearbeitung öffnet zentriertes `UModal` (`rounded-3xl`). | Dashboard, Stellenbörse, Kurse & Vorlagen, Verzeichnis (Konten, Firmen, Dateien), Zweisprachiges Wiki, Export-Karten      |
+| **2. Table + Slideover**        | Kompakter Tabellenbereich (`.lum-table-region` + `.lum-scrollbar`, Tabular-Zahlen in `JetBrains Mono`); Zeilenklick öffnet seitliches `USlideover` mit Aktionen, Zuweisung & Verlauf. | Rechnungen (mit 8-stufiger Fälligkeits-Dringlichkeit), Support-Tickets, Mail-Outbox & Audit-Logs                          |
+| **3. Guided Multi-Step Wizard** | Geführter Schritt-für-Schritt-Prozess mit klarem Fortschritt, Validierung je Schritt, Vorschau und expliziter Bestätigung am Ende.                                                    | 3-Schritt-Kursanlage (`Grunddaten & Labels` → `Termine & Zugang` → `Vergütung & Veröffentlichung`), `luminovia.v1`-Import |
+
+- **Atoms:** `@nuxt/ui` v4 Primitives direkt verwenden (`UButton`, `UCard`, `UBadge`, `UModal`, `USlideover`, `UPopover`, `UInput`, `USelect`, …).
+- **Molecules (`app/components/molecules/`):** Fokussierte Domänen-Bausteine (`GlassFilterBar`, `ToneAvatarOrb`, `KpiToneTile`, `PageHeroBanner`, `CompanyToneBadge`, `CourseStatusBadge`, `MoneyText`, `StarRatingInput`, `FilePreviewModal`, `ConfirmActionModal`).
+- **Organisms (`app/components/organisms/`):** Zusammengesetzte Business-Widgets (`AppNavySidebar`, `AppGlassTopbar`, `FinanceAnalyticsCharts`, `CalendarView`, `CourseWizardModal`, `ImportExportWizard`, `InvoiceTableSlideover`, `SupportTicketSlideover`, `NotificationBellSlideover`).

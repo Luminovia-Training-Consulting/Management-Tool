@@ -11,6 +11,7 @@ export const updateSystemSettingsSchema = z.object({
   defaultLocale: z.enum(['de', 'en']).default('de'),
   defaultColorMode: z.enum(['light', 'dark', 'system']).default('light'),
   defaultOnboardingPassword: z.string().max(200).default(''),
+  defaultPlatformShareBps: z.coerce.number().int().min(0).max(10000).default(5000),
 })
 export type UpdateSystemSettingsInput = z.infer<typeof updateSystemSettingsSchema>
 

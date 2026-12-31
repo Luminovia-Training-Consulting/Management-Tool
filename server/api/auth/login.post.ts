@@ -37,6 +37,8 @@ export default defineEventHandler(async (event) => {
       name: record.name,
       role: record.role,
       companyId: record.companyId,
+      isLecturer: Boolean(record.isLecturer),
+      canBookCourses: Boolean(record.canBookCourses),
       bio: record.bio,
       avatarFileId: record.avatarFileId,
       sessionVersion: record.sessionVersion,

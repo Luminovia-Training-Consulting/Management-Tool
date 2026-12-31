@@ -1,3 +1,4 @@
+import { isManagementRole } from '../../../shared/schemas/common'
 import { executeImportRequestSchema } from '../../../shared/schemas/import-export'
 import { executeCourseImport } from '../../dao/import-export.dao'
 import { handleApiError, parseWithSchema, requireActor } from '../../utils/api'
@@ -5,10 +6,10 @@ import { handleApiError, parseWithSchema, requireActor } from '../../utils/api'
 export default defineEventHandler(async (event) => {
   try {
     const actor = await requireActor(event)
-    if (actor.role !== 'admin' && actor.role !== 'company') {
+    if (!isManagementRole(actor.role) && actor.role !== 'company') {
       throw createError({
         statusCode: 403,
-        statusMessage: 'Only admins and companies can import courses',
+        statusMessage: 'Only management and companies can import courses',
       })
     }
 

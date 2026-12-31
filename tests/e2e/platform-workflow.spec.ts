@@ -14,7 +14,12 @@ async function signIn(page: Page, email: string, password = DEMO_PASSWORD) {
 }
 
 async function signOut(page: Page) {
-  await page.getByRole('button', { name: 'Abmelden', exact: true }).click()
+  const logoutBtn = page.getByRole('button', { name: /^(Abmelden|Sign out)$/ })
+  if (!(await logoutBtn.isVisible())) {
+    await page.getByTestId('profile-menu-trigger').click()
+  }
+  await expect(logoutBtn).toBeVisible()
+  await logoutBtn.click()
   await expect(page).toHaveURL(/\/login$/)
 }
 
@@ -222,15 +227,19 @@ test('multi-role platform workflow from import through claim, rating, and invoic
     // View Wiki articles and create a support ticket on /support
     await navigateViaSidebar(page, 'Support & Wiki', /\/support$/)
     await expect(page.getByRole('heading', { name: 'Support & Wiki' })).toBeVisible()
-    const wikiCard = page.getByRole('button', { name: /Kurs-Lebenszyklus & Übernahmeregeln/ })
+    const wikiCard = page.getByRole('button', {
+      name: /Kurse, Vorlagen, Klassennamen & Themen-Labels/,
+    })
     await expect(wikiCard).toBeVisible()
     await wikiCard.click()
-    const wikiDialog = page.getByRole('dialog', { name: 'Kurs-Lebenszyklus & Übernahmeregeln' })
-    await expect(wikiDialog.getByText(/Status-Ablauf/)).toBeVisible()
+    const wikiDialog = page.getByRole('dialog', {
+      name: 'Kurse, Vorlagen, Klassennamen & Themen-Labels',
+    })
+    await expect(wikiDialog.getByText(/Kursvorlagen & Klassennamen/)).toBeVisible()
     await wikiDialog.getByRole('button', { name: 'Schließen', exact: true }).click()
     await expect(wikiDialog).toBeHidden()
 
-    await page.getByRole('button', { name: /Support-Tickets/ }).click()
+    await page.getByRole('button', { name: /^Support-Tickets \(\d+\)/ }).click()
     await page.getByRole('button', { name: 'Ticket öffnen' }).first().click()
     const newTicketDialog = page.getByRole('dialog', { name: 'Ticket öffnen' })
     await expect(newTicketDialog).toBeVisible()

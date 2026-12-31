@@ -1,3 +1,4 @@
+import { isManagementRole } from '../../../../shared/schemas/common'
 import { getCourseById } from '../../../dao/courses.dao'
 import { createTemplate } from '../../../dao/templates.dao'
 import { handleApiError, requireActor, requireRouteParam } from '../../../utils/api'
@@ -14,20 +15,21 @@ export default defineEventHandler(async (event) => {
 
     const id = requireRouteParam(event, 'id')
     const course = getCourseById(actor, id)
+    const isMgmt = isManagementRole(actor.role)
     const created = createTemplate(actor, {
       companyId: course.companyId,
       title: course.title,
       description: course.description,
+      className: course.className,
+      labels: course.labels,
       requiresExam: course.requiresExam,
       requiresCertification: course.requiresCertification,
       accessType: course.accessType,
       credentialsProvided: course.credentialsProvided,
       meetingLink: course.meetingLink,
       companyPriceCents: course.companyPriceCents ?? 0,
-      lecturerPayoutOverrideMode:
-        actor.role === 'admin' ? (course.lecturerPayoutMode ?? 'auto') : 'auto',
-      lecturerPayoutOverrideValue:
-        actor.role === 'admin' ? (course.lecturerPayoutValue ?? null) : null,
+      lecturerPayoutOverrideMode: isMgmt ? (course.lecturerPayoutMode ?? 'auto') : 'auto',
+      lecturerPayoutOverrideValue: isMgmt ? (course.lecturerPayoutValue ?? null) : null,
       defaultSessions: course.sessions.map((s) => ({
         startDate: s.startDate,
         endDate: s.endDate,
@@ -35,7 +37,7 @@ export default defineEventHandler(async (event) => {
         endTime: s.endTime,
         label: s.label,
       })),
-      internalNotes: actor.role === 'admin' ? (course.internalNotes ?? '') : '',
+      internalNotes: isMgmt ? (course.internalNotes ?? '') : '',
     })
 
     setResponseStatus(event, 201)

@@ -29,13 +29,15 @@ export const updateTicketStatusSchema = z
     subject: z.string().trim().min(3).max(200).optional(),
     category: z.enum(TICKET_CATEGORIES).optional(),
     priority: z.enum(TICKET_PRIORITIES).optional(),
+    assignedToUserId: z.string().trim().min(1).nullable().optional(),
   })
   .refine(
     (data) =>
       data.status !== undefined ||
       data.subject !== undefined ||
       data.category !== undefined ||
-      data.priority !== undefined,
+      data.priority !== undefined ||
+      data.assignedToUserId !== undefined,
     'At least one ticket field must be provided',
   )
 export type UpdateTicketStatusInput = z.infer<typeof updateTicketStatusSchema>

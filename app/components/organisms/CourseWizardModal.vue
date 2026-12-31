@@ -4,117 +4,107 @@ import {
   type AccessType,
   type CoursePayoutMode,
   type CourseStatus,
-  type LuminoviaTone,
 } from '#shared/schemas/common'
 import { addBerlinDays, countInclusiveDays, formatBerlinDate } from '#shared/utils/dates'
-import { computeLecturerFeeCents, formatEuroCents } from '#shared/utils/money'
+import { computeLecturerFeeCents } from '#shared/utils/money'
 import type { CourseItem } from '~/components/organisms/CourseCardGrid.vue'
+import type CourseWizardQuickCompany from '~/components/organisms/CourseWizardQuickCompany.vue'
+import type {
+  DraftSession,
+  WizardCompanyOption,
+  WizardLabelOption,
+  WizardLecturerOption,
+  WizardTemplateOption,
+} from '~/components/organisms/CourseWizardQuickCompany.vue'
+import { formatApiError } from '~/utils/error'
 
-export interface WizardCompanyOption {
-  id: string
-  code: string
-  name: string
-  labelTone: LuminoviaTone
-  defaultHasCredentials?: boolean
-}
-
-export interface WizardLecturerOption {
-  id: string
-  name: string
-  email: string
-  payoutMode?: 'percent' | 'fixed' | 'daily'
-  payoutValue?: number
-}
-
-export interface WizardTemplateOption {
-  id: string
-  companyId: string
-  companyName: string
-  companyCode: string
-  companyTone: LuminoviaTone
-  title: string
-  description: string
-  requiresExam: boolean
-  requiresCertification: boolean
-  accessType: AccessType
-  credentialsProvided: boolean
-  meetingLink: string | null
-  companyPriceCents: number
-  defaultSessions: Array<{
-    startDate: string
-    endDate: string
-    startTime: string
-    endTime: string
-    label: string
-  }>
-  lecturerPayoutOverrideMode?: CoursePayoutMode
-  lecturerPayoutOverrideValue?: number | null
-  internalNotes?: string
-}
-
-interface DraftSession {
-  startDate: string
-  endDate: string
-  startTime: string
-  endTime: string
-  label: string
+export type {
+  DraftSession,
+  WizardCompanyOption,
+  WizardLabelOption,
+  WizardLecturerOption,
+  WizardTemplateOption,
 }
 
 const open = defineModel<boolean>('open', { default: false })
-
-const props = withDefaults(
-  defineProps<{
-    editingCourse?: CourseItem | null
-    editingTemplate?: WizardTemplateOption | null
-    templateOnly?: boolean
-    initialTemplate?: WizardTemplateOption | null
-    companies: WizardCompanyOption[]
-    lecturers: WizardLecturerOption[]
-    templates: WizardTemplateOption[]
-  }>(),
-  {
-    editingCourse: null,
-    editingTemplate: null,
-    templateOnly: false,
-    initialTemplate: null,
-  },
-)
-
+const props = defineProps<{
+  editingCourse?: CourseItem | null
+  editingTemplate?: WizardTemplateOption | null
+  templateOnly?: boolean
+  initialTemplate?: WizardTemplateOption | null
+  companies: WizardCompanyOption[]
+  lecturers: WizardLecturerOption[]
+  templates: WizardTemplateOption[]
+  availableLabels?: WizardLabelOption[]
+}>()
 const emit = defineEmits<{
   saved: [course: CourseItem]
   templateSaved: []
+  companyCreated: [company: WizardCompanyOption]
 }>()
 
 const { locale, t } = useLocale()
-const { user, isAdmin, isCompany } = useAuthSession()
+const { user, isManagement, isCompany } = useAuthSession()
 const toast = useToast()
-
-const SENTINEL_NONE = '__none__'
+const tr = (de: string, en: string) => (locale.value === 'en' ? en : de)
+const NONE = '__none__'
 
 const step = ref<1 | 2 | 3>(1)
 const errorMsg = ref<string | null>(null)
 const submitting = ref(false)
+const extraCompanies = ref<WizardCompanyOption[]>([])
+const labelsPickerRef = ref<InstanceType<typeof CourseWizardQuickCompany> | null>(null)
 
-const selectedTemplateId = ref<string>(SENTINEL_NONE)
-const title = ref('')
-const description = ref('')
-const companyId = ref<string>('')
-const sessions = ref<DraftSession[]>([])
-const requiresExam = ref(false)
-const requiresCertification = ref(false)
-const accessType = ref<AccessType>('company_credentials')
-const credentialsProvided = ref(false)
-const meetingLink = ref('')
-const companyPriceEuro = ref('0')
-const lecturerPayoutMode = ref<CoursePayoutMode>('auto')
-const lecturerPayoutRaw = ref('50')
-const lecturerId = ref<string>(SENTINEL_NONE)
-const internalNotes = ref('')
-const saveAsTemplate = ref(false)
-const targetStatus = ref<CourseStatus>('published')
+const f = reactive({
+  selectedTemplateId: NONE,
+  title: '',
+  description: '',
+  className: '',
+  labels: [] as string[],
+  companyId: '',
+  sessions: [] as DraftSession[],
+  requiresExam: false,
+  requiresCertification: false,
+  accessType: 'company_credentials' as AccessType,
+  credentialsProvided: false,
+  meetingLink: '',
+  companyPriceEuro: '2500,00',
+  lecturerPayoutMode: 'auto' as CoursePayoutMode,
+  lecturerPayoutRaw: '50',
+  lecturerId: NONE,
+  internalNotes: '',
+  saveAsTemplate: false,
+  targetStatus: 'published' as CourseStatus,
+})
 
 const isEditing = computed(() => Boolean(props.editingCourse))
-const isTemplateMode = computed(() => props.templateOnly || Boolean(props.editingTemplate))
+const isTemplateMode = computed(() => Boolean(props.templateOnly || props.editingTemplate))
+const modalTitle = computed(() => {
+  if (isTemplateMode.value) {
+    return props.editingTemplate
+      ? tr(
+          `Vorlage bearbeiten — ${props.editingTemplate.title}`,
+          `Edit template — ${props.editingTemplate.title}`,
+        )
+      : tr('Vorlage anlegen', 'New template')
+  }
+  return isEditing.value
+    ? `${t('common.edit')} — ${props.editingCourse?.courseCode}`
+    : t('courses.newCourse')
+})
+
+const effectiveCompanies = computed<WizardCompanyOption[]>(() => {
+  const byId = new Map<string, WizardCompanyOption>()
+  for (const c of props.companies) byId.set(c.id, c)
+  for (const c of extraCompanies.value) byId.set(c.id, c)
+  return Array.from(byId.values())
+})
+
+function onQuickCompanyCreated(created: WizardCompanyOption) {
+  extraCompanies.value = [...extraCompanies.value, created]
+  f.companyId = created.id
+  emit('companyCreated', created)
+}
 
 function makeDefaultSession(): DraftSession {
   const start = addBerlinDays(formatBerlinDate(), 21)
@@ -123,376 +113,303 @@ function makeDefaultSession(): DraftSession {
     endDate: addBerlinDays(start, 1),
     startTime: '09:00',
     endTime: '17:00',
-    label: locale.value === 'en' ? 'Module 1' : 'Modul 1',
+    label: tr('Modul 1', 'Module 1'),
   }
 }
 
-function centsToEuroInput(cents: number): string {
-  return (cents / 100).toFixed(2).replace('.', locale.value === 'de' ? ',' : '.')
+const centsToEuro = (cents: number) =>
+  (cents / 100).toFixed(2).replace('.', locale.value === 'de' ? ',' : '.')
+function formatPayoutInput(mode?: CoursePayoutMode, val?: number | null): string {
+  if (mode === 'percent' && typeof val === 'number') return String(val / 100)
+  return typeof val === 'number' ? centsToEuro(val) : '50'
+}
+
+function hydrateSource(
+  src: {
+    companyId: string
+    title: string
+    description: string
+    className?: string
+    labels?: string[]
+    requiresExam: boolean
+    requiresCertification: boolean
+    accessType: AccessType
+    credentialsProvided: boolean
+    meetingLink: string | null
+    companyPriceCents?: number
+    internalNotes?: string
+  },
+  rawSessions: DraftSession[],
+  payoutMode?: CoursePayoutMode,
+  payoutVal?: number | null,
+  applyMgmtCompany = true,
+) {
+  Object.assign(f, {
+    title: src.title,
+    description: src.description,
+    className: src.className ?? '',
+    labels: [...(src.labels ?? [])],
+    ...(applyMgmtCompany ? { companyId: src.companyId } : {}),
+    requiresExam: src.requiresExam,
+    requiresCertification: src.requiresCertification,
+    accessType: src.accessType,
+    credentialsProvided: src.credentialsProvided,
+    meetingLink: src.meetingLink ?? '',
+    companyPriceEuro:
+      typeof src.companyPriceCents === 'number' ? centsToEuro(src.companyPriceCents) : '0',
+    sessions:
+      rawSessions.length > 0
+        ? rawSessions.map((s) => ({
+            startDate: s.startDate,
+            endDate: s.endDate,
+            startTime: s.startTime || '09:00',
+            endTime: s.endTime || '17:00',
+            label: s.label || '',
+          }))
+        : [makeDefaultSession()],
+    lecturerPayoutMode: payoutMode ?? 'auto',
+    lecturerPayoutRaw: formatPayoutInput(payoutMode, payoutVal),
+    internalNotes: src.internalNotes ?? '',
+  })
 }
 
 function applyTemplate(tpl: WizardTemplateOption) {
-  title.value = tpl.title
-  description.value = tpl.description
-  if (isAdmin.value) {
-    companyId.value = tpl.companyId
-  }
-  requiresExam.value = tpl.requiresExam
-  requiresCertification.value = tpl.requiresCertification
-  accessType.value = tpl.accessType
-  credentialsProvided.value = tpl.credentialsProvided
-  meetingLink.value = tpl.meetingLink ?? ''
-  companyPriceEuro.value = centsToEuroInput(tpl.companyPriceCents)
-  sessions.value =
-    tpl.defaultSessions.length > 0
-      ? tpl.defaultSessions.map((s) => ({
-          startDate: s.startDate,
-          endDate: s.endDate,
-          startTime: s.startTime || '09:00',
-          endTime: s.endTime || '17:00',
-          label: s.label || '',
-        }))
-      : [makeDefaultSession()]
-
-  if (isAdmin.value) {
-    lecturerPayoutMode.value = tpl.lecturerPayoutOverrideMode ?? 'auto'
-    if (
-      tpl.lecturerPayoutOverrideMode === 'percent' &&
-      typeof tpl.lecturerPayoutOverrideValue === 'number'
-    ) {
-      lecturerPayoutRaw.value = String(tpl.lecturerPayoutOverrideValue / 100)
-    } else if (typeof tpl.lecturerPayoutOverrideValue === 'number') {
-      lecturerPayoutRaw.value = centsToEuroInput(tpl.lecturerPayoutOverrideValue)
-    } else {
-      lecturerPayoutRaw.value = '50'
-    }
-    internalNotes.value = tpl.internalNotes ?? ''
-  }
+  hydrateSource(
+    tpl,
+    tpl.defaultSessions,
+    tpl.lecturerPayoutOverrideMode,
+    tpl.lecturerPayoutOverrideValue,
+    isManagement.value,
+  )
 }
 
 function resetForm() {
   step.value = 1
   errorMsg.value = null
-  selectedTemplateId.value = SENTINEL_NONE
+  f.selectedTemplateId = NONE
 
   if (props.editingCourse) {
     const c = props.editingCourse
-    title.value = c.title
-    description.value = c.description
-    companyId.value = c.companyId
-    sessions.value = c.sessions.map((s) => ({
-      startDate: s.startDate,
-      endDate: s.endDate,
-      startTime: s.startTime,
-      endTime: s.endTime,
-      label: s.label,
-    }))
-    requiresExam.value = c.requiresExam
-    requiresCertification.value = c.requiresCertification
-    accessType.value = c.accessType
-    credentialsProvided.value = c.credentialsProvided
-    meetingLink.value = c.meetingLink ?? ''
-    companyPriceEuro.value =
-      typeof c.companyPriceCents === 'number' ? centsToEuroInput(c.companyPriceCents) : '0'
-    lecturerPayoutMode.value = c.lecturerPayoutMode ?? 'auto'
-    if (c.lecturerPayoutMode === 'percent' && typeof c.lecturerPayoutValue === 'number') {
-      lecturerPayoutRaw.value = String(c.lecturerPayoutValue / 100)
-    } else if (typeof c.lecturerPayoutValue === 'number') {
-      lecturerPayoutRaw.value = centsToEuroInput(c.lecturerPayoutValue)
-    } else {
-      lecturerPayoutRaw.value = '50'
-    }
-    lecturerId.value = c.lecturerId ?? SENTINEL_NONE
-    internalNotes.value = c.internalNotes ?? ''
-    saveAsTemplate.value = false
-    targetStatus.value = c.status
+    hydrateSource(c, c.sessions, c.lecturerPayoutMode, c.lecturerPayoutValue, true)
+    Object.assign(f, {
+      lecturerId: c.lecturerId ?? NONE,
+      saveAsTemplate: false,
+      targetStatus: c.status,
+    })
     return
   }
-
   if (props.editingTemplate) {
     applyTemplate(props.editingTemplate)
-    companyId.value = props.editingTemplate.companyId
-    lecturerId.value = SENTINEL_NONE
-    saveAsTemplate.value = false
-    targetStatus.value = 'draft'
+    Object.assign(f, {
+      companyId: props.editingTemplate.companyId,
+      lecturerId: NONE,
+      saveAsTemplate: false,
+      targetStatus: 'draft' as CourseStatus,
+    })
     return
   }
 
-  title.value = ''
-  description.value = ''
-  companyId.value = isCompany.value ? (user.value?.companyId ?? '') : (props.companies[0]?.id ?? '')
-  const matchedCompany = props.companies.find((co) => co.id === companyId.value)
-  sessions.value = [makeDefaultSession()]
-  requiresExam.value = false
-  requiresCertification.value = false
-  accessType.value = 'company_credentials'
-  credentialsProvided.value = Boolean(matchedCompany?.defaultHasCredentials)
-  meetingLink.value = ''
-  companyPriceEuro.value = '2500,00'
-  lecturerPayoutMode.value = 'auto'
-  lecturerPayoutRaw.value = '50'
-  lecturerId.value = SENTINEL_NONE
-  internalNotes.value = ''
-  saveAsTemplate.value = false
-  targetStatus.value = 'published'
-
+  const nextCompanyId = isCompany.value
+    ? (user.value?.companyId ?? '')
+    : (effectiveCompanies.value[0]?.id ?? '')
+  const matched = effectiveCompanies.value.find((co) => co.id === nextCompanyId)
+  Object.assign(f, {
+    title: '',
+    description: '',
+    className: '',
+    labels: [],
+    companyId: nextCompanyId,
+    sessions: [makeDefaultSession()],
+    requiresExam: false,
+    requiresCertification: false,
+    accessType: 'company_credentials' as AccessType,
+    credentialsProvided: Boolean(matched?.defaultHasCredentials),
+    meetingLink: '',
+    companyPriceEuro: '2500,00',
+    lecturerPayoutMode: 'auto' as CoursePayoutMode,
+    lecturerPayoutRaw: '50',
+    lecturerId: NONE,
+    internalNotes: '',
+    saveAsTemplate: false,
+    targetStatus: 'published' as CourseStatus,
+  })
   if (props.initialTemplate) {
-    selectedTemplateId.value = props.initialTemplate.id
+    f.selectedTemplateId = props.initialTemplate.id
     applyTemplate(props.initialTemplate)
   }
 }
 
+watch(open, (isOpen) => {
+  if (isOpen) resetForm()
+})
 watch(
-  () => open.value,
-  (isOpen) => {
-    if (isOpen) {
-      resetForm()
-    }
+  () => f.companyId,
+  (nextId) => {
+    if (
+      !open.value ||
+      isEditing.value ||
+      Boolean(props.editingTemplate) ||
+      f.selectedTemplateId !== NONE
+    )
+      return
+    const matched = effectiveCompanies.value.find((co) => co.id === nextId)
+    if (matched && f.accessType === 'company_credentials')
+      f.credentialsProvided = Boolean(matched.defaultHasCredentials)
   },
 )
-
-watch(companyId, (nextId) => {
-  if (
-    !open.value ||
-    isEditing.value ||
-    Boolean(props.editingTemplate) ||
-    selectedTemplateId.value !== SENTINEL_NONE
-  ) {
-    return
-  }
-  const matched = props.companies.find((co) => co.id === nextId)
-  if (matched && accessType.value === 'company_credentials') {
-    credentialsProvided.value = Boolean(matched.defaultHasCredentials)
-  }
-})
-
-watch(selectedTemplateId, (nextId) => {
-  if (!open.value || isEditing.value || isTemplateMode.value || nextId === SENTINEL_NONE) return
-  const tpl = props.templates.find((item) => item.id === nextId)
-  if (tpl) applyTemplate(tpl)
-})
-
-watch(lecturerId, (nextLecturerId) => {
-  if (!open.value || isTemplateMode.value) return
-  if (nextLecturerId !== SENTINEL_NONE && targetStatus.value === 'published') {
-    targetStatus.value = 'assigned'
-  } else if (nextLecturerId === SENTINEL_NONE && targetStatus.value === 'assigned') {
-    targetStatus.value = 'published'
-  }
-})
-
-watch(targetStatus, (nextStatus) => {
-  if (!open.value || isTemplateMode.value) return
-  if (nextStatus === 'published' && lecturerId.value !== SENTINEL_NONE) {
-    lecturerId.value = SENTINEL_NONE
-  }
-})
+watch(
+  () => f.selectedTemplateId,
+  (nextId) => {
+    if (!open.value || isEditing.value || isTemplateMode.value || nextId === NONE) return
+    const tpl = props.templates.find((item) => item.id === nextId)
+    if (tpl) applyTemplate(tpl)
+  },
+)
+watch(
+  () => f.lecturerId,
+  (nextId) => {
+    if (!open.value || isTemplateMode.value) return
+    if (nextId !== NONE && f.targetStatus === 'published') f.targetStatus = 'assigned'
+    else if (nextId === NONE && f.targetStatus === 'assigned') f.targetStatus = 'published'
+  },
+)
+watch(
+  () => f.targetStatus,
+  (nextStatus) => {
+    if (open.value && !isTemplateMode.value && nextStatus === 'published' && f.lecturerId !== NONE)
+      f.lecturerId = NONE
+  },
+)
 
 const templateItems = computed(() => [
-  { label: locale.value === 'en' ? '— No template —' : '— Keine Vorlage —', value: SENTINEL_NONE },
-  ...props.templates.map((tpl) => ({
-    label: `${tpl.title} (${tpl.companyCode})`,
-    value: tpl.id,
-  })),
+  { label: tr('— Keine Vorlage —', '— No template —'), value: NONE },
+  ...props.templates.map((tpl) => ({ label: `${tpl.title} (${tpl.companyCode})`, value: tpl.id })),
 ])
-
 const companyItems = computed(() =>
-  props.companies.map((c) => ({
-    label: `${c.code} · ${c.name}`,
-    value: c.id,
-  })),
+  effectiveCompanies.value.map((c) => ({ label: `${c.code} · ${c.name}`, value: c.id })),
 )
-
 const lecturerItems = computed(() => [
-  {
-    label: locale.value === 'en' ? '— Unassigned (Job Board) —' : '— Offen (Stellenbörse) —',
-    value: SENTINEL_NONE,
-  },
-  ...props.lecturers.map((l) => ({
-    label: `${l.name} (${l.email})`,
-    value: l.id,
-  })),
+  { label: tr('— Offen (Stellenbörse) —', '— Unassigned (Job Board) —'), value: NONE },
+  ...props.lecturers.map((l) => ({ label: `${l.name} (${l.email})`, value: l.id })),
 ])
-
 const accessTypeItems = computed(() => [
   { label: t('courses.accessCredentials'), value: 'company_credentials' },
   { label: t('courses.accessMeetingLink'), value: 'meeting_link' },
 ])
-
-const payoutModeItems = computed(() => [
-  { label: t('courses.payoutAuto'), value: 'auto' },
-  { label: t('courses.payoutPercent'), value: 'percent' },
-  { label: t('courses.payoutFixed'), value: 'fixed' },
-  { label: t('courses.payoutDaily'), value: 'daily' },
+const statusOptions = computed(() => [
+  { label: t('courses.saveDraft'), value: 'draft' },
+  { label: t('courses.publishNow'), value: 'published' },
+  { label: t('courses.assignDirect'), value: 'assigned' },
+  ...(isEditing.value || isManagement.value
+    ? [
+        { label: t('statuses.completed'), value: 'completed' },
+        { label: t('statuses.cancelled'), value: 'cancelled' },
+      ]
+    : []),
 ])
-
-const statusOptions = computed(() => {
-  const base = [
-    { label: t('courses.saveDraft'), value: 'draft' },
-    { label: t('courses.publishNow'), value: 'published' },
-    { label: t('courses.assignDirect'), value: 'assigned' },
-  ]
-  if (isEditing.value || isAdmin.value) {
-    base.push(
-      { label: t('statuses.completed'), value: 'completed' },
-      { label: t('statuses.cancelled'), value: 'cancelled' },
-    )
-  }
-  return base
-})
 
 const totalDaysPreview = computed(() => {
   const unique = new Set<string>()
-  for (const s of sessions.value) {
+  for (const s of f.sessions) {
     if (!s.startDate || !s.endDate || s.endDate < s.startDate) continue
     const days = countInclusiveDays(s.startDate, s.endDate)
-    for (let i = 0; i < Math.min(days, 366); i++) {
-      unique.add(addBerlinDays(s.startDate, i))
-    }
+    for (let i = 0; i < Math.min(days, 366); i++) unique.add(addBerlinDays(s.startDate, i))
   }
   return Math.max(1, unique.size)
 })
 
 const parsedPriceCents = computed<number | null>(() => {
-  const res = euroToCentsSchema.safeParse(companyPriceEuro.value)
+  const res = euroToCentsSchema.safeParse(f.companyPriceEuro)
   return res.success ? res.data : null
 })
-
 const parsedPayoutValue = computed<number | null>(() => {
-  if (lecturerPayoutMode.value === 'auto') return null
-  if (lecturerPayoutMode.value === 'percent') {
-    const normalized = lecturerPayoutRaw.value.replace(',', '.').trim()
-    const num = Number(normalized)
-    if (!Number.isFinite(num) || num < 0 || num > 100) return null
-    return Math.round(num * 100)
+  if (f.lecturerPayoutMode === 'auto') return null
+  if (f.lecturerPayoutMode === 'percent') {
+    const num = Number(f.lecturerPayoutRaw.replace(',', '.').trim())
+    return Number.isFinite(num) && num >= 0 && num <= 100 ? Math.round(num * 100) : null
   }
-  const res = euroToCentsSchema.safeParse(lecturerPayoutRaw.value)
+  const res = euroToCentsSchema.safeParse(f.lecturerPayoutRaw)
   return res.success ? res.data : null
 })
-
 const feePreviewCents = computed<number | null>(() => {
-  if (!isAdmin.value || parsedPriceCents.value === null) return null
-  if (lecturerPayoutMode.value !== 'auto' && parsedPayoutValue.value !== null) {
+  if (!isManagement.value || parsedPriceCents.value === null) return null
+  if (f.lecturerPayoutMode !== 'auto' && parsedPayoutValue.value !== null) {
     return computeLecturerFeeCents({
       companyPriceCents: parsedPriceCents.value,
-      mode: lecturerPayoutMode.value,
+      mode: f.lecturerPayoutMode,
       value: parsedPayoutValue.value,
       totalDays: totalDaysPreview.value,
     })
   }
-  const selectedLec =
-    lecturerId.value !== SENTINEL_NONE
-      ? props.lecturers.find((l) => l.id === lecturerId.value)
-      : undefined
+  const lec = f.lecturerId !== NONE ? props.lecturers.find((l) => l.id === f.lecturerId) : undefined
   return computeLecturerFeeCents({
     companyPriceCents: parsedPriceCents.value,
-    mode: selectedLec?.payoutMode ?? 'percent',
-    value: selectedLec?.payoutValue ?? 5000,
+    mode: lec?.payoutMode ?? 'percent',
+    value: lec?.payoutValue ?? 5000,
     totalDays: totalDaysPreview.value,
   })
 })
 
 function addSession() {
-  const last = sessions.value[sessions.value.length - 1]
+  const last = f.sessions[f.sessions.length - 1]
   const nextStart = last?.endDate
     ? addBerlinDays(last.endDate, 7)
     : addBerlinDays(formatBerlinDate(), 21)
-  sessions.value.push({
+  f.sessions.push({
     startDate: nextStart,
     endDate: nextStart,
     startTime: '09:00',
     endTime: '17:00',
-    label:
-      locale.value === 'en'
-        ? `Module ${sessions.value.length + 1}`
-        : `Modul ${sessions.value.length + 1}`,
+    label: tr(`Modul ${f.sessions.length + 1}`, `Module ${f.sessions.length + 1}`),
   })
 }
-
 function removeSession(index: number) {
-  if (sessions.value.length <= 1) return
-  sessions.value.splice(index, 1)
+  if (f.sessions.length > 1) f.sessions.splice(index, 1)
 }
 
 function validateStep(current: 1 | 2 | 3): string | null {
   if (current === 1) {
-    if (title.value.trim().length < 2) {
-      return locale.value === 'en'
-        ? 'Please enter a course title (min. 2 characters).'
-        : 'Bitte gib einen Kurstitel ein (mind. 2 Zeichen).'
-    }
-    if (!description.value.trim()) {
-      return locale.value === 'en'
-        ? 'Please enter a course description.'
-        : 'Bitte gib eine Kursbeschreibung ein.'
-    }
-    if (!companyId.value) {
-      return locale.value === 'en' ? 'Please select a company.' : 'Bitte wähle ein Unternehmen.'
-    }
+    if (f.title.trim().length < 2) return tr('Kurstitel erforderlich.', 'Course title required.')
+    if (!f.description.trim()) return tr('Beschreibung erforderlich.', 'Description required.')
+    if (!f.companyId) return tr('Unternehmen wählen.', 'Select a company.')
   }
   if (current === 2) {
-    if (sessions.value.length === 0) {
-      return locale.value === 'en'
-        ? 'At least one session is required.'
-        : 'Mindestens ein Termin ist erforderlich.'
-    }
-    for (const s of sessions.value) {
-      if (!s.startDate || !s.endDate) {
-        return locale.value === 'en'
-          ? 'All sessions require start and end dates.'
-          : 'Alle Termine benötigen Start- und Enddatum.'
-      }
-      if (s.endDate < s.startDate) {
-        return locale.value === 'en'
-          ? 'Session end date must be on or after start date.'
-          : 'Das Enddatum muss am oder nach dem Startdatum liegen.'
-      }
+    if (f.sessions.length === 0)
+      return tr('Mindestens ein Termin nötig.', 'At least one session required.')
+    for (const s of f.sessions) {
+      if (!s.startDate || !s.endDate)
+        return tr('Start- und Enddatum nötig.', 'Start and end dates required.')
+      if (s.endDate < s.startDate)
+        return tr('Enddatum vor Startdatum.', 'End date before start date.')
     }
   }
   if (current === 3) {
-    if (parsedPriceCents.value === null) {
-      return locale.value === 'en'
-        ? 'Please enter a valid Euro amount (e.g. 2500.00 or 2.500,00).'
-        : 'Bitte gib einen gültigen Euro-Betrag ein (z. B. 2.500,00).'
-    }
-    if (isAdmin.value && lecturerPayoutMode.value !== 'auto' && parsedPayoutValue.value === null) {
-      return locale.value === 'en'
-        ? 'Please enter a valid payout override value.'
-        : 'Bitte gib einen gültigen Vergütungswert ein.'
-    }
-    if (
-      !isTemplateMode.value &&
-      targetStatus.value === 'assigned' &&
-      lecturerId.value === SENTINEL_NONE
-    ) {
-      return locale.value === 'en'
-        ? 'Select a lecturer when assigning directly.'
-        : 'Für eine direkte Zuweisung muss ein Dozent gewählt werden.'
-    }
+    if (parsedPriceCents.value === null) return tr('Ungültiger Betrag.', 'Invalid amount.')
+    if (isManagement.value && f.lecturerPayoutMode !== 'auto' && parsedPayoutValue.value === null)
+      return tr('Ungültige Vergütung.', 'Invalid payout.')
+    if (!isTemplateMode.value && f.targetStatus === 'assigned' && f.lecturerId === NONE)
+      return tr('Dozent wählen.', 'Select a lecturer.')
   }
   return null
 }
 
 function goNext() {
+  labelsPickerRef.value?.flushPendingLabel()
   const err = validateStep(step.value)
   if (err) {
     errorMsg.value = err
     return
   }
   errorMsg.value = null
-  if (step.value < 3) {
-    step.value = (step.value + 1) as 1 | 2 | 3
-  }
+  if (step.value < 3) step.value = (step.value + 1) as 1 | 2 | 3
 }
-
 function goBack() {
   errorMsg.value = null
-  if (step.value > 1) {
-    step.value = (step.value - 1) as 1 | 2 | 3
-  }
+  if (step.value > 1) step.value = (step.value - 1) as 1 | 2 | 3
 }
 
 async function handleSubmit() {
+  labelsPickerRef.value?.flushPendingLabel()
   const err = validateStep(1) ?? validateStep(2) ?? validateStep(3)
   if (err) {
     errorMsg.value = err
@@ -501,132 +418,92 @@ async function handleSubmit() {
   errorMsg.value = null
   submitting.value = true
 
-  const normalizedSessions = sessions.value.map((s) => ({
+  const normalizedSessions = f.sessions.map((s) => ({
     startDate: s.startDate,
     endDate: s.endDate,
     startTime: s.startTime || '09:00',
     endTime: s.endTime || '17:00',
     label: s.label.trim(),
   }))
+  const baseFields: Record<string, unknown> = {
+    companyId: isManagement.value ? f.companyId : undefined,
+    title: f.title.trim(),
+    description: f.description.trim(),
+    className: f.className.trim(),
+    labels: f.labels,
+    requiresExam: f.requiresExam,
+    requiresCertification: f.requiresCertification,
+    accessType: f.accessType,
+    credentialsProvided: f.accessType === 'company_credentials' ? f.credentialsProvided : false,
+    meetingLink: f.accessType === 'meeting_link' ? f.meetingLink.trim() || null : null,
+    companyPriceCents: parsedPriceCents.value ?? 0,
+  }
+  const payoutVal = f.lecturerPayoutMode === 'auto' ? null : parsedPayoutValue.value
 
-  if (isTemplateMode.value) {
-    const templatePayload: Record<string, unknown> = {
-      companyId: isAdmin.value ? companyId.value : undefined,
-      title: title.value.trim(),
-      description: description.value.trim(),
-      requiresExam: requiresExam.value,
-      requiresCertification: requiresCertification.value,
-      accessType: accessType.value,
-      credentialsProvided:
-        accessType.value === 'company_credentials' ? credentialsProvided.value : false,
-      meetingLink: accessType.value === 'meeting_link' ? meetingLink.value.trim() || null : null,
-      companyPriceCents: parsedPriceCents.value ?? 0,
-      defaultSessions: normalizedSessions,
-    }
-    if (isAdmin.value) {
-      templatePayload.lecturerPayoutOverrideMode = lecturerPayoutMode.value
-      templatePayload.lecturerPayoutOverrideValue =
-        lecturerPayoutMode.value === 'auto' ? null : parsedPayoutValue.value
-      templatePayload.internalNotes = internalNotes.value.trim()
-    }
-    try {
-      if (props.editingTemplate) {
-        await $fetch(`/api/templates/${props.editingTemplate.id}`, {
-          method: 'PUT',
-          body: templatePayload,
-        })
-      } else {
-        await $fetch('/api/templates', {
-          method: 'POST',
-          body: templatePayload,
-        })
-      }
+  try {
+    if (isTemplateMode.value) {
+      const url = props.editingTemplate
+        ? `/api/templates/${props.editingTemplate.id}`
+        : '/api/templates'
+      await $fetch(url, {
+        method: props.editingTemplate ? 'PUT' : 'POST',
+        body: {
+          ...baseFields,
+          defaultSessions: normalizedSessions,
+          ...(isManagement.value
+            ? {
+                lecturerPayoutOverrideMode: f.lecturerPayoutMode,
+                lecturerPayoutOverrideValue: payoutVal,
+                internalNotes: f.internalNotes.trim(),
+              }
+            : {}),
+        },
+      })
       toast.add({
         color: 'success',
         title: props.editingTemplate
-          ? locale.value === 'en'
-            ? 'Template updated.'
-            : 'Vorlage aktualisiert.'
-          : locale.value === 'en'
-            ? 'Template created.'
-            : 'Vorlage angelegt.',
+          ? tr('Vorlage aktualisiert.', 'Template updated.')
+          : tr('Vorlage angelegt.', 'Template created.'),
       })
       emit('templateSaved')
-      open.value = false
-    } catch (err) {
-      const e = err as { data?: { message?: string; statusMessage?: string }; message?: string }
-      const msg = e?.data?.message ?? e?.data?.statusMessage ?? e?.message ?? 'Save failed'
-      errorMsg.value = msg
-      toast.add({ color: 'error', title: msg })
-    } finally {
-      submitting.value = false
+    } else {
+      const url =
+        isEditing.value && props.editingCourse
+          ? `/api/courses/${props.editingCourse.id}`
+          : '/api/courses'
+      const saved = await $fetch<CourseItem>(url, {
+        method: isEditing.value ? 'PUT' : 'POST',
+        body: {
+          ...baseFields,
+          lecturerId: f.targetStatus === 'published' || f.lecturerId === NONE ? null : f.lecturerId,
+          status: f.targetStatus,
+          sessions: normalizedSessions,
+          ...(isManagement.value
+            ? {
+                lecturerPayoutMode: f.lecturerPayoutMode,
+                lecturerPayoutValue: payoutVal,
+                internalNotes: f.internalNotes.trim(),
+              }
+            : {}),
+          ...(!isEditing.value
+            ? {
+                templateId: f.selectedTemplateId === NONE ? null : f.selectedTemplateId,
+                saveAsTemplate: f.saveAsTemplate,
+              }
+            : {}),
+        },
+      })
+      toast.add({
+        color: 'success',
+        title: isEditing.value
+          ? tr('Kurs aktualisiert.', 'Course updated.')
+          : tr('Kurs angelegt.', 'Course created.'),
+      })
+      emit('saved', saved)
     }
-    return
-  }
-
-  const resolvedLecturerId =
-    targetStatus.value === 'published'
-      ? null
-      : lecturerId.value === SENTINEL_NONE
-        ? null
-        : lecturerId.value
-
-  const payload: Record<string, unknown> = {
-    companyId: isAdmin.value ? companyId.value : undefined,
-    lecturerId: resolvedLecturerId,
-    title: title.value.trim(),
-    description: description.value.trim(),
-    status: targetStatus.value,
-    requiresExam: requiresExam.value,
-    requiresCertification: requiresCertification.value,
-    accessType: accessType.value,
-    credentialsProvided:
-      accessType.value === 'company_credentials' ? credentialsProvided.value : false,
-    meetingLink: accessType.value === 'meeting_link' ? meetingLink.value.trim() || null : null,
-    companyPriceCents: parsedPriceCents.value ?? 0,
-    sessions: normalizedSessions,
-  }
-
-  if (isAdmin.value) {
-    payload.lecturerPayoutMode = lecturerPayoutMode.value
-    payload.lecturerPayoutValue =
-      lecturerPayoutMode.value === 'auto' ? null : parsedPayoutValue.value
-    payload.internalNotes = internalNotes.value.trim()
-  }
-
-  if (!isEditing.value) {
-    payload.templateId =
-      selectedTemplateId.value === SENTINEL_NONE ? null : selectedTemplateId.value
-    payload.saveAsTemplate = saveAsTemplate.value
-  }
-
-  try {
-    const saved =
-      isEditing.value && props.editingCourse
-        ? await $fetch<CourseItem>(`/api/courses/${props.editingCourse.id}`, {
-            method: 'PUT',
-            body: payload,
-          })
-        : await $fetch<CourseItem>('/api/courses', {
-            method: 'POST',
-            body: payload,
-          })
-
-    toast.add({
-      color: 'success',
-      title: isEditing.value
-        ? locale.value === 'en'
-          ? 'Course updated.'
-          : 'Kurs aktualisiert.'
-        : locale.value === 'en'
-          ? 'Course created.'
-          : 'Kurs angelegt.',
-    })
-    emit('saved', saved)
     open.value = false
-  } catch (err) {
-    const e = err as { data?: { message?: string; statusMessage?: string }; message?: string }
-    const msg = e?.data?.message ?? e?.data?.statusMessage ?? e?.message ?? 'Save failed'
+  } catch (e) {
+    const msg = formatApiError(e, locale.value)
     errorMsg.value = msg
     toast.add({ color: 'error', title: msg })
   } finally {
@@ -635,57 +512,44 @@ async function handleSubmit() {
 }
 
 const wizardSteps = computed(() => [
-  { num: 1 as const, label: t('courses.wizardStep1'), icon: 'i-lucide-file-text' },
-  { num: 2 as const, label: t('courses.wizardStep2'), icon: 'i-lucide-calendar-days' },
-  { num: 3 as const, label: t('courses.wizardStep3'), icon: 'i-lucide-wallet' },
+  { num: 1 as const, label: t('courses.wizardStep1') },
+  { num: 2 as const, label: t('courses.wizardStep2') },
+  { num: 3 as const, label: t('courses.wizardStep3') },
 ])
+const stepBtnClass = (n: 1 | 2 | 3) =>
+  step.value === n
+    ? 'border-[var(--lum-primary)] bg-[var(--lum-accent)] text-[var(--lum-primary)]'
+    : step.value > n
+      ? 'border-[var(--lum-success)]/40 bg-[var(--lum-surface-muted)] text-[var(--lum-fg)]'
+      : 'border-[var(--lum-hairline)] bg-[var(--lum-surface)] text-[var(--lum-muted)]'
+const stepBadgeClass = (n: 1 | 2 | 3) =>
+  step.value === n
+    ? 'bg-[var(--lum-primary)] text-[var(--lum-primary-fg)]'
+    : step.value > n
+      ? 'bg-[var(--lum-success)] text-white'
+      : 'bg-[var(--lum-surface-muted)] text-[var(--lum-muted)]'
 </script>
 
 <template>
   <UModal
     v-model:open="open"
-    :title="
-      isTemplateMode
-        ? editingTemplate
-          ? locale === 'en'
-            ? `Edit template — ${editingTemplate.title}`
-            : `Vorlage bearbeiten — ${editingTemplate.title}`
-          : locale === 'en'
-            ? 'New template'
-            : 'Vorlage anlegen'
-        : isEditing
-          ? t('common.edit') + ' — ' + editingCourse?.courseCode
-          : t('courses.newCourse')
-    "
+    :title="modalTitle"
     :description="wizardSteps[step - 1]?.label"
     :ui="{ content: 'sm:max-w-3xl' }"
   >
     <template #body>
       <div class="space-y-5">
-        <!-- Stepper -->
         <ol class="grid grid-cols-3 gap-2">
           <li v-for="item in wizardSteps" :key="item.num">
             <button
               type="button"
               class="flex w-full cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-left text-xs font-semibold transition-colors"
-              :class="
-                step === item.num
-                  ? 'border-[var(--lum-primary)] bg-[var(--lum-accent)] text-[var(--lum-primary)]'
-                  : step > item.num
-                    ? 'border-[var(--lum-success)]/40 bg-[var(--lum-surface-muted)] text-[var(--lum-fg)]'
-                    : 'border-[var(--lum-hairline)] bg-[var(--lum-surface)] text-[var(--lum-muted)]'
-              "
+              :class="stepBtnClass(item.num)"
               @click="item.num < step ? (step = item.num) : undefined"
             >
               <span
                 class="font-mono-num grid size-5 shrink-0 place-items-center rounded-full text-[11px]"
-                :class="
-                  step === item.num
-                    ? 'bg-[var(--lum-primary)] text-[var(--lum-primary-fg)]'
-                    : step > item.num
-                      ? 'bg-[var(--lum-success)] text-white'
-                      : 'bg-[var(--lum-surface-muted)] text-[var(--lum-muted)]'
-                "
+                :class="stepBadgeClass(item.num)"
               >
                 <UIcon v-if="step > item.num" name="i-lucide-check" class="size-3" />
                 <span v-else>{{ item.num }}</span>
@@ -703,46 +567,65 @@ const wizardSteps = computed(() => [
           :title="errorMsg"
         />
 
-        <!-- Step 1: Basics & Template -->
+        <!-- Step 1: Basics, Quick-Create Company, Class & Labels -->
         <div v-show="step === 1" class="space-y-4">
           <UFormField
             v-if="!isEditing && !isTemplateMode && templates.length > 0"
             :label="t('courses.createFromTemplate')"
           >
             <USelect
-              v-model="selectedTemplateId"
+              v-model="f.selectedTemplateId"
               :items="templateItems"
               value-key="value"
               class="w-full"
             />
           </UFormField>
 
-          <UFormField v-if="isAdmin" :label="t('courses.company')" required>
-            <USelect v-model="companyId" :items="companyItems" value-key="value" class="w-full" />
-          </UFormField>
-
-          <UFormField :label="t('common.title')" required>
-            <UInput
-              v-model="title"
-              class="w-full"
-              :placeholder="
-                locale === 'en'
-                  ? 'e.g. TypeScript & Nuxt 4 Architecture'
-                  : 'z. B. TypeScript & Nuxt 4 Architektur'
-              "
+          <div v-if="isManagement" class="space-y-2.5">
+            <UFormField v-if="effectiveCompanies.length > 0" :label="t('courses.company')" required>
+              <USelect
+                v-model="f.companyId"
+                :items="companyItems"
+                value-key="value"
+                class="w-full"
+              />
+            </UFormField>
+            <CourseWizardQuickCompany
+              :auto-expand="effectiveCompanies.length === 0"
+              @created="onQuickCompanyCreated"
             />
-          </UFormField>
+          </div>
+
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <UFormField :label="t('common.title')" required class="sm:col-span-2">
+              <UInput
+                v-model="f.title"
+                class="w-full"
+                :placeholder="tr('z. B. TypeScript & Nuxt 4', 'e.g. TypeScript & Nuxt 4')"
+              />
+            </UFormField>
+            <UFormField :label="t('courses.className')">
+              <UInput
+                v-model="f.className"
+                class="font-mono-num w-full"
+                placeholder="IFPP-2027-A"
+              />
+            </UFormField>
+          </div>
+
+          <CourseWizardQuickCompany
+            ref="labelsPickerRef"
+            v-model:labels="f.labels"
+            mode="labels"
+            :available-labels="props.availableLabels ?? []"
+          />
 
           <UFormField :label="t('common.description')" required>
             <UTextarea
-              v-model="description"
+              v-model="f.description"
               :rows="4"
               class="w-full"
-              :placeholder="
-                locale === 'en'
-                  ? 'Learning objectives, target group, prerequisites…'
-                  : 'Lernziele, Zielgruppe, Voraussetzungen…'
-              "
+              :placeholder="tr('Lernziele, Zielgruppe…', 'Learning objectives, target group…')"
             />
           </UFormField>
         </div>
@@ -765,22 +648,21 @@ const wizardSteps = computed(() => [
                 size="sm"
                 icon="i-lucide-plus"
                 @click="addSession"
+                >{{ t('courses.addSession') }}</UButton
               >
-                {{ t('courses.addSession') }}
-              </UButton>
             </div>
 
             <div
-              v-for="(session, idx) in sessions"
+              v-for="(session, idx) in f.sessions"
               :key="idx"
               class="space-y-3 rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)] p-4"
             >
               <div class="flex items-center justify-between gap-2">
-                <span class="font-mono-num text-xs font-semibold text-[var(--lum-muted)]">
-                  #{{ idx + 1 }}
-                </span>
+                <span class="font-mono-num text-xs font-semibold text-[var(--lum-muted)]"
+                  >#{{ idx + 1 }}</span
+                >
                 <UButton
-                  v-if="sessions.length > 1"
+                  v-if="f.sessions.length > 1"
                   color="error"
                   variant="ghost"
                   size="xs"
@@ -791,24 +673,24 @@ const wizardSteps = computed(() => [
               </div>
 
               <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <UFormField :label="t('courses.startDate')" required>
-                  <UInput v-model="session.startDate" type="date" class="font-mono-num w-full" />
-                </UFormField>
-                <UFormField :label="t('courses.endDate')" required>
-                  <UInput v-model="session.endDate" type="date" class="font-mono-num w-full" />
-                </UFormField>
+                <UFormField :label="t('courses.startDate')" required
+                  ><UInput v-model="session.startDate" type="date" class="font-mono-num w-full"
+                /></UFormField>
+                <UFormField :label="t('courses.endDate')" required
+                  ><UInput v-model="session.endDate" type="date" class="font-mono-num w-full"
+                /></UFormField>
               </div>
 
               <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <UFormField :label="t('courses.startTime')">
-                  <UInput v-model="session.startTime" type="time" class="font-mono-num w-full" />
-                </UFormField>
-                <UFormField :label="t('courses.endTime')">
-                  <UInput v-model="session.endTime" type="time" class="font-mono-num w-full" />
-                </UFormField>
-                <UFormField :label="t('courses.sessionLabel')">
-                  <UInput v-model="session.label" class="w-full" />
-                </UFormField>
+                <UFormField :label="t('courses.startTime')"
+                  ><UInput v-model="session.startTime" type="time" class="font-mono-num w-full"
+                /></UFormField>
+                <UFormField :label="t('courses.endTime')"
+                  ><UInput v-model="session.endTime" type="time" class="font-mono-num w-full"
+                /></UFormField>
+                <UFormField :label="t('courses.sessionLabel')"
+                  ><UInput v-model="session.label" class="w-full"
+                /></UFormField>
               </div>
             </div>
           </div>
@@ -816,29 +698,27 @@ const wizardSteps = computed(() => [
           <div
             class="grid grid-cols-1 gap-3 rounded-2xl border border-[var(--lum-hairline)] p-4 sm:grid-cols-2"
           >
-            <UCheckbox v-model="requiresExam" :label="t('courses.examRequired')" />
-            <UCheckbox v-model="requiresCertification" :label="t('courses.certRequired')" />
+            <UCheckbox v-model="f.requiresExam" :label="t('courses.examRequired')" />
+            <UCheckbox v-model="f.requiresCertification" :label="t('courses.certRequired')" />
           </div>
 
           <div class="space-y-3 rounded-2xl border border-[var(--lum-hairline)] p-4">
             <UFormField :label="t('courses.accessType')">
               <USelect
-                v-model="accessType"
+                v-model="f.accessType"
                 :items="accessTypeItems"
                 value-key="value"
                 class="w-full"
               />
             </UFormField>
-
             <UCheckbox
-              v-if="accessType === 'company_credentials'"
-              v-model="credentialsProvided"
+              v-if="f.accessType === 'company_credentials'"
+              v-model="f.credentialsProvided"
               :label="t('courses.credentialsProvided')"
             />
-
             <UFormField v-else :label="t('courses.meetingLink')">
               <UInput
-                v-model="meetingLink"
+                v-model="f.meetingLink"
                 type="url"
                 class="w-full"
                 placeholder="https://meet.luminovia.example/..."
@@ -851,66 +731,24 @@ const wizardSteps = computed(() => [
         <div v-show="step === 3" class="space-y-4">
           <UFormField :label="`${t('courses.companyPrice')} (€)`" required>
             <UInput
-              v-model="companyPriceEuro"
+              v-model="f.companyPriceEuro"
               class="font-mono-num w-full"
               placeholder="2.500,00"
             />
           </UFormField>
 
-          <div
-            v-if="isAdmin"
-            class="space-y-3 rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)] p-4"
-          >
-            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <UFormField :label="t('courses.payoutRule')">
-                <USelect
-                  v-model="lecturerPayoutMode"
-                  :items="payoutModeItems"
-                  value-key="value"
-                  class="w-full"
-                />
-              </UFormField>
-
-              <UFormField
-                v-if="lecturerPayoutMode !== 'auto'"
-                :label="
-                  lecturerPayoutMode === 'percent'
-                    ? t('courses.payoutPercent')
-                    : lecturerPayoutMode === 'daily'
-                      ? t('courses.payoutDaily')
-                      : t('courses.payoutFixed')
-                "
-              >
-                <UInput
-                  v-model="lecturerPayoutRaw"
-                  class="font-mono-num w-full"
-                  :placeholder="lecturerPayoutMode === 'percent' ? '50' : '1200,00'"
-                />
-              </UFormField>
-            </div>
-
-            <div
-              v-if="parsedPriceCents !== null && feePreviewCents !== null"
-              class="flex flex-wrap items-center gap-4 border-t border-[var(--lum-hairline)] pt-3 text-xs"
-            >
-              <div>
-                <span class="text-[var(--lum-muted)]">{{ t('courses.lecturerFee') }}: </span>
-                <span class="font-mono-num font-semibold text-[var(--lum-fg)]">
-                  {{ formatEuroCents(feePreviewCents, locale) }}
-                </span>
-              </div>
-              <div>
-                <span class="text-[var(--lum-muted)]">{{ t('courses.margin') }}: </span>
-                <span class="font-mono-num font-semibold text-[var(--lum-success)]">
-                  {{ formatEuroCents(parsedPriceCents - feePreviewCents, locale) }}
-                </span>
-              </div>
-            </div>
-          </div>
+          <CourseWizardQuickCompany
+            v-if="isManagement"
+            v-model:payout-mode="f.lecturerPayoutMode"
+            v-model:payout-raw="f.lecturerPayoutRaw"
+            mode="payout"
+            :price-cents="parsedPriceCents"
+            :fee-cents="feePreviewCents"
+          />
 
           <UFormField v-if="!isTemplateMode" :label="t('common.status')">
             <USelect
-              v-model="targetStatus"
+              v-model="f.targetStatus"
               :items="statusOptions"
               value-key="value"
               class="w-full"
@@ -918,16 +756,21 @@ const wizardSteps = computed(() => [
           </UFormField>
 
           <UFormField v-if="!isTemplateMode" :label="t('courses.forceAssignLecturer')">
-            <USelect v-model="lecturerId" :items="lecturerItems" value-key="value" class="w-full" />
+            <USelect
+              v-model="f.lecturerId"
+              :items="lecturerItems"
+              value-key="value"
+              class="w-full"
+            />
           </UFormField>
 
-          <UFormField v-if="isAdmin" :label="t('common.internalNotes')">
-            <UTextarea v-model="internalNotes" :rows="2" class="w-full" />
+          <UFormField v-if="isManagement" :label="t('common.internalNotes')">
+            <UTextarea v-model="f.internalNotes" :rows="2" class="w-full" />
           </UFormField>
 
           <UCheckbox
             v-if="!isEditing && !isTemplateMode"
-            v-model="saveAsTemplate"
+            v-model="f.saveAsTemplate"
             :label="t('courses.saveAsTemplate')"
           />
         </div>
@@ -939,11 +782,10 @@ const wizardSteps = computed(() => [
         <UButton color="neutral" variant="outline" @click="step === 1 ? (open = false) : goBack()">
           {{ step === 1 ? t('common.cancel') : t('common.back') }}
         </UButton>
-
         <div class="flex items-center gap-2">
-          <UButton v-if="step < 3" color="primary" icon="i-lucide-chevron-right" @click="goNext">
-            {{ t('common.next') }}
-          </UButton>
+          <UButton v-if="step < 3" color="primary" icon="i-lucide-chevron-right" @click="goNext">{{
+            t('common.next')
+          }}</UButton>
           <UButton
             v-else
             class="btn-brand-gradient"

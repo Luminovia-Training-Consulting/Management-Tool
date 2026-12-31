@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, desc, eq } from 'drizzle-orm'
+import { and, desc, eq, or } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import { companies, courses, ratings, users } from '../db/schema'
@@ -149,7 +149,12 @@ export function createRating(
       const lecturer = tx
         .select({ id: users.id, name: users.name, email: users.email })
         .from(users)
-        .where(and(eq(users.id, input.lecturerId), eq(users.role, 'lecturer')))
+        .where(
+          and(
+            eq(users.id, input.lecturerId),
+            or(eq(users.role, 'lecturer'), eq(users.isLecturer, true)),
+          ),
+        )
         .get()
       if (!lecturer) throw new DaoError(404, 'LECTURER_NOT_FOUND', 'Lecturer not found')
 
@@ -259,8 +264,8 @@ export function deleteRating(
   ratingId: string,
   db: AppDatabase = getDb().db,
 ): { deleted: true; id: string } {
-  if (actor.role === 'lecturer') {
-    throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot delete ratings')
+  if (actor.role === 'lecturer' || actor.role === 'manager') {
+    throw new DaoError(403, 'FORBIDDEN', 'Only admins or the owning company can delete ratings')
   }
   return db.transaction(
     (tx) => {

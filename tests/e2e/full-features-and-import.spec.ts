@@ -24,7 +24,12 @@ async function signIn(page: Page, email: string, password = DEMO_PASSWORD) {
 }
 
 async function signOut(page: Page) {
-  await page.getByRole('button', { name: 'Abmelden', exact: true }).click()
+  const logoutBtn = page.getByRole('button', { name: /^(Abmelden|Sign out)$/ })
+  if (!(await logoutBtn.isVisible())) {
+    await page.getByTestId('profile-menu-trigger').click()
+  }
+  await expect(logoutBtn).toBeVisible()
+  await logoutBtn.click()
   await expect(page).toHaveURL(/\/login$/)
 }
 
@@ -328,13 +333,19 @@ test('full feature coverage across OpenAPI, wizard, templates, ZIP/JSON import, 
     await expect(page.getByRole('heading', { name: 'Support & Wiki' })).toBeVisible()
     await expect(page.getByText('Schnellstart: Universeller JSON-Import')).toBeVisible()
 
-    await page.getByRole('button', { name: 'Switch language to English' }).click()
+    await page.getByTestId('profile-menu-trigger').click()
+    await page.getByRole('button', { name: 'English' }).click()
     await expect(page.locator('html')).toHaveAttribute('lang', 'en')
     await expect(page.getByText('Quickstart: Universal JSON Import')).toBeVisible()
 
-    await page.getByRole('button', { name: 'Sprache auf Deutsch wechseln' }).click()
+    const deutschBtn = page.getByRole('button', { name: 'Deutsch' })
+    if (!(await deutschBtn.isVisible())) {
+      await page.getByTestId('profile-menu-trigger').click()
+    }
+    await deutschBtn.click()
     await expect(page.locator('html')).toHaveAttribute('lang', 'de')
     await expect(page.getByText('Schnellstart: Universeller JSON-Import')).toBeVisible()
+    await page.keyboard.press('Escape')
 
     await signOut(page)
   })
@@ -786,10 +797,17 @@ test('full feature coverage across OpenAPI, wizard, templates, ZIP/JSON import, 
     await navigateViaSidebar(page, 'Kalender', /\/calendar$/)
     await myCalLoaded
     await expect(page.getByRole('heading', { name: 'Kalender', exact: true })).toBeVisible()
-    await expect(
-      page.getByRole('button', { name: /Neuer Kurs|Kurs anlegen|Termin hinzufügen|Neuer Termin/i }),
-    ).toHaveCount(0)
+    await expect(page.getByRole('button', { name: /Neuer Kurs|Kurs anlegen/i })).toHaveCount(0)
     await expect(page.getByText(blockCheckCourseTitle)).toHaveCount(0)
+
+    await page.getByRole('button', { name: /Eigener Termin/ }).click()
+    const personalEventDialog = page.getByRole('dialog', { name: 'Eigener Termin' })
+    await expect(personalEventDialog).toBeVisible()
+    await personalEventDialog.getByLabel(/^Titel/).fill('E2E Eigener Vorbereitungstermin')
+    await personalEventDialog.getByRole('button', { name: 'Speichern', exact: true }).click()
+    await expect(page.getByText('Eigener Termin gespeichert.').first()).toBeVisible()
+    await expect(personalEventDialog).toBeHidden()
+    await expect(page.getByText('E2E Eigener Vorbereitungstermin').first()).toBeVisible()
 
     await signOut(page)
   })

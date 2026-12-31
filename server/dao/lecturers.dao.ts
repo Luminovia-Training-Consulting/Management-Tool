@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, inArray, ne } from 'drizzle-orm'
+import { and, asc, count, desc, eq, inArray, ne, or } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import {
@@ -15,9 +15,10 @@ import type {
   UpdateLecturerPayoutInput,
   UpdateLecturerProfileInput,
 } from '../../shared/schemas/auth'
-import type { PayoutModeType } from '../../shared/schemas/common'
+import { isManagementRole } from '../../shared/schemas/common'
+import type { PayoutModeType, UserRole } from '../../shared/schemas/common'
 import { nowUtcIso } from '../../shared/utils/dates'
-import { DaoError, insertAuditLogInTx, requireAdmin, safeJsonParse } from './audit.dao'
+import { DaoError, insertAuditLogInTx, requireManagement, safeJsonParse } from './audit.dao'
 import type { SessionActor } from './audit.dao'
 import type { CompanyBlockDto } from './companies.dao'
 
@@ -25,6 +26,9 @@ export interface LecturerListItemDto {
   id: string
   email: string
   name: string
+  role: UserRole
+  isLecturer: boolean
+  canBookCourses: boolean
   isActive: boolean
   avatarFileId: string | null
   headline: string
@@ -72,6 +76,15 @@ export interface LecturerDetailDto extends LecturerListItemDto {
   blocks?: CompanyBlockDto[]
 }
 
+const isLecturerPredicate = () => or(eq(users.role, 'lecturer'), eq(users.isLecturer, true))
+
+function defaultPayoutForUser(user: typeof users.$inferSelect): {
+  mode: PayoutModeType
+  value: number
+} {
+  return user.role !== 'lecturer' ? { mode: 'fixed', value: 0 } : { mode: 'percent', value: 5000 }
+}
+
 function computeAvgRating(starsList: number[]): number | null {
   if (starsList.length === 0) return null
   const sum = starsList.reduce((acc, s) => acc + s, 0)
@@ -90,10 +103,14 @@ function mapLecturerItem(
     blockForCompany?: { reason: string } | undefined
   },
 ): LecturerListItemDto {
+  const defaults = defaultPayoutForUser(user)
   const base: LecturerListItemDto = {
     id: user.id,
     email: user.email,
     name: user.name,
+    role: user.role,
+    isLecturer: user.role === 'lecturer' || user.isLecturer,
+    canBookCourses: user.canBookCourses,
     isActive: user.isActive,
     avatarFileId: user.avatarFileId,
     headline: profile?.headline ?? '',
@@ -109,13 +126,13 @@ function mapLecturerItem(
     createdAt: user.createdAt,
   }
 
-  if (actor.role === 'admin') {
-    base.payoutMode = profile?.payoutMode ?? 'percent'
-    base.payoutValue = profile?.payoutValue ?? 5000
+  if (isManagementRole(actor.role)) {
+    base.payoutMode = profile?.payoutMode ?? defaults.mode
+    base.payoutValue = profile?.payoutValue ?? defaults.value
     base.blockedByCompanyIds = stats.blockedByCompanyIds
   } else if (actor.role === 'lecturer') {
-    base.payoutMode = profile?.payoutMode ?? 'percent'
-    base.payoutValue = profile?.payoutValue ?? 5000
+    base.payoutMode = profile?.payoutMode ?? defaults.mode
+    base.payoutValue = profile?.payoutValue ?? defaults.value
   } else if (actor.role === 'company') {
     base.isBlockedByCompany = Boolean(stats.blockForCompany)
     base.blockReason = stats.blockForCompany?.reason ?? null
@@ -133,16 +150,16 @@ export function listLecturers(
       ? db
           .select()
           .from(users)
-          .where(and(eq(users.id, actor.id), eq(users.role, 'lecturer')))
+          .where(and(eq(users.id, actor.id), isLecturerPredicate()))
           .all()
       : actor.role === 'company'
         ? db
             .select()
             .from(users)
-            .where(and(eq(users.role, 'lecturer'), eq(users.isActive, true)))
+            .where(and(isLecturerPredicate(), eq(users.isActive, true)))
             .orderBy(asc(users.name))
             .all()
-        : db.select().from(users).where(eq(users.role, 'lecturer')).orderBy(asc(users.name)).all()
+        : db.select().from(users).where(isLecturerPredicate()).orderBy(asc(users.name)).all()
 
   if (lecturerRows.length === 0) return []
 
@@ -209,7 +226,7 @@ export function getLecturerDetail(
   const user = db
     .select()
     .from(users)
-    .where(and(eq(users.id, lecturerId), eq(users.role, 'lecturer')))
+    .where(and(eq(users.id, lecturerId), isLecturerPredicate()))
     .get()
   if (!user) {
     throw new DaoError(404, 'LECTURER_NOT_FOUND', 'Lecturer not found')
@@ -305,7 +322,7 @@ export function getLecturerDetail(
     })),
   }
 
-  if (actor.role === 'admin') {
+  if (isManagementRole(actor.role)) {
     const compMap = new Map(
       db
         .select({ id: companies.id, name: companies.name })
@@ -348,17 +365,22 @@ export function updateLecturerProfile(
       const user = tx
         .select()
         .from(users)
-        .where(and(eq(users.id, lecturerId), eq(users.role, 'lecturer')))
+        .where(and(eq(users.id, lecturerId), isLecturerPredicate()))
         .get()
       if (!user) {
         throw new DaoError(404, 'LECTURER_NOT_FOUND', 'Lecturer not found')
       }
       const nowIso = nowUtcIso()
+      const canUpdateBooking = isManagementRole(actor.role) && input.canBookCourses !== undefined
+      const nextCanBook = canUpdateBooking ? input.canBookCourses : user.canBookCourses
+      const bumpSession = canUpdateBooking && nextCanBook !== user.canBookCourses
 
       tx.update(users)
         .set({
           name: input.name && input.name.trim() ? input.name.trim() : user.name,
           bio: input.bio.trim().slice(0, 1000),
+          ...(canUpdateBooking ? { canBookCourses: nextCanBook } : {}),
+          ...(bumpSession ? { sessionVersion: user.sessionVersion + 1 } : {}),
           updatedAt: nowIso,
         })
         .where(eq(users.id, lecturerId))
@@ -385,6 +407,7 @@ export function updateLecturerProfile(
           .where(eq(lecturerProfiles.userId, lecturerId))
           .run()
       } else {
+        const defaults = defaultPayoutForUser(user)
         tx.insert(lecturerProfiles)
           .values({
             userId: lecturerId,
@@ -395,8 +418,8 @@ export function updateLecturerProfile(
             phone: input.phone,
             city: input.city,
             website: input.website,
-            payoutMode: 'percent',
-            payoutValue: 5000,
+            payoutMode: defaults.mode,
+            payoutValue: defaults.value,
             createdAt: nowIso,
             updatedAt: nowIso,
           })
@@ -409,7 +432,10 @@ export function updateLecturerProfile(
         entityType: 'user',
         entityId: lecturerId,
         summary: `Updated profile for ${user.email}`,
-        details: { skillsCount: input.skills.length },
+        details: {
+          skillsCount: input.skills.length,
+          ...(canUpdateBooking ? { canBookCourses: nextCanBook } : {}),
+        },
         nowIso,
       })
     },
@@ -425,7 +451,7 @@ export function updateLecturerPayout(
   input: UpdateLecturerPayoutInput,
   db: AppDatabase = getDb().db,
 ): LecturerDetailDto {
-  requireAdmin(actor)
+  requireManagement(actor)
   if (input.payoutMode === 'percent' && input.payoutValue > 10000) {
     throw new DaoError(400, 'INVALID_PAYOUT', 'Percent payout cannot exceed 100% (10000 bps)')
   }
@@ -435,12 +461,24 @@ export function updateLecturerPayout(
       const user = tx
         .select()
         .from(users)
-        .where(and(eq(users.id, lecturerId), eq(users.role, 'lecturer')))
+        .where(and(eq(users.id, lecturerId), isLecturerPredicate()))
         .get()
       if (!user) {
         throw new DaoError(404, 'LECTURER_NOT_FOUND', 'Lecturer not found')
       }
       const nowIso = nowUtcIso()
+
+      if (input.canBookCourses !== undefined && input.canBookCourses !== user.canBookCourses) {
+        tx.update(users)
+          .set({
+            canBookCourses: input.canBookCourses,
+            sessionVersion: user.sessionVersion + 1,
+            updatedAt: nowIso,
+          })
+          .where(eq(users.id, lecturerId))
+          .run()
+      }
+
       const existing = tx
         .select()
         .from(lecturerProfiles)
@@ -481,7 +519,11 @@ export function updateLecturerPayout(
         entityType: 'user',
         entityId: lecturerId,
         summary: `Updated payout rule for ${user.email} to ${input.payoutMode}:${input.payoutValue}`,
-        details: { payoutMode: input.payoutMode, payoutValue: input.payoutValue },
+        details: {
+          payoutMode: input.payoutMode,
+          payoutValue: input.payoutValue,
+          ...(input.canBookCourses !== undefined ? { canBookCourses: input.canBookCourses } : {}),
+        },
         nowIso,
       })
     },

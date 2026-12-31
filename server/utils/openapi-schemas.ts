@@ -92,6 +92,7 @@ export function op(
   tag: string,
   summary: string,
   opts: {
+    operationId?: string
     auth?: boolean | JsonObj[]
     params?: JsonObj[]
     req?: JsonObj
@@ -113,11 +114,18 @@ export function op(
   return {
     tags: [tag],
     summary,
+    ...(opts.operationId ? { operationId: opts.operationId } : {}),
     ...(security ? { security } : {}),
     ...(opts.params ? { parameters: opts.params } : {}),
     ...(opts.req ? { requestBody: opts.req } : {}),
     responses,
   }
+}
+
+export const deletedIdSchema: JsonObj = {
+  type: 'object',
+  properties: { deleted: { type: 'boolean' }, id: { type: 'string' } },
+  required: ['deleted', 'id'],
 }
 
 export const multipartFile = {
@@ -133,7 +141,121 @@ export const multipartFile = {
   },
 }
 
+export const fileUploadReq: JsonObj = {
+  required: true,
+  content: {
+    'multipart/form-data': {
+      schema: {
+        type: 'object',
+        properties: {
+          file: { type: 'string', format: 'binary' },
+          category: { type: 'string', enum: [...FILE_CATEGORIES] },
+          label: { type: 'string' },
+          courseId: { type: 'string' },
+          ownerUserId: { type: 'string' },
+        },
+        required: ['file', 'category'],
+      },
+    },
+  },
+}
+
+export const importParseReq: JsonObj = {
+  required: true,
+  content: {
+    ...multipartFile.content,
+    ...JSON_CONTENT({ type: 'object', properties: { json: {} }, required: ['json'] }),
+  },
+}
+
+export const importEntityReq: JsonObj = {
+  required: true,
+  content: {
+    ...multipartFile.content,
+    ...JSON_CONTENT({
+      oneOf: [
+        ref('UniversalImportEnvelope'),
+        { type: 'object', properties: { json: {} }, required: ['json'] },
+      ],
+    }),
+  },
+}
+
 export const statusPatchBody = body({ isActive: { type: 'boolean' } }, { required: ['isActive'] })
+
+export const userCreateReq = body(
+  {
+    email: { type: 'string', format: 'email' },
+    name: { type: 'string' },
+    role: { type: 'string', enum: [...USER_ROLES] },
+    password: { type: 'string', minLength: 8, maxLength: 200 },
+    sendInvite: { type: 'boolean' },
+    useDefaultPassword: { type: 'boolean' },
+    companyId: { type: ['string', 'null'] },
+    isLecturer: { type: 'boolean' },
+    canBookCourses: { type: 'boolean' },
+    bio: { type: 'string' },
+    headline: { type: 'string' },
+    phone: { type: 'string' },
+    payoutMode: { type: 'string', enum: [...PAYOUT_MODES] },
+    payoutValue: { type: 'integer' },
+  },
+  { required: ['email', 'name', 'role'] },
+)
+
+export const courseCreateReq = body(
+  {
+    courseCode: { type: 'string' },
+    companyId: { type: 'string' },
+    lecturerId: { type: ['string', 'null'] },
+    title: { type: 'string' },
+    description: { type: 'string' },
+    className: { type: 'string' },
+    labels: { type: 'array', items: { type: 'string' } },
+    status: { type: 'string', enum: [...COURSE_STATUSES] },
+    requiresExam: { type: 'boolean' },
+    requiresCertification: { type: 'boolean' },
+    accessType: { type: 'string', enum: [...ACCESS_TYPES] },
+    credentialsProvided: { type: 'boolean' },
+    meetingLink: { type: ['string', 'null'] },
+    companyPriceCents: { type: 'integer', minimum: 0 },
+    lecturerPayoutMode: { type: 'string', enum: [...COURSE_PAYOUT_MODES] },
+    lecturerPayoutValue: { type: ['integer', 'null'] },
+    internalNotes: { type: 'string' },
+    sessions: { ...arrOf('CourseSession'), minItems: 1 },
+    saveAsTemplate: { type: 'boolean' },
+  },
+  { required: ['title', 'description', 'sessions'] },
+)
+
+export const wikiUpsertReq = body(
+  {
+    slug: { type: 'string' },
+    category: { type: 'string', enum: [...WIKI_CATEGORIES] },
+    tone: { type: 'string', enum: [...LUMINOVIA_TONES] },
+    titleDe: { type: 'string' },
+    titleEn: { type: 'string' },
+    summaryDe: { type: 'string' },
+    summaryEn: { type: 'string' },
+    bodyDe: { type: 'string' },
+    bodyEn: { type: 'string' },
+    sortOrder: { type: 'integer' },
+  },
+  {
+    required: ['slug', 'titleDe', 'titleEn', 'summaryDe', 'summaryEn', 'bodyDe', 'bodyEn'],
+  },
+)
+
+export const INVOICE_URGENCIES = [
+  'paid',
+  'rejected',
+  'overdue',
+  'immediate',
+  'very_important',
+  'due_soon',
+  'important',
+  'normal',
+] as const
 
 export const OPENAPI_TAGS = [
   { name: 'System', description: 'Health check, public defaults, and OpenAPI specification' },
@@ -144,16 +266,23 @@ export const OPENAPI_TAGS = [
   },
   {
     name: 'Users',
-    description: 'Admin user management, invite links, locking, and cascading delete',
+    description: 'Management user administration, invite links, locking, and cascading delete',
   },
   { name: 'Companies', description: 'Client companies, locks, deletes, and lecturer blocks' },
-  { name: 'Lecturers', description: 'Lecturer directory, profiles, and payout rules' },
+  {
+    name: 'Lecturers',
+    description: 'Lecturer directory, profiles, booking approval, and payout rules',
+  },
   {
     name: 'Courses',
     description: 'Course lifecycle, job board claiming, completion, and templates',
   },
+  { name: 'Labels', description: 'Course topic labels and company-scoped tag catalog' },
   { name: 'Templates', description: 'Reusable course templates' },
-  { name: 'Calendar', description: 'iCalendar (ICS) feed and token rotation' },
+  {
+    name: 'Calendar',
+    description: 'Personal calendar events, iCalendar (ICS) feed, and token rotation',
+  },
   {
     name: 'Files',
     description: 'CV, qualification, invoice, avatar, and shared course script files',
@@ -164,7 +293,10 @@ export const OPENAPI_TAGS = [
     name: 'Ratings',
     description: 'Lecturer ratings with editing and cross-tenant redaction on profiles',
   },
-  { name: 'Support', description: 'Support tickets, threaded messages, and moderation' },
+  {
+    name: 'Support',
+    description: 'Support tickets, assignee routing, threaded messages, and moderation',
+  },
   { name: 'Wiki', description: 'Bilingual knowledge base articles (DE/EN)' },
   {
     name: 'Notifications',
@@ -212,6 +344,8 @@ export const OPENAPI_SCHEMAS: Record<string, JsonObj> = {
       role: { type: 'string', enum: [...USER_ROLES] },
       companyId: { type: ['string', 'null'] },
       companyName: { type: ['string', 'null'] },
+      isLecturer: { type: 'boolean' },
+      canBookCourses: { type: 'boolean' },
       bio: { type: 'string' },
       avatarFileId: { type: ['string', 'null'] },
       isActive: { type: 'boolean' },
@@ -245,6 +379,7 @@ export const OPENAPI_SCHEMAS: Record<string, JsonObj> = {
       defaultLocale: { type: 'string', enum: ['de', 'en'] },
       defaultColorMode: { type: 'string', enum: ['light', 'dark', 'system'] },
       defaultOnboardingPassword: { type: 'string' },
+      defaultPlatformShareBps: { type: 'integer', minimum: 0, maximum: 10000 },
       updatedAt: { type: ['string', 'null'], format: 'date-time' },
     },
   },
@@ -272,6 +407,47 @@ export const OPENAPI_SCHEMAS: Record<string, JsonObj> = {
       updatedAt: { type: 'string', format: 'date-time' },
     },
   },
+  CourseLabelDto: {
+    type: 'object',
+    properties: {
+      id: { type: 'string' },
+      name: { type: 'string' },
+      tone: { type: 'string', enum: [...LUMINOVIA_TONES] },
+      companyId: { type: ['string', 'null'] },
+      createdByUserId: { type: ['string', 'null'] },
+      createdAt: { type: 'string', format: 'date-time' },
+    },
+    required: ['id', 'name', 'tone', 'companyId', 'createdByUserId', 'createdAt'],
+  },
+  CalendarEventDto: {
+    type: 'object',
+    properties: {
+      id: { type: 'string' },
+      userId: { type: 'string' },
+      title: { type: 'string' },
+      description: { type: 'string' },
+      startDate: { type: 'string', format: 'date' },
+      endDate: { type: 'string', format: 'date' },
+      startTime: { type: 'string', example: '09:00' },
+      endTime: { type: 'string', example: '10:00' },
+      tone: { type: 'string', enum: [...LUMINOVIA_TONES] },
+      createdAt: { type: 'string', format: 'date-time' },
+      updatedAt: { type: 'string', format: 'date-time' },
+    },
+    required: [
+      'id',
+      'userId',
+      'title',
+      'description',
+      'startDate',
+      'endDate',
+      'startTime',
+      'endTime',
+      'tone',
+      'createdAt',
+      'updatedAt',
+    ],
+  },
   CourseSession: {
     type: 'object',
     properties: {
@@ -289,7 +465,7 @@ export const OPENAPI_SCHEMAS: Record<string, JsonObj> = {
   CourseDto: {
     type: 'object',
     description:
-      'Role-scoped course representation. Company omits lecturer fee/payout/margin/internalNotes. Lecturer omits companyPriceCents/marginCents/payout rule/internalNotes.',
+      'Role-scoped course representation. Company omits lecturer fee/payout/margin/platformSharePercent/internalNotes. Lecturer omits companyPriceCents/marginCents/platformSharePercent/payout rule/internalNotes.',
     properties: {
       id: { type: 'string' },
       courseCode: { type: 'string' },
@@ -302,6 +478,8 @@ export const OPENAPI_SCHEMAS: Record<string, JsonObj> = {
       templateId: { type: ['string', 'null'] },
       title: { type: 'string' },
       description: { type: 'string' },
+      className: { type: 'string' },
+      labels: { type: 'array', items: { type: 'string' } },
       status: { type: 'string', enum: [...COURSE_STATUSES] },
       requiresExam: { type: 'boolean' },
       requiresCertification: { type: 'boolean' },
@@ -320,6 +498,7 @@ export const OPENAPI_SCHEMAS: Record<string, JsonObj> = {
       lecturerPayoutValue: { type: ['integer', 'null'] },
       lecturerFeeCents: { type: 'integer' },
       marginCents: { type: 'integer' },
+      platformSharePercent: { type: 'number' },
       internalNotes: { type: 'string' },
       isOpenJob: { type: 'boolean' },
       hasConflict: { type: 'boolean' },
@@ -383,6 +562,8 @@ export const OPENAPI_SCHEMAS: Record<string, JsonObj> = {
       amountCents: { type: 'integer', minimum: 1 },
       status: { type: 'string', enum: [...INVOICE_STATUSES] },
       notes: { type: 'string' },
+      dueDate: { type: ['string', 'null'], format: 'date' },
+      urgency: { type: 'string', enum: [...INVOICE_URGENCIES] },
       paidAt: { type: ['string', 'null'], format: 'date-time' },
       paidByUserId: { type: ['string', 'null'] },
       createdAt: { type: 'string', format: 'date-time' },
@@ -413,6 +594,9 @@ export const OPENAPI_SCHEMAS: Record<string, JsonObj> = {
       id: { type: 'string' },
       ticketCode: { type: 'string' },
       authorUserId: { type: 'string' },
+      assignedToUserId: { type: ['string', 'null'] },
+      assignedToName: { type: ['string', 'null'] },
+      assignedToAvatarFileId: { type: ['string', 'null'] },
       subject: { type: 'string' },
       category: { type: 'string', enum: [...TICKET_CATEGORIES] },
       priority: { type: 'string', enum: [...TICKET_PRIORITIES] },

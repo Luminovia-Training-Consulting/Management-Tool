@@ -1,10 +1,10 @@
 import { enqueueInviteEmail, getInviteTargetUser } from '../../../dao/users.dao'
-import { handleApiError, requireAdminActor, requireRouteParam } from '../../../utils/api'
+import { handleApiError, requireManagementActor, requireRouteParam } from '../../../utils/api'
 import { issueInviteToken } from '../../../utils/invite-tokens'
 
 export default defineEventHandler(async (event) => {
   try {
-    const actor = await requireAdminActor(event)
+    const actor = await requireManagementActor(event)
     const id = requireRouteParam(event, 'id')
     const target = getInviteTargetUser(actor, id)
     const entry = issueInviteToken(target.id, target.email, target.name)

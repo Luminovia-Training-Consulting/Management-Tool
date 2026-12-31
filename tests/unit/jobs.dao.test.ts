@@ -143,10 +143,10 @@ describe('SQLite WAL, declarative ORM schema sync, relations, default admin & jo
       expect(await Bun.password.verify('SecondPass!2027', afterRotate!.passwordHash)).toBe(true)
 
       const wiki1 = ensureDefaultWikiArticles(client.db)
-      expect(wiki1.inserted).toBe(4)
+      expect(wiki1.inserted).toBe(9)
       const wiki2 = ensureDefaultWikiArticles(client.db)
       expect(wiki2.inserted).toBe(0)
-      expect(client.db.select().from(wikiArticles).all().length).toBe(4)
+      expect(client.db.select().from(wikiArticles).all().length).toBe(9)
     } finally {
       client.close()
     }

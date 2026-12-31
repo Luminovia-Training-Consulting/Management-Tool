@@ -9,12 +9,14 @@ import type {
   CourseTemplateInput,
   PublishTemplateInput,
 } from '../../shared/schemas/courses'
+import { isManagementRole } from '../../shared/schemas/common'
 import type { AccessType, CoursePayoutMode, LuminoviaTone } from '../../shared/schemas/common'
 import { nowUtcIso } from '../../shared/utils/dates'
 import { DaoError, insertAuditLogInTx, safeJsonParse } from './audit.dao'
 import type { DbOrTx, SessionActor } from './audit.dao'
 import { createCourseInTx } from './courses.dao'
 import type { CourseDto } from './courses.dao'
+import { ensureLabelsExistInTx } from './labels.dao'
 
 export interface CourseTemplateDto {
   id: string
@@ -25,6 +27,8 @@ export interface CourseTemplateDto {
   createdByUserId: string | null
   title: string
   description: string
+  className: string
+  labels: string[]
   requiresExam: boolean
   requiresCertification: boolean
   accessType: AccessType
@@ -34,7 +38,7 @@ export interface CourseTemplateDto {
   defaultSessions: CourseSessionInput[]
   createdAt: string
   updatedAt: string
-  // Admin-only fields (omitted strictly for company role)
+  // Management-only fields (omitted strictly for company role)
   lecturerPayoutOverrideMode?: CoursePayoutMode
   lecturerPayoutOverrideValue?: number | null
   internalNotes?: string
@@ -54,6 +58,8 @@ function mapTemplateDto(
     createdByUserId: row.createdByUserId,
     title: row.title,
     description: row.description,
+    className: row.className,
+    labels: safeJsonParse<string[]>(row.labelsJson, []),
     requiresExam: row.requiresExam,
     requiresCertification: row.requiresCertification,
     accessType: row.accessType,
@@ -65,7 +71,7 @@ function mapTemplateDto(
     updatedAt: row.updatedAt,
   }
 
-  if (actor.role === 'admin') {
+  if (isManagementRole(actor.role)) {
     dto.lecturerPayoutOverrideMode = row.lecturerPayoutOverrideMode
     dto.lecturerPayoutOverrideValue = row.lecturerPayoutOverrideValue
     dto.internalNotes = row.internalNotes
@@ -143,6 +149,14 @@ export function createTemplateInTx(
 
   const id = randomUUID()
   const nowIso = nowUtcIso()
+  const isMgmt = isManagementRole(actor.role)
+  const normalizedLabels = ensureLabelsExistInTx(
+    tx,
+    input.labels ?? [],
+    companyId,
+    actor.id,
+    nowIso,
+  )
   const created = tx
     .insert(courseTemplates)
     .values({
@@ -151,18 +165,18 @@ export function createTemplateInTx(
       createdByUserId: actor.id,
       title: input.title.trim(),
       description: input.description.trim(),
+      className: (input.className ?? '').trim(),
+      labelsJson: JSON.stringify(normalizedLabels),
       requiresExam: input.requiresExam,
       requiresCertification: input.requiresCertification,
       accessType: input.accessType,
       credentialsProvided: input.credentialsProvided,
       meetingLink: input.meetingLink?.trim() || null,
       companyPriceCents: input.companyPriceCents,
-      lecturerPayoutOverrideMode:
-        actor.role === 'admin' ? input.lecturerPayoutOverrideMode : 'auto',
-      lecturerPayoutOverrideValue:
-        actor.role === 'admin' ? (input.lecturerPayoutOverrideValue ?? null) : null,
+      lecturerPayoutOverrideMode: isMgmt ? input.lecturerPayoutOverrideMode : 'auto',
+      lecturerPayoutOverrideValue: isMgmt ? (input.lecturerPayoutOverrideValue ?? null) : null,
       defaultSessionsJson: JSON.stringify(input.defaultSessions),
-      internalNotes: actor.role === 'admin' ? input.internalNotes.trim() : '',
+      internalNotes: isMgmt ? input.internalNotes.trim() : '',
       createdAt: nowIso,
       updatedAt: nowIso,
     })
@@ -218,14 +232,18 @@ export function updateTemplate(
         throw new DaoError(403, 'FORBIDDEN', 'You can only edit your own company templates')
       }
 
-      const nextCompanyId =
-        actor.role === 'admin' && input.companyId ? input.companyId : existing.companyId
+      const isMgmt = isManagementRole(actor.role)
+      const nextCompanyId = isMgmt && input.companyId ? input.companyId : existing.companyId
       const company = tx.select().from(companies).where(eq(companies.id, nextCompanyId)).get()
       if (!company) {
         throw new DaoError(404, 'COMPANY_NOT_FOUND', 'Company not found')
       }
 
       const nowIso = nowUtcIso()
+      const nextLabelsJson =
+        input.labels !== undefined
+          ? JSON.stringify(ensureLabelsExistInTx(tx, input.labels, nextCompanyId, actor.id, nowIso))
+          : existing.labelsJson
       const updated = tx
         .update(courseTemplates)
         .set({
@@ -233,6 +251,8 @@ export function updateTemplate(
           title: input.title !== undefined ? input.title.trim() : existing.title,
           description:
             input.description !== undefined ? input.description.trim() : existing.description,
+          className: input.className !== undefined ? input.className.trim() : existing.className,
+          labelsJson: nextLabelsJson,
           requiresExam:
             input.requiresExam !== undefined ? input.requiresExam : existing.requiresExam,
           requiresCertification:
@@ -253,11 +273,11 @@ export function updateTemplate(
               ? input.companyPriceCents
               : existing.companyPriceCents,
           lecturerPayoutOverrideMode:
-            actor.role === 'admin' && input.lecturerPayoutOverrideMode !== undefined
+            isMgmt && input.lecturerPayoutOverrideMode !== undefined
               ? input.lecturerPayoutOverrideMode
               : existing.lecturerPayoutOverrideMode,
           lecturerPayoutOverrideValue:
-            actor.role === 'admin' && input.lecturerPayoutOverrideValue !== undefined
+            isMgmt && input.lecturerPayoutOverrideValue !== undefined
               ? input.lecturerPayoutOverrideValue
               : existing.lecturerPayoutOverrideValue,
           defaultSessionsJson:
@@ -265,7 +285,7 @@ export function updateTemplate(
               ? JSON.stringify(input.defaultSessions)
               : existing.defaultSessionsJson,
           internalNotes:
-            actor.role === 'admin' && input.internalNotes !== undefined
+            isMgmt && input.internalNotes !== undefined
               ? input.internalNotes.trim()
               : existing.internalNotes,
           updatedAt: nowIso,
@@ -361,6 +381,8 @@ export function publishTemplate(
           templateId: tpl.id,
           title: tpl.title,
           description: tpl.description,
+          className: tpl.className,
+          labels: safeJsonParse<string[]>(tpl.labelsJson, []),
           status: input.status,
           requiresExam: tpl.requiresExam,
           requiresCertification: tpl.requiresCertification,

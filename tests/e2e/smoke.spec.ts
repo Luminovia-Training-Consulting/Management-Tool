@@ -133,6 +133,36 @@ test('admin settings save, dataset reset confirmation guard, and RAM invite onbo
   await page.keyboard.press('Escape')
   await expect(bellDialog).toBeHidden()
 
+  // Verify Topbar Profile Glass Pill Popover shows Sprache / Design controls and closes with Escape
+  const profileTrigger = page.getByTestId('profile-menu-trigger')
+  await expect(profileTrigger).toBeVisible()
+  await profileTrigger.click()
+  const languageGroup = page.getByRole('group', { name: 'Sprache' })
+  const themeGroup = page.getByRole('group', { name: 'Design' })
+  await expect(languageGroup).toBeVisible()
+  await expect(themeGroup).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(languageGroup).toBeHidden()
+
+  // Verify PWA Install Banner appears on synthetic beforeinstallprompt and dismisses cleanly
+  await page.evaluate(() => {
+    const evt = new Event('beforeinstallprompt', { cancelable: true }) as Event & {
+      platforms: string[]
+      userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>
+      prompt: () => Promise<void>
+    }
+    evt.platforms = ['web']
+    evt.userChoice = Promise.resolve({ outcome: 'dismissed', platform: 'web' })
+    evt.prompt = async () => {}
+    window.dispatchEvent(evt)
+  })
+  const pwaBanner = page.getByRole('region', { name: 'App installieren' })
+  await expect(pwaBanner).toBeVisible()
+  await expect(pwaBanner.getByText('Luminovia als App installieren')).toBeVisible()
+  await expect(pwaBanner.getByRole('button', { name: 'Installieren' })).toBeVisible()
+  await pwaBanner.getByRole('button', { name: 'Schließen' }).click()
+  await expect(pwaBanner).toBeHidden()
+
   // Open /settings and save SMTP & onboarding defaults
   await page.goto('/settings')
   await expect(page).toHaveURL(/\/settings$/)

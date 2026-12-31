@@ -113,7 +113,35 @@ export default defineNuxtConfig({
         'lucide:bell',
         'lucide:bell-ring',
         'lucide:mail-open',
+        'lucide:sliders-horizontal',
+        'lucide:tag',
+        'lucide:tags',
+        'lucide:bar-chart-3',
+        'lucide:pie-chart',
+        'lucide:calendar-plus',
+        'lucide:user-check',
+        'lucide:percent',
+        'lucide:shield-check',
+        'lucide:monitor',
+        'lucide:palette',
+        'lucide:user-circle',
       ],
+    },
+  },
+  experimental: {
+    typedPages: true,
+    viewTransition: true,
+  },
+  routeRules: {
+    '/_nuxt/**': {
+      headers: {
+        'cache-control': 'public, max-age=31536000, immutable',
+      },
+    },
+    '/api/**': {
+      headers: {
+        'x-content-type-options': 'nosniff',
+      },
     },
   },
   fonts: {
@@ -135,6 +163,10 @@ export default defineNuxtConfig({
   },
   nitro: {
     preset: 'bun',
+    compressPublicAssets: {
+      gzip: true,
+      brotli: true,
+    },
     experimental: {
       tasks: true,
     },

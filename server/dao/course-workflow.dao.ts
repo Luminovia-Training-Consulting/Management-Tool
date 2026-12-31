@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, eq, gte, inArray, isNotNull } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, inArray, isNotNull, or } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import {
@@ -9,13 +9,21 @@ import {
   courses,
   courseSessions,
   files,
+  lecturerProfiles,
   users,
 } from '../db/schema'
 import type { CompanyRow, CourseRow } from '../db/schema'
-import type { ClaimCourseInput, RejectLecturerInput } from '../../shared/schemas/courses'
+import { isManagementRole } from '../../shared/schemas/common'
+import type {
+  ClaimCourseInput,
+  CourseSessionInput,
+  RejectLecturerInput,
+} from '../../shared/schemas/courses'
 import type { SessionDateRange } from '../../shared/utils/dates'
 import {
+  addBerlinDays,
   COMPANY_DELETE_MIN_DAYS_BEFORE,
+  countInclusiveDays,
   daysBetweenBerlinDates,
   formatBerlinDate,
   LECTURER_CANCEL_MIN_DAYS_BEFORE,
@@ -25,7 +33,7 @@ import {
   DaoError,
   enqueueEmailInTx,
   enqueueEmailsInTx,
-  getActiveAdminEmailsInTx,
+  getActiveManagementEmailsInTx,
   insertAuditLogInTx,
   safeJsonParse,
 } from './audit.dao'
@@ -37,6 +45,67 @@ import {
   resolveCourseLecturerFeeInTx,
 } from './courses.dao'
 import type { CourseDto } from './courses.dao'
+
+export interface ComputedSchedule {
+  firstStartDate: string
+  lastEndDate: string
+  totalDays: number
+  sortedSessions: Array<{
+    startDate: string
+    endDate: string
+    startTime: string
+    endTime: string
+    label: string
+    sortOrder: number
+  }>
+}
+
+export function computeCourseSchedule(sessions: CourseSessionInput[]): ComputedSchedule {
+  if (sessions.length === 0) {
+    throw new DaoError(400, 'SESSIONS_REQUIRED', 'At least one course session is required')
+  }
+  const sorted = [...sessions].sort(
+    (a, b) =>
+      a.startDate.localeCompare(b.startDate) ||
+      a.startTime.localeCompare(b.startTime) ||
+      a.endDate.localeCompare(b.endDate),
+  )
+  let firstStartDate = sorted[0]!.startDate
+  let lastEndDate = sorted[0]!.endDate
+  const uniqueDates = new Set<string>()
+  let fallbackTotal = 0
+  let useFallback = false
+
+  for (const s of sorted) {
+    if (s.endDate < s.startDate) {
+      throw new DaoError(400, 'INVALID_SESSION_RANGE', 'Session endDate must be >= startDate')
+    }
+    if (s.startDate < firstStartDate) firstStartDate = s.startDate
+    if (s.endDate > lastEndDate) lastEndDate = s.endDate
+    const days = countInclusiveDays(s.startDate, s.endDate)
+    if (days > 366 || useFallback) {
+      useFallback = true
+      fallbackTotal += days
+    } else {
+      for (let i = 0; i < days; i++) uniqueDates.add(addBerlinDays(s.startDate, i))
+    }
+  }
+  return {
+    firstStartDate,
+    lastEndDate,
+    totalDays: Math.max(1, useFallback ? fallbackTotal : uniqueDates.size),
+    sortedSessions: sorted.map((s, idx) => ({
+      startDate: s.startDate,
+      endDate: s.endDate,
+      startTime: s.startTime || '09:00',
+      endTime: s.endTime || '17:00',
+      label: s.label?.trim() ?? '',
+      sortOrder: idx,
+    })),
+  }
+}
+
+const isLecturerUser = () => or(eq(users.role, 'lecturer'), eq(users.isLecturer, true))
 
 export function validateAssignedLecturerInTx(
   tx: DbOrTx,
@@ -54,7 +123,7 @@ export function validateAssignedLecturerInTx(
   const lec = tx
     .select({ id: users.id })
     .from(users)
-    .where(and(eq(users.id, opts.lecturerId), eq(users.role, 'lecturer'), eq(users.isActive, true)))
+    .where(and(eq(users.id, opts.lecturerId), isLecturerUser(), eq(users.isActive, true)))
     .get()
   if (!lec) throw new DaoError(404, 'LECTURER_NOT_FOUND', opts.notFoundMessage)
   if (opts.checkBlock && isLecturerBlockedInTx(tx, opts.companyId, opts.lecturerId)) {
@@ -88,7 +157,7 @@ export function notifyAvailableLecturersInTx(
   const activeLecturers = tx
     .select({ id: users.id, email: users.email })
     .from(users)
-    .where(and(eq(users.role, 'lecturer'), eq(users.isActive, true)))
+    .where(and(eq(users.isActive, true), eq(users.canBookCourses, true), isLecturerUser()))
     .all()
   const blockedIds = new Set(
     tx
@@ -130,10 +199,10 @@ function notifyCompanyAndAdminsInTx(
     .from(companies)
     .where(eq(companies.id, companyId))
     .get()
-  const adminEmails = getActiveAdminEmailsInTx(tx)
+  const managementEmails = getActiveManagementEmailsInTx(tx)
   enqueueEmailsInTx(
     tx,
-    company ? [company.contactEmail, ...adminEmails] : adminEmails,
+    company ? [company.contactEmail, ...managementEmails] : managementEmails,
     subject,
     text,
     undefined,
@@ -147,7 +216,7 @@ export function claimCourse(
   input: ClaimCourseInput,
   db: AppDatabase = getDb().db,
 ): CourseDto {
-  if (actor.role !== 'lecturer') {
+  if (actor.role !== 'lecturer' && !actor.isLecturer) {
     throw new DaoError(403, 'FORBIDDEN', 'Only lecturers can claim courses from the Job Board')
   }
   if (!input.confirmTerms) {
@@ -160,6 +229,22 @@ export function claimCourse(
 
   return db.transaction(
     (tx) => {
+      const lecturerUser = tx.select().from(users).where(eq(users.id, actor.id)).get()
+      if (
+        !lecturerUser ||
+        !lecturerUser.isActive ||
+        (lecturerUser.role !== 'lecturer' && !lecturerUser.isLecturer)
+      ) {
+        throw new DaoError(403, 'FORBIDDEN', 'Only active lecturers can claim courses')
+      }
+      if (!lecturerUser.canBookCourses) {
+        throw new DaoError(
+          403,
+          'BOOKING_NOT_APPROVED',
+          'Dein Dozentenkonto muss vor der ersten Kursbuchung vom Management freigeschaltet werden.',
+        )
+      }
+
       const course = tx.select().from(courses).where(eq(courses.id, courseId)).get()
       if (!course) throw new DaoError(404, 'COURSE_NOT_FOUND', 'Course not found')
       if (course.status !== 'published' || course.lecturerId !== null) {
@@ -177,6 +262,7 @@ export function claimCourse(
         .select()
         .from(courseSessions)
         .where(eq(courseSessions.courseId, course.id))
+        .orderBy(asc(courseSessions.sortOrder), asc(courseSessions.startDate))
         .all()
       const conflict = hasLecturerOverlapInTx(tx, actor.id, sessions, course.id)
       if (conflict.overlap) {
@@ -208,20 +294,92 @@ export function claimCourse(
         .where(eq(courses.id, course.id))
         .run()
 
-      notifyCompanyAndAdminsInTx(
-        tx,
-        course.companyId,
-        `[Luminovia] Kurs übernommen: ${course.title} (${course.courseCode})`,
-        `Dozent ${actor.name} (${actor.email}) hat den Kurs "${course.title}" (${course.courseCode}) verbindlich übernommen.\nZeitraum: ${course.firstStartDate} bis ${course.lastEndDate} (${course.totalDays} Tage).`,
+      const company = tx.select().from(companies).where(eq(companies.id, course.companyId)).get()
+      const profile = tx
+        .select()
+        .from(lecturerProfiles)
+        .where(eq(lecturerProfiles.userId, actor.id))
+        .get()
+      const latestCv = tx
+        .select({ id: files.id, originalName: files.originalName })
+        .from(files)
+        .where(and(eq(files.ownerUserId, actor.id), eq(files.category, 'cv')))
+        .orderBy(desc(files.createdAt))
+        .get()
+
+      const sessionSummary = sessions
+        .map(
+          (s) =>
+            `- ${s.startDate}${s.endDate !== s.startDate ? ` bis ${s.endDate}` : ''} (${s.startTime}–${s.endTime})${s.label ? `: ${s.label}` : ''}`,
+        )
+        .join('\n')
+      const lecturerAccessNote =
+        course.accessType === 'meeting_link'
+          ? `Zugang: ${course.meetingLink ? `Meeting-Link ${course.meetingLink}` : 'Der Meeting-Link wird vom Unternehmen bereitgestellt.'}`
+          : course.credentialsProvided
+            ? 'Zugang: Die Unternehmens-Zugangsdaten sind hinterlegt / werden bereitgestellt.'
+            : 'Zugang: Die Unternehmens-Zugangsdaten werden rechtzeitig vor Kursbeginn übermittelt.'
+
+      // 1. Booking confirmation email to Lecturer
+      enqueueEmailInTx(tx, {
+        to: lecturerUser.email,
+        subject: `[Luminovia] Buchungsbestätigung: ${course.title} (${course.courseCode})`,
+        text: `Hallo ${lecturerUser.name},\n\nSie haben den Kurs "${course.title}" (${course.courseCode})${company ? ` für ${company.name}` : ''} verbindlich übernommen.\nZeitraum: ${course.firstStartDate} bis ${course.lastEndDate} (${course.totalDays} Tage)\nVereinbartes Honorar: ${(lockedFee / 100).toFixed(2)} EUR\n${lecturerAccessNote}${sessionSummary ? `\n\nTermine:\n${sessionSummary}` : ''}`,
         nowIso,
+        category: 'course',
+        link: '/courses',
+      })
+
+      // 2. Notification email to Company with Lecturer contact details + CV attachment + access action note
+      const claimSubject = `[Luminovia] Kurs übernommen: ${course.title} (${course.courseCode})`
+      if (company?.contactEmail) {
+        const actionNote =
+          course.accessType === 'company_credentials' && !course.credentialsProvided
+            ? '\n\nHinweis: Bitte übermitteln Sie dem Dozenten rechtzeitig die Zugangsdaten.'
+            : course.accessType === 'meeting_link' && !course.meetingLink
+              ? '\n\nHinweis: Bitte hinterlegen Sie noch den Meeting-Link.'
+              : ''
+        const cvNote = latestCv ? `\nLebenslauf im Anhang: ${latestCv.originalName}` : ''
+        const phoneLine = profile?.phone?.trim() ? `\nTelefon: ${profile.phone.trim()}` : ''
+        const headlineLine = profile?.headline?.trim()
+          ? `\nSchwerpunkt: ${profile.headline.trim()}`
+          : ''
+        enqueueEmailInTx(tx, {
+          to: company.contactEmail,
+          subject: claimSubject,
+          text: `Dozent ${lecturerUser.name} (${lecturerUser.email}) hat den Kurs "${course.title}" (${course.courseCode}) verbindlich übernommen.\nZeitraum: ${course.firstStartDate} bis ${course.lastEndDate} (${course.totalDays} Tage).\n\nKontaktdaten Dozent:\nName: ${lecturerUser.name}\nE-Mail: ${lecturerUser.email}${phoneLine}${headlineLine}${cvNote}${actionNote}`,
+          attachments: latestCv
+            ? [{ fileId: latestCv.id, filename: latestCv.originalName }]
+            : undefined,
+          nowIso,
+          category: 'course',
+          link: '/courses',
+        })
+      }
+
+      // 3. Notification email to Management with company price & locked fee
+      const managementEmails = getActiveManagementEmailsInTx(tx)
+      enqueueEmailsInTx(
+        tx,
+        managementEmails,
+        claimSubject,
+        `Dozent ${lecturerUser.name} (${lecturerUser.email}) hat den Kurs "${course.title}" (${course.courseCode})${company ? ` bei ${company.name}` : ''} verbindlich übernommen.\nZeitraum: ${course.firstStartDate} bis ${course.lastEndDate} (${course.totalDays} Tage).\nUnternehmenspreis: ${(course.companyPriceCents / 100).toFixed(2)} EUR\nDozentenhonorar: ${(lockedFee / 100).toFixed(2)} EUR`,
+        undefined,
+        nowIso,
+        { category: 'course', link: '/courses' },
       )
+
       insertAuditLogInTx(tx, {
         actor,
         action: 'course.claimed',
         entityType: 'course',
         entityId: course.id,
-        summary: `Lecturer ${actor.name} claimed course ${course.courseCode}`,
-        details: { lockedFeeCents: lockedFee, termsConfirmedAt: nowIso },
+        summary: `Lecturer ${lecturerUser.name} claimed course ${course.courseCode}`,
+        details: {
+          lockedFeeCents: lockedFee,
+          termsConfirmedAt: nowIso,
+          cvAttached: Boolean(latestCv),
+        },
         nowIso,
       })
       return loadCourseDtoInTx(tx, actor, course.id)
@@ -236,7 +394,7 @@ export function cancelCourseByLecturer(
   reason = '',
   db: AppDatabase = getDb().db,
 ): CourseDto {
-  if (actor.role !== 'lecturer') {
+  if (actor.role !== 'lecturer' && !actor.isLecturer) {
     throw new DaoError(403, 'FORBIDDEN', 'Only assigned lecturers can cancel their assignment')
   }
 
@@ -328,16 +486,17 @@ export function completeCourse(
       if (!existing) throw new DaoError(404, 'COURSE_NOT_FOUND', 'Course not found')
 
       const isAllowed =
-        actor.role === 'admin' ||
+        isManagementRole(actor.role) ||
         (actor.role === 'company' &&
           Boolean(actor.companyId) &&
           actor.companyId === existing.companyId) ||
-        (actor.role === 'lecturer' && actor.id === existing.lecturerId)
+        ((actor.role === 'lecturer' || Boolean(actor.isLecturer)) &&
+          actor.id === existing.lecturerId)
       if (!isAllowed) {
         throw new DaoError(
           403,
           'FORBIDDEN',
-          'Only admins, the owning company, or the assigned lecturer can mark this course as completed',
+          'Only management, the owning company, or the assigned lecturer can mark this course as completed',
         )
       }
       if (existing.status !== 'assigned') {
@@ -386,7 +545,7 @@ export function rejectLecturerFromCourse(
   input: RejectLecturerInput,
   db: AppDatabase = getDb().db,
 ): CourseDto {
-  if (actor.role === 'lecturer') {
+  if (!isManagementRole(actor.role) && actor.role !== 'company') {
     throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot reject other lecturers')
   }
 
@@ -441,7 +600,7 @@ export function rejectLecturerFromCourse(
       }
       enqueueEmailsInTx(
         tx,
-        getActiveAdminEmailsInTx(tx),
+        getActiveManagementEmailsInTx(tx),
         newlyBlocked
           ? `[Luminovia] Dozent abgelehnt & gesperrt: ${rejectedLecturer?.name ?? rejectedLecturerId}`
           : `[Luminovia] Dozent abgelehnt: ${rejectedLecturer?.name ?? rejectedLecturerId}`,
@@ -514,6 +673,14 @@ export function deleteCourse(
       const course = tx.select().from(courses).where(eq(courses.id, courseId)).get()
       if (!course) throw new DaoError(404, 'COURSE_NOT_FOUND', 'Course not found')
 
+      if (actor.role === 'manager' && course.status !== 'draft') {
+        throw new DaoError(
+          403,
+          'FORBIDDEN',
+          'Bereits veröffentlichte Kurse dürfen nur von Administratoren gelöscht werden.',
+        )
+      }
+
       if (actor.role === 'company') {
         if (course.companyId !== actor.companyId) {
           throw new DaoError(403, 'FORBIDDEN', 'You can only delete your own company courses')
@@ -542,7 +709,7 @@ export function deleteCourse(
           .get()
         const recipients: string[] = []
         if (assignedLecturer) recipients.push(assignedLecturer.email)
-        if (actor.role === 'company') recipients.push(...getActiveAdminEmailsInTx(tx))
+        if (actor.role === 'company') recipients.push(...getActiveManagementEmailsInTx(tx))
         if (recipients.length > 0) {
           enqueueEmailsInTx(
             tx,

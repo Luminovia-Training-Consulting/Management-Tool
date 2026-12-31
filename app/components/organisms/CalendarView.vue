@@ -1,26 +1,50 @@
 <script setup lang="ts">
+import type { LuminoviaTone } from '#shared/schemas/common'
 import { addBerlinDays, countInclusiveDays, formatBerlinDate } from '#shared/utils/dates'
 import type { CourseItem } from '~/components/organisms/CourseCardGrid.vue'
 
-interface CalendarEventEntry {
+export interface PersonalCalendarEvent {
+  id: string
+  userId: string
+  title: string
+  description: string
+  startDate: string
+  endDate: string
+  startTime: string
+  endTime: string
+  tone: LuminoviaTone
+  createdAt: string
+  updatedAt: string
+}
+
+interface CalendarCourseEntry {
   course: CourseItem
   sessionLabel: string
   startTime: string
   endTime: string
 }
 
+type CombinedCellItem =
+  | { kind: 'course'; key: string; entry: CalendarCourseEntry }
+  | { kind: 'personal'; key: string; event: PersonalCalendarEvent }
+
 const props = withDefaults(
   defineProps<{
     courses: CourseItem[]
+    personalEvents?: PersonalCalendarEvent[]
     loading?: boolean
   }>(),
   {
+    personalEvents: () => [],
     loading: false,
   },
 )
 
 const emit = defineEmits<{
   selectCourse: [course: CourseItem]
+  createEventForDate: [ymd: string]
+  editEvent: [event: PersonalCalendarEvent]
+  deleteEvent: [event: PersonalCalendarEvent]
 }>()
 
 const { locale, t } = useLocale()
@@ -128,7 +152,7 @@ const filteredCourses = computed(() =>
 )
 
 const eventsByDate = computed(() => {
-  const map = new Map<string, CalendarEventEntry[]>()
+  const map = new Map<string, CalendarCourseEntry[]>()
   for (const course of filteredCourses.value) {
     for (const s of course.sessions) {
       const days = Math.min(countInclusiveDays(s.startDate, s.endDate), 90)
@@ -147,6 +171,20 @@ const eventsByDate = computed(() => {
           map.set(ymd, existing)
         }
       }
+    }
+  }
+  return map
+})
+
+const personalByDate = computed(() => {
+  const map = new Map<string, PersonalCalendarEvent[]>()
+  for (const ev of props.personalEvents) {
+    const days = Math.min(countInclusiveDays(ev.startDate, ev.endDate), 90)
+    for (let i = 0; i < days; i++) {
+      const ymd = addBerlinDays(ev.startDate, i)
+      const list = map.get(ymd) ?? []
+      list.push(ev)
+      map.set(ymd, list)
     }
   }
   return map
@@ -200,8 +238,26 @@ const visibleCells = computed(() =>
   viewMode.value === 'month' ? monthCells.value : weekCells.value,
 )
 
-function dayEntriesFor(ymd: string): CalendarEventEntry[] {
+function dayEntriesFor(ymd: string): CalendarCourseEntry[] {
   return eventsByDate.value.get(ymd) ?? []
+}
+
+function personalEventsFor(ymd: string): PersonalCalendarEvent[] {
+  return personalByDate.value.get(ymd) ?? []
+}
+
+function combinedItemsFor(ymd: string): CombinedCellItem[] {
+  const courses = dayEntriesFor(ymd).map((entry, idx): CombinedCellItem => ({
+    kind: 'course',
+    key: `c-${entry.course.id}-${idx}`,
+    entry,
+  }))
+  const personal = personalEventsFor(ymd).map((event): CombinedCellItem => ({
+    kind: 'personal',
+    key: `p-${event.id}`,
+    event,
+  }))
+  return [...courses, ...personal]
 }
 
 function dayTileClass(cell: { ymd: string; inMonth: boolean; isToday: boolean }): string[] {
@@ -209,6 +265,14 @@ function dayTileClass(cell: { ymd: string; inMonth: boolean; isToday: boolean })
   if (entries.length > 0 && entries[0]) {
     return [
       `tone-${entries[0].course.companyTone}`,
+      'surface-tile surface-tile-interactive',
+      cell.isToday ? 'ring-2 ring-[var(--lum-brand)]/45' : '',
+    ]
+  }
+  const personal = personalEventsFor(cell.ymd)
+  if (personal.length > 0 && personal[0]) {
+    return [
+      `tone-${personal[0].tone}`,
       'surface-tile surface-tile-interactive',
       cell.isToday ? 'ring-2 ring-[var(--lum-brand)]/45' : '',
     ]
@@ -224,7 +288,10 @@ function dayTileClass(cell: { ymd: string; inMonth: boolean; isToday: boolean })
   return ['border border-transparent bg-[var(--lum-surface-muted)]/45 opacity-65 hover:opacity-95']
 }
 
-const selectedDayEntries = computed<CalendarEventEntry[]>(() => dayEntriesFor(selectedDate.value))
+const selectedDayEntries = computed<CalendarCourseEntry[]>(() => dayEntriesFor(selectedDate.value))
+const selectedDayPersonal = computed<PersonalCalendarEvent[]>(() =>
+  personalEventsFor(selectedDate.value),
+)
 
 function openDay(ymd: string) {
   selectedDate.value = ymd
@@ -234,6 +301,21 @@ function openDay(ymd: string) {
 function handleOpenCourse(course: CourseItem) {
   dayInspectorOpen.value = false
   emit('selectCourse', course)
+}
+
+function handleAddPersonalOnSelectedDate() {
+  dayInspectorOpen.value = false
+  emit('createEventForDate', selectedDate.value)
+}
+
+function handleEditPersonalEvent(ev: PersonalCalendarEvent) {
+  dayInspectorOpen.value = false
+  emit('editEvent', ev)
+}
+
+function handleDeletePersonalEvent(ev: PersonalCalendarEvent) {
+  dayInspectorOpen.value = false
+  emit('deleteEvent', ev)
 }
 </script>
 
@@ -296,12 +378,13 @@ function handleOpenCourse(course: CourseItem) {
         </div>
       </div>
 
-      <!-- Interactive company tone filter chips -->
+      <!-- Interactive company tone filter chips + personal events badge -->
       <div
-        v-if="companyLegend.length > 0"
+        v-if="companyLegend.length > 0 || props.personalEvents.length > 0"
         class="flex flex-wrap items-center gap-2 border-t border-[var(--lum-hairline)]/70 pt-3"
       >
         <button
+          v-if="companyLegend.length > 0"
           type="button"
           class="cursor-pointer rounded-full border px-3 py-1 text-xs font-semibold transition-all"
           :class="
@@ -331,6 +414,18 @@ function handleOpenCourse(course: CourseItem) {
           <span class="font-mono-num shrink-0 opacity-80">{{ comp.code }}</span>
           <span class="truncate">{{ comp.name }}</span>
         </button>
+
+        <span
+          v-if="props.personalEvents.length > 0"
+          class="tone-lilac lum-pill-tone ml-auto inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold"
+        >
+          <UIcon name="i-lucide-user" class="size-3.5" aria-hidden="true" />
+          {{
+            locale === 'en'
+              ? `${props.personalEvents.length} personal`
+              : `${props.personalEvents.length} eigene(r)`
+          }}
+        </span>
       </div>
     </div>
 
@@ -369,7 +464,7 @@ function handleOpenCourse(course: CourseItem) {
             viewMode === 'month' ? 'min-h-22 sm:min-h-28' : 'min-h-56 sm:min-h-72',
             ...dayTileClass(cell),
           ]"
-          :aria-label="`${cell.ymd} (${dayEntriesFor(cell.ymd).length})`"
+          :aria-label="`${cell.ymd} (${combinedItemsFor(cell.ymd).length})`"
           @click="openDay(cell.ymd)"
         >
           <div class="flex items-center justify-between gap-1">
@@ -386,56 +481,89 @@ function handleOpenCourse(course: CourseItem) {
               {{ cell.day }}
             </span>
             <span
-              v-if="dayEntriesFor(cell.ymd).length > 0"
+              v-if="combinedItemsFor(cell.ymd).length > 0"
               class="lum-pill-tone font-mono-num hidden rounded-full px-1.5 py-0.5 text-[10px] leading-none font-bold sm:inline-flex"
             >
-              {{ dayEntriesFor(cell.ymd).length }}
+              {{ combinedItemsFor(cell.ymd).length }}
             </span>
           </div>
 
           <div class="space-y-1">
             <template v-if="viewMode === 'week'">
-              <div
-                v-for="(entry, eIdx) in dayEntriesFor(cell.ymd).slice(0, 8)"
-                :key="`${entry.course.id}-${eIdx}`"
-                :class="`tone-${entry.course.companyTone}`"
-                class="lum-event-pill space-y-1.5 rounded-2xl px-2.5 py-2 text-[11px] leading-tight"
-              >
-                <div class="flex flex-wrap items-center justify-between gap-x-1.5 gap-y-1">
-                  <span
-                    class="font-mono-num inline-flex items-center gap-1 text-[10px] font-semibold whitespace-nowrap opacity-85"
-                  >
+              <template v-for="item in combinedItemsFor(cell.ymd).slice(0, 8)" :key="item.key">
+                <div
+                  v-if="item.kind === 'course'"
+                  :class="`tone-${item.entry.course.companyTone}`"
+                  class="lum-event-pill space-y-1.5 rounded-2xl px-2.5 py-2 text-[11px] leading-tight"
+                >
+                  <div class="flex flex-wrap items-center justify-between gap-x-1.5 gap-y-1">
                     <span
-                      class="size-1.5 shrink-0 rounded-full bg-[var(--tone)]"
-                      aria-hidden="true"
-                    />
-                    {{ entry.startTime }} – {{ entry.endTime }}
-                  </span>
-                  <span
-                    class="lum-pill-tone font-mono-num hidden rounded-full px-1.5 py-0.5 text-[9px] font-bold xl:inline-flex"
-                  >
-                    {{ entry.course.companyCode }}
-                  </span>
+                      class="font-mono-num inline-flex items-center gap-1 text-[10px] font-semibold whitespace-nowrap opacity-85"
+                    >
+                      <span
+                        class="size-1.5 shrink-0 rounded-full bg-[var(--tone)]"
+                        aria-hidden="true"
+                      />
+                      {{ item.entry.startTime }} – {{ item.entry.endTime }}
+                    </span>
+                    <span
+                      class="lum-pill-tone font-mono-num hidden rounded-full px-1.5 py-0.5 text-[9px] font-bold xl:inline-flex"
+                    >
+                      {{ item.entry.course.companyCode }}
+                    </span>
+                  </div>
+                  <span class="line-clamp-2 block font-semibold">{{
+                    item.entry.course.title
+                  }}</span>
                 </div>
-                <span class="line-clamp-2 block font-semibold">{{ entry.course.title }}</span>
-              </div>
+
+                <div
+                  v-else
+                  :class="`tone-${item.event.tone}`"
+                  class="lum-event-pill space-y-1 rounded-2xl border-dashed px-2.5 py-2 text-[11px] leading-tight hover:brightness-97"
+                  @click.stop="emit('editEvent', item.event)"
+                >
+                  <div class="flex items-center justify-between gap-1">
+                    <span
+                      class="font-mono-num inline-flex items-center gap-1 text-[10px] font-semibold opacity-90"
+                    >
+                      <UIcon name="i-lucide-user" class="size-3 shrink-0" aria-hidden="true" />
+                      {{ item.event.startTime }} – {{ item.event.endTime }}
+                    </span>
+                  </div>
+                  <span class="line-clamp-2 block font-semibold">{{ item.event.title }}</span>
+                </div>
+              </template>
             </template>
 
             <template v-else>
+              <template v-for="item in combinedItemsFor(cell.ymd).slice(0, 2)" :key="item.key">
+                <div
+                  v-if="item.kind === 'course'"
+                  :class="`tone-${item.entry.course.companyTone}`"
+                  class="lum-event-pill flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] leading-tight font-semibold sm:text-[11px]"
+                >
+                  <span
+                    class="size-1.5 shrink-0 rounded-full bg-[var(--tone)]"
+                    aria-hidden="true"
+                  />
+                  <span class="truncate">{{ item.entry.course.title }}</span>
+                </div>
+                <div
+                  v-else
+                  :class="`tone-${item.event.tone}`"
+                  class="lum-event-pill flex items-center gap-1 rounded-full border-dashed px-2 py-0.5 text-[10px] leading-tight font-semibold sm:text-[11px]"
+                  @click.stop="emit('editEvent', item.event)"
+                >
+                  <UIcon name="i-lucide-user" class="size-3 shrink-0" aria-hidden="true" />
+                  <span class="truncate">{{ item.event.title }}</span>
+                </div>
+              </template>
               <div
-                v-for="(entry, eIdx) in dayEntriesFor(cell.ymd).slice(0, 2)"
-                :key="`${entry.course.id}-${eIdx}`"
-                :class="`tone-${entry.course.companyTone}`"
-                class="lum-event-pill flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] leading-tight font-semibold sm:text-[11px]"
-              >
-                <span class="size-1.5 shrink-0 rounded-full bg-[var(--tone)]" aria-hidden="true" />
-                <span class="truncate">{{ entry.course.title }}</span>
-              </div>
-              <div
-                v-if="dayEntriesFor(cell.ymd).length > 2"
+                v-if="combinedItemsFor(cell.ymd).length > 2"
                 class="font-mono-num px-1.5 text-[10px] font-semibold text-[var(--lum-muted)]"
               >
-                +{{ dayEntriesFor(cell.ymd).length - 2 }}
+                +{{ combinedItemsFor(cell.ymd).length - 2 }}
               </div>
             </template>
           </div>
@@ -443,7 +571,7 @@ function handleOpenCourse(course: CourseItem) {
       </div>
     </div>
 
-    <!-- Read-only Upcoming Scheduled Sessions Bento Strip (after grid so h2 order is preserved) -->
+    <!-- Upcoming Scheduled Sessions Bento Strip (after grid so h2 order is preserved) -->
     <section v-if="!loading && upcomingCourses.length > 0" class="space-y-3">
       <h3 class="font-display text-base font-bold text-[var(--lum-fg)]">
         {{
@@ -497,77 +625,158 @@ function handleOpenCourse(course: CourseItem) {
       </div>
     </section>
 
-    <!-- Day Inspector Slideover (Read-only view + open course details) -->
+    <!-- Day Inspector Slideover -->
     <USlideover
       v-model:open="dayInspectorOpen"
       :title="t('calendar.dayCoursesTitle', { date: selectedDate })"
       :description="
         locale === 'en'
-          ? `${selectedDayEntries.length} course session(s)`
-          : `${selectedDayEntries.length} Kurs-Termin(e)`
+          ? `${selectedDayEntries.length} course(s) · ${selectedDayPersonal.length} personal event(s)`
+          : `${selectedDayEntries.length} Kurs-Termin(e) · ${selectedDayPersonal.length} eigene(r) Termin(e)`
       "
     >
       <template #body>
-        <div v-if="selectedDayEntries.length === 0" class="py-8">
-          <EmptyStateCard
-            icon="i-lucide-calendar"
-            :title="t('calendar.noDayCourses')"
-            tone="slate"
-          />
-        </div>
+        <div class="space-y-4">
+          <div class="flex justify-end">
+            <UButton
+              color="primary"
+              variant="soft"
+              size="xs"
+              icon="i-lucide-calendar-plus"
+              class="rounded-full"
+              @click="handleAddPersonalOnSelectedDate"
+            >
+              {{ locale === 'en' ? `+ Event on ${selectedDate}` : `+ Termin am ${selectedDate}` }}
+            </UButton>
+          </div>
 
-        <div v-else class="space-y-3">
           <div
-            v-for="(entry, idx) in selectedDayEntries"
-            :key="`${entry.course.id}-${idx}`"
-            :class="`tone-${entry.course.companyTone}`"
-            class="surface-tile space-y-3 rounded-2xl p-4"
+            v-if="selectedDayEntries.length === 0 && selectedDayPersonal.length === 0"
+            class="py-6"
           >
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <div class="flex min-w-0 items-center gap-2">
-                <ToneAvatarOrb
+            <EmptyStateCard
+              icon="i-lucide-calendar"
+              :title="t('calendar.noDayCourses')"
+              tone="slate"
+            />
+          </div>
+
+          <!-- Personal Calendar Events Section -->
+          <div v-if="selectedDayPersonal.length > 0" class="space-y-2.5">
+            <div class="text-xs font-bold tracking-wider text-[var(--lum-muted)] uppercase">
+              {{ locale === 'en' ? 'Personal Events' : 'Eigene Termine' }}
+            </div>
+            <div
+              v-for="ev in selectedDayPersonal"
+              :key="ev.id"
+              :class="`tone-${ev.tone}`"
+              class="surface-tile space-y-2.5 rounded-2xl p-4"
+            >
+              <div class="flex items-start justify-between gap-2">
+                <div class="flex min-w-0 items-center gap-2">
+                  <ToneAvatarOrb icon="i-lucide-user" :tone="ev.tone" size="sm" />
+                  <div class="min-w-0">
+                    <h3 class="font-display truncate text-sm font-bold text-[var(--lum-fg)]">
+                      {{ ev.title }}
+                    </h3>
+                    <div class="font-mono-num text-[11px] text-[var(--lum-muted)]">
+                      {{ ev.startTime }} – {{ ev.endTime }}
+                      <template v-if="ev.startDate !== ev.endDate">
+                        · {{ ev.startDate }} → {{ ev.endDate }}
+                      </template>
+                    </div>
+                  </div>
+                </div>
+                <div class="flex shrink-0 items-center gap-1">
+                  <UButton
+                    color="neutral"
+                    variant="ghost"
+                    size="xs"
+                    icon="i-lucide-pencil"
+                    class="rounded-full"
+                    :aria-label="t('common.edit')"
+                    @click="handleEditPersonalEvent(ev)"
+                  />
+                  <UButton
+                    color="error"
+                    variant="ghost"
+                    size="xs"
+                    icon="i-lucide-trash-2"
+                    class="rounded-full"
+                    :aria-label="t('common.delete')"
+                    @click="handleDeletePersonalEvent(ev)"
+                  />
+                </div>
+              </div>
+              <p
+                v-if="ev.description"
+                class="lum-subtile rounded-xl px-3 py-2 text-xs whitespace-pre-line text-[var(--lum-fg)]"
+              >
+                {{ ev.description }}
+              </p>
+            </div>
+          </div>
+
+          <!-- Scheduled Courses Section -->
+          <div v-if="selectedDayEntries.length > 0" class="space-y-3">
+            <div
+              v-if="selectedDayPersonal.length > 0"
+              class="text-xs font-bold tracking-wider text-[var(--lum-muted)] uppercase"
+            >
+              {{ locale === 'en' ? 'Courses' : 'Kurse' }}
+            </div>
+            <div
+              v-for="(entry, idx) in selectedDayEntries"
+              :key="`${entry.course.id}-${idx}`"
+              :class="`tone-${entry.course.companyTone}`"
+              class="surface-tile space-y-3 rounded-2xl p-4"
+            >
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex min-w-0 items-center gap-2">
+                  <ToneAvatarOrb
+                    :code="entry.course.companyCode"
+                    :tone="entry.course.companyTone"
+                    size="sm"
+                  />
+                  <span
+                    class="lum-subtile font-mono-num rounded-full px-2.5 py-0.5 text-[11px] font-semibold text-[var(--lum-muted)]"
+                  >
+                    {{ entry.course.courseCode }}
+                  </span>
+                </div>
+                <CourseStatusBadge :status="entry.course.status" />
+              </div>
+
+              <div class="space-y-1.5">
+                <h3 class="font-display text-sm font-bold text-[var(--lum-fg)]">
+                  {{ entry.course.title }}
+                </h3>
+                <CompanyToneBadge
+                  :name="entry.course.companyName"
                   :code="entry.course.companyCode"
                   :tone="entry.course.companyTone"
-                  size="sm"
                 />
-                <span
-                  class="lum-subtile font-mono-num rounded-full px-2.5 py-0.5 text-[11px] font-semibold text-[var(--lum-muted)]"
-                >
-                  {{ entry.course.courseCode }}
-                </span>
               </div>
-              <CourseStatusBadge :status="entry.course.status" />
-            </div>
 
-            <div class="space-y-1.5">
-              <h3 class="font-display text-sm font-bold text-[var(--lum-fg)]">
-                {{ entry.course.title }}
-              </h3>
-              <CompanyToneBadge
-                :name="entry.course.companyName"
-                :code="entry.course.companyCode"
-                :tone="entry.course.companyTone"
-              />
-            </div>
-
-            <div
-              class="lum-subtile flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs text-[var(--lum-muted)]"
-            >
-              <span class="font-mono-num flex items-center gap-1.5">
-                <UIcon name="i-lucide-clock" class="size-3.5 shrink-0" aria-hidden="true" />
-                {{ entry.startTime }} – {{ entry.endTime }}
-                <template v-if="entry.sessionLabel"> · {{ entry.sessionLabel }}</template>
-              </span>
-              <UButton
-                color="primary"
-                variant="soft"
-                size="xs"
-                icon="i-lucide-chevron-right"
-                class="rounded-full"
-                @click="handleOpenCourse(entry.course)"
+              <div
+                class="lum-subtile flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs text-[var(--lum-muted)]"
               >
-                {{ t('calendar.openCourse') }}
-              </UButton>
+                <span class="font-mono-num flex items-center gap-1.5">
+                  <UIcon name="i-lucide-clock" class="size-3.5 shrink-0" aria-hidden="true" />
+                  {{ entry.startTime }} – {{ entry.endTime }}
+                  <template v-if="entry.sessionLabel"> · {{ entry.sessionLabel }}</template>
+                </span>
+                <UButton
+                  color="primary"
+                  variant="soft"
+                  size="xs"
+                  icon="i-lucide-chevron-right"
+                  class="rounded-full"
+                  @click="handleOpenCourse(entry.course)"
+                >
+                  {{ t('calendar.openCourse') }}
+                </UButton>
+              </div>
             </div>
           </div>
         </div>

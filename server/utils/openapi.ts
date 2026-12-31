@@ -1,12 +1,25 @@
 import * as oa from './openapi-schemas'
 import type { JsonObj } from './openapi-schemas'
 
-const { ID_PARAM, arrOf, body, multipartFile, op, q, ref, statusPatchBody } = oa
+const {
+  ID_PARAM,
+  arrOf,
+  body,
+  deletedIdSchema,
+  fileUploadReq,
+  importEntityReq,
+  importParseReq,
+  op,
+  q,
+  ref,
+  statusPatchBody,
+} = oa
 const S: JsonObj = { type: 'string' }
 const I: JsonObj = { type: 'integer' }
 const B: JsonObj = { type: 'boolean' }
 const NS: JsonObj = { type: ['string', 'null'] }
-const NI: JsonObj = { type: ['integer', 'null'] }
+const DATE: JsonObj = { type: 'string', format: 'date' }
+const NDATE: JsonObj = { type: ['string', 'null'], format: 'date' }
 const E = (vals: readonly string[]): JsonObj => ({ type: 'string', enum: [...vals] })
 const EM: JsonObj = { type: 'string', format: 'email' }
 const DT: JsonObj = { type: 'string', format: 'date-time' }
@@ -29,9 +42,9 @@ export function buildOpenApiSpec(): JsonObj {
     openapi: '3.1.0',
     info: {
       title: 'Luminovia Management Tool API',
-      version: '1.2.0',
+      version: '1.3.0',
       description:
-        'Role-aware REST API for the Luminovia Training & Consulting course, lecturer, materials, finance, support, wiki, platform settings, RAM invite onboarding, and luminovia.v1 import/export platform. All monetary values are integer cents; calendar dates use YYYY-MM-DD in Europe/Berlin; timestamps use UTC ISO-8601.',
+        'Role-aware REST API for the Luminovia Training & Consulting course, lecturer, topic labels, personal calendar, materials, finance, support, wiki, platform settings, RAM invite onboarding, and luminovia.v1 import/export platform. All monetary values are integer cents; calendar dates use YYYY-MM-DD in Europe/Berlin; timestamps use UTC ISO-8601.',
     },
     servers: [{ url: '/', description: 'Current Luminovia server origin' }],
     tags: oa.OPENAPI_TAGS,
@@ -125,28 +138,12 @@ export function buildOpenApiSpec(): JsonObj {
         }),
       },
       '/api/users': {
-        get: op('Users', 'List all users (admin)', {
+        get: op('Users', 'List all users (management)', {
           ok: ok200('Users', arrOf('SafeUserDto')),
           errs: [401, 403],
         }),
-        post: op('Users', 'Create user with password or RAM invite (admin)', {
-          req: body(
-            {
-              email: EM,
-              name: S,
-              role: E(oa.USER_ROLES),
-              password: str(8, 200),
-              sendInvite: B,
-              useDefaultPassword: B,
-              companyId: NS,
-              bio: S,
-              headline: S,
-              phone: S,
-              payoutMode: E(oa.PAYOUT_MODES),
-              payoutValue: I,
-            },
-            { required: ['email', 'name', 'role'] },
-          ),
+        post: op('Users', 'Create user with password or RAM invite (management)', {
+          req: oa.userCreateReq,
           ok: ok201('Created user', {
             allOf: [
               ref('SafeUserDto'),
@@ -157,13 +154,15 @@ export function buildOpenApiSpec(): JsonObj {
         }),
       },
       '/api/users/{id}': {
-        put: op('Users', 'Update user profile, role, or password (admin)', {
+        put: op('Users', 'Update user profile, role, dual-role flags, or password (management)', {
           params: [ID_PARAM],
           req: body({
             email: EM,
             name: S,
             role: E(oa.USER_ROLES),
             companyId: NS,
+            isLecturer: B,
+            canBookCourses: B,
             bio: S,
             password: str(8, 200),
           }),
@@ -177,7 +176,7 @@ export function buildOpenApiSpec(): JsonObj {
         }),
       },
       '/api/users/{id}/status': {
-        patch: op('Users', 'Lock/unlock user and revoke sessions (admin)', {
+        patch: op('Users', 'Lock/unlock user and revoke sessions (management)', {
           params: [ID_PARAM],
           req: statusPatchBody,
           ok: ok200('Updated status', ref('SafeUserDto')),
@@ -185,7 +184,7 @@ export function buildOpenApiSpec(): JsonObj {
         }),
       },
       '/api/users/{id}/invite': {
-        post: op('Users', 'Issue 72h RAM invite link & enqueue email (admin)', {
+        post: op('Users', 'Issue 72h RAM invite link & enqueue email (management)', {
           params: [ID_PARAM],
           ok: ok200('Invite URL', ref('InviteResponseDto')),
           errs: [401, 403, 404],
@@ -196,7 +195,7 @@ export function buildOpenApiSpec(): JsonObj {
           ok: ok200('Companies', arrOf('CompanyDto')),
           errs: [401],
         }),
-        post: op('Companies', 'Create client company (admin)', {
+        post: op('Companies', 'Create client company (management)', {
           req: body(
             {
               code: S,
@@ -230,7 +229,7 @@ export function buildOpenApiSpec(): JsonObj {
         }),
       },
       '/api/companies/{id}/status': {
-        patch: op('Companies', 'Lock/unlock company and revoke sessions (admin)', {
+        patch: op('Companies', 'Lock/unlock company and revoke sessions (management)', {
           params: [ID_PARAM],
           req: statusPatchBody,
           ok: ok200('Updated company', ref('CompanyDto')),
@@ -269,7 +268,7 @@ export function buildOpenApiSpec(): JsonObj {
           ok: ok200('Lecturer detail'),
           errs: [401, 403, 404],
         }),
-        put: op('Lecturers', 'Update lecturer profile (admin)', {
+        put: op('Lecturers', 'Update lecturer profile and booking approval (management)', {
           params: [ID_PARAM],
           req: body({
             name: S,
@@ -280,16 +279,17 @@ export function buildOpenApiSpec(): JsonObj {
             phone: S,
             city: S,
             website: S,
+            canBookCourses: B,
           }),
           ok: ok200('Updated lecturer'),
           errs: [400, 401, 403, 404],
         }),
       },
       '/api/lecturers/{id}/payout': {
-        put: op('Lecturers', 'Update lecturer payout rule (admin)', {
+        put: op('Lecturers', 'Update lecturer payout rule and booking approval (management)', {
           params: [ID_PARAM],
           req: body(
-            { payoutMode: E(oa.PAYOUT_MODES), payoutValue: intRange(0) },
+            { payoutMode: E(oa.PAYOUT_MODES), payoutValue: intRange(0), canBookCourses: B },
             { required: ['payoutMode', 'payoutValue'] },
           ),
           ok: ok200('Updated payout'),
@@ -305,35 +305,14 @@ export function buildOpenApiSpec(): JsonObj {
             q('timeline', E(['current', 'upcoming', 'past'])),
             q('scope', E(['all', 'job_board', 'mine'])),
             q('search', S),
-            q('fromDate', { type: 'string', format: 'date' }),
-            q('toDate', { type: 'string', format: 'date' }),
+            q('fromDate', DATE),
+            q('toDate', DATE),
           ],
           ok: ok200('Courses', arrOf('CourseDto')),
           errs: [401],
         }),
-        post: op('Courses', 'Create course (admin or company)', {
-          req: body(
-            {
-              courseCode: S,
-              companyId: S,
-              lecturerId: NS,
-              title: S,
-              description: S,
-              status: E(oa.COURSE_STATUSES),
-              requiresExam: B,
-              requiresCertification: B,
-              accessType: E(oa.ACCESS_TYPES),
-              credentialsProvided: B,
-              meetingLink: NS,
-              companyPriceCents: intRange(0),
-              lecturerPayoutMode: E(oa.COURSE_PAYOUT_MODES),
-              lecturerPayoutValue: NI,
-              internalNotes: S,
-              sessions: { ...arrOf('CourseSession'), minItems: 1 },
-              saveAsTemplate: B,
-            },
-            { required: ['title', 'description', 'sessions'] },
-          ),
+        post: op('Courses', 'Create course (management or company)', {
+          req: oa.courseCreateReq,
           ok: ok201('Created course', ref('CourseDto')),
           errs: [400, 401, 403, 409],
         }),
@@ -344,7 +323,7 @@ export function buildOpenApiSpec(): JsonObj {
           ok: ok200('Course', ref('CourseDto')),
           errs: [401, 403, 404],
         }),
-        put: op('Courses', 'Update course (admin or owning company)', {
+        put: op('Courses', 'Update course (management or owning company)', {
           params: [ID_PARAM],
           req: body({}),
           ok: ok200('Updated course', ref('CourseDto')),
@@ -357,7 +336,7 @@ export function buildOpenApiSpec(): JsonObj {
         }),
       },
       '/api/courses/{id}/claim': {
-        post: op('Courses', 'Claim published course (lecturer)', {
+        post: op('Courses', 'Claim published course (approved lecturer)', {
           params: [ID_PARAM],
           req: body(
             { confirmTerms: { type: 'boolean', const: true } },
@@ -394,6 +373,30 @@ export function buildOpenApiSpec(): JsonObj {
         post: op('Courses', 'Save course as template', {
           params: [ID_PARAM],
           ok: ok201('Created template'),
+          errs: [401, 403, 404],
+        }),
+      },
+      '/api/labels': {
+        get: op('Labels', 'List visible course topic labels', {
+          operationId: 'listLabels',
+          ok: ok200('Course labels', arrOf('CourseLabelDto')),
+          errs: [401],
+        }),
+        post: op('Labels', 'Create course topic label (management or company)', {
+          operationId: 'createLabel',
+          req: body(
+            { name: str(1, 60), tone: E(oa.LUMINOVIA_TONES), companyId: NS },
+            { required: ['name'] },
+          ),
+          ok: ok201('Created label', ref('CourseLabelDto')),
+          errs: [400, 401, 403, 409],
+        }),
+      },
+      '/api/labels/{id}': {
+        delete: op('Labels', 'Delete course topic label (management or owning company)', {
+          operationId: 'deleteLabel',
+          params: [ID_PARAM],
+          ok: ok200('Deleted label', deletedIdSchema),
           errs: [401, 403, 404],
         }),
       },
@@ -436,6 +439,54 @@ export function buildOpenApiSpec(): JsonObj {
           errs: [400, 401, 403, 404, 409],
         }),
       },
+      '/api/calendar/events': {
+        get: op('Calendar', 'List personal calendar events for the current user', {
+          operationId: 'listCalendarEvents',
+          params: [q('from', DATE), q('to', DATE), q('fromDate', DATE), q('toDate', DATE)],
+          ok: ok200('Personal calendar events', arrOf('CalendarEventDto')),
+          errs: [400, 401],
+        }),
+        post: op('Calendar', 'Create personal calendar event', {
+          operationId: 'createCalendarEvent',
+          req: body(
+            {
+              title: str(1, 160),
+              description: { type: 'string', maxLength: 2000 },
+              startDate: DATE,
+              endDate: DATE,
+              startTime: S,
+              endTime: S,
+              tone: E(oa.LUMINOVIA_TONES),
+            },
+            { required: ['title', 'startDate', 'endDate'] },
+          ),
+          ok: ok201('Created calendar event', ref('CalendarEventDto')),
+          errs: [400, 401],
+        }),
+      },
+      '/api/calendar/events/{id}': {
+        put: op('Calendar', 'Update own personal calendar event', {
+          operationId: 'updateCalendarEvent',
+          params: [ID_PARAM],
+          req: body({
+            title: str(1, 160),
+            description: { type: 'string', maxLength: 2000 },
+            startDate: DATE,
+            endDate: DATE,
+            startTime: S,
+            endTime: S,
+            tone: E(oa.LUMINOVIA_TONES),
+          }),
+          ok: ok200('Updated calendar event', ref('CalendarEventDto')),
+          errs: [400, 401, 403, 404],
+        }),
+        delete: op('Calendar', 'Delete personal calendar event (owner or admin)', {
+          operationId: 'deleteCalendarEvent',
+          params: [ID_PARAM],
+          ok: ok200('Deleted calendar event', deletedIdSchema),
+          errs: [401, 403, 404],
+        }),
+      },
       '/api/calendar/ics': {
         get: op('Calendar', 'Download ICS feed (cookie or ?token=)', {
           auth: [{ sessionCookie: [] }, { icsTokenQuery: [] }],
@@ -464,23 +515,7 @@ export function buildOpenApiSpec(): JsonObj {
       },
       '/api/files/upload': {
         post: op('Files', 'Upload CV, qualification, invoice, avatar, or material', {
-          req: {
-            required: true,
-            content: {
-              'multipart/form-data': {
-                schema: {
-                  ...obj({
-                    file: { type: 'string', format: 'binary' },
-                    category: E(oa.FILE_CATEGORIES),
-                    label: S,
-                    courseId: S,
-                    ownerUserId: S,
-                  }),
-                  required: ['file', 'category'],
-                },
-              },
-            },
-          },
+          req: fileUploadReq,
           ok: ok201('Uploaded file', ref('FileDto')),
           errs: [400, 401, 403],
         }),
@@ -519,33 +554,35 @@ export function buildOpenApiSpec(): JsonObj {
           ok: ok200('Invoices', arrOf('InvoiceDto')),
           errs: [401, 403],
         }),
-        post: op('Invoices', 'Submit lecturer invoice', {
+        post: op('Invoices', 'Submit lecturer invoice (1 invoice per course)', {
           req: body(
             {
               invoiceNumber: S,
               courseId: NS,
               fileId: NS,
               amountCents: intRange(1),
+              dueDate: NDATE,
               notes: S,
             },
             { required: ['invoiceNumber', 'amountCents'] },
           ),
           ok: ok201('Created invoice', ref('InvoiceDto')),
-          errs: [400, 401, 403],
+          errs: [400, 401, 403, 409],
         }),
       },
       '/api/invoices/{id}': {
-        put: op('Invoices', 'Update invoice fields (admin)', {
+        put: op('Invoices', 'Update invoice fields (management)', {
           params: [ID_PARAM],
           req: body({
             invoiceNumber: str(1, 80),
             amountCents: intRange(1, 500_000_000),
             courseId: NS,
+            dueDate: NDATE,
             status: E(oa.INVOICE_STATUSES),
             notes: { type: 'string', maxLength: 1000 },
           }),
           ok: ok200('Updated invoice', ref('InvoiceDto')),
-          errs: [400, 401, 403, 404],
+          errs: [400, 401, 403, 404, 409],
         }),
         delete: op('Invoices', 'Delete invoice and unreferenced PDF (admin)', {
           params: [ID_PARAM],
@@ -554,7 +591,7 @@ export function buildOpenApiSpec(): JsonObj {
         }),
       },
       '/api/invoices/{id}/pay': {
-        post: op('Invoices', 'Mark invoice as paid (admin)', {
+        post: op('Invoices', 'Mark invoice as paid (management)', {
           params: [ID_PARAM],
           req: body({ notes: S }, { optional: true }),
           ok: ok200('Paid invoice', ref('InvoiceDto')),
@@ -562,7 +599,7 @@ export function buildOpenApiSpec(): JsonObj {
         }),
       },
       '/api/invoices/{id}/status': {
-        patch: op('Invoices', 'Update invoice status (admin)', {
+        patch: op('Invoices', 'Update invoice status (management)', {
           params: [ID_PARAM],
           req: body({ status: E(oa.INVOICE_STATUSES), notes: S }, { required: ['status'] }),
           ok: ok200('Updated invoice', ref('InvoiceDto')),
@@ -575,7 +612,7 @@ export function buildOpenApiSpec(): JsonObj {
           ok: ok200('Ratings', arrOf('RatingDto')),
           errs: [401],
         }),
-        post: op('Ratings', 'Create lecturer rating (admin or company)', {
+        post: op('Ratings', 'Create lecturer rating (management or company)', {
           req: body(
             { lecturerId: S, courseId: NS, stars: intRange(1, 5), comment: S },
             { required: ['lecturerId', 'stars', 'comment'] },
@@ -585,7 +622,7 @@ export function buildOpenApiSpec(): JsonObj {
         }),
       },
       '/api/ratings/{id}': {
-        put: op('Ratings', 'Update rating (admin or owning company)', {
+        put: op('Ratings', 'Update rating (management or owning company)', {
           params: [ID_PARAM],
           req: body(
             { stars: intRange(1, 5), comment: str(1, 2000) },
@@ -625,13 +662,14 @@ export function buildOpenApiSpec(): JsonObj {
           ok: ok200('Ticket detail', ref('SupportTicketDto')),
           errs: [401, 403, 404],
         }),
-        patch: op('Support', 'Update ticket status, subject, category, or priority', {
+        patch: op('Support', 'Update ticket status, assignee, subject, category, or priority', {
           params: [ID_PARAM],
           req: body({
             status: E(oa.TICKET_STATUSES),
             subject: str(3, 200),
             category: E(oa.TICKET_CATEGORIES),
             priority: E(oa.TICKET_PRIORITIES),
+            assignedToUserId: NS,
           }),
           ok: ok200('Updated ticket', ref('SupportTicketDto')),
           errs: [400, 401, 403, 404],
@@ -663,38 +701,14 @@ export function buildOpenApiSpec(): JsonObj {
           ok: ok200('Wiki articles', arrOf('WikiArticleDto')),
           errs: [401],
         }),
-        post: op('Wiki', 'Create or upsert wiki article (admin)', {
-          req: body(
-            {
-              slug: S,
-              category: E(oa.WIKI_CATEGORIES),
-              tone: E(oa.LUMINOVIA_TONES),
-              titleDe: S,
-              titleEn: S,
-              summaryDe: S,
-              summaryEn: S,
-              bodyDe: S,
-              bodyEn: S,
-              sortOrder: I,
-            },
-            {
-              required: [
-                'slug',
-                'titleDe',
-                'titleEn',
-                'summaryDe',
-                'summaryEn',
-                'bodyDe',
-                'bodyEn',
-              ],
-            },
-          ),
+        post: op('Wiki', 'Create or upsert wiki article (management)', {
+          req: oa.wikiUpsertReq,
           ok: ok201('Upserted article', ref('WikiArticleDto')),
           errs: [400, 401, 403],
         }),
       },
       '/api/wiki/{id}': {
-        put: op('Wiki', 'Update wiki article (admin)', {
+        put: op('Wiki', 'Update wiki article (management)', {
           params: [ID_PARAM],
           req: body({}),
           ok: ok200('Updated article', ref('WikiArticleDto')),
@@ -717,14 +731,8 @@ export function buildOpenApiSpec(): JsonObj {
         }),
       },
       '/api/import/parse': {
-        post: op('Import / Export', 'Parse and validate course ZIP/JSON', {
-          req: {
-            required: true,
-            content: {
-              ...multipartFile.content,
-              ...oa.JSON_CONTENT({ ...obj({ json: {} }), required: ['json'] }),
-            },
-          },
+        post: op('Import / Export', 'Parse and validate luminovia.v1 course ZIP/JSON', {
+          req: importParseReq,
           ok: ok200('Candidates and parse errors'),
           errs: [400, 401, 403],
         }),
@@ -746,18 +754,7 @@ export function buildOpenApiSpec(): JsonObj {
       },
       '/api/import/entity': {
         post: op('Import / Export', 'Import universal luminovia.v1 JSON envelope', {
-          req: {
-            required: true,
-            content: {
-              ...multipartFile.content,
-              ...oa.JSON_CONTENT({
-                oneOf: [
-                  ref('UniversalImportEnvelope'),
-                  { ...obj({ json: {} }), required: ['json'] },
-                ],
-              }),
-            },
-          },
+          req: importEntityReq,
           ok: ok201(
             'Imported counts',
             obj({
@@ -780,7 +777,7 @@ export function buildOpenApiSpec(): JsonObj {
           ok: ok200('Settings DTO', ref('SystemSettingsDto')),
           errs: [401, 403],
         }),
-        put: op('Admin', 'Update SMTP and onboarding settings', {
+        put: op('Admin', 'Update SMTP, platform share, and onboarding settings (admin)', {
           req: body({
             smtpHost: { type: 'string', maxLength: 255 },
             smtpPort: intRange(1, 65535),
@@ -792,13 +789,14 @@ export function buildOpenApiSpec(): JsonObj {
             defaultLocale: E(['de', 'en']),
             defaultColorMode: E(['light', 'dark', 'system']),
             defaultOnboardingPassword: { type: 'string', maxLength: 200 },
+            defaultPlatformShareBps: intRange(0, 10000),
           }),
           ok: ok200('Updated settings', ref('SystemSettingsDto')),
           errs: [400, 401, 403],
         }),
       },
       '/api/admin/settings/smtp-test': {
-        post: op('Admin', 'Verify SMTP and send test email', {
+        post: op('Admin', 'Verify SMTP and send test email (admin)', {
           req: body({ to: EM }, { required: ['to'] }),
           ok: ok200('SMTP test result', obj({ ok: B, to: EM, message: S })),
           errs: [400, 401, 403, 502],
@@ -819,29 +817,29 @@ export function buildOpenApiSpec(): JsonObj {
         }),
       },
       '/api/admin/logs': {
-        get: op('Admin', 'List audit logs and outbox jobs', {
+        get: op('Admin', 'List audit logs and outbox jobs (management)', {
           params: [q('limit', intRange(1, 1000))],
           ok: ok200('Logs and jobs'),
           errs: [401, 403],
         }),
       },
       '/api/admin/jobs-flush': {
-        post: op('Admin', 'Flush due outbox jobs', {
+        post: op('Admin', 'Flush due outbox jobs (management)', {
           ok: ok200('Flush summary'),
           errs: [401, 403],
         }),
       },
       '/api/admin/jobs/{id}/retry': {
-        post: op('Admin', 'Retry outbox job immediately', {
+        post: op('Admin', 'Retry outbox job immediately (management)', {
           params: [ID_PARAM],
           ok: ok200('Re-queued job', ref('JobDto')),
           errs: [401, 403, 404],
         }),
       },
       '/api/admin/jobs/{id}': {
-        delete: op('Admin', 'Delete outbox job', {
+        delete: op('Admin', 'Delete outbox job (admin)', {
           params: [ID_PARAM],
-          ok: ok200('Deleted', obj({ deleted: B, id: S })),
+          ok: ok200('Deleted', deletedIdSchema),
           errs: [401, 403, 404],
         }),
       },
@@ -878,7 +876,7 @@ export function buildOpenApiSpec(): JsonObj {
           {
             params: [ID_PARAM],
             ok: ok200('Deletion summary', {
-              oneOf: [obj({ deleted: B, id: S }), obj({ deleted: I })],
+              oneOf: [deletedIdSchema, obj({ deleted: I })],
             }),
             errs: [401, 404],
           },

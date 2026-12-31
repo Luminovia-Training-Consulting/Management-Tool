@@ -22,6 +22,7 @@ interface StoredPlatformSettings {
   defaultLocale: 'de' | 'en'
   defaultColorMode: 'light' | 'dark' | 'system'
   defaultOnboardingPassword: string
+  defaultPlatformShareBps: number
 }
 
 export interface SystemSettingsDto {
@@ -35,6 +36,7 @@ export interface SystemSettingsDto {
   defaultLocale: 'de' | 'en'
   defaultColorMode: 'light' | 'dark' | 'system'
   defaultOnboardingPassword: string
+  defaultPlatformShareBps: number
   updatedAt: string | null
 }
 
@@ -53,10 +55,12 @@ const DEFAULTS: StoredPlatformSettings = {
   defaultLocale: 'de',
   defaultColorMode: 'light',
   defaultOnboardingPassword: '',
+  defaultPlatformShareBps: 5000,
 }
 
 function normalize(raw: Partial<StoredPlatformSettings>): StoredPlatformSettings {
   const port = Number(raw.smtpPort)
+  const shareBps = Number(raw.defaultPlatformShareBps)
   return {
     smtpHost: typeof raw.smtpHost === 'string' ? raw.smtpHost.trim() : '',
     smtpPort: Number.isInteger(port) && port >= 1 && port <= 65535 ? port : 587,
@@ -72,6 +76,8 @@ function normalize(raw: Partial<StoredPlatformSettings>): StoredPlatformSettings
         : 'light',
     defaultOnboardingPassword:
       typeof raw.defaultOnboardingPassword === 'string' ? raw.defaultOnboardingPassword : '',
+    defaultPlatformShareBps:
+      Number.isInteger(shareBps) && shareBps >= 0 && shareBps <= 10000 ? shareBps : 5000,
   }
 }
 
@@ -116,6 +122,7 @@ function toDto(stored: StoredPlatformSettings, updatedAt: string | null): System
     defaultLocale: stored.defaultLocale,
     defaultColorMode: stored.defaultColorMode,
     defaultOnboardingPassword: stored.defaultOnboardingPassword,
+    defaultPlatformShareBps: stored.defaultPlatformShareBps,
     updatedAt,
   }
 }
@@ -140,6 +147,10 @@ export function getEffectiveSmtpConfig(db: AppDatabase = getDb().db): EffectiveS
 
 export function getDefaultOnboardingPassword(db: AppDatabase = getDb().db): string {
   return readStored(db).stored.defaultOnboardingPassword.trim()
+}
+
+export function getDefaultPlatformShareBps(db: AppDatabase = getDb().db): number {
+  return readStored(db).stored.defaultPlatformShareBps
 }
 
 export function updateSystemSettings(
@@ -174,6 +185,7 @@ export function updateSystemSettings(
         defaultLocale: input.defaultLocale,
         defaultColorMode: input.defaultColorMode,
         defaultOnboardingPassword: input.defaultOnboardingPassword,
+        defaultPlatformShareBps: input.defaultPlatformShareBps,
       })
 
       const nowIso = nowUtcIso()
@@ -206,6 +218,7 @@ export function updateSystemSettings(
           defaultLocale: next.defaultLocale,
           defaultColorMode: next.defaultColorMode,
           hasDefaultOnboardingPassword: Boolean(next.defaultOnboardingPassword.trim()),
+          defaultPlatformShareBps: next.defaultPlatformShareBps,
         },
         nowIso,
       })
@@ -265,6 +278,7 @@ export function resetPlatformDataset(
         .map((r) => r.storedName)
 
       const clearOrder = [
+        s.calendarEvents,
         s.notifications,
         s.supportMessages,
         s.supportTickets,
@@ -274,6 +288,7 @@ export function resetPlatformDataset(
         s.courseSessions,
         s.courses,
         s.courseTemplates,
+        s.courseLabels,
         s.companyLecturerBlocks,
         s.lecturerProfiles,
         s.companies,

@@ -1,17 +1,26 @@
 <script setup lang="ts">
-import { LUMINOVIA_TONES, type LuminoviaTone, type PayoutModeType } from '#shared/schemas/common'
+import {
+  LUMINOVIA_TONES,
+  type LuminoviaTone,
+  type PayoutModeType,
+  type UserRole,
+} from '#shared/schemas/common'
 import { formatPayoutRule } from '#shared/utils/money'
 import { formatApiError } from '~/utils/error'
 
+import type { FilterChipItem } from '~/components/molecules/GlassFilterBar.vue'
+import type { PreviewableFile } from '~/components/molecules/FilePreviewModal.vue'
 import type { AccountUserRow } from '~/components/organisms/DirectoryAccountsGrid.vue'
 import type { DirectoryFileRow } from '~/components/organisms/DirectoryFilesGrid.vue'
-import type { PreviewableFile } from '~/components/molecules/FilePreviewModal.vue'
 import type DirectoryAccountModals from '~/components/organisms/DirectoryAccountModals.vue'
 
 interface LecturerRow {
   id: string
   email: string
   name: string
+  role?: UserRole
+  isLecturer?: boolean
+  canBookCourses?: boolean
   avatarFileId?: string | null
   isActive: boolean
   headline: string
@@ -24,7 +33,6 @@ interface LecturerRow {
   isBlockedByCompany?: boolean
   blockedByCompanyIds?: string[]
 }
-
 interface CompanyRow {
   id: string
   code: string
@@ -41,44 +49,45 @@ interface CompanyRow {
   defaultHasCredentials: boolean
   courseCount: number
 }
-
 interface CourseOptionRow {
   id: string
   courseCode: string
   title: string
 }
+type DirectoryTabKey = 'lecturers' | 'companies' | 'users' | 'files'
 
 const { locale, t } = useLocale()
-const { user, isAdmin } = useAuthSession()
+const { user, isAdmin, isManagement } = useAuthSession()
 const toast = useToast()
+const tr = (de: string, en: string) => (locale.value === 'en' ? en : de)
 
-const activeTab = ref<'lecturers' | 'companies' | 'users' | 'files'>('lecturers')
+const activeTab = ref<DirectoryTabKey>('lecturers')
 const search = ref('')
+const statusFilter = ref<'all' | 'active' | 'locked'>('all')
+const bookingFilter = ref<'all' | 'approved' | 'pending'>('all')
+const roleFilter = ref<'all' | UserRole>('all')
+
 const loading = ref(true)
 const lecturers = ref<LecturerRow[]>([])
 const companies = ref<CompanyRow[]>([])
 const allUsers = ref<AccountUserRow[]>([])
 const allFiles = ref<DirectoryFileRow[]>([])
 const allCourses = ref<CourseOptionRow[]>([])
-
 const modalsRef = ref<InstanceType<typeof DirectoryAccountModals> | null>(null)
 
-const fileToDelete = ref<DirectoryFileRow | null>(null)
-const deleteFileConfirmOpen = ref(false)
-const deletingFile = ref(false)
 const previewOpen = ref(false)
 const previewFile = ref<PreviewableFile | null>(null)
-
-const userToDelete = ref<AccountUserRow | null>(null)
-const deleteUserConfirmOpen = ref(false)
-const deletingUser = ref(false)
-
-const companyToDelete = ref<CompanyRow | null>(null)
-const deleteCompanyConfirmOpen = ref(false)
-const deletingCompany = ref(false)
-
 const selectedLecturerId = ref<string | null>(null)
 const slideoverOpen = ref(false)
+
+const delModal = reactive({
+  open: false,
+  loading: false,
+  url: '',
+  desc: '',
+  successMsg: '',
+  adminOnly: false,
+})
 
 async function loadDirectory() {
   loading.value = true
@@ -86,11 +95,13 @@ async function loadDirectory() {
     const [lecRes, compRes, filesRes, usersRes, coursesRes] = await Promise.all([
       $fetch<LecturerRow[]>('/api/lecturers'),
       $fetch<CompanyRow[]>('/api/companies'),
-      isAdmin.value
+      isManagement.value
         ? $fetch<DirectoryFileRow[]>('/api/files').catch(() => [])
         : Promise.resolve([]),
-      isAdmin.value ? $fetch<AccountUserRow[]>('/api/users').catch(() => []) : Promise.resolve([]),
-      isAdmin.value
+      isManagement.value
+        ? $fetch<AccountUserRow[]>('/api/users').catch(() => [])
+        : Promise.resolve([]),
+      isManagement.value
         ? $fetch<CourseOptionRow[]>('/api/courses').catch(() => [])
         : Promise.resolve([]),
     ])
@@ -109,54 +120,163 @@ async function loadDirectory() {
     loading.value = false
   }
 }
-
 onMounted(loadDirectory)
+
+const directoryTabs = computed(() => [
+  {
+    key: 'lecturers' as const,
+    label: `${t('directory.tabLecturers')} (${lecturers.value.length})`,
+    activeTone: 'tone-mint',
+  },
+  {
+    key: 'companies' as const,
+    label: `${t('directory.tabCompanies')} (${companies.value.length})`,
+    activeTone: 'tone-blue',
+  },
+  ...(isManagement.value
+    ? [
+        {
+          key: 'users' as const,
+          label: `${tr('Konten', 'Accounts')} (${allUsers.value.length})`,
+          activeTone: 'tone-lilac',
+        },
+        {
+          key: 'files' as const,
+          label: `${t('directory.tabFiles')} (${allFiles.value.length})`,
+          activeTone: 'tone-yellow',
+        },
+      ]
+    : []),
+])
+
+const statusSelectItems = computed(() => [
+  { label: t('common.all'), value: 'all' },
+  { label: tr('Aktiv', 'Active'), value: 'active' },
+  { label: tr('Gesperrt', 'Locked / Blocked'), value: 'locked' },
+])
+const bookingSelectItems = computed(() => [
+  { label: t('common.all'), value: 'all' },
+  { label: t('directory.bookingActive'), value: 'approved' },
+  { label: t('directory.bookingLocked'), value: 'pending' },
+])
+const roleSelectItems = computed(() => [
+  { label: t('common.all'), value: 'all' },
+  { label: t('roles.admin'), value: 'admin' },
+  { label: t('roles.manager'), value: 'manager' },
+  { label: t('roles.lecturer'), value: 'lecturer' },
+  { label: t('roles.company'), value: 'company' },
+])
+
+const activeChips = computed<FilterChipItem[]>(() => {
+  const list: FilterChipItem[] = []
+  if (statusFilter.value !== 'all') {
+    const isAct = statusFilter.value === 'active'
+    list.push({
+      key: 'status',
+      label: isAct ? tr('Aktiv', 'Active') : tr('Gesperrt', 'Locked / Blocked'),
+      tone: isAct ? 'mint' : 'pink',
+      icon: isAct ? 'i-lucide-check-circle' : 'i-lucide-lock',
+    })
+  }
+  if (bookingFilter.value !== 'all') {
+    const isApp = bookingFilter.value === 'approved'
+    list.push({
+      key: 'booking',
+      label: isApp ? t('directory.bookingActive') : t('directory.bookingLocked'),
+      tone: isApp ? 'mint' : 'yellow',
+      icon: 'i-lucide-calendar-check',
+    })
+  }
+  if (roleFilter.value !== 'all') {
+    list.push({
+      key: 'role',
+      label: t(`roles.${roleFilter.value}`),
+      tone: 'blue',
+      icon: 'i-lucide-shield',
+    })
+  }
+  return list
+})
+
+function resetFilters() {
+  statusFilter.value = 'all'
+  bookingFilter.value = 'all'
+  roleFilter.value = 'all'
+}
+function removeFilterChip(key: string) {
+  if (key === 'status') statusFilter.value = 'all'
+  if (key === 'booking') bookingFilter.value = 'all'
+  if (key === 'role') roleFilter.value = 'all'
+}
 
 const filteredLecturers = computed(() => {
   const q = search.value.trim().toLowerCase()
-  if (!q) return lecturers.value
-  return lecturers.value.filter(
-    (l) =>
-      l.name.toLowerCase().includes(q) ||
-      l.email.toLowerCase().includes(q) ||
-      l.headline.toLowerCase().includes(q) ||
-      l.city.toLowerCase().includes(q),
-  )
+  return lecturers.value
+    .filter((l) => {
+      const blocked = Boolean(l.isBlockedByCompany) || (l.blockedByCompanyIds?.length ?? 0) > 0
+      return statusFilter.value === 'all'
+        ? true
+        : statusFilter.value === 'active'
+          ? l.isActive && !blocked
+          : !l.isActive || blocked
+    })
+    .filter((l) =>
+      bookingFilter.value === 'all'
+        ? true
+        : bookingFilter.value === 'approved'
+          ? Boolean(l.canBookCourses)
+          : !l.canBookCourses,
+    )
+    .filter(
+      (l) => !q || [l.name, l.email, l.headline, l.city].some((v) => v.toLowerCase().includes(q)),
+    )
 })
-
 const filteredCompanies = computed(() => {
   const q = search.value.trim().toLowerCase()
-  if (!q) return companies.value
-  return companies.value.filter(
-    (c) =>
-      c.name.toLowerCase().includes(q) ||
-      c.code.toLowerCase().includes(q) ||
-      c.contactPerson.toLowerCase().includes(q) ||
-      c.contactEmail.toLowerCase().includes(q),
-  )
+  return companies.value
+    .filter((c) =>
+      statusFilter.value === 'all'
+        ? true
+        : statusFilter.value === 'active'
+          ? c.isActive !== false
+          : c.isActive === false,
+    )
+    .filter(
+      (c) =>
+        !q ||
+        [c.name, c.code, c.contactPerson, c.contactEmail].some((v) => v.toLowerCase().includes(q)),
+    )
 })
-
 const filteredUsers = computed(() => {
   const q = search.value.trim().toLowerCase()
-  if (!q) return allUsers.value
-  return allUsers.value.filter(
-    (u) =>
-      u.name.toLowerCase().includes(q) ||
-      u.email.toLowerCase().includes(q) ||
-      u.role.toLowerCase().includes(q) ||
-      (u.companyName ?? '').toLowerCase().includes(q),
-  )
+  return allUsers.value
+    .filter((u) =>
+      statusFilter.value === 'all'
+        ? true
+        : statusFilter.value === 'active'
+          ? u.isActive
+          : !u.isActive,
+    )
+    .filter((u) => roleFilter.value === 'all' || u.role === roleFilter.value)
+    .filter((u) => {
+      if (bookingFilter.value === 'all') return true
+      return (
+        (u.role === 'lecturer' || u.isLecturer) &&
+        (bookingFilter.value === 'approved' ? Boolean(u.canBookCourses) : !u.canBookCourses)
+      )
+    })
+    .filter(
+      (u) =>
+        !q ||
+        [u.name, u.email, u.role, u.companyName ?? ''].some((v) => v.toLowerCase().includes(q)),
+    )
 })
-
 const filteredFiles = computed(() => {
   const q = search.value.trim().toLowerCase()
-  if (!q) return allFiles.value
   return allFiles.value.filter(
     (f) =>
-      f.label.toLowerCase().includes(q) ||
-      f.originalName.toLowerCase().includes(q) ||
-      f.ownerName.toLowerCase().includes(q) ||
-      f.category.toLowerCase().includes(q),
+      !q ||
+      [f.label, f.originalName, f.ownerName, f.category].some((v) => v.toLowerCase().includes(q)),
   )
 })
 
@@ -167,7 +287,7 @@ async function sendUserInvite(acc: AccountUserRow) {
     })
     toast.add({
       color: 'success',
-      title: locale.value === 'en' ? 'Invite link queued.' : 'Einladungslink erstellt & gesendet.',
+      title: tr('Einladungslink erstellt & gesendet.', 'Invite link queued.'),
     })
     if (res?.inviteUrl) modalsRef.value?.openInviteLink(res.inviteUrl, acc.email)
   } catch (err) {
@@ -175,96 +295,80 @@ async function sendUserInvite(acc: AccountUserRow) {
   }
 }
 
-async function toggleUserStatus(acc: AccountUserRow) {
+async function patchActiveStatus(
+  url: string,
+  nextActive: boolean,
+  lockedTitle: string,
+  unlockedTitle: string,
+) {
   try {
-    await $fetch(`/api/users/${acc.id}/status`, {
-      method: 'PATCH',
-      body: { isActive: !acc.isActive },
-    })
-    toast.add({
-      color: 'success',
-      title: acc.isActive
-        ? locale.value === 'en'
-          ? 'Account locked.'
-          : 'Konto gesperrt.'
-        : locale.value === 'en'
-          ? 'Account unlocked.'
-          : 'Konto entsperrt.',
-    })
+    await $fetch(url, { method: 'PATCH', body: { isActive: nextActive } })
+    toast.add({ color: 'success', title: nextActive ? unlockedTitle : lockedTitle })
     await loadDirectory()
   } catch (err) {
     toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   }
 }
 
-function promptDeleteUser(acc: AccountUserRow) {
-  userToDelete.value = acc
-  deleteUserConfirmOpen.value = true
-}
+const toggleUserStatus = (acc: AccountUserRow) =>
+  patchActiveStatus(
+    `/api/users/${acc.id}/status`,
+    !acc.isActive,
+    tr('Konto gesperrt.', 'Account locked.'),
+    tr('Konto entsperrt.', 'Account unlocked.'),
+  )
+const toggleCompanyStatus = (comp: CompanyRow) =>
+  patchActiveStatus(
+    `/api/companies/${comp.id}/status`,
+    comp.isActive === false,
+    tr('Unternehmen gesperrt.', 'Company locked.'),
+    tr('Unternehmen entsperrt.', 'Company unlocked.'),
+  )
 
-async function confirmDeleteUser() {
-  if (!userToDelete.value) return
-  deletingUser.value = true
+function promptDelete(url: string, label: string, successMsg: string, adminOnly = true) {
+  Object.assign(delModal, {
+    open: true,
+    loading: false,
+    url,
+    desc: `${label} — ${t('common.confirmDeleteDesc')}`,
+    successMsg,
+    adminOnly,
+  })
+}
+const promptDeleteUser = (acc: AccountUserRow) =>
+  promptDelete(
+    `/api/users/${acc.id}`,
+    `${acc.name} (${acc.email})`,
+    tr('Konto gelöscht.', 'Account deleted.'),
+    true,
+  )
+const promptDeleteCompany = (comp: CompanyRow) =>
+  promptDelete(
+    `/api/companies/${comp.id}`,
+    `${comp.name} (${comp.code})`,
+    tr('Unternehmen gelöscht.', 'Company deleted.'),
+    true,
+  )
+const promptDeleteFile = (file: DirectoryFileRow) =>
+  promptDelete(
+    `/api/files/${file.id}`,
+    file.label || file.originalName,
+    t('profile.fileDeleted'),
+    false,
+  )
+
+async function executeDelete() {
+  if (!delModal.url || (delModal.adminOnly && !isAdmin.value)) return
+  delModal.loading = true
   try {
-    await $fetch(`/api/users/${userToDelete.value.id}`, { method: 'DELETE' })
-    toast.add({
-      color: 'success',
-      title: locale.value === 'en' ? 'Account deleted.' : 'Konto gelöscht.',
-    })
-    deleteUserConfirmOpen.value = false
-    userToDelete.value = null
+    await $fetch(delModal.url, { method: 'DELETE' })
+    toast.add({ color: 'success', title: delModal.successMsg })
+    delModal.open = false
     await loadDirectory()
   } catch (err) {
     toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   } finally {
-    deletingUser.value = false
-  }
-}
-
-async function toggleCompanyStatus(comp: CompanyRow) {
-  const currentlyActive = comp.isActive !== false
-  try {
-    await $fetch(`/api/companies/${comp.id}/status`, {
-      method: 'PATCH',
-      body: { isActive: !currentlyActive },
-    })
-    toast.add({
-      color: 'success',
-      title: currentlyActive
-        ? locale.value === 'en'
-          ? 'Company locked.'
-          : 'Unternehmen gesperrt.'
-        : locale.value === 'en'
-          ? 'Company unlocked.'
-          : 'Unternehmen entsperrt.',
-    })
-    await loadDirectory()
-  } catch (err) {
-    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
-  }
-}
-
-function promptDeleteCompany(comp: CompanyRow) {
-  companyToDelete.value = comp
-  deleteCompanyConfirmOpen.value = true
-}
-
-async function confirmDeleteCompany() {
-  if (!companyToDelete.value) return
-  deletingCompany.value = true
-  try {
-    await $fetch(`/api/companies/${companyToDelete.value.id}`, { method: 'DELETE' })
-    toast.add({
-      color: 'success',
-      title: locale.value === 'en' ? 'Company deleted.' : 'Unternehmen gelöscht.',
-    })
-    deleteCompanyConfirmOpen.value = false
-    companyToDelete.value = null
-    await loadDirectory()
-  } catch (err) {
-    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
-  } finally {
-    deletingCompany.value = false
+    delModal.loading = false
   }
 }
 
@@ -272,42 +376,16 @@ function openFilePreview(file: DirectoryFileRow) {
   previewFile.value = file
   previewOpen.value = true
 }
-
-function promptDeleteFile(file: DirectoryFileRow) {
-  fileToDelete.value = file
-  deleteFileConfirmOpen.value = true
-}
-
-async function confirmDeleteFile() {
-  if (!fileToDelete.value) return
-  deletingFile.value = true
-  try {
-    await $fetch(`/api/files/${fileToDelete.value.id}`, { method: 'DELETE' })
-    toast.add({ color: 'success', title: t('profile.fileDeleted') })
-    deleteFileConfirmOpen.value = false
-    fileToDelete.value = null
-    await loadDirectory()
-  } catch (err) {
-    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
-  } finally {
-    deletingFile.value = false
-  }
-}
-
-const LECTURER_TONES: readonly LuminoviaTone[] = ['mint', 'blue', 'lilac', 'sky', 'peach', 'yellow']
-
-function lecturerTone(index: number): LuminoviaTone {
-  return LECTURER_TONES[index % LECTURER_TONES.length] ?? 'mint'
-}
-
-function safeTone(tone: LuminoviaTone | undefined): LuminoviaTone {
-  return tone && LUMINOVIA_TONES.includes(tone) ? tone : 'blue'
-}
-
 function openLecturer(id: string) {
   selectedLecturerId.value = id
   slideoverOpen.value = true
 }
+
+const LECTURER_TONES: readonly LuminoviaTone[] = ['mint', 'blue', 'lilac', 'sky', 'peach', 'yellow']
+const lecturerTone = (index: number): LuminoviaTone =>
+  LECTURER_TONES[index % LECTURER_TONES.length] ?? 'mint'
+const safeTone = (tone: LuminoviaTone | undefined): LuminoviaTone =>
+  tone && LUMINOVIA_TONES.includes(tone) ? tone : 'blue'
 </script>
 
 <template>
@@ -318,7 +396,7 @@ function openLecturer(id: string) {
       :subtitle="t('directory.subtitle')"
       tone="lilac"
     >
-      <template v-if="isAdmin" #actions>
+      <template v-if="isManagement" #actions>
         <UButton
           color="neutral"
           variant="outline"
@@ -337,87 +415,69 @@ function openLecturer(id: string) {
       </template>
     </PageHeroBanner>
 
-    <!-- Tabs + Search -->
-    <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-      <div
-        class="inline-flex max-w-full flex-wrap items-center gap-1 rounded-full border border-[var(--lum-hairline)] bg-[var(--lum-surface)] p-1.5 shadow-xs"
-      >
+    <GlassFilterBar
+      v-model:search="search"
+      :active-count="activeChips.length"
+      :chips="activeChips"
+      @reset="resetFilters"
+      @remove-chip="removeFilterChip"
+    >
+      <template #tabs>
         <button
+          v-for="tab in directoryTabs"
+          :key="tab.key"
           type="button"
-          class="cursor-pointer rounded-full border px-4 py-2 text-xs font-semibold transition-all"
+          class="shrink-0 cursor-pointer rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-all"
           :class="
-            activeTab === 'lecturers'
-              ? 'tone-mint lum-pill-tone shadow-xs'
-              : 'border-transparent text-[var(--lum-muted)] hover:bg-[var(--lum-surface-muted)] hover:text-[var(--lum-fg)]'
+            activeTab === tab.key
+              ? `${tab.activeTone} lum-pill-tone shadow-xs`
+              : 'border-transparent text-[var(--lum-muted)] hover:bg-[var(--lum-surface-muted)]/70 hover:text-[var(--lum-fg)]'
           "
-          @click="activeTab = 'lecturers'"
+          @click="activeTab = tab.key"
         >
-          {{ t('directory.tabLecturers') }} ({{ lecturers.length }})
+          {{ tab.label }}
         </button>
-        <button
-          type="button"
-          class="cursor-pointer rounded-full border px-4 py-2 text-xs font-semibold transition-all"
-          :class="
-            activeTab === 'companies'
-              ? 'tone-blue lum-pill-tone shadow-xs'
-              : 'border-transparent text-[var(--lum-muted)] hover:bg-[var(--lum-surface-muted)] hover:text-[var(--lum-fg)]'
-          "
-          @click="activeTab = 'companies'"
-        >
-          {{ t('directory.tabCompanies') }} ({{ companies.length }})
-        </button>
-        <button
-          v-if="isAdmin"
-          type="button"
-          class="cursor-pointer rounded-full border px-4 py-2 text-xs font-semibold transition-all"
-          :class="
-            activeTab === 'users'
-              ? 'tone-lilac lum-pill-tone shadow-xs'
-              : 'border-transparent text-[var(--lum-muted)] hover:bg-[var(--lum-surface-muted)] hover:text-[var(--lum-fg)]'
-          "
-          @click="activeTab = 'users'"
-        >
-          {{ locale === 'en' ? 'Accounts' : 'Konten' }} ({{ allUsers.length }})
-        </button>
-        <button
-          v-if="isAdmin"
-          type="button"
-          class="cursor-pointer rounded-full border px-4 py-2 text-xs font-semibold transition-all"
-          :class="
-            activeTab === 'files'
-              ? 'tone-yellow lum-pill-tone shadow-xs'
-              : 'border-transparent text-[var(--lum-muted)] hover:bg-[var(--lum-surface-muted)] hover:text-[var(--lum-fg)]'
-          "
-          @click="activeTab = 'files'"
-        >
-          {{ t('directory.tabFiles') }} ({{ allFiles.length }})
-        </button>
-      </div>
+      </template>
 
-      <UInput
-        v-model="search"
-        icon="i-lucide-search"
-        :placeholder="t('common.search')"
-        class="w-full sm:max-w-xs"
-      />
-    </div>
+      <template #filters>
+        <UFormField :label="t('common.status')">
+          <USelect
+            v-model="statusFilter"
+            :items="statusSelectItems"
+            value-key="value"
+            size="sm"
+            class="w-full"
+          />
+        </UFormField>
+        <UFormField
+          v-if="activeTab === 'lecturers' || activeTab === 'users'"
+          :label="t('directory.canBookCourses')"
+        >
+          <USelect
+            v-model="bookingFilter"
+            :items="bookingSelectItems"
+            value-key="value"
+            size="sm"
+            class="w-full"
+          />
+        </UFormField>
+        <UFormField v-if="activeTab === 'users'" :label="tr('Rolle', 'Role')">
+          <USelect
+            v-model="roleFilter"
+            :items="roleSelectItems"
+            value-key="value"
+            size="sm"
+            class="w-full"
+          />
+        </UFormField>
+      </template>
+    </GlassFilterBar>
 
     <!-- Lecturers Bento Grid -->
     <template v-if="activeTab === 'lecturers'">
       <div v-if="loading" class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
         <div v-for="n in 6" :key="n" class="tone-slate surface-bento space-y-4 rounded-3xl p-5">
-          <div class="flex items-center gap-3">
-            <div class="shimmer-bar size-12 shrink-0 rounded-full" />
-            <div class="flex-1 space-y-2">
-              <div class="shimmer-bar h-4 w-2/3 rounded-full" />
-              <div class="shimmer-bar h-3 w-1/2 rounded-full" />
-            </div>
-          </div>
-          <div class="shimmer-bar h-12 rounded-2xl" />
-          <div class="grid grid-cols-2 gap-2">
-            <div class="shimmer-bar h-12 rounded-2xl" />
-            <div class="shimmer-bar h-12 rounded-2xl" />
-          </div>
+          <div class="shimmer-bar h-24 rounded-2xl" />
         </div>
       </div>
 
@@ -475,9 +535,8 @@ function openLecturer(id: string) {
                 size="sm"
                 icon="i-lucide-lock"
                 class="shrink-0 rounded-full"
+                >{{ tr('Gesperrt', 'Locked') }}</UBadge
               >
-                {{ locale === 'en' ? 'Locked' : 'Gesperrt' }}
-              </UBadge>
               <UBadge
                 v-else-if="lec.isBlockedByCompany || (lec.blockedByCompanyIds?.length ?? 0) > 0"
                 color="error"
@@ -487,9 +546,9 @@ function openLecturer(id: string) {
                 class="shrink-0 rounded-full"
               >
                 {{ t('directory.blockedBadge') }}
-                <span v-if="isAdmin && lec.blockedByCompanyIds">
-                  ({{ lec.blockedByCompanyIds.length }})
-                </span>
+                <span v-if="isManagement && lec.blockedByCompanyIds"
+                  >({{ lec.blockedByCompanyIds.length }})</span
+                >
               </UBadge>
               <UBadge
                 v-else
@@ -497,8 +556,31 @@ function openLecturer(id: string) {
                 variant="subtle"
                 size="sm"
                 class="shrink-0 rounded-full"
+                >{{ tr('Aktiv', 'Active') }}</UBadge
               >
-                {{ locale === 'en' ? 'Active' : 'Aktiv' }}
+            </div>
+
+            <div class="flex flex-wrap items-center gap-1.5">
+              <UBadge
+                v-if="lec.role && lec.role !== 'lecturer'"
+                color="primary"
+                variant="subtle"
+                size="xs"
+                icon="i-lucide-graduation-cap"
+                class="rounded-full"
+              >
+                {{ tr('Dual-Account (Dozent)', 'Dual Role (Lecturer)') }}
+              </UBadge>
+              <UBadge
+                :color="lec.canBookCourses ? 'success' : 'warning'"
+                variant="subtle"
+                size="xs"
+                :icon="lec.canBookCourses ? 'i-lucide-calendar-check' : 'i-lucide-clock'"
+                class="rounded-full"
+              >
+                {{
+                  lec.canBookCourses ? t('directory.bookingActive') : t('directory.bookingLocked')
+                }}
               </UBadge>
             </div>
 
@@ -522,14 +604,14 @@ function openLecturer(id: string) {
                 class="text-[10px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
               >
                 {{ t('directory.ratingsHeading') }}
-                <span v-if="lec.ratingCount > 0" class="font-mono-num ml-1 opacity-80">
-                  ({{ lec.ratingCount }})
-                </span>
+                <span v-if="lec.ratingCount > 0" class="font-mono-num ml-1 opacity-80"
+                  >({{ lec.ratingCount }})</span
+                >
               </div>
               <StarRatingInput :model-value="lec.avgRating ?? 0" readonly size="sm" />
             </div>
 
-            <div class="grid gap-2" :class="isAdmin ? 'grid-cols-2' : 'grid-cols-1'">
+            <div class="grid gap-2" :class="isManagement ? 'grid-cols-2' : 'grid-cols-1'">
               <div class="lum-subtile rounded-2xl p-2.5">
                 <div
                   class="text-[10px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
@@ -540,7 +622,7 @@ function openLecturer(id: string) {
                   {{ lec.assignedCoursesCount }}
                 </div>
               </div>
-              <div v-if="isAdmin" class="lum-subtile rounded-2xl p-2.5">
+              <div v-if="isManagement" class="lum-subtile rounded-2xl p-2.5">
                 <div
                   class="text-[10px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
                 >
@@ -563,14 +645,8 @@ function openLecturer(id: string) {
     <!-- Companies Bento Grid -->
     <template v-else-if="activeTab === 'companies'">
       <div v-if="loading" class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-        <div v-for="n in 3" :key="n" class="tone-slate surface-bento space-y-4 rounded-3xl p-5">
-          <div class="flex items-center gap-3">
-            <div class="shimmer-bar size-12 shrink-0 rounded-full" />
-            <div class="flex-1 space-y-2">
-              <div class="shimmer-bar h-4 w-2/3 rounded-full" />
-              <div class="shimmer-bar h-3 w-1/3 rounded-full" />
-            </div>
-          </div>
+        <div v-for="n in 3" :key="n" class="tone-slate surface-bento rounded-3xl p-5">
+          <div class="shimmer-bar h-20 rounded-2xl" />
         </div>
       </div>
 
@@ -632,7 +708,7 @@ function openLecturer(id: string) {
                 icon="i-lucide-lock"
                 class="rounded-full"
               >
-                {{ locale === 'en' ? 'Locked' : 'Gesperrt' }}
+                {{ tr('Gesperrt', 'Locked') }}
               </UBadge>
             </div>
           </div>
@@ -704,11 +780,11 @@ function openLecturer(id: string) {
             >
               {{ t('directory.defaultCredentials') }}
             </UBadge>
-            <UBadge v-else color="neutral" variant="subtle" size="sm" class="rounded-full">
-              {{ locale === 'en' ? 'Per-course access' : 'Zugangsdaten pro Kurs' }}
-            </UBadge>
+            <UBadge v-else color="neutral" variant="subtle" size="sm" class="rounded-full">{{
+              tr('Zugangsdaten pro Kurs', 'Per-course access')
+            }}</UBadge>
 
-            <div v-if="isAdmin" class="flex items-center gap-1.5">
+            <div v-if="isManagement" class="flex items-center gap-1.5">
               <UButton
                 :color="comp.isActive === false ? 'success' : 'warning'"
                 variant="soft"
@@ -716,13 +792,7 @@ function openLecturer(id: string) {
                 :icon="comp.isActive === false ? 'i-lucide-lock-open' : 'i-lucide-lock'"
                 class="rounded-full"
                 :aria-label="
-                  comp.isActive === false
-                    ? locale === 'en'
-                      ? 'Unlock'
-                      : 'Entsperren'
-                    : locale === 'en'
-                      ? 'Lock'
-                      : 'Sperren'
+                  comp.isActive === false ? tr('Entsperren', 'Unlock') : tr('Sperren', 'Lock')
                 "
                 @click="toggleCompanyStatus(comp)"
               />
@@ -736,6 +806,7 @@ function openLecturer(id: string) {
                 @click="modalsRef?.openEditCompany(comp)"
               />
               <UButton
+                v-if="isAdmin"
                 color="error"
                 variant="soft"
                 size="xs"
@@ -750,8 +821,8 @@ function openLecturer(id: string) {
       </div>
     </template>
 
-    <!-- Admin Accounts Tab -->
-    <template v-else-if="activeTab === 'users' && isAdmin">
+    <!-- Management Accounts Tab -->
+    <template v-else-if="activeTab === 'users' && isManagement">
       <DirectoryAccountsGrid
         :users="filteredUsers"
         :loading="loading"
@@ -763,8 +834,8 @@ function openLecturer(id: string) {
       />
     </template>
 
-    <!-- Admin All Files Bento Grid -->
-    <template v-else-if="activeTab === 'files' && isAdmin">
+    <!-- Management All Files Bento Grid -->
+    <template v-else-if="activeTab === 'files' && isManagement">
       <DirectoryFilesGrid
         :files="filteredFiles"
         :loading="loading"
@@ -777,42 +848,12 @@ function openLecturer(id: string) {
     <FilePreviewModal v-model:open="previewOpen" :file="previewFile" />
 
     <ConfirmActionModal
-      v-model:open="deleteFileConfirmOpen"
+      v-model:open="delModal.open"
       :title="t('common.confirmDeleteTitle')"
-      :description="
-        fileToDelete
-          ? `${fileToDelete.label || fileToDelete.originalName} — ${t('common.confirmDeleteDesc')}`
-          : t('common.confirmDeleteDesc')
-      "
+      :description="delModal.desc"
       danger
-      :loading="deletingFile"
-      @confirm="confirmDeleteFile"
-    />
-
-    <ConfirmActionModal
-      v-model:open="deleteUserConfirmOpen"
-      :title="t('common.confirmDeleteTitle')"
-      :description="
-        userToDelete
-          ? `${userToDelete.name} (${userToDelete.email}) — ${t('common.confirmDeleteDesc')}`
-          : t('common.confirmDeleteDesc')
-      "
-      danger
-      :loading="deletingUser"
-      @confirm="confirmDeleteUser"
-    />
-
-    <ConfirmActionModal
-      v-model:open="deleteCompanyConfirmOpen"
-      :title="t('common.confirmDeleteTitle')"
-      :description="
-        companyToDelete
-          ? `${companyToDelete.name} (${companyToDelete.code}) — ${t('common.confirmDeleteDesc')}`
-          : t('common.confirmDeleteDesc')
-      "
-      danger
-      :loading="deletingCompany"
-      @confirm="confirmDeleteCompany"
+      :loading="delModal.loading"
+      @confirm="executeDelete"
     />
 
     <LecturerDirectorySlideover

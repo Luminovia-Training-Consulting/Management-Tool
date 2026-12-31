@@ -8,6 +8,8 @@ declare module '#auth-utils' {
     role: UserRole
     companyId: string | null
     sessionVersion: number
+    isLecturer?: boolean
+    canBookCourses?: boolean
     bio?: string
     avatarFileId?: string | null
   }

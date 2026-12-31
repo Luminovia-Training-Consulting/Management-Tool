@@ -7,31 +7,40 @@ export const loginSchema = z.object({
 })
 export type LoginInput = z.infer<typeof loginSchema>
 
-export const createUserSchema = z.object({
-  email: z.string().trim().email('Please enter a valid email address'),
-  name: z.string().trim().min(2).max(120),
-  role: userRoleSchema,
-  password: z
-    .string()
-    .min(8, 'Das Passwort muss mindestens 8 Zeichen lang sein')
-    .max(200)
-    .optional(),
-  sendInvite: z.boolean().optional(),
-  useDefaultPassword: z.boolean().optional(),
-  companyId: z.string().trim().min(1).nullable().optional(),
-  bio: z.string().trim().max(1000).optional(),
-  headline: z.string().trim().max(200).optional(),
-  phone: z.string().trim().max(60).optional(),
-  payoutMode: payoutModeSchema.optional(),
-  payoutValue: z.number().int().min(0).optional(),
-})
-export type CreateUserInput = z.infer<typeof createUserSchema>
+export const createUserSchema = z
+  .object({
+    email: z.string().trim().email('Please enter a valid email address'),
+    name: z.string().trim().min(2).max(120),
+    role: userRoleSchema,
+    password: z
+      .string()
+      .min(8, 'Das Passwort muss mindestens 8 Zeichen lang sein')
+      .max(200)
+      .optional(),
+    sendInvite: z.boolean().optional(),
+    useDefaultPassword: z.boolean().optional(),
+    companyId: z.string().trim().min(1).nullable().optional(),
+    isLecturer: z.boolean().optional(),
+    canBookCourses: z.boolean().optional(),
+    bio: z.string().trim().max(1000).optional(),
+    headline: z.string().trim().max(200).optional(),
+    phone: z.string().trim().max(60).optional(),
+    payoutMode: payoutModeSchema.optional(),
+    payoutValue: z.number().int().min(0).optional(),
+  })
+  .transform((data) => ({
+    ...data,
+    sendInvite: data.sendInvite ?? !data.password,
+  }))
+export type CreateUserInput = z.input<typeof createUserSchema>
 
 export const updateAdminUserSchema = z.object({
   email: z.string().trim().email('Please enter a valid email address').optional(),
   name: z.string().trim().min(2).max(120).optional(),
   role: userRoleSchema.optional(),
   companyId: z.string().trim().min(1).nullable().optional(),
+  isLecturer: z.boolean().optional(),
+  canBookCourses: z.boolean().optional(),
   bio: z.string().trim().max(1000).optional(),
   password: z.string().min(8, 'Password must be at least 8 characters').max(200).optional(),
 })
@@ -57,12 +66,14 @@ export const updateLecturerProfileSchema = z.object({
   phone: z.string().trim().max(60).default(''),
   city: z.string().trim().max(120).default(''),
   website: z.string().trim().max(300).default(''),
+  canBookCourses: z.boolean().optional(),
 })
 export type UpdateLecturerProfileInput = z.infer<typeof updateLecturerProfileSchema>
 
 export const updateLecturerPayoutSchema = z.object({
   payoutMode: payoutModeSchema,
   payoutValue: z.number().int().min(0).max(100_000_000),
+  canBookCourses: z.boolean().optional(),
 })
 export type UpdateLecturerPayoutInput = z.infer<typeof updateLecturerPayoutSchema>
 

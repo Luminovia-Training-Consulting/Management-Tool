@@ -4,6 +4,7 @@ import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import { companies, companyLecturerBlocks, courses, files, invoices, users } from '../db/schema'
 import type { FileRow } from '../db/schema'
+import { isManagementRole } from '../../shared/schemas/common'
 import type { FileCategory } from '../../shared/schemas/common'
 import type { UpdateFileMetadataInput } from '../../shared/schemas/files'
 import { nowUtcIso } from '../../shared/utils/dates'
@@ -75,14 +76,22 @@ export function areCoursesEquivalent(
   )
 }
 
+function canActorDeleteFile(actor: SessionActor, row: FileRow): boolean {
+  if (actor.role === 'admin') return true
+  if (row.ownerUserId === actor.id) return true
+  if (actor.role === 'manager' && row.category === 'material') return true
+  return false
+}
+
 function canActorViewFile(
   actor: SessionActor,
   row: FileRow,
   ownerRole: string | undefined,
+  ownerIsLecturer: boolean | undefined,
   fileCourse: CourseRef | undefined,
   lecturerContext?: { blockedCompanyIds: Set<string>; takenCourses: CourseRef[] },
 ): boolean {
-  if (actor.role === 'admin') return true
+  if (isManagementRole(actor.role)) return true
   if (row.category === 'avatar') return true
 
   if (actor.role === 'lecturer') {
@@ -97,7 +106,7 @@ function canActorViewFile(
   // Company role: NEVER invoices, NEVER material of other companies
   if (row.category === 'invoice') return false
   if (row.category === 'cv' || row.category === 'qualification') {
-    return ownerRole === 'lecturer'
+    return ownerRole === 'lecturer' || Boolean(ownerIsLecturer)
   }
   if (row.category === 'material') {
     if (!actor.companyId) return false
@@ -133,7 +142,7 @@ function mapFileDto(
     storedName: row.storedName,
     mimeType: row.mimeType,
     sizeBytes: row.sizeBytes,
-    canDelete: actor.role === 'admin' || row.ownerUserId === actor.id,
+    canDelete: canActorDeleteFile(actor, row),
     createdAt: row.createdAt,
   }
 }
@@ -150,6 +159,7 @@ export function listFiles(
         id: users.id,
         name: users.name,
         role: users.role,
+        isLecturer: users.isLecturer,
         avatarFileId: users.avatarFileId,
       })
       .from(users)
@@ -211,7 +221,14 @@ export function listFiles(
         }
       }
       const owner = userMap.get(row.ownerUserId)
-      return canActorViewFile(actor, row, owner?.role, fileCourse, lecturerContext)
+      return canActorViewFile(
+        actor,
+        row,
+        owner?.role,
+        owner?.isLecturer,
+        fileCourse,
+        lecturerContext,
+      )
     })
     .map((row) => {
       const course = row.courseId ? courseMap.get(row.courseId) : undefined
@@ -238,7 +255,13 @@ export function getFileRecordById(
     throw new DaoError(404, 'FILE_NOT_FOUND', 'File not found')
   }
   const owner = db
-    .select({ id: users.id, name: users.name, role: users.role, avatarFileId: users.avatarFileId })
+    .select({
+      id: users.id,
+      name: users.name,
+      role: users.role,
+      isLecturer: users.isLecturer,
+      avatarFileId: users.avatarFileId,
+    })
     .from(users)
     .where(eq(users.id, row.ownerUserId))
     .get()
@@ -290,7 +313,7 @@ export function getFileRecordById(
         }
       : undefined
 
-  if (!canActorViewFile(actor, row, owner?.role, fileCourse, lecturerContext)) {
+  if (!canActorViewFile(actor, row, owner?.role, owner?.isLecturer, fileCourse, lecturerContext)) {
     throw new DaoError(403, 'FORBIDDEN', 'You do not have permission to access this file')
   }
 
@@ -326,7 +349,8 @@ export function createFileRecord(
     )
   }
 
-  const ownerUserId = actor.role === 'admin' && input.ownerUserId ? input.ownerUserId : actor.id
+  const isMgmt = isManagementRole(actor.role)
+  const ownerUserId = isMgmt && input.ownerUserId ? input.ownerUserId : actor.id
 
   return db.transaction(
     (tx) => {
@@ -473,7 +497,7 @@ export function updateFileRecord(
       if (!existing) {
         throw new DaoError(404, 'FILE_NOT_FOUND', 'File not found')
       }
-      if (actor.role !== 'admin' && existing.ownerUserId !== actor.id) {
+      if (!canActorDeleteFile(actor, existing)) {
         throw new DaoError(403, 'FORBIDDEN', 'You can only update your own files')
       }
 
@@ -598,7 +622,7 @@ export function deleteFileRecord(
       if (!existing) {
         throw new DaoError(404, 'FILE_NOT_FOUND', 'File not found')
       }
-      if (actor.role !== 'admin' && existing.ownerUserId !== actor.id) {
+      if (!canActorDeleteFile(actor, existing)) {
         throw new DaoError(403, 'FORBIDDEN', 'You can only delete your own files')
       }
 

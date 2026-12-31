@@ -2,12 +2,12 @@ import { randomBytes } from 'node:crypto'
 import { createUserSchema } from '../../../shared/schemas/auth'
 import { getDefaultOnboardingPassword } from '../../dao/settings.dao'
 import { createUser, enqueueInviteEmail } from '../../dao/users.dao'
-import { handleApiError, parseWithSchema, requireAdminActor } from '../../utils/api'
+import { handleApiError, parseWithSchema, requireManagementActor } from '../../utils/api'
 import { issueInviteToken } from '../../utils/invite-tokens'
 
 export default defineEventHandler(async (event) => {
   try {
-    const actor = await requireAdminActor(event)
+    const actor = await requireManagementActor(event)
     const rawBody = await readBody(event).catch(() => undefined)
     const input = parseWithSchema(createUserSchema, rawBody)
 

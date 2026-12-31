@@ -54,9 +54,37 @@ export const importCourseItemSchema = z.object({
   courseCode: z.string().trim().max(40).optional(),
   title: z.string().trim().min(2).max(200),
   description: z.string().trim().min(1).max(8000),
-  companyCode: z.string().trim().max(40).optional(),
+  className: z.string().trim().max(120).default(''),
+  labels: z.array(z.string().trim().min(1).max(60)).max(20).default([]),
+  companyCode: z
+    .string()
+    .trim()
+    .max(40)
+    .nullable()
+    .optional()
+    .transform((v) => v ?? undefined),
+  companyName: z
+    .string()
+    .trim()
+    .max(160)
+    .nullable()
+    .optional()
+    .transform((v) => v ?? undefined),
   companyId: z.string().trim().min(1).nullable().optional(),
-  lecturerEmail: z.string().trim().email().optional(),
+  lecturerEmail: z
+    .string()
+    .trim()
+    .email()
+    .nullable()
+    .optional()
+    .transform((v) => v ?? undefined),
+  lecturerName: z
+    .string()
+    .trim()
+    .max(160)
+    .nullable()
+    .optional()
+    .transform((v) => v ?? undefined),
   lecturerId: z.string().trim().min(1).nullable().optional(),
   requiresExam: z.boolean().default(false),
   requiresCertification: z.boolean().default(false),
@@ -95,6 +123,7 @@ export const executeImportRequestSchema = z.object({
   items: z.array(executeImportItemSchema).min(1).max(500),
 })
 export type ExecuteImportRequest = z.infer<typeof executeImportRequestSchema>
+export type ExecuteImportRequestInput = z.input<typeof executeImportRequestSchema>
 
 export const SAMPLE_COURSE_IMPORT_JSON = {
   schemaVersion: IMPORT_EXPORT_SCHEMA_VERSION,

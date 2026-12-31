@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { LUMINOVIA_TONES, type LuminoviaTone } from '#shared/schemas/common'
 import {
   COMPANY_DELETE_MIN_DAYS_BEFORE,
   LECTURER_CANCEL_MIN_DAYS_BEFORE,
@@ -11,11 +12,10 @@ import type { PreviewableFile } from '~/components/molecules/FilePreviewModal.vu
 import { extractApiErrorCode, formatApiError } from '~/utils/error'
 
 const open = defineModel<boolean>('open', { default: false })
-
-const props = defineProps<{
-  course: CourseItem | null
-}>()
-
+const props = withDefaults(
+  defineProps<{ course: CourseItem | null; labelTones?: Record<string, LuminoviaTone> }>(),
+  { labelTones: () => ({}) },
+)
 const emit = defineEmits<{
   updated: [course: CourseItem]
   deleted: [id: string]
@@ -24,54 +24,63 @@ const emit = defineEmits<{
 }>()
 
 const { locale, t } = useLocale()
-const { user, isAdmin, isCompany, isLecturer } = useAuthSession()
+const {
+  user,
+  isAdmin,
+  isManager,
+  isManagement,
+  isCompany,
+  isLecturer,
+  isDualLecturer,
+  canBookCourses,
+} = useAuthSession()
 const toast = useToast()
+const tr = (de: string, en: string) => (locale.value === 'en' ? en : de)
 
-const confirmTerms = ref(false)
-const actionError = ref<string | null>(null)
-const claiming = ref(false)
-const savingTemplate = ref(false)
-const deleting = ref(false)
-const deleteConfirmOpen = ref(false)
-
-const cancelOpen = ref(false)
-const cancelReason = ref('')
-const cancelling = ref(false)
-
-const rejectOpen = ref(false)
-const rejectReason = ref('')
-const rejectBlockLecturer = ref(false)
-const rejecting = ref(false)
-
-const completing = ref(false)
-
-const ratingOpen = ref(false)
-const ratingStars = ref(5)
-const ratingComment = ref('')
-const savingRating = ref(false)
-
-const previewOpen = ref(false)
-const previewFile = ref<PreviewableFile | null>(null)
+const ui = reactive({
+  confirmTerms: false,
+  actionError: null as string | null,
+  claiming: false,
+  savingTemplate: false,
+  deleting: false,
+  deleteConfirmOpen: false,
+  cancelOpen: false,
+  cancelReason: '',
+  cancelling: false,
+  rejectOpen: false,
+  rejectReason: '',
+  rejectBlockLecturer: false,
+  rejecting: false,
+  completing: false,
+  ratingOpen: false,
+  ratingStars: 5,
+  ratingComment: '',
+  savingRating: false,
+  previewOpen: false,
+  previewFile: null as PreviewableFile | null,
+})
 
 function openMaterialPreview(file: PreviewableFile) {
-  previewFile.value = file
-  previewOpen.value = true
+  ui.previewFile = file
+  ui.previewOpen = true
 }
 
 watch(
   () => [open.value, props.course?.id],
   () => {
-    confirmTerms.value = false
-    actionError.value = null
-    cancelOpen.value = false
-    cancelReason.value = ''
-    rejectOpen.value = false
-    rejectReason.value = ''
-    rejectBlockLecturer.value = false
-    completing.value = false
-    ratingOpen.value = false
-    ratingStars.value = 5
-    ratingComment.value = ''
+    Object.assign(ui, {
+      confirmTerms: false,
+      actionError: null,
+      cancelOpen: false,
+      cancelReason: '',
+      rejectOpen: false,
+      rejectReason: '',
+      rejectBlockLecturer: false,
+      completing: false,
+      ratingOpen: false,
+      ratingStars: 5,
+      ratingComment: '',
+    })
   },
 )
 
@@ -79,25 +88,29 @@ const isOwnCompanyCourse = computed(
   () =>
     isCompany.value && Boolean(props.course && props.course.companyId === user.value?.companyId),
 )
+const canManageCourse = computed(() => isManagement.value || isOwnCompanyCourse.value)
+const canDeleteCourse = computed(() => {
+  if (!props.course) return false
+  if (isAdmin.value) return true
+  if (isManager.value) return props.course.status === 'draft'
+  return isOwnCompanyCourse.value
+})
 
-const canManageCourse = computed(() => isAdmin.value || isOwnCompanyCourse.value)
-
+const canActAsLecturer = computed(() => isLecturer.value || isDualLecturer.value)
 const isOpenJobForLecturer = computed(
   () =>
-    isLecturer.value &&
+    canActAsLecturer.value &&
     Boolean(props.course && props.course.status === 'published' && !props.course.lecturerId),
 )
-
 const isOwnAssignedCourseForLecturer = computed(
   () =>
-    isLecturer.value &&
+    canActAsLecturer.value &&
     Boolean(
       props.course &&
       props.course.lecturerId === user.value?.id &&
       props.course.status === 'assigned',
     ),
 )
-
 const canMarkCompleted = computed(() =>
   Boolean(
     props.course &&
@@ -105,17 +118,15 @@ const canMarkCompleted = computed(() =>
     (isOwnAssignedCourseForLecturer.value || canManageCourse.value),
   ),
 )
-
 const canCreateCourseInvoice = computed(
   () =>
-    isLecturer.value &&
+    canActAsLecturer.value &&
     Boolean(
       props.course &&
       props.course.lecturerId === user.value?.id &&
       (props.course.status === 'assigned' || props.course.status === 'completed'),
     ),
 )
-
 const canRateCourseLecturer = computed(
   () =>
     canManageCourse.value &&
@@ -126,27 +137,60 @@ const canRateCourseLecturer = computed(
     ),
 )
 
-const daysUntilStart = computed(() => {
-  if (!props.course) return 0
-  return daysBetweenBerlinDates(formatBerlinDate(), props.course.firstStartDate)
-})
+const daysUntilStart = computed(() =>
+  props.course ? daysBetweenBerlinDates(formatBerlinDate(), props.course.firstStartDate) : 0,
+)
+const deleteConfirmDesc = computed(() =>
+  isCompany.value && props.course && props.course.status !== 'draft'
+    ? `${t('courses.companyDeleteHint')} (${daysUntilStart.value} / ${COMPANY_DELETE_MIN_DAYS_BEFORE} ${tr('Tage', 'days')})`
+    : t('common.confirmDeleteDesc'),
+)
 
 const safeMeetingUrl = computed<string | null>(() => {
   const raw = props.course?.meetingLink?.trim()
   if (!raw) return null
   try {
     const parsed = new URL(raw)
-    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') return parsed.toString()
-    return null
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.toString() : null
   } catch {
     return null
   }
 })
 
+function resolveLabelTone(label: string): LuminoviaTone {
+  const mapped = props.labelTones[label] ?? props.labelTones[label.toLowerCase()]
+  if (mapped && LUMINOVIA_TONES.includes(mapped)) return mapped
+  let h = 0
+  for (let i = 0; i < label.length; i += 1) h = (h * 31 + label.charCodeAt(i)) >>> 0
+  return LUMINOVIA_TONES[h % LUMINOVIA_TONES.length] ?? 'blue'
+}
+
+const resolvedPlatformSharePercent = computed<number | null>(() => {
+  const c = props.course
+  if (!c) return null
+  if (typeof c.platformSharePercent === 'number' && Number.isFinite(c.platformSharePercent)) {
+    return Math.round(c.platformSharePercent)
+  }
+  if (
+    typeof c.companyPriceCents === 'number' &&
+    c.companyPriceCents > 0 &&
+    typeof c.marginCents === 'number'
+  ) {
+    return Math.round((c.marginCents / c.companyPriceCents) * 100)
+  }
+  return null
+})
+
+function reportError(err: unknown) {
+  const msg = formatApiError(err, locale.value)
+  ui.actionError = msg
+  toast.add({ color: 'error', title: msg })
+}
+
 async function handleClaim() {
-  if (!props.course || !confirmTerms.value) return
-  actionError.value = null
-  claiming.value = true
+  if (!props.course || !ui.confirmTerms || !canBookCourses.value) return
+  ui.actionError = null
+  ui.claiming = true
   try {
     const updated = await $fetch<CourseItem>(`/api/courses/${props.course.id}/claim`, {
       method: 'POST',
@@ -156,127 +200,110 @@ async function handleClaim() {
     emit('updated', updated)
     open.value = false
   } catch (err) {
-    const code = extractApiErrorCode(err)
+    const isOverlap = extractApiErrorCode(err) === 'CALENDAR_OVERLAP'
     const msg = formatApiError(err, locale.value)
-    actionError.value = msg
+    ui.actionError = msg
     toast.add({
       color: 'error',
-      title:
-        code === 'CALENDAR_OVERLAP'
-          ? locale.value === 'en'
-            ? 'Calendar overlap'
-            : 'Terminüberschneidung'
-          : locale.value === 'en'
-            ? 'Could not claim course'
-            : 'Kurs konnte nicht übernommen werden',
+      title: isOverlap
+        ? tr('Terminüberschneidung', 'Calendar overlap')
+        : tr('Kurs konnte nicht übernommen werden', 'Could not claim course'),
       description: msg,
     })
   } finally {
-    claiming.value = false
+    ui.claiming = false
   }
 }
 
 async function handleCancelByLecturer() {
   if (!props.course) return
-  actionError.value = null
-  cancelling.value = true
+  ui.actionError = null
+  ui.cancelling = true
   try {
     const updated = await $fetch<CourseItem>(`/api/courses/${props.course.id}/cancel`, {
       method: 'POST',
-      body: { reason: cancelReason.value.trim() },
+      body: { reason: ui.cancelReason.valueOf().trim() },
     })
     toast.add({
       color: 'success',
-      title:
-        locale.value === 'en'
-          ? 'Course cancelled and returned to the Job Board.'
-          : 'Kurs wurde abgesagt und wieder in der Stellenbörse veröffentlicht.',
+      title: tr(
+        'Kurs wurde abgesagt und wieder in der Stellenbörse veröffentlicht.',
+        'Course cancelled and returned to the Job Board.',
+      ),
     })
     emit('updated', updated)
     open.value = false
   } catch (err) {
-    const msg = formatApiError(err, locale.value)
-    actionError.value = msg
-    toast.add({ color: 'error', title: msg })
+    reportError(err)
   } finally {
-    cancelling.value = false
+    ui.cancelling = false
   }
 }
 
 async function handleRejectLecturer() {
   if (!props.course) return
-  actionError.value = null
-  rejecting.value = true
+  ui.actionError = null
+  ui.rejecting = true
   try {
     const updated = await $fetch<CourseItem>(`/api/courses/${props.course.id}/reject-lecturer`, {
       method: 'POST',
-      body: { reason: rejectReason.value.trim(), blockLecturer: rejectBlockLecturer.value },
+      body: { reason: ui.rejectReason.trim(), blockLecturer: ui.rejectBlockLecturer },
     })
     toast.add({
       color: 'success',
-      title: rejectBlockLecturer.value
-        ? locale.value === 'en'
-          ? 'Lecturer rejected and blocked for this company.'
-          : 'Dozent abgelehnt und für dieses Unternehmen gesperrt.'
-        : locale.value === 'en'
-          ? 'Lecturer removed from course.'
-          : 'Dozent wurde vom Kurs entfernt.',
+      title: ui.rejectBlockLecturer
+        ? tr(
+            'Dozent abgelehnt und für dieses Unternehmen gesperrt.',
+            'Lecturer rejected and blocked for this company.',
+          )
+        : tr('Dozent wurde vom Kurs entfernt.', 'Lecturer removed from course.'),
     })
     emit('updated', updated)
-    rejectOpen.value = false
+    ui.rejectOpen = false
   } catch (err) {
-    const msg = formatApiError(err, locale.value)
-    actionError.value = msg
-    toast.add({ color: 'error', title: msg })
+    reportError(err)
   } finally {
-    rejecting.value = false
+    ui.rejecting = false
   }
 }
 
 async function handleSaveTemplate() {
   if (!props.course) return
-  actionError.value = null
-  savingTemplate.value = true
+  ui.actionError = null
+  ui.savingTemplate = true
   try {
     await $fetch(`/api/courses/${props.course.id}/save-template`, { method: 'POST' })
     toast.add({ color: 'success', title: t('courses.savedAsTemplate') })
     emit('templateSaved')
   } catch (err) {
-    const msg = formatApiError(err, locale.value)
-    actionError.value = msg
-    toast.add({ color: 'error', title: msg })
+    reportError(err)
   } finally {
-    savingTemplate.value = false
+    ui.savingTemplate = false
   }
 }
 
 async function handleDelete() {
   if (!props.course) return
-  actionError.value = null
-  deleting.value = true
+  ui.actionError = null
+  ui.deleting = true
   try {
     await $fetch(`/api/courses/${props.course.id}`, { method: 'DELETE' })
-    toast.add({
-      color: 'success',
-      title: locale.value === 'en' ? 'Course deleted.' : 'Kurs gelöscht.',
-    })
-    deleteConfirmOpen.value = false
+    toast.add({ color: 'success', title: tr('Kurs gelöscht.', 'Course deleted.') })
+    ui.deleteConfirmOpen = false
     open.value = false
     emit('deleted', props.course.id)
   } catch (err) {
-    const msg = formatApiError(err, locale.value)
-    deleteConfirmOpen.value = false
-    actionError.value = msg
-    toast.add({ color: 'error', title: msg })
+    ui.deleteConfirmOpen = false
+    reportError(err)
   } finally {
-    deleting.value = false
+    ui.deleting = false
   }
 }
 
 async function handleMarkCompleted() {
   if (!props.course) return
-  actionError.value = null
-  completing.value = true
+  ui.actionError = null
+  ui.completing = true
   try {
     const updated = await $fetch<CourseItem>(`/api/courses/${props.course.id}/complete`, {
       method: 'POST',
@@ -285,41 +312,34 @@ async function handleMarkCompleted() {
     emit('updated', updated)
     open.value = false
   } catch (err) {
-    const msg = formatApiError(err, locale.value)
-    actionError.value = msg
-    toast.add({ color: 'error', title: msg })
+    reportError(err)
   } finally {
-    completing.value = false
+    ui.completing = false
   }
 }
 
 async function handleSubmitCourseRating() {
-  if (!props.course?.lecturerId || !ratingComment.value.trim()) return
-  actionError.value = null
-  savingRating.value = true
+  if (!props.course?.lecturerId || !ui.ratingComment.trim()) return
+  ui.actionError = null
+  ui.savingRating = true
   try {
     await $fetch('/api/ratings', {
       method: 'POST',
       body: {
         lecturerId: props.course.lecturerId,
         courseId: props.course.id,
-        stars: ratingStars.value,
-        comment: ratingComment.value.trim(),
+        stars: ui.ratingStars,
+        comment: ui.ratingComment.trim(),
       },
     })
-    toast.add({
-      color: 'success',
-      title: locale.value === 'en' ? 'Rating saved.' : 'Bewertung gespeichert.',
-    })
-    ratingStars.value = 5
-    ratingComment.value = ''
-    ratingOpen.value = false
+    toast.add({ color: 'success', title: tr('Bewertung gespeichert.', 'Rating saved.') })
+    ui.ratingStars = 5
+    ui.ratingComment = ''
+    ui.ratingOpen = false
   } catch (err) {
-    const msg = formatApiError(err, locale.value)
-    actionError.value = msg
-    toast.add({ color: 'error', title: msg })
+    reportError(err)
   } finally {
-    savingRating.value = false
+    ui.savingRating = false
   }
 }
 </script>
@@ -334,11 +354,11 @@ async function handleSubmitCourseRating() {
     <template #body>
       <div v-if="course" class="space-y-5">
         <UAlert
-          v-if="actionError"
+          v-if="ui.actionError"
           color="error"
           variant="subtle"
           icon="i-lucide-alert-triangle"
-          :title="actionError"
+          :title="ui.actionError"
         />
 
         <UAlert
@@ -346,17 +366,16 @@ async function handleSubmitCourseRating() {
           color="warning"
           variant="subtle"
           icon="i-lucide-alert-triangle"
-          :title="
-            locale === 'en' ? 'Potential calendar overlap' : 'Mögliche Terminüberschneidung erkannt'
-          "
+          :title="tr('Mögliche Terminüberschneidung erkannt', 'Potential calendar overlap')"
           :description="
-            locale === 'en'
-              ? 'This course overlaps with one of your assigned courses. Claiming will be blocked server-side.'
-              : 'Dieser Kurs überschneidet sich mit einem deiner zugewiesenen Kurse. Eine Übernahme wird serverseitig geprüft.'
+            tr(
+              'Dieser Kurs überschneidet sich mit einem deiner zugewiesenen Kurse. Eine Übernahme wird serverseitig geprüft.',
+              'This course overlaps with one of your assigned courses. Claiming will be blocked server-side.',
+            )
           "
         />
 
-        <!-- Metadata Pills with Company Logo -->
+        <!-- Metadata Pills -->
         <div class="flex flex-wrap items-center gap-2">
           <ToneAvatarOrb
             :code="course.companyCode"
@@ -369,6 +388,17 @@ async function handleSubmitCourseRating() {
             :code="course.companyCode"
             :tone="course.companyTone"
           />
+          <span
+            v-if="course.className?.trim()"
+            class="lum-glass-pill font-mono-num inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold text-[var(--lum-fg)]"
+          >
+            <UIcon
+              name="i-lucide-users"
+              class="size-3.5 text-[var(--lum-primary)]"
+              aria-hidden="true"
+            />
+            <span>{{ t('courses.className') }}: {{ course.className.trim() }}</span>
+          </span>
           <CourseStatusBadge :status="course.status" />
           <CourseStatusBadge :status="course.timeline" />
           <UBadge
@@ -377,30 +407,41 @@ async function handleSubmitCourseRating() {
             variant="subtle"
             size="sm"
             icon="i-lucide-clipboard-check"
+            >{{ t('courses.examRequired') }}</UBadge
           >
-            {{ t('courses.examRequired') }}
-          </UBadge>
           <UBadge
             v-if="course.requiresCertification"
             color="primary"
             variant="subtle"
             size="sm"
             icon="i-lucide-award"
+            >{{ t('courses.certRequired') }}</UBadge
           >
-            {{ t('courses.certRequired') }}
-          </UBadge>
           <UBadge
             v-if="course.reminderSentAt"
             color="info"
             variant="subtle"
             size="sm"
             icon="i-lucide-mail"
+            >{{ t('courses.reminderSent') }}</UBadge
           >
-            {{ t('courses.reminderSent') }}
-          </UBadge>
         </div>
 
-        <!-- Description -->
+        <div
+          v-if="course.labels && course.labels.length > 0"
+          class="flex flex-wrap items-center gap-1.5"
+        >
+          <span
+            v-for="lbl in course.labels"
+            :key="lbl"
+            :class="`tone-${resolveLabelTone(lbl)}`"
+            class="lum-pill-tone inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold"
+          >
+            <UIcon name="i-lucide-tag" class="size-3 shrink-0" aria-hidden="true" />
+            <span>{{ lbl }}</span>
+          </span>
+        </div>
+
         <div
           class="rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)] p-4"
         >
@@ -409,7 +450,6 @@ async function handleSubmitCourseRating() {
           </p>
         </div>
 
-        <!-- Assigned Lecturer (with avatar) & Access -->
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div class="rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface)] p-4">
             <div class="text-xs font-semibold text-[var(--lum-muted)]">
@@ -447,12 +487,11 @@ async function handleSubmitCourseRating() {
                   target="_blank"
                   rel="noopener noreferrer"
                   class="truncate font-semibold text-[var(--lum-primary)] underline underline-offset-2"
+                  >{{ safeMeetingUrl }}</a
                 >
-                  {{ safeMeetingUrl }}
-                </a>
-                <span v-else class="text-[var(--lum-muted)]">
-                  {{ locale === 'en' ? 'Meeting link pending' : 'Meeting-Link noch offen' }}
-                </span>
+                <span v-else class="text-[var(--lum-muted)]">{{
+                  tr('Meeting-Link noch offen', 'Meeting link pending')
+                }}</span>
               </div>
               <div v-else class="flex items-center gap-2">
                 <UIcon
@@ -468,9 +507,10 @@ async function handleSubmitCourseRating() {
                   {{
                     course.credentialsProvided
                       ? t('courses.credentialsProvided')
-                      : locale === 'en'
-                        ? 'Company credentials not yet confirmed'
-                        : 'Zugangsdaten vom Unternehmen noch offen'
+                      : tr(
+                          'Zugangsdaten vom Unternehmen noch offen',
+                          'Company credentials not yet confirmed',
+                        )
                   }}
                 </span>
               </div>
@@ -478,15 +518,14 @@ async function handleSubmitCourseRating() {
           </div>
         </div>
 
-        <!-- Individual Sessions -->
         <div class="space-y-2">
           <div class="flex items-center justify-between">
             <h3 class="font-display text-sm font-bold text-[var(--lum-fg)]">
               {{ t('courses.sessions') }}
             </h3>
-            <span class="font-mono-num text-xs font-semibold text-[var(--lum-muted)]">
-              {{ t('courses.daysCount', { count: course.totalDays }) }}
-            </span>
+            <span class="font-mono-num text-xs font-semibold text-[var(--lum-muted)]">{{
+              t('courses.daysCount', { count: course.totalDays })
+            }}</span>
           </div>
           <div
             class="divide-y divide-[var(--lum-hairline)] overflow-hidden rounded-2xl border border-[var(--lum-hairline)]"
@@ -508,22 +547,20 @@ async function handleSubmitCourseRating() {
                 <span
                   v-if="session.label"
                   class="rounded-full bg-[var(--lum-surface-muted)] px-2.5 py-0.5 text-xs font-medium text-[var(--lum-muted)]"
+                  >{{ session.label }}</span
                 >
-                  {{ session.label }}
-                </span>
               </div>
-              <span class="font-mono-num text-xs text-[var(--lum-muted)]">
-                {{ session.startTime }} – {{ session.endTime }}
-              </span>
+              <span class="font-mono-num text-xs text-[var(--lum-muted)]"
+                >{{ session.startTime }} – {{ session.endTime }}</span
+              >
             </div>
           </div>
         </div>
 
-        <!-- Extracted Course Materials Section -->
         <CourseMaterialsSection
           :course-id="course.id"
           :active="open"
-          :can-upload="isAdmin || isOwnCompanyCourse || isOwnAssignedCourseForLecturer"
+          :can-upload="isManagement || isOwnCompanyCourse || isOwnAssignedCourseForLecturer"
           @preview="openMaterialPreview"
           @navigate-overview="open = false"
         />
@@ -531,7 +568,7 @@ async function handleSubmitCourseRating() {
         <!-- Role-safe financial cards -->
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div
-            v-if="(isAdmin || isCompany) && typeof course.companyPriceCents === 'number'"
+            v-if="(isManagement || isCompany) && typeof course.companyPriceCents === 'number'"
             class="surface-tile tone-blue rounded-2xl p-4"
           >
             <div class="text-xs font-semibold text-[var(--lum-muted)]">
@@ -541,7 +578,7 @@ async function handleSubmitCourseRating() {
           </div>
 
           <div
-            v-if="(isAdmin || isLecturer) && typeof course.lecturerFeeCents === 'number'"
+            v-if="(isManagement || isLecturer) && typeof course.lecturerFeeCents === 'number'"
             class="surface-tile tone-mint rounded-2xl p-4"
           >
             <div class="text-xs font-semibold text-[var(--lum-muted)]">
@@ -550,7 +587,7 @@ async function handleSubmitCourseRating() {
             <div class="mt-1"><MoneyText :cents="course.lecturerFeeCents" class="text-xl" /></div>
             <div
               v-if="
-                isAdmin &&
+                isManagement &&
                 course.lecturerPayoutMode &&
                 course.lecturerPayoutMode !== 'auto' &&
                 typeof course.lecturerPayoutValue === 'number'
@@ -562,19 +599,28 @@ async function handleSubmitCourseRating() {
           </div>
 
           <div
-            v-if="isAdmin && typeof course.marginCents === 'number'"
+            v-if="isManagement && typeof course.marginCents === 'number'"
             class="surface-tile tone-lilac rounded-2xl p-4"
           >
-            <div class="text-xs font-semibold text-[var(--lum-muted)]">
-              {{ t('courses.margin') }}
+            <div
+              class="flex items-center justify-between gap-2 text-xs font-semibold text-[var(--lum-muted)]"
+            >
+              <span>{{ t('courses.platformShare') }}</span>
+              <span
+                v-if="resolvedPlatformSharePercent !== null"
+                class="font-mono-num rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold text-[var(--lum-success)]"
+              >
+                {{ resolvedPlatformSharePercent }}%
+              </span>
             </div>
             <div class="mt-1"><MoneyText :cents="course.marginCents" class="text-xl" /></div>
           </div>
         </div>
 
-        <!-- Admin-only internal notes -->
         <div
-          v-if="isAdmin && typeof course.internalNotes === 'string' && course.internalNotes.trim()"
+          v-if="
+            isManagement && typeof course.internalNotes === 'string' && course.internalNotes.trim()
+          "
           class="rounded-2xl border border-amber-500/25 bg-amber-500/8 p-4 text-sm"
         >
           <div
@@ -591,13 +637,29 @@ async function handleSubmitCourseRating() {
           v-if="isOpenJobForLecturer"
           class="space-y-3 rounded-2xl border border-[var(--lum-primary)]/30 bg-[var(--lum-accent)]/40 p-4"
         >
-          <UCheckbox v-model="confirmTerms" :label="t('courses.confirmTermsCheckbox')" />
+          <div
+            v-if="!canBookCourses"
+            class="lum-glass-panel tone-yellow flex items-start gap-2.5 rounded-xl p-3 text-xs text-[var(--lum-fg)]"
+          >
+            <UIcon
+              name="i-lucide-shield-alert"
+              class="mt-0.5 size-4 shrink-0 text-[var(--lum-warning)]"
+              aria-hidden="true"
+            />
+            <span>{{ t('courses.bookingPendingBanner') }}</span>
+          </div>
+
+          <UCheckbox
+            v-model="ui.confirmTerms"
+            :disabled="!canBookCourses"
+            :label="t('courses.confirmTermsCheckbox')"
+          />
           <div class="flex flex-wrap items-center justify-end gap-2">
             <UButton
               class="btn-brand-gradient"
               icon="i-lucide-check-circle"
-              :disabled="!confirmTerms || claiming"
-              :loading="claiming"
+              :disabled="!canBookCourses || !ui.confirmTerms || ui.claiming"
+              :loading="ui.claiming"
               @click="handleClaim"
             >
               {{ t('courses.claimButton') }}
@@ -615,9 +677,10 @@ async function handleSubmitCourseRating() {
               <p class="font-semibold text-[var(--lum-fg)]">{{ t('courses.cancelRuleHint') }}</p>
               <p class="font-mono-num">
                 {{
-                  locale === 'en'
-                    ? `${daysUntilStart} day(s) until start (min. ${LECTURER_CANCEL_MIN_DAYS_BEFORE})`
-                    : `${daysUntilStart} Tag(e) bis Start (min. ${LECTURER_CANCEL_MIN_DAYS_BEFORE})`
+                  tr(
+                    `${daysUntilStart} Tag(e) bis Start (min. ${LECTURER_CANCEL_MIN_DAYS_BEFORE})`,
+                    `${daysUntilStart} day(s) until start (min. ${LECTURER_CANCEL_MIN_DAYS_BEFORE})`,
+                  )
                 }}
               </p>
             </div>
@@ -627,55 +690,56 @@ async function handleSubmitCourseRating() {
               size="sm"
               icon="i-lucide-x-circle"
               :disabled="daysUntilStart < LECTURER_CANCEL_MIN_DAYS_BEFORE"
-              @click="cancelOpen = !cancelOpen"
+              @click="ui.cancelOpen = !ui.cancelOpen"
             >
               {{ t('courses.cancelByLecturer') }}
             </UButton>
           </div>
 
-          <div v-if="cancelOpen" class="space-y-2.5 border-t border-[var(--lum-hairline)] pt-3">
-            <UFormField :label="t('courses.rejectReason')">
-              <UTextarea v-model="cancelReason" :rows="2" class="w-full" />
-            </UFormField>
+          <div v-if="ui.cancelOpen" class="space-y-2.5 border-t border-[var(--lum-hairline)] pt-3">
+            <UFormField :label="t('courses.rejectReason')"
+              ><UTextarea v-model="ui.cancelReason" :rows="2" class="w-full"
+            /></UFormField>
             <div class="flex justify-end gap-2">
-              <UButton color="neutral" variant="outline" size="sm" @click="cancelOpen = false">
-                {{ t('common.cancel') }}
-              </UButton>
+              <UButton color="neutral" variant="outline" size="sm" @click="ui.cancelOpen = false">{{
+                t('common.cancel')
+              }}</UButton>
               <UButton
                 color="error"
                 size="sm"
-                :loading="cancelling"
+                :loading="ui.cancelling"
                 @click="handleCancelByLecturer"
+                >{{ t('common.confirm') }}</UButton
               >
-                {{ t('common.confirm') }}
-              </UButton>
             </div>
           </div>
         </div>
 
-        <!-- Admin / Company Reject Lecturer Panel -->
+        <!-- Management / Company Reject Lecturer Panel -->
         <div
-          v-if="canManageCourse && course.lecturerId && rejectOpen"
+          v-if="canManageCourse && course.lecturerId && ui.rejectOpen"
           class="space-y-3 rounded-2xl border border-rose-500/30 bg-rose-500/6 p-4"
         >
           <h4 class="font-display text-sm font-bold text-[var(--lum-danger)]">
             {{ t('courses.rejectLecturer') }} — {{ course.lecturerName }}
           </h4>
-          <UFormField :label="t('courses.rejectReason')">
-            <UTextarea v-model="rejectReason" :rows="2" class="w-full" />
-          </UFormField>
-          <UCheckbox v-model="rejectBlockLecturer" :label="t('courses.rejectAndBlock')" />
+          <UFormField :label="t('courses.rejectReason')"
+            ><UTextarea v-model="ui.rejectReason" :rows="2" class="w-full"
+          /></UFormField>
+          <UCheckbox v-model="ui.rejectBlockLecturer" :label="t('courses.rejectAndBlock')" />
           <div class="flex justify-end gap-2">
-            <UButton color="neutral" variant="outline" size="sm" @click="rejectOpen = false">
-              {{ t('common.cancel') }}
-            </UButton>
-            <UButton color="error" size="sm" :loading="rejecting" @click="handleRejectLecturer">
-              {{ rejectBlockLecturer ? t('courses.rejectAndBlock') : t('courses.rejectLecturer') }}
+            <UButton color="neutral" variant="outline" size="sm" @click="ui.rejectOpen = false">{{
+              t('common.cancel')
+            }}</UButton>
+            <UButton color="error" size="sm" :loading="ui.rejecting" @click="handleRejectLecturer">
+              {{
+                ui.rejectBlockLecturer ? t('courses.rejectAndBlock') : t('courses.rejectLecturer')
+              }}
             </UButton>
           </div>
         </div>
 
-        <!-- Admin / Company Inline Lecturer Rating Panel -->
+        <!-- Management / Company Inline Lecturer Rating Panel -->
         <div
           v-if="canRateCourseLecturer"
           class="space-y-3 rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)] p-4"
@@ -689,30 +753,30 @@ async function handleSubmitCourseRating() {
               color="primary"
               variant="soft"
               size="xs"
-              :icon="ratingOpen ? 'i-lucide-chevron-up' : 'i-lucide-star'"
-              @click="ratingOpen = !ratingOpen"
+              :icon="ui.ratingOpen ? 'i-lucide-chevron-up' : 'i-lucide-star'"
+              @click="ui.ratingOpen = !ui.ratingOpen"
             >
-              {{ ratingOpen ? t('common.close') : t('directory.addRating') }}
+              {{ ui.ratingOpen ? t('common.close') : t('directory.addRating') }}
             </UButton>
           </div>
 
-          <div v-if="ratingOpen" class="space-y-3 border-t border-[var(--lum-hairline)] pt-3">
-            <UFormField :label="t('directory.starsLabel')">
-              <StarRatingInput v-model="ratingStars" />
-            </UFormField>
-            <UFormField :label="t('directory.commentLabel')" required>
-              <UTextarea v-model="ratingComment" :rows="2" class="w-full" />
-            </UFormField>
+          <div v-if="ui.ratingOpen" class="space-y-3 border-t border-[var(--lum-hairline)] pt-3">
+            <UFormField :label="t('directory.starsLabel')"
+              ><StarRatingInput v-model="ui.ratingStars"
+            /></UFormField>
+            <UFormField :label="t('directory.commentLabel')" required
+              ><UTextarea v-model="ui.ratingComment" :rows="2" class="w-full"
+            /></UFormField>
             <div class="flex justify-end gap-2">
-              <UButton color="neutral" variant="outline" size="sm" @click="ratingOpen = false">
-                {{ t('common.cancel') }}
-              </UButton>
+              <UButton color="neutral" variant="outline" size="sm" @click="ui.ratingOpen = false">{{
+                t('common.cancel')
+              }}</UButton>
               <UButton
                 color="primary"
                 size="sm"
                 icon="i-lucide-star"
-                :disabled="!ratingComment.trim()"
-                :loading="savingRating"
+                :disabled="!ui.ratingComment.trim()"
+                :loading="ui.savingRating"
                 @click="handleSubmitCourseRating"
               >
                 {{ t('directory.addRating') }}
@@ -735,7 +799,7 @@ async function handleSubmitCourseRating() {
             variant="soft"
             size="sm"
             icon="i-lucide-check-check"
-            :loading="completing"
+            :loading="ui.completing"
             @click="handleMarkCompleted"
           >
             {{ t('courses.markCompleted') }}
@@ -758,15 +822,14 @@ async function handleSubmitCourseRating() {
               size="sm"
               icon="i-lucide-pencil"
               @click="emit('edit', course)"
+              >{{ t('common.edit') }}</UButton
             >
-              {{ t('common.edit') }}
-            </UButton>
             <UButton
               color="neutral"
               variant="outline"
               size="sm"
               icon="i-lucide-bookmark-plus"
-              :loading="savingTemplate"
+              :loading="ui.savingTemplate"
               @click="handleSaveTemplate"
             >
               {{ t('courses.saveAsTemplate') }}
@@ -777,42 +840,37 @@ async function handleSubmitCourseRating() {
               variant="soft"
               size="sm"
               icon="i-lucide-ban"
-              @click="rejectOpen = !rejectOpen"
+              @click="ui.rejectOpen = !ui.rejectOpen"
             >
               {{ t('courses.rejectLecturer') }}
             </UButton>
             <UButton
+              v-if="canDeleteCourse"
               color="error"
               variant="soft"
               size="sm"
               icon="i-lucide-trash-2"
-              @click="deleteConfirmOpen = true"
+              @click="ui.deleteConfirmOpen = true"
             >
               {{ t('common.delete') }}
             </UButton>
           </template>
         </div>
         <div v-else />
-
-        <UButton color="neutral" variant="outline" @click="open = false">
-          {{ t('common.close') }}
-        </UButton>
+        <UButton color="neutral" variant="outline" @click="open = false">{{
+          t('common.close')
+        }}</UButton>
       </div>
     </template>
   </UModal>
 
   <ConfirmActionModal
-    v-model:open="deleteConfirmOpen"
+    v-model:open="ui.deleteConfirmOpen"
     :title="t('common.confirmDeleteTitle')"
-    :description="
-      isCompany && course && course.status !== 'draft'
-        ? `${t('courses.companyDeleteHint')} (${daysUntilStart} / ${COMPANY_DELETE_MIN_DAYS_BEFORE} ${locale === 'en' ? 'days' : 'Tage'})`
-        : t('common.confirmDeleteDesc')
-    "
+    :description="deleteConfirmDesc"
     danger
-    :loading="deleting"
+    :loading="ui.deleting"
     @confirm="handleDelete"
   />
-
-  <FilePreviewModal v-model:open="previewOpen" :file="previewFile" />
+  <FilePreviewModal v-model:open="ui.previewOpen" :file="ui.previewFile" />
 </template>

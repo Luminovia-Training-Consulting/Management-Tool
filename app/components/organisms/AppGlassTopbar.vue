@@ -1,12 +1,15 @@
 <script setup lang="ts">
+import type { AppLocale } from '#shared/i18n/messages'
 import type { UserRole } from '#shared/schemas/common'
+
+type NavRole = UserRole | 'manager'
 
 interface RouteEntry {
   to: string
   labelKey: string
   groupKey: string
   icon: string
-  roles?: UserRole[]
+  roles?: NavRole[]
 }
 
 const ROUTES: RouteEntry[] = [
@@ -21,7 +24,7 @@ const ROUTES: RouteEntry[] = [
     labelKey: 'nav.board',
     groupKey: 'nav.groupWork',
     icon: 'i-lucide-briefcase',
-    roles: ['admin', 'lecturer'],
+    roles: ['admin', 'manager', 'lecturer'],
   },
   {
     to: '/courses',
@@ -46,7 +49,7 @@ const ROUTES: RouteEntry[] = [
     labelKey: 'nav.directory',
     groupKey: 'nav.groupWork',
     icon: 'i-lucide-users',
-    roles: ['admin', 'company'],
+    roles: ['admin', 'manager', 'company'],
   },
   { to: '/finance', labelKey: 'nav.finance', groupKey: 'nav.groupAdmin', icon: 'i-lucide-wallet' },
   {
@@ -54,7 +57,7 @@ const ROUTES: RouteEntry[] = [
     labelKey: 'nav.importExport',
     groupKey: 'nav.groupAdmin',
     icon: 'i-lucide-arrow-left-right',
-    roles: ['admin', 'company'],
+    roles: ['admin', 'manager', 'company'],
   },
   {
     to: '/support',
@@ -67,7 +70,7 @@ const ROUTES: RouteEntry[] = [
     labelKey: 'nav.logs',
     groupKey: 'nav.groupAdmin',
     icon: 'i-lucide-scroll-text',
-    roles: ['admin'],
+    roles: ['admin', 'manager'],
   },
   {
     to: '/settings',
@@ -84,30 +87,34 @@ const emit = defineEmits<{
 }>()
 
 const route = useRoute()
-const { locale, toggleLocale, t } = useLocale()
-const { user, roleLabel, logout } = useAuthSession()
-const { canInstall, promptInstall } = usePwaInstall()
+const { locale, setLocale, t } = useLocale()
+const { user, isAdmin, roleLabel, logout } = useAuthSession()
+const { isInstalled, canInstall, promptInstall, triggerInstallOrGuide } = usePwaInstall()
 const colorMode = useColorMode()
 
 const paletteOpen = ref(false)
+const profileMenuOpen = ref(false)
 const query = ref('')
 const activeIndex = ref(0)
 
 const allowedRoutes = computed(() => {
-  const role = user.value?.role
+  const role = user.value?.role as NavRole | undefined
   return ROUTES.filter((item) => {
     if (!item.roles) return true
     return role ? item.roles.includes(role) : false
   })
 })
 
-const currentRouteTitle = computed(() => {
-  const match =
+const currentRouteEntry = computed(
+  () =>
     ROUTES.find(
       (item) => item.to !== '/' && (route.path === item.to || route.path.startsWith(`${item.to}/`)),
-    ) ?? ROUTES[0]
-  return match ? t(match.labelKey) : t('brand.name')
-})
+    ) ?? ROUTES[0],
+)
+
+const currentRouteTitle = computed(() =>
+  currentRouteEntry.value ? t(currentRouteEntry.value.labelKey) : t('brand.name'),
+)
 
 const filteredRoutes = computed(() => {
   const q = query.value.trim().toLowerCase()
@@ -120,14 +127,25 @@ const filteredRoutes = computed(() => {
   )
 })
 
-const colorModeAriaLabel = computed(() =>
-  colorMode.value === 'dark' ? t('common.lightMode') : t('common.darkMode'),
-)
+const themePreference = computed(() => colorMode.preference || 'light')
 
-const roleBadgeColor = computed<'primary' | 'success' | 'info' | 'neutral'>(() => {
-  switch (user.value?.role) {
+const themeOptions = computed(() => [
+  { value: 'light', icon: 'i-lucide-sun', label: t('accountPrefs.themeLight') },
+  { value: 'dark', icon: 'i-lucide-moon', label: t('accountPrefs.themeDark') },
+  { value: 'system', icon: 'i-lucide-monitor', label: t('accountPrefs.themeSystem') },
+])
+
+const localeOptions: { value: AppLocale; label: string; aria: string }[] = [
+  { value: 'de', label: 'DE', aria: 'Deutsch' },
+  { value: 'en', label: 'EN', aria: 'English' },
+]
+
+const roleBadgeColor = computed<'primary' | 'secondary' | 'success' | 'info' | 'neutral'>(() => {
+  switch (user.value?.role as NavRole | undefined) {
     case 'admin':
       return 'primary'
+    case 'manager':
+      return 'secondary'
     case 'lecturer':
       return 'success'
     case 'company':
@@ -147,6 +165,21 @@ watch(paletteOpen, (isOpen) => {
     activeIndex.value = 0
   }
 })
+
+watch(
+  () => route.path,
+  () => {
+    profileMenuOpen.value = false
+  },
+)
+
+function chooseLocale(next: AppLocale) {
+  setLocale(next)
+}
+
+function chooseTheme(next: string) {
+  colorMode.preference = next
+}
 
 async function selectRoute(to: string) {
   paletteOpen.value = false
@@ -193,60 +226,52 @@ onBeforeUnmount(() => {
 
 <template>
   <header
-    class="sticky top-0 z-20 flex h-16 shrink-0 items-center justify-between gap-3 border-b border-[var(--lum-hairline)] bg-[var(--lum-surface)]/85 px-4 backdrop-blur-md sm:px-6 lg:px-8"
+    class="lum-glass-topbar sticky top-3 z-20 mx-3 mt-3 flex h-14 shrink-0 items-center justify-between gap-2 rounded-2xl px-3 sm:mx-5 sm:px-4 lg:mx-3 lg:mt-3 lg:px-5"
   >
-    <div class="flex min-w-0 items-center gap-3">
+    <!-- Left: Mobile trigger & luminous breadcrumb -->
+    <div class="flex min-w-0 items-center gap-2.5">
       <UButton
         color="neutral"
-        variant="soft"
+        variant="ghost"
+        size="sm"
         icon="i-lucide-menu"
-        class="lg:hidden"
+        class="rounded-xl hover:bg-[var(--lum-accent)]/60 lg:hidden"
         :aria-label="t('nav.openMenu')"
         @click="emit('openMobileMenu')"
       />
 
       <div class="flex min-w-0 items-center gap-2 text-sm">
-        <span class="hidden text-[var(--lum-muted)] sm:inline">{{ t('brand.name') }}</span>
-        <span class="hidden text-[var(--lum-muted)] sm:inline" aria-hidden="true">/</span>
-        <span class="font-display truncate font-semibold text-[var(--lum-fg)]">
+        <span
+          v-if="currentRouteEntry"
+          class="lum-orb tone-blue hidden size-7 shrink-0 place-items-center rounded-lg sm:grid"
+          aria-hidden="true"
+        >
+          <UIcon :name="currentRouteEntry.icon" class="size-3.5" />
+        </span>
+        <span class="hidden text-xs font-medium text-[var(--lum-muted)] md:inline">
+          {{ t('brand.name') }}
+        </span>
+        <span class="hidden text-xs text-[var(--lum-muted)]/60 md:inline" aria-hidden="true">
+          /
+        </span>
+        <span class="font-display truncate text-sm font-bold tracking-tight text-[var(--lum-fg)]">
           {{ currentRouteTitle }}
         </span>
       </div>
     </div>
 
-    <div class="flex shrink-0 items-center gap-2 sm:gap-2.5">
-      <UButton
-        color="neutral"
-        variant="outline"
-        size="sm"
-        icon="i-lucide-search"
-        class="bg-[var(--lum-surface-muted)] text-[var(--lum-muted)] hover:bg-[var(--lum-accent)] hover:text-[var(--lum-fg)]"
+    <!-- Right: Search Pill, Bell, PWA Install, Profile Glass Pill Popover -->
+    <div class="flex shrink-0 items-center gap-1.5 sm:gap-2">
+      <button
+        type="button"
         :aria-label="t('common.search')"
+        class="lum-glass-pill inline-flex h-9 cursor-pointer items-center gap-2 rounded-full px-3 text-[var(--lum-muted)] hover:text-[var(--lum-fg)] focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)] focus-visible:outline-none"
         @click="paletteOpen = true"
       >
+        <UIcon name="i-lucide-search" class="size-4 shrink-0" aria-hidden="true" />
         <span class="hidden text-xs font-medium md:inline">{{ t('common.search') }}</span>
         <UKbd class="font-mono-num hidden sm:inline-flex">⌘K</UKbd>
-      </UButton>
-
-      <UButton
-        color="neutral"
-        variant="outline"
-        size="sm"
-        icon="i-lucide-languages"
-        :aria-label="
-          locale === 'de' ? 'Switch language to English' : 'Sprache auf Deutsch wechseln'
-        "
-        @click="toggleLocale"
-      >
-        <span class="font-mono-num text-xs font-semibold">{{ locale.toUpperCase() }}</span>
-      </UButton>
-
-      <UColorModeButton
-        color="neutral"
-        variant="outline"
-        size="sm"
-        :aria-label="colorModeAriaLabel"
-      />
+      </button>
 
       <NotificationBellSlideover v-if="user" />
 
@@ -264,36 +289,214 @@ onBeforeUnmount(() => {
         </span>
       </UButton>
 
-      <div
+      <!-- Clickable Profile Glass Pill opening Frosted Popover -->
+      <UPopover
         v-if="user"
-        class="flex items-center gap-2.5 border-l border-[var(--lum-hairline)] pl-2 sm:pl-2.5"
+        v-model:open="profileMenuOpen"
+        :content="{ align: 'end', sideOffset: 10 }"
+        :ui="{
+          content: 'lum-glass-popover z-50 w-[min(19rem,calc(100vw-1.5rem))] rounded-2xl p-2',
+        }"
       >
-        <div class="hidden min-w-0 text-right md:block">
-          <div class="max-w-36 truncate text-xs leading-tight font-semibold text-[var(--lum-fg)]">
-            {{ user.name }}
-          </div>
-          <UBadge :color="roleBadgeColor" variant="subtle" size="xs" class="mt-0.5">
-            {{ roleLabel }}
-          </UBadge>
-        </div>
-        <NuxtLink
-          to="/profile"
-          :aria-label="t('nav.profile')"
-          class="shrink-0 rounded-full focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)] focus-visible:outline-none"
+        <button
+          type="button"
+          data-testid="profile-menu-trigger"
+          :aria-label="`${user.name} — ${roleLabel}`"
+          :aria-expanded="profileMenuOpen"
+          class="lum-glass-pill flex h-9 cursor-pointer items-center gap-2 rounded-full pr-2.5 pl-1 text-left focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)] focus-visible:outline-none"
         >
           <ToneAvatarOrb :name="user.name" :avatar-file-id="user.avatarFileId ?? null" size="sm" />
-        </NuxtLink>
-      </div>
+          <div class="hidden min-w-0 md:block">
+            <div class="max-w-32 truncate text-xs leading-tight font-semibold text-[var(--lum-fg)]">
+              {{ user.name }}
+            </div>
+            <div class="max-w-32 truncate text-[10px] leading-tight text-[var(--lum-muted)]">
+              {{ roleLabel }}
+            </div>
+          </div>
+          <UIcon
+            name="i-lucide-chevron-down"
+            class="size-3.5 shrink-0 text-[var(--lum-muted)] transition-transform duration-150"
+            :class="profileMenuOpen ? 'rotate-180 text-[var(--lum-fg)]' : ''"
+            aria-hidden="true"
+          />
+        </button>
 
-      <UButton
-        color="neutral"
-        variant="ghost"
-        size="sm"
-        icon="i-lucide-log-out"
-        :title="t('common.logout')"
-        :aria-label="t('common.logout')"
-        @click="logout"
-      />
+        <template #content="{ close }">
+          <div class="space-y-2 text-[var(--lum-fg)]">
+            <!-- User Header -->
+            <div
+              class="flex items-center gap-3 rounded-xl border border-[var(--lum-hairline)] bg-[var(--lum-surface)]/55 p-2.5"
+            >
+              <ToneAvatarOrb
+                :name="user.name"
+                :avatar-file-id="user.avatarFileId ?? null"
+                size="md"
+              />
+              <div class="min-w-0 flex-1">
+                <div class="font-display truncate text-sm leading-tight font-bold">
+                  {{ user.name }}
+                </div>
+                <div class="truncate text-[11px] text-[var(--lum-muted)]">
+                  {{ user.email }}
+                </div>
+                <UBadge :color="roleBadgeColor" variant="subtle" size="xs" class="mt-1">
+                  {{ roleLabel }}
+                </UBadge>
+              </div>
+            </div>
+
+            <!-- Language Segmented Toggle -->
+            <div class="space-y-1.5 px-1 pt-0.5">
+              <div
+                class="flex items-center justify-between text-[11px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
+              >
+                <span class="flex items-center gap-1.5">
+                  <UIcon name="i-lucide-languages" class="size-3.5" aria-hidden="true" />
+                  {{ t('accountPrefs.languageLabel') }}
+                </span>
+              </div>
+              <div
+                role="group"
+                :aria-label="t('accountPrefs.languageLabel')"
+                class="grid grid-cols-2 gap-1 rounded-xl border border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)]/75 p-1"
+              >
+                <button
+                  v-for="opt in localeOptions"
+                  :key="opt.value"
+                  type="button"
+                  :aria-label="opt.aria"
+                  :aria-pressed="locale === opt.value"
+                  class="font-mono-num flex cursor-pointer items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold transition-all focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)] focus-visible:outline-none"
+                  :class="
+                    locale === opt.value
+                      ? 'bg-[var(--lum-surface)] text-[var(--lum-primary)] shadow-sm ring-1 ring-[var(--lum-hairline)]'
+                      : 'text-[var(--lum-muted)] hover:text-[var(--lum-fg)]'
+                  "
+                  @click="chooseLocale(opt.value)"
+                >
+                  <span>{{ opt.label }}</span>
+                  <span class="font-sans text-[11px] font-medium opacity-80">{{ opt.aria }}</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Theme Segmented Toggle -->
+            <div class="space-y-1.5 px-1">
+              <div
+                class="flex items-center gap-1.5 text-[11px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
+              >
+                <UIcon name="i-lucide-palette" class="size-3.5" aria-hidden="true" />
+                {{ t('accountPrefs.themeLabel') }}
+              </div>
+              <div
+                role="group"
+                :aria-label="t('accountPrefs.themeLabel')"
+                class="grid grid-cols-3 gap-1 rounded-xl border border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)]/75 p-1"
+              >
+                <button
+                  v-for="opt in themeOptions"
+                  :key="opt.value"
+                  type="button"
+                  :aria-pressed="themePreference === opt.value"
+                  class="flex cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1.5 text-[11px] font-semibold transition-all focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)] focus-visible:outline-none"
+                  :class="
+                    themePreference === opt.value
+                      ? 'bg-[var(--lum-surface)] text-[var(--lum-primary)] shadow-sm ring-1 ring-[var(--lum-hairline)]'
+                      : 'text-[var(--lum-muted)] hover:text-[var(--lum-fg)]'
+                  "
+                  @click="chooseTheme(opt.value)"
+                >
+                  <UIcon :name="opt.icon" class="size-3.5" aria-hidden="true" />
+                  <span class="max-w-full truncate">{{ opt.label }}</span>
+                </button>
+              </div>
+            </div>
+
+            <hr aria-hidden="true" class="border-[var(--lum-hairline)]" />
+
+            <!-- Quick Account Links -->
+            <div class="space-y-0.5">
+              <NuxtLink
+                to="/profile"
+                class="flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-medium text-[var(--lum-fg)] transition-colors hover:bg-[var(--lum-accent)]/60 focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)] focus-visible:outline-none"
+                @click="close"
+              >
+                <UIcon
+                  name="i-lucide-user-circle"
+                  class="size-4 text-[var(--lum-primary)]"
+                  aria-hidden="true"
+                />
+                <span>{{ locale === 'en' ? 'My profile' : 'Mein Profil' }}</span>
+                <UIcon
+                  name="i-lucide-chevron-right"
+                  class="ml-auto size-3.5 text-[var(--lum-muted)]"
+                  aria-hidden="true"
+                />
+              </NuxtLink>
+
+              <NuxtLink
+                v-if="isAdmin"
+                to="/settings"
+                class="flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-medium text-[var(--lum-fg)] transition-colors hover:bg-[var(--lum-accent)]/60 focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)] focus-visible:outline-none"
+                @click="close"
+              >
+                <UIcon
+                  name="i-lucide-settings"
+                  class="size-4 text-[var(--lum-muted)]"
+                  aria-hidden="true"
+                />
+                <span>{{ locale === 'en' ? 'System & SMTP' : 'System & SMTP' }}</span>
+                <UIcon
+                  name="i-lucide-chevron-right"
+                  class="ml-auto size-3.5 text-[var(--lum-muted)]"
+                  aria-hidden="true"
+                />
+              </NuxtLink>
+
+              <button
+                v-if="!isInstalled"
+                type="button"
+                class="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-medium text-[var(--lum-fg)] transition-colors hover:bg-[var(--lum-accent)]/60 focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)] focus-visible:outline-none"
+                @click="
+                  () => {
+                    close()
+                    triggerInstallOrGuide()
+                  }
+                "
+              >
+                <UIcon
+                  name="i-lucide-smartphone"
+                  class="size-4 text-[var(--lum-primary)]"
+                  aria-hidden="true"
+                />
+                <span>{{ locale === 'en' ? 'Install app (PWA)' : 'App installieren (PWA)' }}</span>
+                <UIcon
+                  name="i-lucide-chevron-right"
+                  class="ml-auto size-3.5 text-[var(--lum-muted)]"
+                  aria-hidden="true"
+                />
+              </button>
+            </div>
+
+            <hr aria-hidden="true" class="border-[var(--lum-hairline)]" />
+
+            <button
+              type="button"
+              class="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-semibold text-[var(--lum-danger)] transition-colors hover:bg-rose-500/12 focus-visible:ring-2 focus-visible:ring-[var(--lum-danger)] focus-visible:outline-none"
+              @click="
+                () => {
+                  close()
+                  logout()
+                }
+              "
+            >
+              <UIcon name="i-lucide-log-out" class="size-4" aria-hidden="true" />
+              <span>{{ t('common.logout') }}</span>
+            </button>
+          </div>
+        </template>
+      </UPopover>
     </div>
   </header>
 
@@ -301,6 +504,7 @@ onBeforeUnmount(() => {
     v-model:open="paletteOpen"
     :title="t('common.search')"
     :description="t('common.searchPlaceholder')"
+    :ui="{ content: 'lum-glass-popover rounded-3xl' }"
   >
     <template #body>
       <div class="space-y-3">
@@ -316,7 +520,7 @@ onBeforeUnmount(() => {
         <ul
           v-if="filteredRoutes.length > 0"
           :aria-label="t('common.search')"
-          class="max-h-72 space-y-1 overflow-y-auto"
+          class="lum-scrollbar max-h-72 space-y-1 overflow-y-auto"
         >
           <li v-for="(item, index) in filteredRoutes" :key="item.to">
             <button
@@ -325,7 +529,7 @@ onBeforeUnmount(() => {
               :class="
                 index === activeIndex
                   ? 'bg-[var(--lum-accent)] text-[var(--lum-fg)]'
-                  : 'text-[var(--lum-fg)] hover:bg-[var(--lum-surface-muted)]'
+                  : 'text-[var(--lum-fg)] hover:bg-[var(--lum-surface-muted)]/80'
               "
               :aria-current="route.path === item.to ? 'page' : undefined"
               @mouseenter="activeIndex = index"

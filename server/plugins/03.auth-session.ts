@@ -17,6 +17,10 @@ export default defineNitroPlugin(() => {
       })
     }
 
-    session.user = verified
+    session.user = {
+      ...verified,
+      isLecturer: Boolean(verified.isLecturer),
+      canBookCourses: Boolean(verified.canBookCourses),
+    }
   })
 })

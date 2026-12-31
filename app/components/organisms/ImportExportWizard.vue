@@ -17,7 +17,12 @@ interface ImportLecturerOption {
   email: string
 }
 
-interface EditableImportRow extends ImportCourseItem {
+type ParsedImportItemExtended = Omit<ImportCourseItem, 'className' | 'labels'> & {
+  className?: string
+  labels?: string[]
+}
+
+interface EditableImportRow extends ParsedImportItemExtended {
   selected: boolean
   overrideCompanyId: string
   overrideLecturerId: string
@@ -34,7 +39,7 @@ const emit = defineEmits<{
 }>()
 
 const { locale, t } = useLocale()
-const { user, isAdmin, isCompany } = useAuthSession()
+const { user, isManagement, isCompany } = useAuthSession()
 const toast = useToast()
 
 const SENTINEL_GLOBAL = '__global__'
@@ -95,14 +100,14 @@ const selectedRows = computed(() => rows.value.filter((r) => r.selected))
 watch(
   () => props.companies,
   (list) => {
-    if (isAdmin.value && globalCompanyId.value === SENTINEL_NONE && list[0]) {
+    if (isManagement.value && globalCompanyId.value === SENTINEL_NONE && list[0]) {
       globalCompanyId.value = list[0].id
     }
   },
   { immediate: true },
 )
 
-function hydrateRows(items: ImportCourseItem[]) {
+function hydrateRows(items: ParsedImportItemExtended[]) {
   rows.value = items.map((item, idx) => ({
     ...item,
     clientKey: item.clientKey ?? `import-row-${idx + 1}`,
@@ -130,8 +135,8 @@ async function onFileSelected(event: Event) {
     const fd = new FormData()
     fd.append('file', file)
     const res = await $fetch<{
-      items: ImportCourseItem[]
-      errors?: Array<{ file?: string; index?: number; message: string }>
+      items: ParsedImportItemExtended[]
+      errors?: Array<{ file?: string; sourceFile?: string; index?: number; message: string }>
     }>('/api/import/parse', {
       method: 'POST',
       body: fd,
@@ -140,7 +145,7 @@ async function onFileSelected(event: Event) {
     const parseErrors = res.errors ?? []
     if (parseErrors.length > 0) {
       errorMsg.value = parseErrors
-        .map((err) => `${err.file ?? `#${(err.index ?? 0) + 1}`}: ${err.message}`)
+        .map((err) => `${err.file ?? err.sourceFile ?? `#${(err.index ?? 0) + 1}`}: ${err.message}`)
         .join(' · ')
     }
     hydrateRows(items)
@@ -175,8 +180,8 @@ async function loadSampleJson() {
   parseSourceName.value = 'sample-luminovia-v1.json'
   try {
     const res = await $fetch<{
-      items: ImportCourseItem[]
-      errors?: Array<{ file?: string; index?: number; message: string }>
+      items: ParsedImportItemExtended[]
+      errors?: Array<{ file?: string; sourceFile?: string; index?: number; message: string }>
     }>('/api/import/parse', {
       method: 'POST',
       body: { json: SAMPLE_COURSE_IMPORT_JSON },
@@ -185,7 +190,7 @@ async function loadSampleJson() {
     const parseErrors = res.errors ?? []
     if (parseErrors.length > 0) {
       errorMsg.value = parseErrors
-        .map((err) => `${err.file ?? `#${(err.index ?? 0) + 1}`}: ${err.message}`)
+        .map((err) => `${err.file ?? err.sourceFile ?? `#${(err.index ?? 0) + 1}`}: ${err.message}`)
         .join(' · ')
     }
     hydrateRows(items)
@@ -235,9 +240,13 @@ async function runImport() {
         courseCode: row.courseCode,
         title: row.title,
         description: row.description,
+        ...(row.className !== undefined ? { className: row.className } : {}),
+        ...(Array.isArray(row.labels) ? { labels: row.labels } : {}),
         companyCode: row.companyCode,
+        companyName: row.companyName,
         companyId: row.companyId,
         lecturerEmail: row.lecturerEmail,
+        lecturerName: row.lecturerName,
         lecturerId: row.lecturerId,
         requiresExam: row.requiresExam,
         requiresCertification: row.requiresCertification,
@@ -392,14 +401,37 @@ const steps = computed(() => [
         >
           <UIcon name="i-lucide-file-up" class="size-7" />
         </div>
-        <div class="relative space-y-2">
+        <div class="relative max-w-2xl space-y-2.5">
           <h3 class="font-display text-lg font-bold text-[var(--lum-fg)]">
             {{ t('importExport.dropHint') }}
           </h3>
-          <p
-            class="lum-pill-tone font-mono-num inline-flex items-center rounded-full px-3 py-0.5 text-xs font-semibold"
-          >
-            luminovia.v1 · .json / .zip
+          <div class="flex flex-wrap items-center justify-center gap-1.5">
+            <span
+              class="lum-pill-tone font-mono-num inline-flex items-center rounded-full px-3 py-0.5 text-xs font-semibold"
+            >
+              luminovia.v1 · .json
+            </span>
+            <span
+              class="tone-sky lum-pill-tone font-mono-num inline-flex items-center rounded-full px-3 py-0.5 text-xs font-semibold"
+            >
+              luminovia.v1 · Multi-JSON .zip
+            </span>
+            <span
+              class="tone-lilac lum-pill-tone font-mono-num inline-flex items-center rounded-full px-3 py-0.5 text-xs font-semibold"
+            >
+              {{
+                locale === 'en'
+                  ? 'Nested .zip · labels & className'
+                  : 'Nested-.zip · labels & className'
+              }}
+            </span>
+          </div>
+          <p class="text-xs leading-relaxed text-[var(--lum-muted)]">
+            {{
+              locale === 'en'
+                ? 'Supports luminovia.v1 JSON files as well as ZIP archives (with multiple JSON files or nested ZIPs) — including automatic creation of new topics/labels (labels) and classes (className).'
+                : 'Unterstützt luminovia.v1-JSON-Dateien sowie ZIP-Archive (mit mehreren JSON-Dateien oder verschachtelten ZIPs) — inklusive automatischer Anlage neuer Themen/Labels (labels) und Klassen (className).'
+            }}
           </p>
         </div>
 
@@ -445,7 +477,7 @@ const steps = computed(() => [
       </div>
     </div>
 
-    <!-- Step 2: Global Defaults -->
+    <!-- Step 2: Global Defaults + Parsed Candidate Rows Preview -->
     <div v-show="step === 2" class="space-y-4">
       <div
         class="tone-sky surface-bento flex flex-wrap items-center gap-3 rounded-2xl px-4 py-3 text-xs text-[var(--lum-muted)]"
@@ -468,7 +500,7 @@ const steps = computed(() => [
           />
         </UFormField>
 
-        <UFormField v-if="isAdmin" :label="t('importExport.globalCompany')">
+        <UFormField v-if="isManagement" :label="t('importExport.globalCompany')">
           <USelect
             v-model="globalCompanyId"
             :items="globalCompanyItems"
@@ -486,6 +518,47 @@ const steps = computed(() => [
           />
         </UFormField>
       </div>
+
+      <!-- Candidate Rows Preview with Parsed className & labels Badges -->
+      <div v-if="rows.length > 0" class="space-y-2 pt-1">
+        <div class="text-xs font-semibold text-[var(--lum-muted)]">
+          {{ locale === 'en' ? 'Recognized candidates' : 'Erkannte Kurse & Metadaten' }}
+        </div>
+        <div class="lum-scrollbar max-h-60 space-y-2 overflow-y-auto pr-1">
+          <div
+            v-for="(row, idx) in rows"
+            :key="`cand-${row.clientKey ?? idx}`"
+            class="lum-subtile flex flex-wrap items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5 text-xs"
+          >
+            <div class="min-w-0 space-y-1">
+              <div class="font-semibold text-[var(--lum-fg)]">{{ row.title }}</div>
+              <div
+                v-if="row.className || (row.labels && row.labels.length > 0)"
+                class="flex flex-wrap items-center gap-1.5"
+              >
+                <span
+                  v-if="row.className"
+                  class="tone-sky lum-pill-tone font-mono-num inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                >
+                  <UIcon name="i-lucide-users" class="size-3" aria-hidden="true" />
+                  {{ row.className }}
+                </span>
+                <span
+                  v-for="lbl in row.labels ?? []"
+                  :key="lbl"
+                  class="tone-lilac lum-pill-tone inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                >
+                  #{{ lbl }}
+                </span>
+              </div>
+            </div>
+            <span class="font-mono-num shrink-0 text-[11px] text-[var(--lum-muted)]">
+              {{ row.sessions[0]?.startDate }}
+              <template v-if="row.sessions.length > 1">(+{{ row.sessions.length - 1 }})</template>
+            </span>
+          </div>
+        </div>
+      </div>
     </div>
 
     <!-- Step 3: Per-course overrides -->
@@ -499,23 +572,36 @@ const steps = computed(() => [
         <table class="w-full min-w-[780px] border-separate border-spacing-y-2.5 text-left text-xs">
           <thead>
             <tr>
-              <th class="w-10 px-3 py-2" />
-              <th class="px-3 py-2 font-semibold tracking-wider text-[var(--lum-muted)] uppercase">
+              <th scope="col" class="w-10 px-3 py-2" />
+              <th
+                scope="col"
+                class="px-3 py-2 font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+              >
                 {{ t('common.title') }}
               </th>
-              <th class="px-3 py-2 font-semibold tracking-wider text-[var(--lum-muted)] uppercase">
+              <th
+                scope="col"
+                class="px-3 py-2 font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+              >
                 {{ t('courses.sessions') }}
               </th>
               <th
-                v-if="isAdmin"
+                v-if="isManagement"
+                scope="col"
                 class="px-3 py-2 font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
               >
                 {{ t('courses.company') }}
               </th>
-              <th class="px-3 py-2 font-semibold tracking-wider text-[var(--lum-muted)] uppercase">
+              <th
+                scope="col"
+                class="px-3 py-2 font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+              >
                 {{ t('courses.lecturer') }}
               </th>
-              <th class="px-3 py-2 font-semibold tracking-wider text-[var(--lum-muted)] uppercase">
+              <th
+                scope="col"
+                class="px-3 py-2 font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
+              >
                 {{ t('importExport.targetMode') }}
               </th>
             </tr>
@@ -537,6 +623,24 @@ const steps = computed(() => [
                 >
                   {{ row.sourceFile }}
                 </div>
+                <div
+                  v-if="row.className || (row.labels && row.labels.length > 0)"
+                  class="mt-1 flex flex-wrap items-center gap-1"
+                >
+                  <span
+                    v-if="row.className"
+                    class="tone-sky lum-pill-tone font-mono-num inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                  >
+                    {{ row.className }}
+                  </span>
+                  <span
+                    v-for="lbl in row.labels ?? []"
+                    :key="lbl"
+                    class="tone-lilac lum-pill-tone inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                  >
+                    #{{ lbl }}
+                  </span>
+                </div>
               </td>
               <td
                 class="font-mono-num border-y border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-3 py-3 text-[var(--lum-muted)] transition-colors group-hover:bg-[var(--lum-accent)]/25"
@@ -545,7 +649,7 @@ const steps = computed(() => [
                 <span v-if="row.sessions.length > 1">(+{{ row.sessions.length - 1 }})</span>
               </td>
               <td
-                v-if="isAdmin"
+                v-if="isManagement"
                 class="border-y border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-3 py-3 transition-colors group-hover:bg-[var(--lum-accent)]/25"
               >
                 <USelect
@@ -612,7 +716,7 @@ const steps = computed(() => [
 
       <div class="tone-blue surface-bento rounded-3xl p-5 text-xs text-[var(--lum-muted)]">
         <div
-          class="mb-3 flex items-center gap-2 font-display text-sm font-bold text-[var(--lum-fg)]"
+          class="font-display mb-3 flex items-center gap-2 text-sm font-bold text-[var(--lum-fg)]"
         >
           <ToneAvatarOrb icon="i-lucide-clipboard-check" tone="blue" size="sm" />
           {{ locale === 'en' ? 'Ready to import' : 'Bereit für den Import' }}

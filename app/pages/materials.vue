@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { PreviewableFile } from '~/components/molecules/FilePreviewModal.vue'
+import type { FilterChipItem } from '~/components/molecules/GlassFilterBar.vue'
 import type { LuminoviaTone } from '#shared/schemas/common'
 
 interface MaterialFileRow {
@@ -27,8 +28,10 @@ interface CourseOptionRow {
   companyName: string
 }
 
+type MaterialFormatCategory = '__all__' | 'pdf' | 'office' | 'text' | 'image' | 'archive'
+
 const { locale, t } = useLocale()
-const { isAdmin, isCompany, isLecturer } = useAuthSession()
+const { isManagement, isCompany, isLecturer } = useAuthSession()
 const toast = useToast()
 
 const loading = ref(true)
@@ -36,6 +39,7 @@ const files = ref<MaterialFileRow[]>([])
 const courses = ref<CourseOptionRow[]>([])
 const search = ref('')
 const selectedCourseFilter = ref('__all__')
+const selectedCategoryFilter = ref<MaterialFormatCategory>('__all__')
 
 const uploadCourseId = ref('')
 const uploadLabel = ref('')
@@ -55,6 +59,70 @@ const courseFilterItems = computed(() => [
   ...courses.value.map((c) => ({ label: `${c.courseCode} · ${c.title}`, value: c.id })),
 ])
 
+const categoryFilterItems = computed<Array<{ label: string; value: MaterialFormatCategory }>>(
+  () => [
+    {
+      label: locale.value === 'en' ? 'All document categories' : 'Alle Dokumentkategorien',
+      value: '__all__',
+    },
+    { label: 'PDF', value: 'pdf' },
+    {
+      label: locale.value === 'en' ? 'Slides & Office' : 'Präsentationen & Office',
+      value: 'office',
+    },
+    { label: locale.value === 'en' ? 'Markdown & Text' : 'Markdown & Text', value: 'text' },
+    { label: locale.value === 'en' ? 'Images' : 'Bilder & Grafiken', value: 'image' },
+    { label: locale.value === 'en' ? 'ZIP Archives' : 'ZIP-Archive', value: 'archive' },
+  ],
+)
+
+function classifyMaterialFormat(file: MaterialFileRow): MaterialFormatCategory {
+  const mime = file.mimeType.toLowerCase()
+  const name = file.originalName.toLowerCase()
+  if (mime.includes('pdf') || name.endsWith('.pdf')) return 'pdf'
+  if (mime.startsWith('image/') || /\.(png|jpe?g|webp|gif|svg)$/.test(name)) return 'image'
+  if (mime.includes('zip') || /\.(zip|tar|gz)$/.test(name)) return 'archive'
+  if (mime.startsWith('text/') || /\.(md|txt|csv|json)$/.test(name)) return 'text'
+  return 'office'
+}
+
+const activeChips = computed<FilterChipItem[]>(() => {
+  const list: FilterChipItem[] = []
+  if (selectedCourseFilter.value !== '__all__') {
+    const course = courses.value.find((c) => c.id === selectedCourseFilter.value)
+    if (course) {
+      list.push({
+        key: 'course',
+        label: `${course.courseCode} · ${course.title}`,
+        tone: 'sky',
+        icon: 'i-lucide-book-open',
+      })
+    }
+  }
+  if (selectedCategoryFilter.value !== '__all__') {
+    const cat = categoryFilterItems.value.find((c) => c.value === selectedCategoryFilter.value)
+    if (cat) {
+      list.push({
+        key: 'category',
+        label: cat.label,
+        tone: 'mint',
+        icon: 'i-lucide-file-text',
+      })
+    }
+  }
+  return list
+})
+
+function resetFilters() {
+  selectedCourseFilter.value = '__all__'
+  selectedCategoryFilter.value = '__all__'
+}
+
+function removeFilterChip(key: string) {
+  if (key === 'course') selectedCourseFilter.value = '__all__'
+  if (key === 'category') selectedCategoryFilter.value = '__all__'
+}
+
 const uploadCourseItems = computed(() =>
   courses.value.map((c) => ({ label: `${c.courseCode} · ${c.title}`, value: c.id })),
 )
@@ -63,6 +131,12 @@ const filteredFiles = computed(() => {
   const q = search.value.trim().toLowerCase()
   return files.value.filter((f) => {
     if (selectedCourseFilter.value !== '__all__' && f.courseId !== selectedCourseFilter.value) {
+      return false
+    }
+    if (
+      selectedCategoryFilter.value !== '__all__' &&
+      classifyMaterialFormat(f) !== selectedCategoryFilter.value
+    ) {
       return false
     }
     if (!q) return true
@@ -118,7 +192,7 @@ function onFileChange(event: Event) {
 
 async function uploadMaterial() {
   if (!uploadFileObj.value) return
-  if (!isAdmin.value && !uploadCourseId.value) {
+  if (!isManagement.value && !uploadCourseId.value) {
     toast.add({
       color: 'error',
       title: locale.value === 'en' ? 'Please select a course.' : 'Bitte zuerst einen Kurs wählen.',
@@ -210,7 +284,7 @@ async function confirmDelete() {
       </div>
 
       <div class="lum-subtile grid grid-cols-1 gap-3 rounded-2xl p-4 md:grid-cols-3">
-        <UFormField :label="t('materials.courseLabel')" :required="!isAdmin">
+        <UFormField :label="t('materials.courseLabel')" :required="!isManagement">
           <USelect
             v-model="uploadCourseId"
             :items="uploadCourseItems"
@@ -242,7 +316,7 @@ async function confirmDelete() {
         <UButton
           class="btn-brand-gradient rounded-full"
           icon="i-lucide-upload"
-          :disabled="!uploadFileObj || (!isAdmin && !uploadCourseId)"
+          :disabled="!uploadFileObj || (!isManagement && !uploadCourseId)"
           :loading="uploading"
           @click="uploadMaterial"
         >
@@ -251,21 +325,36 @@ async function confirmDelete() {
       </div>
     </section>
 
-    <!-- Filters -->
-    <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-      <USelect
-        v-model="selectedCourseFilter"
-        :items="courseFilterItems"
-        value-key="value"
-        class="w-full sm:max-w-xs"
-      />
-      <UInput
-        v-model="search"
-        icon="i-lucide-search"
-        :placeholder="t('common.search')"
-        class="w-full sm:max-w-xs"
-      />
-    </div>
+    <!-- Sleek Frosted Glass Filter Toolbar -->
+    <GlassFilterBar
+      v-model:search="search"
+      :active-count="activeChips.length"
+      :chips="activeChips"
+      @reset="resetFilters"
+      @remove-chip="removeFilterChip"
+    >
+      <template #filters>
+        <UFormField :label="t('materials.courseLabel')">
+          <USelect
+            v-model="selectedCourseFilter"
+            :items="courseFilterItems"
+            value-key="value"
+            size="sm"
+            class="w-full"
+          />
+        </UFormField>
+
+        <UFormField :label="t('profile.fileCategory')">
+          <USelect
+            v-model="selectedCategoryFilter"
+            :items="categoryFilterItems"
+            value-key="value"
+            size="sm"
+            class="w-full"
+          />
+        </UFormField>
+      </template>
+    </GlassFilterBar>
 
     <!-- Materials Bento Grid -->
     <div v-if="loading" class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">

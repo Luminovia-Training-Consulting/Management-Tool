@@ -1,12 +1,12 @@
 # JSON & ZIP Schemas (`luminovia.v1`)
 
-Dieses Dokument spezifiziert das Austauschformat **`luminovia.v1`** gemäß [`shared/schemas/import-export.ts`](../shared/schemas/import-export.ts), [`shared/schemas/courses.ts`](../shared/schemas/courses.ts), [`shared/schemas/common.ts`](../shared/schemas/common.ts) und [`shared/utils/zip.ts`](../shared/utils/zip.ts).
+Dieses Dokument spezifiziert das einheitliche, API-konforme Austauschformat **`luminovia.v1`** gemäß [`shared/schemas/import-export.ts`](../shared/schemas/import-export.ts), [`shared/schemas/courses.ts`](../shared/schemas/courses.ts), [`shared/schemas/common.ts`](../shared/schemas/common.ts) und [`shared/utils/zip.ts`](../shared/utils/zip.ts). Es werden ausschließlich saubere `luminovia.v1`-JSON- und -ZIP-Payloads unterstützt (keine veralteten Fremd- oder Legacy-Formate).
 
 ---
 
 ## 1. Envelope-Format & Entitäten
 
-Jeder Export verwendet einen standardisierten JSON-Umschlag:
+Jeder Export und universelle Entitäts-Import verwendet den standardisierten `luminovia.v1` JSON-Umschlag:
 
 ```json
 {
@@ -18,45 +18,53 @@ Jeder Export verwendet einen standardisierten JSON-Umschlag:
 ```
 
 - **`schemaVersion`**: Konstant `"luminovia.v1"` (`IMPORT_EXPORT_SCHEMA_VERSION`). Beim Import optional, wenn gesetzt aber strikt `"luminovia.v1"`.
-- **`entity`**: Eine der `EXPORT_ENTITIES`:
-  `courses` | `templates` | `companies` | `lecturers` | `finance` | `invoices` | `logs` | `ratings` | `tickets` | `wiki` | `bundle`
-- **`UNIVERSAL_IMPORT_ENTITIES`** (`POST /api/import/entity`):
-  `courses` | `templates` | `companies` | `invoices` | `ratings` | `tickets` | `wiki` | `logs` | `bundle` _(Hinweis: `lecturers` und `finance` sind bewusst export-only.)_
+- **`entity`**:
+  - **`EXPORT_ENTITIES`** (`GET /api/export/:entity`, 11 Entitäten):
+    `courses` | `templates` | `companies` | `lecturers` | `finance` | `invoices` | `logs` | `ratings` | `tickets` | `wiki` | `bundle`
+  - **`UNIVERSAL_IMPORT_ENTITIES`** (`POST /api/import/entity`, 10 Entitäten):
+    `courses` | `templates` | `companies` | `lecturers` | `invoices` | `ratings` | `tickets` | `wiki` | `logs` | `bundle` _(Hinweis: `finance` ist eine aggregierte KPI-Auswertung und daher bewusst export-only.)_
 - **`items`** (beim Kurs-Import alternativ **`courses`**): Array der Datensätze für Listen-Entitäten.
 - **`data`**: Objekt-Payload für strukturierte Entitäten wie `finance`, `logs` (`{ auditLogs, jobs }`) und `bundle`.
 
 ### Datenschutz beim Export
 
-Alle Exporte durchlaufen die **3-Rollen-Datenschutzmatrix** aus [AGENTS.md](../AGENTS.md):
+Alle JSON- und ZIP-Exporte durchlaufen exakt dieselbe serverseitige **4-Rollen-Datenschutzmatrix** aus [AGENTS.md](../AGENTS.md) wie die REST-API:
 
-- `admin`: vollständige Felder inkl. `companyPriceCents`, `lecturerFeeCents`, `marginCents`, `internalNotes`.
-- `company`: eigene Datensätze mit `companyPriceCents`; ohne `lecturerFeeCents`, `marginCents`, `internalNotes`.
-- `lecturer`: eigene/nicht gesperrte Datensätze mit `lecturerFeeCents`; ohne `companyPriceCents`, `marginCents`, `internalNotes`.
+- `admin` & `manager`: vollständige Felder inkl. `companyPriceCents`, `lecturerFeeCents`, `marginCents`, `platformSharePercent`, `internalNotes`.
+- `company`: eigene Datensätze mit `companyPriceCents`; ohne `lecturerFeeCents`, `marginCents`, `platformSharePercent`, `internalNotes`.
+- `lecturer`: eigene bzw. nicht gesperrte Datensätze mit `lecturerFeeCents`; ohne `companyPriceCents`, `marginCents`, `platformSharePercent`, `internalNotes`.
 
 ---
 
-## 2. Kurs-Import (`importCourseItemSchema`)
+## 2. Kurs-Import (`importCourseItemSchema`) & Automatische Stammdaten-Anlage
 
-| Feld                           | Typ              | Pflicht | Standard / Einschränkung                                                         |
-| ------------------------------ | ---------------- | :-----: | -------------------------------------------------------------------------------- |
-| `clientKey`                    | `string`         |  Nein   | 1–120 Zeichen (UI-/Vorschau-Referenz)                                            |
-| `sourceFile`                   | `string`         |  Nein   | max. 260 Zeichen (Pfad innerhalb ZIP)                                            |
-| `courseCode`                   | `string`         |  Nein   | max. 40 Zeichen                                                                  |
-| `title`                        | `string`         |   Ja    | 2–200 Zeichen                                                                    |
-| `description`                  | `string`         |   Ja    | 1–8000 Zeichen                                                                   |
-| `companyCode` / `companyId`    | `string`         |  Nein   | Zuordnung per Firmen-Code (z. B. `CBW`) oder ID                                  |
-| `lecturerEmail` / `lecturerId` | `string`         |  Nein   | Zuordnung per E-Mail oder ID                                                     |
-| `requiresExam`                 | `boolean`        |  Nein   | `false`                                                                          |
-| `requiresCertification`        | `boolean`        |  Nein   | `false`                                                                          |
-| `accessType`                   | enum             |  Nein   | `'company_credentials'` (default) \| `'meeting_link'`                            |
-| `credentialsProvided`          | `boolean`        |  Nein   | `false`                                                                          |
-| `meetingLink`                  | `string \| null` |  Nein   | max. 500 Zeichen                                                                 |
-| `companyPriceCents`            | `int`            |  Nein   | `0` (`0..500_000_000` Cent)                                                      |
-| `lecturerPayoutMode`           | enum             |  Nein   | `'auto'` (default) \| `'percent'` \| `'fixed'` \| `'daily'`                      |
-| `lecturerPayoutValue`          | `int \| null`    |  Nein   | `percent`: Basispunkte (`5000` = 50 %); `fixed`/`daily`: Cent (`0..100_000_000`) |
-| `internalNotes`                | `string`         |  Nein   | `""` (max. 4000 Zeichen)                                                         |
-| `sessions`                     | `Session[]`      |   Ja    | Mindestens 1 Eintrag (`endDate >= startDate`)                                    |
-| `targetMode`                   | enum             |  Nein   | `'draft'` \| `'published'` \| `'assigned'` \| `'template'`                       |
+| Feld                                            | Typ              | Pflicht | Standard / Einschränkung                                                         |
+| ----------------------------------------------- | ---------------- | :-----: | -------------------------------------------------------------------------------- |
+| `clientKey`                                     | `string`         |  Nein   | 1–120 Zeichen (UI-/Vorschau-Referenz)                                            |
+| `sourceFile`                                    | `string`         |  Nein   | max. 260 Zeichen (Pfad innerhalb eines ZIP-Archivs)                              |
+| `courseCode`                                    | `string`         |  Nein   | max. 40 Zeichen (wird sonst automatisch als `KRS-YYYY-XXXX` vergeben)            |
+| `title`                                         | `string`         |   Ja    | 2–200 Zeichen                                                                    |
+| `description`                                   | `string`         |   Ja    | 1–8000 Zeichen                                                                   |
+| `className`                                     | `string`         |  Nein   | `""` (max. 120 Zeichen, z. B. Kohorten- oder Klassenkürzel)                      |
+| `labels`                                        | `string[]`       |  Nein   | `[]` (bis zu 20 Themen-Tags à 1–60 Zeichen; fehlende Labels werden angelegt)     |
+| `companyCode` / `companyName` / `companyId`     | `string`         |  Nein   | Zuordnung per Code, Name oder ID (Management-Importe legen neue Firmen auto. an) |
+| `lecturerEmail` / `lecturerName` / `lecturerId` | `string`         |  Nein   | Zuordnung zu aktivem Dozenten per E-Mail, Name oder ID                           |
+| `requiresExam`                                  | `boolean`        |  Nein   | `false`                                                                          |
+| `requiresCertification`                         | `boolean`        |  Nein   | `false`                                                                          |
+| `accessType`                                    | enum             |  Nein   | `'company_credentials'` (default) \| `'meeting_link'`                            |
+| `credentialsProvided`                           | `boolean`        |  Nein   | `false`                                                                          |
+| `meetingLink`                                   | `string \| null` |  Nein   | max. 500 Zeichen                                                                 |
+| `companyPriceCents`                             | `int`            |  Nein   | `0` (`0..500_000_000` Cent)                                                      |
+| `lecturerPayoutMode`                            | enum             |  Nein   | `'auto'` (default) \| `'percent'` \| `'fixed'` \| `'daily'`                      |
+| `lecturerPayoutValue`                           | `int \| null`    |  Nein   | `percent`: Basispunkte (`5000` = 50 %); `fixed`/`daily`: Cent (`0..100_000_000`) |
+| `internalNotes`                                 | `string`         |  Nein   | `""` (max. 4000 Zeichen)                                                         |
+| `sessions`                                      | `Session[]`      |   Ja    | Mindestens 1 Eintrag (`endDate >= startDate`)                                    |
+| `targetMode`                                    | enum             |  Nein   | `'draft'` \| `'published'` \| `'assigned'` \| `'template'`                       |
+
+### Automatische Label- & Firmen-Anlage während des Imports
+
+1. **Themen-Labels (`ensureLabelsExistInTx`):** Alle in `labels` übergebenen Tags werden getrimmt, case-insensitiv dedupliziert und mit bestehenden Einträgen in `course_labels` abgeglichen. Noch nicht existierende Labels werden innerhalb derselben `IMMEDIATE`-Transaktion automatisch mit einem deterministischen der 8 redaktionellen Farbtöne angelegt.
+2. **Partnerunternehmen (`resolveOrCreateImportCompanyInTx`):** Beim Import durch `admin` oder `manager` wird das Unternehmen über `overrideCompanyId` → `globalCompanyId` → `companyId` → `companyCode` → `companyName` aufgelöst. Existiert noch kein passendes Unternehmen und ist `companyCode` oder `companyName` angegeben, legt das System das Unternehmen automatisch mit eindeutigem Kurzcode, Farbton und Audit-Log (`company.created`) an. Für `company`-Benutzer wird immer strikt die eigene `actor.companyId` erzwungen.
 
 ### Session-Objekt (`courseSessionSchema`)
 
@@ -71,11 +79,9 @@ Alle Exporte durchlaufen die **3-Rollen-Datenschutzmatrix** aus [AGENTS.md](../A
 
 ---
 
-## 3. Beispiel-Payloads
+## 3. Beispiel-Payloads (`luminovia.v1`)
 
 ### 3.1 `courses` (Import- & Export-Beispiel)
-
-Basiert auf `SAMPLE_COURSE_IMPORT_JSON` in `shared/schemas/import-export.ts` (ergänzt um optionales `companyCode`):
 
 ```json
 {
@@ -85,6 +91,8 @@ Basiert auf `SAMPLE_COURSE_IMPORT_JSON` in `shared/schemas/import-export.ts` (er
     {
       "title": "TypeScript & Nuxt 4 Architektur",
       "description": "Praxis-Workshop zu Nuxt 4, Tailwind CSS v4, Drizzle ORM und Bun SQLite.",
+      "className": "TS-2027-A",
+      "labels": ["TypeScript", "Nuxt 4", "SQLite"],
       "companyCode": "CBW",
       "requiresExam": true,
       "requiresCertification": true,
@@ -120,6 +128,8 @@ Basiert auf `SAMPLE_COURSE_IMPORT_JSON` in `shared/schemas/import-export.ts` (er
       "companyId": "comp-cbw",
       "title": "TypeScript & Nuxt 4 Architektur",
       "description": "Standard-Workshop (2 Tage) inkl. Architektur-Prüfung.",
+      "className": "TS-CORE",
+      "labels": ["TypeScript", "Architecture"],
       "requiresExam": true,
       "requiresCertification": true,
       "accessType": "meeting_link",
@@ -145,7 +155,7 @@ Basiert auf `SAMPLE_COURSE_IMPORT_JSON` in `shared/schemas/import-export.ts` (er
 
 ### 3.3 `companies` (Export & Roundtrip-Import)
 
-Export für `admin` und `company` (für `company` auf das eigene Unternehmen begrenzt; `lecturer` erhält `403 FORBIDDEN`). **Roundtrip-Import ausschließlich für `admin`** (`company` und `lecturer` erhalten `403 FORBIDDEN`):
+Export für `management` und `company` (für `company` auf das eigene Unternehmen begrenzt; `lecturer` erhält `403 FORBIDDEN`). **Roundtrip-Import für `management`** (`admin` & `manager`):
 
 ```json
 {
@@ -173,7 +183,7 @@ Export für `admin` und `company` (für `company` auf das eigene Unternehmen beg
 
 ### 3.4 `lecturers` (Export & Roundtrip-Import)
 
-Export (`GET /api/export/lecturers`) für `admin` und `company` (nicht für `lecturer` zugänglich; `403 FORBIDDEN`). Für `company` werden `payoutMode`, `payoutValue` und `blockedByCompanyIds` strikt entfernt. **Roundtrip-Import (`POST /api/import/entity` sowie `bundle`-Import) ausschließlich für `admin`** (ohne `passwordHash` im Export; neu angelegte Dozenten-Konten erhalten ein temporäres Argon2id-Startpasswort):
+Export (`GET /api/export/lecturers`) für `management` und `company` (`lecturer` → `403 FORBIDDEN`). Für `company` werden `payoutMode`, `payoutValue` und `blockedByCompanyIds` strikt entfernt. **Roundtrip-Import (`POST /api/import/entity` sowie `bundle`) für `management`** (ohne `passwordHash` im Export; neu angelegte Dozenten-Konten erhalten ein sicheres Argon2id-Startpasswort):
 
 ```json
 {
@@ -186,6 +196,7 @@ Export (`GET /api/export/lecturers`) für `admin` und `company` (nicht für `lec
       "email": "dozent@luminovia.de",
       "name": "Dr. Anna Weber",
       "isActive": true,
+      "canBookCourses": true,
       "headline": "Senior Cloud & TypeScript Trainerin",
       "bio": "Langjährige Praxis in Nuxt 4 und SQLite.",
       "qualificationsText": "M.Sc. Informatik",
@@ -204,7 +215,7 @@ Export (`GET /api/export/lecturers`) für `admin` und `company` (nicht für `lec
 }
 ```
 
-### 3.5 `finance` (Admin-Sicht mit Marge)
+### 3.5 `finance` (Export-Only KPI-Zusammenfassung)
 
 `GET /api/export/finance` liefert das rollenspezifische Zusammenfassungsobjekt unter `data` (`AdminFinanceSummaryDto`, `CompanyFinanceSummaryDto` oder `LecturerFinanceSummaryDto`):
 
@@ -231,9 +242,7 @@ Export (`GET /api/export/lecturers`) für `admin` und `company` (nicht für `lec
 }
 ```
 
-_(Hinweis: Für `company` liefert `data` ausschließlich `totalSpendCents`, `upcomingCourses` und `monthlySpend` ohne `lecturerFeeCents` oder `marginCents`; für `lecturer` ausschließlich `totalEarnedCents`, `paidCents`, `openInvoicesCents` und `monthlyEarnings`.)_
-
-### 3.6 `invoices` (Rechnungen)
+### 3.6 `invoices` (Rechnungen inkl. `dueDate` & `urgency`)
 
 ```json
 {
@@ -249,6 +258,8 @@ _(Hinweis: Für `company` liefert `data` ausschließlich `totalSpendCents`, `upc
       "fileId": "file-inv-pdf-009",
       "amountCents": 200000,
       "status": "paid",
+      "dueDate": "2027-03-31",
+      "urgency": "paid",
       "notes": "Geprüft und überwiesen",
       "paidAt": "2027-03-22T08:30:00.000Z",
       "createdAt": "2027-03-17T14:00:00.000Z"
@@ -259,7 +270,7 @@ _(Hinweis: Für `company` liefert `data` ausschließlich `totalSpendCents`, `upc
 
 ### 3.7 `logs` (Audit-Protokolle & Outbox-Jobs)
 
-Nur für `admin` (`403 FORBIDDEN` für `company` und `lecturer`). Exportiert bis zu 500 Audit-Einträge und 500 Jobs unter `data`:
+Nur für `management` (`403 FORBIDDEN` für `company` und `lecturer`). Exportiert bis zu 500 Audit-Einträge und 500 Jobs unter `data`:
 
 ```json
 {
@@ -288,7 +299,7 @@ Nur für `admin` (`403 FORBIDDEN` für `company` und `lecturer`). Exportiert bis
 
 ### 3.8 Guided Import Execution Request (`executeImportRequestSchema`)
 
-Maximal **500 Items** pro Aufruf (`POST /api/import/execute`). Globale Werte gelten als Fallback für Einträge ohne eigenes `override*`:
+Maximal **500 Items** pro Aufruf (`POST /api/import/execute`). Dreistufige Überschreibungs-Priorität: `item.override*` → `global*` → Dateiwert:
 
 ```json
 {
@@ -303,6 +314,8 @@ Maximal **500 Items** pro Aufruf (`POST /api/import/execute`). Globale Werte gel
       "overrideTargetMode": "published",
       "title": "TypeScript & Nuxt 4 Architektur",
       "description": "Praxis-Workshop zu Nuxt 4, Tailwind CSS v4, Drizzle ORM und Bun SQLite.",
+      "className": "TS-2027-A",
+      "labels": ["TypeScript", "Nuxt 4"],
       "companyPriceCents": 400000,
       "lecturerPayoutMode": "auto",
       "sessions": [
@@ -321,63 +334,29 @@ Maximal **500 Items** pro Aufruf (`POST /api/import/execute`). Globale Werte gel
 
 ### 3.9 Universeller Roundtrip-Import (`POST /api/import/entity`)
 
-Akzeptiert entweder **`multipart/form-data`** (`file` als `.json`, max. **20 MB**) oder **`application/json`** (direkt als `universalEntityImportSchema`-Envelope oder gewrappt in `{ "json": ... }`). Schema: `schemaVersion: "luminovia.v1"` optional, `entity`, optional `exportedAt`, sowie `items` für Listen-Entitäten bzw. `data` für `logs` und `bundle`. Die gesamte Operation läuft in einer synchronen `IMMEDIATE`-Transaktion und schreibt einen Audit-Log-Eintrag (`import.entity_executed`):
+Akzeptiert entweder **`multipart/form-data`** (`file` als `.json`, max. **20 MB**) oder **`application/json`** (direkt als `universalEntityImportSchema`-Envelope oder gewrappt in `{ "json": ... }`). Die gesamte Operation läuft in einer synchronen `IMMEDIATE`-Transaktion und schreibt einen Audit-Log-Eintrag (`import.entity_executed`):
 
-| `entity`    | Quellfeld | Rollenrechte / Verhalten                                                                                                                                                                |
-| ----------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `courses`   | `items`   | `admin`, `company` (`lecturer` → `403 FORBIDDEN`) — legt Kurse an (inkl. Terminsessions & Firmen-/Dozentenauflösung)                                                                    |
-| `templates` | `items`   | `admin`, `company` (`lecturer` → `403 FORBIDDEN`) — legt Kursvorlagen an                                                                                                                |
-| `companies` | `items`   | `admin` (`company`/`lecturer` → `403 FORBIDDEN`) — legt/aktualisiert Partnerunternehmen per `code` (`createCompanySchema`)                                                              |
-| `invoices`  | `items`   | `admin`, `lecturer` (`company` → `403 FORBIDDEN`) — importiert Rechnungsdatensätze (`status`: `open` \| `paid` \| `rejected`)                                                           |
-| `ratings`   | `items`   | `admin`, `company` (`lecturer` → `403 FORBIDDEN`) — importiert Dozentenbewertungen (1–5 Sterne)                                                                                         |
-| `tickets`   | `items`   | Alle Rollen (`admin`, `company`, `lecturer`) — importiert Support-Tickets inkl. Nachrichten                                                                                             |
-| `wiki`      | `items`   | `admin` (`company`/`lecturer` → `403 FORBIDDEN`) — Upsert zweisprachiger Wiki-Artikel per `slug` (`wikiArticleSchema`)                                                                  |
-| `logs`      | `data`    | `admin` (`company`/`lecturer` → `403 FORBIDDEN`) — akzeptiert `items[]`, `data[]` oder `data.auditLogs[]` (append-only)                                                                 |
-| `bundle`    | `data`    | Alle Rollen — importiert jede in `data` enthaltene Entität, für die der Aufrufer berechtigt ist (`companies`, `wiki`, `templates`, `courses`, `invoices`, `ratings`, `tickets`, `logs`) |
-
-Beispiel-Anfrage (`wiki`):
-
-```json
-{
-  "schemaVersion": "luminovia.v1",
-  "entity": "wiki",
-  "items": [
-    {
-      "slug": "schnellstart-universeller-import",
-      "category": "import_export",
-      "tone": "peach",
-      "titleDe": "Schnellstart: Universeller JSON-Import",
-      "titleEn": "Quickstart: Universal JSON Import",
-      "summaryDe": "So importierst du luminovia.v1 JSON-Dateien rollenbasiert.",
-      "summaryEn": "How to import luminovia.v1 JSON envelopes with role checks.",
-      "bodyDe": "Lade eine exportierte JSON-Datei hoch oder füge sie direkt ein.",
-      "bodyEn": "Upload an exported JSON file or paste it directly.",
-      "sortOrder": 90
-    }
-  ]
-}
-```
-
-Antwort (`201 Created`):
-
-```json
-{
-  "entity": "wiki",
-  "importedCount": 1,
-  "details": {
-    "wiki": 1
-  }
-}
-```
+| `entity`    | Quellfeld | Rollenrechte / Verhalten                                                                                                                                                                             |
+| ----------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `courses`   | `items`   | `management`, `company` (`lecturer` → `403 FORBIDDEN`) — legt Kurse inkl. Sessions, `className`, Auto-Labels & Firmen-/Dozentenauflösung an                                                          |
+| `templates` | `items`   | `management`, `company` (`lecturer` → `403 FORBIDDEN`) — legt Kursvorlagen inkl. `className` & Auto-Labels an                                                                                        |
+| `companies` | `items`   | `management` (`company`/`lecturer` → `403 FORBIDDEN`) — legt/aktualisiert Partnerunternehmen per `code` (`createCompanySchema`)                                                                      |
+| `lecturers` | `items`   | `management` (`company`/`lecturer` → `403 FORBIDDEN`) — legt/aktualisiert Dozentenkonten & Profile per `email`                                                                                       |
+| `invoices`  | `items`   | `management`, `lecturer` (`company` → `403 FORBIDDEN`) — importiert Rechnungsdatensätze (`status`, `dueDate`, 1 aktive Rechnung pro Kurs)                                                            |
+| `ratings`   | `items`   | `management`, `company` (`lecturer` → `403 FORBIDDEN`) — importiert Dozentenbewertungen (1–5 Sterne)                                                                                                 |
+| `tickets`   | `items`   | Alle Rollen (`admin`, `manager`, `company`, `lecturer`) — importiert Support-Tickets inkl. `assignedToUserId` & Nachrichten                                                                          |
+| `wiki`      | `items`   | `management` (`company`/`lecturer` → `403 FORBIDDEN`) — Upsert zweisprachiger Wiki-Artikel per `slug` (`wikiArticleSchema`)                                                                          |
+| `logs`      | `data`    | `management` (`company`/`lecturer` → `403 FORBIDDEN`) — akzeptiert `items[]`, `data[]` oder `data.auditLogs[]` (append-only)                                                                         |
+| `bundle`    | `data`    | Alle Rollen — importiert jede in `data` enthaltene Entität, für die der Aufrufer berechtigt ist (`companies`, `lecturers`, `wiki`, `templates`, `courses`, `invoices`, `ratings`, `tickets`, `logs`) |
 
 ---
 
-## 4. ZIP-Batch-Import, Export-Bundle & Beispiel-Archiv
+## 4. Multi-JSON-ZIP, Nested-ZIP & Sicherheitslimits
 
-Der reine TypeScript-ZIP-Handler in [`shared/utils/zip.ts`](../shared/utils/zip.ts) nutzt `node:zlib` (Methoden **Stored `0`** und **Deflate `8`**) mit UTF-8-Dateinamen.
+Der reine TypeScript-ZIP-Handler in [`shared/utils/zip.ts`](../shared/utils/zip.ts) nutzt `node:zlib` (Methoden **Stored `0`** und **Deflate `8`**) mit UTF-8-Dateinamen und unterstützt sowohl **Multi-JSON-ZIP-Archive** über beliebige Unterordner als auch **verschachtelte ZIP-in-ZIP-Archive (Nested ZIP)**.
 
-- **`GET /api/export/courses?format=zip`:** Exportiert alle sichtbaren Kurse als ZIP (`manifest.json` + `courses/<CODE>.json`).
-- **`GET /api/import/sample-zip`:** Authentifizierter Endpunkt (`requireActor`), liefert `luminovia-sample-courses.zip` (`application/zip`) mit 3 gültigen Beispiel-Kursdateien (`courses/course-1.json`, `courses/course-2.json`, `courses/course-3.json`) zum sofortigen Testen des geführten Import-Wizards (`POST /api/import/parse` → `POST /api/import/execute`).
+- **`GET /api/export/courses?format=zip`:** Exportiert alle sichtbaren Kurse als `luminovia.v1` ZIP (`manifest.json` + `courses/<CODE>.json`).
+- **`GET /api/import/sample-zip`:** Authentifizierter Endpunkt (`requireActor`), liefert `luminovia-sample-courses.zip` (`application/zip`) mit 3 gültigen `luminovia.v1`-Beispielkursen (`courses/course-1.json`..`course-3.json`) zum Testen des geführten Import-Wizards (`POST /api/import/parse` → `POST /api/import/execute`).
 
 ### Empfohlene Bundle-Struktur
 
@@ -385,7 +364,8 @@ Der reine TypeScript-ZIP-Handler in [`shared/utils/zip.ts`](../shared/utils/zip.
 luminovia-bundle-2027-03-01.zip
 ├── manifest.json
 ├── courses/
-│   └── KRS-2027-0001.json
+│   ├── KRS-2027-0001.json
+│   └── q2-batch.zip          # Verschachteltes ZIP-Archiv (bis Tiefe 2)
 ├── templates.json
 ├── companies.json
 ├── lecturers.json
@@ -397,16 +377,17 @@ luminovia-bundle-2027-03-01.zip
 └── logs.json
 ```
 
-Beliebige Unterordner (z. B. `courses/batch-a.json`) werden beim Import rekursiv eingescannt; `manifest.json` ohne `items`/`courses`/`sessions` wird automatisch übersprungen.
+`manifest.json` ohne `items`/`courses`/`sessions` wird beim Kurs-Import automatisch übersprungen; verschachtelte Pfade werden als `outer.zip::inner/course.json` nachvollziehbar in `sourceFile` ausgewiesen.
 
 ### Sicherheits- & Größenlimits beim ZIP-Import
 
-| Schutzregel                      | Wert / Verhalten                                                                          |
-| -------------------------------- | ----------------------------------------------------------------------------------------- |
-| Pfad-Traversal (`..`)            | Einträge mit `..` werden übersprungen (Backslashes werden zu `/` normalisiert)            |
-| Ignorierte Pfade                 | Verzeichnisse (`/`), `__MACOSX/`, Dotfiles (`.DS_Store`, `._*`) und Nicht-`.json`-Dateien |
-| Kompressionsmethoden             | Ausschließlich Stored (`0`) und Deflate (`8`)                                             |
-| Max. Größe pro `.json`-Eintrag   | **10 MB** (erzwungen via `inflateRawSync(..., { maxOutputLength })`)                      |
-| Max. entpackte Gesamtgröße       | **50 MB** pro Archiv                                                                      |
-| Max. Upload-Größe (Parse-Route)  | **20 MB** (`POST /api/import/parse`)                                                      |
-| Max. Kurse pro Import-Ausführung | **500 Einträge** (`executeImportRequestSchema`)                                           |
+| Schutzregel                            | Wert / Verhalten                                                                      |
+| -------------------------------------- | ------------------------------------------------------------------------------------- |
+| Pfad-Traversal (`..`)                  | Einträge mit `..` werden übersprungen (Backslashes werden zu `/` normalisiert)        |
+| Ignorierte Pfade                       | Verzeichnisse (`/`), `__MACOSX/`, Dotfiles (`.DS_Store`, `._*`) und fremde Dateitypen |
+| Verschachtelte ZIP-Tiefe               | Rekursive Entpackung von `.zip`-Einträgen bis **Tiefe 2** mit kumulativem Byte-Zähler |
+| Kompressionsmethoden                   | Ausschließlich Stored (`0`) und Deflate (`8`)                                         |
+| Max. Größe pro Archiv-Eintrag          | **10 MB** (erzwungen via `inflateRawSync(..., { maxOutputLength })`)                  |
+| Max. entpackte Gesamtgröße (kumulativ) | **50 MB** über Haupt- und Nested-ZIP-Archive hinweg                                   |
+| Max. Upload-Größe (Parse-Route)        | **20 MB** (`POST /api/import/parse`)                                                  |
+| Max. Kurse pro Import-Ausführung       | **500 Einträge** (`executeImportRequestSchema`)                                       |

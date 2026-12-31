@@ -6,13 +6,15 @@ import {
   type PayoutModeType,
 } from '#shared/schemas/common'
 import { formatPayoutRule } from '#shared/utils/money'
+import { formatApiError } from '~/utils/error'
 
 interface ProfileResponse {
   user: {
     id: string
     email: string
     name: string
-    role: 'admin' | 'lecturer' | 'company'
+    role: 'admin' | 'manager' | 'lecturer' | 'company'
+    isLecturer?: boolean
     companyId: string | null
     companyName: string | null
     bio?: string
@@ -63,15 +65,19 @@ interface ReceivedRating {
   id: string
   courseId: string | null
   courseCode: string | null
+  courseTitle?: string | null
   companyName: string | null
   authorName: string
+  authorAvatarFileId?: string | null
   stars: number
   comment: string
   createdAt: string
 }
 
 const { locale, t } = useLocale()
-const { isAdmin, isLecturer, isCompany, refreshSession } = useAuthSession()
+const tr = (de: string, en: string) => (locale.value === 'en' ? en : de)
+const { isManagement, isLecturer, isCompany, isDualLecturer, roleLabel, refreshSession } =
+  useAuthSession()
 const toast = useToast()
 const config = useRuntimeConfig()
 
@@ -81,19 +87,16 @@ const rotatingIcs = ref(false)
 const profileData = ref<ProfileResponse | null>(null)
 const myFiles = ref<UserFile[]>([])
 const myRatings = ref<ReceivedRating[]>([])
+const courseTitleById = ref<Record<string, string>>({})
 const docFileInputRef = ref<HTMLInputElement | null>(null)
 const avatarInputRef = ref<HTMLInputElement | null>(null)
 const uploadingAvatar = ref(false)
 const previewOpen = ref(false)
 const previewFile = ref<UserFile | null>(null)
-
-// Admin / shared basic profile fields
-const adminForm = reactive({
-  name: '',
-  bio: '',
-})
-
-// Lecturer fields
+const hasLecturerRole = computed(
+  () => isLecturer.value || isDualLecturer.value || Boolean(profileData.value?.user.isLecturer),
+)
+const adminForm = reactive({ name: '', bio: '' })
 const lecForm = reactive({
   name: '',
   headline: '',
@@ -104,8 +107,6 @@ const lecForm = reactive({
   city: '',
   website: '',
 })
-
-// Company fields
 const compForm = reactive({
   name: '',
   userName: '',
@@ -119,20 +120,13 @@ const compForm = reactive({
   address: '',
   defaultHasCredentials: false,
 })
-
-// Upload file
 const uploadCategory = ref<FileCategory>(isCompany.value ? 'material' : 'cv')
 const uploadLabel = ref('')
 const uploadFileObj = ref<File | null>(null)
 const uploadingFile = ref(false)
-
 const toneItems = computed(() =>
-  LUMINOVIA_TONES.map((tone) => ({
-    label: tone.charAt(0).toUpperCase() + tone.slice(1),
-    value: tone,
-  })),
+  LUMINOVIA_TONES.map((v) => ({ label: v.charAt(0).toUpperCase() + v.slice(1), value: v })),
 )
-
 const fileCategoryItems = computed(() =>
   isCompany.value
     ? [{ label: t('profile.catMaterial'), value: 'material' }]
@@ -142,13 +136,22 @@ const fileCategoryItems = computed(() =>
         { label: t('profile.catMaterial'), value: 'material' },
       ],
 )
-
-const avgRating = computed(() => {
-  if (myRatings.value.length === 0) return 0
-  const sum = myRatings.value.reduce((acc, r) => acc + r.stars, 0)
-  return Math.round((sum / myRatings.value.length) * 10) / 10
+const avgRating = computed(() =>
+  myRatings.value.length === 0
+    ? 0
+    : Math.round(
+        (myRatings.value.reduce((acc, r) => acc + r.stars, 0) / myRatings.value.length) * 10,
+      ) / 10,
+)
+const starDistribution = computed(() => {
+  const total = myRatings.value.length
+  return ([5, 4, 3, 2, 1] as const).map((star) => {
+    const count = myRatings.value.filter((r) => Math.round(r.stars) === star).length
+    return { star, count, pct: total > 0 ? Math.round((count / total) * 100) : 0 }
+  })
 })
-
+const resolveCourseTitle = (r: ReceivedRating): string | null =>
+  r.courseTitle || (r.courseId ? (courseTitleById.value[r.courseId] ?? null) : null)
 const icsFeedUrl = computed(() => {
   const token = profileData.value?.user.icsToken
   if (!token) return ''
@@ -161,36 +164,36 @@ async function loadProfile() {
   try {
     const res = await $fetch<ProfileResponse>('/api/profile')
     profileData.value = res
-    adminForm.name = res.user.name
-    adminForm.bio = res.user.bio ?? ''
+    Object.assign(adminForm, { name: res.user.name, bio: res.user.bio ?? '' })
     if (res.lecturerProfile) {
-      lecForm.name = res.user.name
-      lecForm.headline = res.lecturerProfile.headline
-      lecForm.bio = res.lecturerProfile.bio
-      lecForm.qualificationsText = res.lecturerProfile.qualificationsText
-      lecForm.skillsCsv = res.lecturerProfile.skills.join(', ')
-      lecForm.phone = res.lecturerProfile.phone
-      lecForm.city = res.lecturerProfile.city
-      lecForm.website = res.lecturerProfile.website
+      const { skills, payoutMode: _m, payoutValue: _v, ...lp } = res.lecturerProfile
+      Object.assign(lecForm, lp, { name: res.user.name, skillsCsv: skills.join(', ') })
     }
     if (res.company) {
-      compForm.name = res.company.name
-      compForm.userName = res.user.name
-      compForm.userBio = res.user.bio ?? ''
-      compForm.description = res.company.description ?? ''
-      compForm.labelTone = res.company.labelTone
-      compForm.contactPerson = res.company.contactPerson
-      compForm.contactEmail = res.company.contactEmail
-      compForm.phone = res.company.phone
-      compForm.website = res.company.website ?? ''
-      compForm.address = res.company.address ?? ''
-      compForm.defaultHasCredentials = res.company.defaultHasCredentials
+      const { id: _i, code: _c, logoFileId: _l, ...co } = res.company
+      Object.assign(compForm, co, {
+        userName: res.user.name,
+        userBio: res.user.bio ?? '',
+        description: co.description ?? '',
+        website: co.website ?? '',
+        address: co.address ?? '',
+      })
       uploadCategory.value = 'material'
     }
     myFiles.value = Array.isArray(res.files) ? res.files.filter((f) => f.category !== 'avatar') : []
-    if (isLecturer.value) {
-      const ratingsRes = await $fetch<ReceivedRating[]>('/api/ratings').catch(() => [])
+    if (isLecturer.value || isDualLecturer.value || res.user.isLecturer) {
+      const [ratingsRes, coursesRes] = await Promise.all([
+        $fetch<ReceivedRating[]>('/api/ratings', { query: { lecturerId: res.user.id } }).catch(
+          () => [],
+        ),
+        $fetch<Array<{ id: string; title: string }>>('/api/courses', {
+          query: isLecturer.value ? { scope: 'mine' } : undefined,
+        }).catch(() => []),
+      ])
       myRatings.value = Array.isArray(ratingsRes) ? ratingsRes : []
+      courseTitleById.value = Object.fromEntries(
+        (Array.isArray(coursesRes) ? coursesRes : []).map((c) => [c.id, c.title]),
+      )
     } else {
       myRatings.value = []
     }
@@ -201,85 +204,57 @@ async function loadProfile() {
 
 onMounted(loadProfile)
 
+const trimFields = <T extends Record<string, string>>(o: T): T =>
+  Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v.trim()])) as T
+
 async function saveProfile() {
   saving.value = true
   try {
-    if (isLecturer.value) {
-      const skills = lecForm.skillsCsv
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean)
-      await $fetch('/api/profile', {
-        method: 'PUT',
-        body: {
-          name: lecForm.name.trim(),
-          headline: lecForm.headline.trim(),
-          bio: lecForm.bio.trim(),
-          qualificationsText: lecForm.qualificationsText.trim(),
-          skills,
-          phone: lecForm.phone.trim(),
-          city: lecForm.city.trim(),
-          website: lecForm.website.trim(),
-        },
-      })
-    } else if (isCompany.value) {
-      await $fetch('/api/profile', {
-        method: 'PUT',
-        body: {
-          userName: compForm.userName.trim(),
-          userBio: compForm.userBio.trim(),
-          description: compForm.description.trim(),
-          contactPerson: compForm.contactPerson.trim(),
-          contactEmail: compForm.contactEmail.trim(),
-          phone: compForm.phone.trim(),
-          website: compForm.website.trim() || null,
-          address: compForm.address.trim() || null,
-          defaultHasCredentials: compForm.defaultHasCredentials,
-        },
-      })
-    } else {
-      await $fetch('/api/profile', {
-        method: 'PUT',
-        body: {
-          name: adminForm.name.trim(),
-          bio: adminForm.bio.trim(),
-        },
-      })
-    }
+    const { skillsCsv: _s, ...lecRest } = lecForm
+    const {
+      name: _n,
+      labelTone: _t,
+      defaultHasCredentials,
+      website,
+      address,
+      ...compStr
+    } = compForm
+    const body = isLecturer.value
+      ? { ...trimFields(lecRest), skills: parsedSkills.value }
+      : isCompany.value
+        ? {
+            ...trimFields(compStr),
+            website: website.trim() || null,
+            address: address.trim() || null,
+            defaultHasCredentials,
+          }
+        : trimFields(adminForm)
+    await $fetch('/api/profile', { method: 'PUT', body })
     await refreshSession()
     toast.add({ color: 'success', title: t('profile.savedSuccess') })
     await loadProfile()
   } catch (err) {
-    const e = err as { data?: { message?: string }; message?: string }
-    toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Save failed' })
+    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   } finally {
     saving.value = false
   }
 }
 
 async function onAvatarSelected(event: Event) {
-  const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
+  const file = (event.target as HTMLInputElement).files?.[0]
   if (!file) return
   uploadingAvatar.value = true
   try {
     const fd = new FormData()
     fd.append('file', file)
     fd.append('category', 'avatar')
-    fd.append('label', locale.value === 'en' ? 'Profile picture' : 'Profilbild')
+    fd.append('label', tr('Profilbild', 'Profile picture'))
     await $fetch('/api/files/upload', { method: 'POST', body: fd })
     await refreshSession()
-    toast.add({
-      color: 'success',
-      title: locale.value === 'en' ? 'Avatar updated.' : 'Profilbild aktualisiert.',
-    })
+    toast.add({ color: 'success', title: tr('Profilbild aktualisiert.', 'Avatar updated.') })
     await loadProfile()
   } catch (err) {
-    const e = err as { data?: { message?: string; statusMessage?: string }; message?: string }
-    toast.add({
-      color: 'error',
-      title: e?.data?.message ?? e?.data?.statusMessage ?? e?.message ?? 'Upload failed',
-    })
+    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   } finally {
     uploadingAvatar.value = false
     if (avatarInputRef.value) avatarInputRef.value.value = ''
@@ -293,14 +268,10 @@ async function removeAvatar() {
   try {
     await $fetch(`/api/files/${avatarId}`, { method: 'DELETE' })
     await refreshSession()
-    toast.add({
-      color: 'success',
-      title: locale.value === 'en' ? 'Avatar removed.' : 'Profilbild entfernt.',
-    })
+    toast.add({ color: 'success', title: tr('Profilbild entfernt.', 'Avatar removed.') })
     await loadProfile()
   } catch (err) {
-    const e = err as { data?: { message?: string }; message?: string }
-    toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Delete failed' })
+    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   } finally {
     uploadingAvatar.value = false
   }
@@ -311,9 +282,8 @@ function openPreview(file: UserFile) {
   previewOpen.value = true
 }
 
-function onFileChange(event: Event) {
-  const input = event.target as HTMLInputElement
-  uploadFileObj.value = input.files?.[0] ?? null
+const onFileChange = (e: Event) => {
+  uploadFileObj.value = (e.target as HTMLInputElement).files?.[0] ?? null
 }
 
 async function uploadDocument() {
@@ -327,14 +297,11 @@ async function uploadDocument() {
     await $fetch('/api/files/upload', { method: 'POST', body: fd })
     uploadLabel.value = ''
     uploadFileObj.value = null
-    if (docFileInputRef.value) {
-      docFileInputRef.value.value = ''
-    }
+    if (docFileInputRef.value) docFileInputRef.value.value = ''
     toast.add({ color: 'success', title: t('profile.fileUploaded') })
     await loadProfile()
   } catch (err) {
-    const e = err as { data?: { message?: string }; message?: string }
-    toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Upload failed' })
+    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   } finally {
     uploadingFile.value = false
   }
@@ -346,8 +313,7 @@ async function removeFile(id: string) {
     toast.add({ color: 'success', title: t('profile.fileDeleted') })
     await loadProfile()
   } catch (err) {
-    const e = err as { data?: { message?: string }; message?: string }
-    toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Delete failed' })
+    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   }
 }
 
@@ -355,14 +321,11 @@ async function copyIcsUrl() {
   if (!icsFeedUrl.value) return
   try {
     await navigator.clipboard.writeText(icsFeedUrl.value)
-    toast.add({
-      color: 'success',
-      title: locale.value === 'en' ? 'ICS link copied.' : 'ICS-Link kopiert.',
-    })
+    toast.add({ color: 'success', title: tr('ICS-Link kopiert.', 'ICS link copied.') })
   } catch {
     toast.add({
       color: 'error',
-      title: locale.value === 'en' ? 'Clipboard unavailable' : 'Zwischenablage nicht verfügbar',
+      title: tr('Zwischenablage nicht verfügbar', 'Clipboard unavailable'),
     })
   }
 }
@@ -371,64 +334,62 @@ async function rotateIcs() {
   rotatingIcs.value = true
   try {
     await $fetch('/api/calendar/ics-token', { method: 'POST' })
-    toast.add({
-      color: 'success',
-      title: locale.value === 'en' ? 'ICS token rotated.' : 'ICS-Token erneuert.',
-    })
+    toast.add({ color: 'success', title: tr('ICS-Token erneuert.', 'ICS token rotated.') })
     await loadProfile()
   } catch (err) {
-    const e = err as { data?: { message?: string }; message?: string }
-    toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Rotation failed' })
+    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   } finally {
     rotatingIcs.value = false
   }
 }
 
-function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-}
-
-const identityTone = computed<LuminoviaTone>(() => {
-  if (isAdmin.value) return 'blue'
-  if (isLecturer.value) return 'mint'
-  return 'lilac'
-})
-
-const roleLabel = computed(() => {
-  if (isAdmin.value) return t('roles.admin')
-  if (isLecturer.value) return t('roles.lecturer')
-  return t('roles.company')
-})
-
+const formatSize = (b: number) =>
+  b < 1024
+    ? `${b} B`
+    : b < 1048576
+      ? `${(b / 1024).toFixed(1)} KB`
+      : `${(b / 1048576).toFixed(1)} MB`
+const identityTone = computed<LuminoviaTone>(() =>
+  isManagement.value ? 'blue' : isLecturer.value ? 'mint' : 'lilac',
+)
 const parsedSkills = computed(() =>
   lecForm.skillsCsv
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean),
 )
-
 const SKILL_TONES: readonly LuminoviaTone[] = ['mint', 'blue', 'lilac', 'sky', 'peach', 'yellow']
-
-function skillTone(index: number): LuminoviaTone {
-  return SKILL_TONES[index % SKILL_TONES.length] ?? 'blue'
+const skillTone = (idx: number): LuminoviaTone => SKILL_TONES[idx % SKILL_TONES.length] ?? 'blue'
+const FILE_TONES: Partial<Record<FileCategory, LuminoviaTone>> = {
+  cv: 'blue',
+  qualification: 'sky',
+  invoice: 'yellow',
+  material: 'mint',
 }
-
-function fileCategoryTone(category: FileCategory): LuminoviaTone {
-  switch (category) {
-    case 'cv':
-      return 'blue'
-    case 'qualification':
-      return 'sky'
-    case 'invoice':
-      return 'yellow'
-    case 'material':
-      return 'mint'
-    default:
-      return 'slate'
-  }
-}
+const fileCategoryTone = (cat: FileCategory): LuminoviaTone => FILE_TONES[cat] ?? 'slate'
+const fileActions = (file: UserFile) => [
+  {
+    color: 'primary' as const,
+    icon: 'i-lucide-eye',
+    label: t('materials.preview'),
+    to: undefined,
+    run: () => openPreview(file),
+  },
+  {
+    color: 'neutral' as const,
+    icon: 'i-lucide-download',
+    label: t('common.download'),
+    to: `/api/files/${file.id}`,
+    run: undefined,
+  },
+  {
+    color: 'error' as const,
+    icon: 'i-lucide-trash-2',
+    label: t('common.delete'),
+    to: undefined,
+    run: () => removeFile(file.id),
+  },
+]
 </script>
 
 <template>
@@ -457,19 +418,10 @@ function fileCategoryTone(category: FileCategory): LuminoviaTone {
     </div>
 
     <div v-else-if="profileData" class="grid grid-cols-1 gap-6 lg:grid-cols-3">
-      <!-- Left: Identity Header + Editable Profile Form -->
       <div class="space-y-6 lg:col-span-2">
         <!-- Role-toned Identity Header Card -->
-        <div
-          :class="`tone-${identityTone}`"
-          class="surface-tile relative overflow-hidden rounded-3xl p-6"
-        >
-          <span
-            class="pointer-events-none absolute -top-12 -right-12 size-40 rounded-full opacity-22 blur-2xl"
-            style="background: var(--tone)"
-            aria-hidden="true"
-          />
-          <div class="relative flex flex-wrap items-center justify-between gap-4">
+        <div :class="`tone-${identityTone}`" class="surface-tile rounded-3xl p-6">
+          <div class="flex flex-wrap items-center justify-between gap-4">
             <div class="flex min-w-0 items-center gap-4">
               <div class="relative shrink-0">
                 <ToneAvatarOrb
@@ -484,7 +436,7 @@ function fileCategoryTone(category: FileCategory): LuminoviaTone {
                   type="file"
                   accept="image/png,image/jpeg,image/webp"
                   class="hidden"
-                  :aria-label="locale === 'en' ? 'Upload avatar' : 'Profilbild hochladen'"
+                  :aria-label="tr('Profilbild hochladen', 'Upload avatar')"
                   @change="onAvatarSelected"
                 />
               </div>
@@ -511,12 +463,8 @@ function fileCategoryTone(category: FileCategory): LuminoviaTone {
                   >
                     {{
                       profileData.user.avatarFileId
-                        ? locale === 'en'
-                          ? 'Change photo'
-                          : 'Foto ändern'
-                        : locale === 'en'
-                          ? 'Upload photo'
-                          : 'Foto hochladen'
+                        ? tr('Foto ändern', 'Change photo')
+                        : tr('Foto hochladen', 'Upload photo')
                     }}
                   </UButton>
                   <UButton
@@ -529,7 +477,7 @@ function fileCategoryTone(category: FileCategory): LuminoviaTone {
                     :loading="uploadingAvatar"
                     @click="removeAvatar"
                   >
-                    {{ locale === 'en' ? 'Remove' : 'Entfernen' }}
+                    {{ tr('Entfernen', 'Remove') }}
                   </UButton>
                 </div>
               </div>
@@ -542,7 +490,14 @@ function fileCategoryTone(category: FileCategory): LuminoviaTone {
                 {{ roleLabel }}
               </span>
               <span
-                v-if="isLecturer && profileData.lecturerProfile"
+                v-if="isManagement && isDualLecturer"
+                class="tone-mint lum-pill-tone inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold"
+              >
+                <UIcon name="i-lucide-graduation-cap" class="size-3.5" aria-hidden="true" />
+                {{ t('roles.lecturer') }}
+              </span>
+              <span
+                v-if="hasLecturerRole && profileData.lecturerProfile"
                 class="tone-mint lum-pill-tone font-mono-num inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold"
               >
                 <UIcon name="i-lucide-badge-check" class="size-3.5" aria-hidden="true" />
@@ -564,36 +519,33 @@ function fileCategoryTone(category: FileCategory): LuminoviaTone {
           </div>
         </div>
 
-        <!-- Admin Profile Form -->
-        <div v-if="isAdmin" class="lum-card space-y-4 rounded-3xl p-6">
+        <!-- Management Profile Form -->
+        <div v-if="isManagement" class="lum-card space-y-4 rounded-3xl p-6">
           <h2 class="font-display text-lg font-bold text-[var(--lum-fg)]">
-            {{ locale === 'en' ? 'Management Profile' : 'Management-Profil' }}
+            {{ tr('Management-Profil', 'Management Profile') }}
           </h2>
           <UFormField :label="t('common.name')" required>
             <UInput v-model="adminForm.name" class="w-full" />
           </UFormField>
-          <UFormField :label="locale === 'en' ? 'Short bio' : 'Kurzbeschreibung / Bio'">
+          <UFormField :label="tr('Kurzbeschreibung / Bio', 'Short bio')">
             <UTextarea v-model="adminForm.bio" :rows="3" class="w-full" />
           </UFormField>
         </div>
 
         <!-- Lecturer Profile Form -->
         <div v-if="isLecturer" class="lum-card space-y-4 rounded-3xl p-6">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <h2 class="font-display text-lg font-bold text-[var(--lum-fg)]">
-              {{ t('directory.tabLecturers') }}
-            </h2>
-          </div>
-
+          <h2 class="font-display text-lg font-bold text-[var(--lum-fg)]">
+            {{ t('directory.tabLecturers') }}
+          </h2>
           <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <UFormField :label="t('common.name')">
-              <UInput v-model="lecForm.name" class="w-full" />
-            </UFormField>
-            <UFormField :label="t('directory.headline')">
-              <UInput v-model="lecForm.headline" class="w-full" />
-            </UFormField>
+            <UFormField :label="t('common.name')"
+              ><UInput v-model="lecForm.name" class="w-full"
+            /></UFormField>
+            <UFormField :label="t('directory.headline')"
+              ><UInput v-model="lecForm.headline" class="w-full"
+            /></UFormField>
           </div>
-          <UFormField :label="locale === 'en' ? 'Biography' : 'Kurzprofil / Bio'">
+          <UFormField :label="tr('Kurzprofil / Bio', 'Biography')">
             <UTextarea v-model="lecForm.bio" :rows="3" class="w-full" />
           </UFormField>
           <UFormField :label="t('directory.qualifications')">
@@ -619,15 +571,15 @@ function fileCategoryTone(category: FileCategory): LuminoviaTone {
             </div>
           </div>
           <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <UFormField :label="t('common.phone')">
-              <UInput v-model="lecForm.phone" class="font-mono-num w-full" />
-            </UFormField>
-            <UFormField :label="t('directory.city')">
-              <UInput v-model="lecForm.city" class="w-full" />
-            </UFormField>
-            <UFormField :label="t('common.website')">
-              <UInput v-model="lecForm.website" type="url" class="w-full" />
-            </UFormField>
+            <UFormField :label="t('common.phone')"
+              ><UInput v-model="lecForm.phone" class="font-mono-num w-full"
+            /></UFormField>
+            <UFormField :label="t('directory.city')"
+              ><UInput v-model="lecForm.city" class="w-full"
+            /></UFormField>
+            <UFormField :label="t('common.website')"
+              ><UInput v-model="lecForm.website" type="url" class="w-full"
+            /></UFormField>
           </div>
         </div>
 
@@ -643,40 +595,37 @@ function fileCategoryTone(category: FileCategory): LuminoviaTone {
               :tone="profileData.company.labelTone"
             />
           </div>
-
           <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <UFormField :label="locale === 'en' ? 'Your name' : 'Ihr Name'">
-              <UInput v-model="compForm.userName" class="w-full" />
-            </UFormField>
-            <UFormField :label="t('directory.contactPerson')">
-              <UInput v-model="compForm.contactPerson" class="w-full" />
-            </UFormField>
+            <UFormField :label="tr('Ihr Name', 'Your name')"
+              ><UInput v-model="compForm.userName" class="w-full"
+            /></UFormField>
+            <UFormField :label="t('directory.contactPerson')"
+              ><UInput v-model="compForm.contactPerson" class="w-full"
+            /></UFormField>
           </div>
-          <UFormField
-            :label="locale === 'en' ? 'Personal short bio' : 'Persönliche Kurzbeschreibung'"
-          >
+          <UFormField :label="tr('Persönliche Kurzbeschreibung', 'Personal short bio')">
             <UTextarea v-model="compForm.userBio" :rows="2" class="w-full" />
           </UFormField>
-          <UFormField :label="locale === 'en' ? 'Company description' : 'Unternehmensbeschreibung'">
+          <UFormField :label="tr('Unternehmensbeschreibung', 'Company description')">
             <UTextarea v-model="compForm.description" :rows="3" class="w-full" />
           </UFormField>
           <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <UFormField :label="t('common.email')">
-              <UInput v-model="compForm.contactEmail" type="email" class="w-full" />
-            </UFormField>
-            <UFormField :label="t('common.phone')">
-              <UInput v-model="compForm.phone" class="font-mono-num w-full" />
-            </UFormField>
+            <UFormField :label="t('common.email')"
+              ><UInput v-model="compForm.contactEmail" type="email" class="w-full"
+            /></UFormField>
+            <UFormField :label="t('common.phone')"
+              ><UInput v-model="compForm.phone" class="font-mono-num w-full"
+            /></UFormField>
           </div>
           <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <UFormField :label="t('common.website')">
-              <UInput v-model="compForm.website" type="url" class="w-full" />
-            </UFormField>
-            <UFormField :label="t('common.address')">
-              <UInput v-model="compForm.address" class="w-full" />
-            </UFormField>
+            <UFormField :label="t('common.website')"
+              ><UInput v-model="compForm.website" type="url" class="w-full"
+            /></UFormField>
+            <UFormField :label="t('common.address')"
+              ><UInput v-model="compForm.address" class="w-full"
+            /></UFormField>
           </div>
-          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div class="grid grid-cols-1 items-end gap-4 sm:grid-cols-2">
             <UFormField :label="t('directory.labelTone')">
               <USelect
                 v-model="compForm.labelTone"
@@ -686,19 +635,34 @@ function fileCategoryTone(category: FileCategory): LuminoviaTone {
                 class="w-full"
               />
             </UFormField>
+            <div class="pb-2">
+              <UCheckbox
+                v-model="compForm.defaultHasCredentials"
+                :label="t('directory.defaultCredentials')"
+              />
+            </div>
           </div>
-          <UCheckbox
-            v-model="compForm.defaultHasCredentials"
-            :label="t('directory.defaultCredentials')"
-          />
         </div>
 
-        <!-- Document Uploads (Admin/Lecturers: CV/Qual/Material, Companies: Material only) -->
+        <!-- Document Uploads -->
         <div class="lum-card space-y-4 rounded-3xl p-6">
-          <h2 class="font-display text-base font-bold text-[var(--lum-fg)]">
-            {{ isCompany ? t('profile.catMaterial') : t('directory.filesHeading') }}
-          </h2>
-
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="font-display text-base font-bold text-[var(--lum-fg)]">
+              {{ isCompany ? t('profile.catMaterial') : t('directory.filesHeading') }}
+            </h2>
+            <UButton
+              color="primary"
+              variant="soft"
+              size="sm"
+              icon="i-lucide-upload"
+              class="rounded-full"
+              :disabled="!uploadFileObj"
+              :loading="uploadingFile"
+              @click="uploadDocument"
+            >
+              {{ t('profile.uploadFile') }}
+            </UButton>
+          </div>
           <div class="lum-subtile grid grid-cols-1 gap-3 rounded-2xl p-4 sm:grid-cols-3">
             <UFormField :label="t('profile.fileCategory')">
               <USelect
@@ -722,19 +686,6 @@ function fileCategoryTone(category: FileCategory): LuminoviaTone {
                 @change="onFileChange"
               />
             </UFormField>
-          </div>
-          <div class="flex justify-end">
-            <UButton
-              color="primary"
-              variant="soft"
-              icon="i-lucide-upload"
-              class="rounded-full"
-              :disabled="!uploadFileObj"
-              :loading="uploadingFile"
-              @click="uploadDocument"
-            >
-              {{ t('profile.uploadFile') }}
-            </UButton>
           </div>
 
           <p v-if="myFiles.length === 0" class="text-xs text-[var(--lum-muted)]">
@@ -764,32 +715,17 @@ function fileCategoryTone(category: FileCategory): LuminoviaTone {
               </div>
               <div class="flex shrink-0 items-center gap-1">
                 <UButton
-                  color="primary"
+                  v-for="act in fileActions(file)"
+                  :key="act.icon"
+                  :to="act.to"
+                  :external="Boolean(act.to)"
+                  :color="act.color"
                   variant="ghost"
                   size="xs"
-                  icon="i-lucide-eye"
+                  :icon="act.icon"
                   class="rounded-full"
-                  :aria-label="t('materials.preview')"
-                  @click="openPreview(file)"
-                />
-                <UButton
-                  :to="`/api/files/${file.id}`"
-                  external
-                  color="neutral"
-                  variant="ghost"
-                  size="xs"
-                  icon="i-lucide-download"
-                  class="rounded-full"
-                  :aria-label="t('common.download')"
-                />
-                <UButton
-                  color="error"
-                  variant="ghost"
-                  size="xs"
-                  icon="i-lucide-trash-2"
-                  class="rounded-full"
-                  :aria-label="t('common.delete')"
-                  @click="removeFile(file.id)"
+                  :aria-label="act.label"
+                  @click="act.run && act.run()"
                 />
               </div>
             </article>
@@ -798,24 +734,79 @@ function fileCategoryTone(category: FileCategory): LuminoviaTone {
 
         <FilePreviewModal v-model:open="previewOpen" :file="previewFile" />
 
-        <!-- Lecturer Received Ratings -->
-        <div v-if="isLecturer" class="lum-card space-y-4 rounded-3xl p-6">
+        <!-- Lecturer & Dual-Role Received Ratings Bento Section -->
+        <section
+          v-if="hasLecturerRole"
+          class="lum-glass-panel tone-yellow space-y-5 rounded-3xl p-6"
+        >
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <h2 class="font-display text-base font-bold text-[var(--lum-fg)]">
-              {{ t('profile.myRatings') }}
-            </h2>
-            <div class="flex items-center gap-2">
+            <div>
+              <h2 class="font-display text-lg font-bold text-[var(--lum-fg)]">
+                {{ t('profile.myRatings') }}
+              </h2>
+              <p class="text-xs text-[var(--lum-muted)]">
+                {{
+                  tr(
+                    'Kurs- und Qualitätsbewertungen von Partnerunternehmen',
+                    'Feedback and course evaluations submitted by partner companies',
+                  )
+                }}
+              </p>
+            </div>
+            <span
+              class="tone-yellow lum-pill-tone font-mono-num rounded-full px-3 py-1 text-xs font-bold"
+            >
+              {{ myRatings.length }} {{ tr('Bewertung(en)', 'review(s)') }}
+            </span>
+          </div>
+
+          <div
+            v-if="myRatings.length > 0"
+            class="lum-subtile grid grid-cols-1 gap-4 rounded-2xl p-4 sm:grid-cols-12 sm:items-center"
+          >
+            <div class="flex flex-col items-center justify-center gap-1 text-center sm:col-span-4">
+              <div class="font-mono-num text-3xl font-extrabold text-[var(--lum-fg)]">
+                {{ avgRating.toFixed(1) }}
+                <span class="text-sm font-semibold text-[var(--lum-muted)]">/ 5</span>
+              </div>
               <StarRatingInput :model-value="avgRating" readonly size="sm" />
-              <span class="font-mono-num text-xs text-[var(--lum-muted)]">
-                ({{ myRatings.length }})
+              <span class="text-[11px] text-[var(--lum-muted)]">
+                {{
+                  tr(
+                    `Basierend auf ${myRatings.length} Bewertung(en)`,
+                    `Based on ${myRatings.length} rating(s)`,
+                  )
+                }}
               </span>
+            </div>
+            <div class="space-y-1.5 sm:col-span-8">
+              <div
+                v-for="row in starDistribution"
+                :key="row.star"
+                class="flex items-center gap-2.5 text-xs"
+              >
+                <span
+                  class="font-mono-num w-8 shrink-0 text-right font-semibold text-[var(--lum-fg)]"
+                  >{{ row.star }}★</span
+                >
+                <div class="h-2 flex-1 overflow-hidden rounded-full bg-[var(--lum-surface)]">
+                  <div
+                    class="h-full rounded-full bg-gradient-to-r from-amber-400 to-orange-500 transition-all duration-300"
+                    :style="{ width: `${row.pct}%` }"
+                  />
+                </div>
+                <span
+                  class="font-mono-num w-8 shrink-0 text-right text-[11px] text-[var(--lum-muted)]"
+                  >{{ row.count }}</span
+                >
+              </div>
             </div>
           </div>
 
           <p v-if="myRatings.length === 0" class="text-xs text-[var(--lum-muted)]">
             {{ t('directory.noRatings') }}
           </p>
-          <div v-else class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div v-else class="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
             <article
               v-for="r in myRatings"
               :key="r.id"
@@ -824,64 +815,70 @@ function fileCategoryTone(category: FileCategory): LuminoviaTone {
               <div class="space-y-2.5">
                 <div class="flex items-start justify-between gap-2">
                   <div class="flex min-w-0 items-center gap-2.5">
-                    <ToneAvatarOrb :name="r.authorName" tone="yellow" size="sm" />
+                    <ToneAvatarOrb
+                      :name="r.authorName"
+                      :avatar-file-id="r.authorAvatarFileId ?? null"
+                      tone="yellow"
+                      size="sm"
+                    />
                     <div class="min-w-0">
                       <div class="truncate text-xs font-bold text-[var(--lum-fg)]">
                         {{ r.authorName }}
                       </div>
                       <div class="truncate text-[11px] text-[var(--lum-muted)]">
-                        <span v-if="r.companyName">{{ r.companyName }} · </span>
+                        <span v-if="r.companyName && r.companyName !== r.authorName"
+                          >{{ r.companyName }} ·
+                        </span>
                         <span class="font-mono-num">{{ r.createdAt.slice(0, 10) }}</span>
                       </div>
                     </div>
                   </div>
-                  <UBadge
-                    v-if="r.courseCode"
-                    color="neutral"
-                    variant="subtle"
-                    size="xs"
-                    class="font-mono-num shrink-0 rounded-full"
-                  >
-                    {{ r.courseCode }}
-                  </UBadge>
+                  <StarRatingInput :model-value="r.stars" readonly size="sm" />
                 </div>
-                <StarRatingInput :model-value="r.stars" readonly size="sm" />
+                <div
+                  v-if="r.courseCode || resolveCourseTitle(r)"
+                  class="lum-subtile flex flex-wrap items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[11px]"
+                >
+                  <UIcon
+                    name="i-lucide-book-open"
+                    class="size-3.5 shrink-0 text-[var(--lum-primary)]"
+                    aria-hidden="true"
+                  />
+                  <span v-if="r.courseCode" class="font-mono-num font-bold text-[var(--lum-fg)]">{{
+                    r.courseCode
+                  }}</span>
+                  <span v-if="resolveCourseTitle(r)" class="truncate text-[var(--lum-muted)]"
+                    >{{ r.courseCode ? '·' : '' }} {{ resolveCourseTitle(r) }}</span
+                  >
+                </div>
               </div>
               <p class="text-xs leading-relaxed whitespace-pre-line text-[var(--lum-fg)]">
                 {{ r.comment }}
               </p>
             </article>
           </div>
-        </div>
+        </section>
       </div>
 
-      <!-- Right: ICS Calendar Feed Card -->
+      <!-- Right: ICS Calendar Feed Card & Preferences -->
       <aside class="space-y-4">
-        <div class="tone-sky surface-tile relative space-y-4 overflow-hidden rounded-3xl p-6">
-          <span
-            class="pointer-events-none absolute -top-12 -right-12 size-36 rounded-full opacity-22 blur-2xl"
-            style="background: var(--tone)"
-            aria-hidden="true"
-          />
-          <div class="relative flex items-center gap-3">
+        <div class="tone-sky surface-tile space-y-4 rounded-3xl p-6">
+          <div class="flex items-center gap-3">
             <ToneAvatarOrb icon="i-lucide-calendar-days" tone="sky" size="lg" />
             <h2 class="font-display text-base font-bold text-[var(--lum-fg)]">
               {{ t('calendar.icsExport') }}
             </h2>
           </div>
-          <p class="relative text-xs leading-relaxed text-[var(--lum-muted)]">
+          <p class="text-xs leading-relaxed text-[var(--lum-muted)]">
             {{
-              locale === 'en'
-                ? 'Subscribe to your personal Luminovia schedule in Apple Calendar, Google Calendar, or Outlook.'
-                : 'Abonniere deinen persönlichen Luminovia-Kalender direkt in Apple Calendar, Google Calendar oder Outlook.'
+              tr(
+                'Abonniere deinen persönlichen Luminovia-Kalender direkt in Apple Calendar, Google Calendar oder Outlook.',
+                'Subscribe to your personal Luminovia schedule in Apple Calendar, Google Calendar, or Outlook.',
+              )
             }}
           </p>
-          <UInput
-            :model-value="icsFeedUrl"
-            readonly
-            class="font-mono-num relative w-full text-xs"
-          />
-          <div class="relative flex flex-wrap gap-2">
+          <UInput :model-value="icsFeedUrl" readonly class="font-mono-num w-full text-xs" />
+          <div class="flex flex-wrap gap-2">
             <UButton
               color="primary"
               variant="soft"
@@ -889,9 +886,8 @@ function fileCategoryTone(category: FileCategory): LuminoviaTone {
               icon="i-lucide-copy"
               class="rounded-full"
               @click="copyIcsUrl"
+              >{{ t('common.copy') }}</UButton
             >
-              {{ t('common.copy') }}
-            </UButton>
             <UButton
               color="neutral"
               variant="outline"
@@ -901,11 +897,10 @@ function fileCategoryTone(category: FileCategory): LuminoviaTone {
               :loading="rotatingIcs"
               @click="rotateIcs"
             >
-              {{ locale === 'en' ? 'Rotate token' : 'Token erneuern' }}
+              {{ tr('Token erneuern', 'Rotate token') }}
             </UButton>
           </div>
         </div>
-
         <ProfileAccountSettingsCard />
       </aside>
     </div>

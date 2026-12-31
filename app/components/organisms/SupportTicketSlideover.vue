@@ -21,6 +21,9 @@ export interface TicketDetailItem {
   authorEmail: string
   authorRole: string
   authorAvatarFileId?: string | null
+  assignedToUserId?: string | null
+  assignedToName?: string | null
+  assignedToAvatarFileId?: string | null
   subject: string
   category: TicketCategory
   priority: TicketPriority
@@ -30,6 +33,16 @@ export interface TicketDetailItem {
   updatedAt: string
   messages?: TicketMessageItem[]
 }
+
+interface ManagementUserOption {
+  id: string
+  name: string
+  email: string
+  role: string
+  isActive?: boolean
+}
+
+const SENTINEL_UNASSIGNED = '__unassigned__'
 
 const open = defineModel<boolean>('open', { default: false })
 
@@ -42,15 +55,18 @@ const emit = defineEmits<{
 }>()
 
 const { locale, t } = useLocale()
-const { user, isAdmin } = useAuthSession()
+const { user, isAdmin, isManagement } = useAuthSession()
 const toast = useToast()
 
 const ticket = ref<TicketDetailItem | null>(null)
+const managementUsers = ref<ManagementUserOption[]>([])
 const loading = ref(false)
 const replyBody = ref('')
 const sending = ref(false)
 const statusValue = ref<TicketStatus>('open')
+const assigneeValue = ref<string>(SENTINEL_UNASSIGNED)
 const updatingStatus = ref(false)
+const updatingAssignee = ref(false)
 const editMetaOpen = ref(false)
 const savingMeta = ref(false)
 const metaForm = reactive({
@@ -65,7 +81,7 @@ const deleteMsgConfirmOpen = ref(false)
 const deletingMsg = ref(false)
 
 const statusOptions = computed(() =>
-  isAdmin.value
+  isManagement.value
     ? [
         { label: t('statuses.open'), value: 'open' },
         { label: t('statuses.in_progress'), value: 'in_progress' },
@@ -77,6 +93,17 @@ const statusOptions = computed(() =>
         { label: t('statuses.closed'), value: 'closed' },
       ],
 )
+
+const assigneeOptions = computed(() => [
+  {
+    label: locale.value === 'en' ? '— Unassigned —' : '— Nicht zugewiesen —',
+    value: SENTINEL_UNASSIGNED,
+  },
+  ...managementUsers.value.map((u) => ({
+    label: `${u.name} (${u.role === 'admin' ? 'Admin' : 'Management'})`,
+    value: u.id,
+  })),
+])
 
 const categoryOptions = computed(() => [
   { label: locale.value === 'en' ? 'Course' : 'Kurs', value: 'course' },
@@ -90,11 +117,34 @@ const priorityOptions = computed(() => [
   { label: locale.value === 'en' ? 'High' : 'Hoch', value: 'high' },
 ])
 
+function formatAuthorRole(role: string): string {
+  if (role === 'manager') return locale.value === 'en' ? 'Manager' : 'Management'
+  if (role === 'admin' || role === 'lecturer' || role === 'company') {
+    return t(`roles.${role}`)
+  }
+  return role
+}
+
 function syncMeta(res: TicketDetailItem) {
   statusValue.value = res.status
+  assigneeValue.value = res.assignedToUserId || SENTINEL_UNASSIGNED
   metaForm.subject = res.subject
   metaForm.category = res.category
   metaForm.priority = res.priority
+}
+
+async function ensureManagementUsers() {
+  if (!isManagement.value || managementUsers.value.length > 0) return
+  try {
+    const res = await $fetch<ManagementUserOption[]>('/api/users')
+    if (Array.isArray(res)) {
+      managementUsers.value = res.filter(
+        (u) => (u.role === 'admin' || u.role === 'manager') && u.isActive !== false,
+      )
+    }
+  } catch {
+    managementUsers.value = []
+  }
 }
 
 async function loadTicket() {
@@ -104,7 +154,10 @@ async function loadTicket() {
   }
   loading.value = true
   try {
-    const res = await $fetch<TicketDetailItem>(`/api/support/tickets/${props.ticketId}`)
+    const [res] = await Promise.all([
+      $fetch<TicketDetailItem>(`/api/support/tickets/${props.ticketId}`),
+      ensureManagementUsers(),
+    ])
     ticket.value = res
     syncMeta(res)
   } catch (err) {
@@ -166,8 +219,32 @@ async function changeStatus(nextStatus: TicketStatus) {
   }
 }
 
+async function changeAssignee(nextVal: string) {
+  if (!ticket.value || !isManagement.value) return
+  const nextUserId = nextVal === SENTINEL_UNASSIGNED ? null : nextVal
+  if ((ticket.value.assignedToUserId ?? null) === nextUserId) return
+  updatingAssignee.value = true
+  try {
+    const updated = await $fetch<TicketDetailItem>(`/api/support/tickets/${ticket.value.id}`, {
+      method: 'PATCH',
+      body: { assignedToUserId: nextUserId },
+    })
+    ticket.value = updated
+    syncMeta(updated)
+    toast.add({
+      color: 'success',
+      title: locale.value === 'en' ? 'Ticket assignment updated.' : 'Zuständigkeit aktualisiert.',
+    })
+    emit('updated')
+  } catch (err) {
+    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
+  } finally {
+    updatingAssignee.value = false
+  }
+}
+
 async function saveMetadata() {
-  if (!ticket.value || !isAdmin.value || metaForm.subject.trim().length < 3) return
+  if (!ticket.value || !isManagement.value || metaForm.subject.trim().length < 3) return
   savingMeta.value = true
   try {
     const updated = await $fetch<TicketDetailItem>(`/api/support/tickets/${ticket.value.id}`, {
@@ -255,7 +332,7 @@ async function confirmDeleteTicket() {
       </div>
 
       <div v-else-if="ticket" class="flex h-full flex-col gap-4">
-        <!-- Metadata & Status Control -->
+        <!-- Metadata, Assignment & Status Control -->
         <div
           class="space-y-3 rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)] p-3.5"
         >
@@ -275,9 +352,16 @@ async function confirmDeleteTicket() {
                   ticket.category
                 }}
               </UBadge>
+              <span
+                v-if="!isManagement && ticket.assignedToName"
+                class="tone-lilac lum-pill-tone inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
+              >
+                <UIcon name="i-lucide-user-check" class="size-3" aria-hidden="true" />
+                {{ ticket.assignedToName }}
+              </span>
             </div>
 
-            <div v-if="isAdmin" class="flex items-center gap-1.5">
+            <div v-if="isManagement" class="flex items-center gap-1.5">
               <UButton
                 color="neutral"
                 variant="soft"
@@ -311,8 +395,35 @@ async function confirmDeleteTicket() {
             </UButton>
           </div>
 
+          <!-- Management Ticket Assignment (Zuständig) -->
           <div
-            v-if="isAdmin && editMetaOpen"
+            v-if="isManagement"
+            class="flex flex-col gap-2 border-t border-[var(--lum-hairline)]/70 pt-2.5 sm:flex-row sm:items-center sm:justify-between"
+          >
+            <div class="flex items-center gap-1.5 text-xs font-semibold text-[var(--lum-muted)]">
+              <UIcon
+                name="i-lucide-user-check"
+                class="size-3.5 text-[var(--lum-primary)]"
+                aria-hidden="true"
+              />
+              <span>{{ locale === 'en' ? 'Assigned to:' : 'Zuständig:' }}</span>
+            </div>
+            <div class="w-full sm:w-64">
+              <USelect
+                v-model="assigneeValue"
+                :items="assigneeOptions"
+                value-key="value"
+                size="xs"
+                :disabled="updatingAssignee"
+                :aria-label="locale === 'en' ? 'Assigned to' : 'Zuständig'"
+                class="w-full"
+                @update:model-value="(val) => changeAssignee(String(val))"
+              />
+            </div>
+          </div>
+
+          <div
+            v-if="isManagement && editMetaOpen"
             class="space-y-3 border-t border-[var(--lum-hairline)] pt-3"
           >
             <UFormField :label="t('support.ticketSubject')">
@@ -356,7 +467,7 @@ async function confirmDeleteTicket() {
         </div>
 
         <!-- Thread -->
-        <div class="flex-1 space-y-3 overflow-y-auto pr-1">
+        <div class="lum-scrollbar flex-1 space-y-3 overflow-y-auto pr-1">
           <div
             v-for="msg in ticket.messages ?? []"
             :key="msg.id"
@@ -376,13 +487,7 @@ async function confirmDeleteTicket() {
                 />
                 <span class="truncate">{{ msg.authorName }}</span>
                 <UBadge color="neutral" variant="subtle" size="xs">
-                  {{
-                    msg.authorRole === 'admin' ||
-                    msg.authorRole === 'lecturer' ||
-                    msg.authorRole === 'company'
-                      ? t(`roles.${msg.authorRole}`)
-                      : msg.authorRole
-                  }}
+                  {{ formatAuthorRole(msg.authorRole) }}
                 </UBadge>
               </div>
               <div class="flex shrink-0 items-center gap-1">
@@ -400,7 +505,7 @@ async function confirmDeleteTicket() {
                 />
               </div>
             </div>
-            <p class="whitespace-pre-line leading-relaxed text-[var(--lum-fg)]">{{ msg.body }}</p>
+            <p class="leading-relaxed whitespace-pre-line text-[var(--lum-fg)]">{{ msg.body }}</p>
           </div>
         </div>
 

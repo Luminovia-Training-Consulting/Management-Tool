@@ -43,6 +43,7 @@ const emit = defineEmits<{
 }>()
 
 const { locale, t } = useLocale()
+const { isAdmin } = useAuthSession()
 const toast = useToast()
 
 const SENTINEL_NONE = '__none__'
@@ -55,8 +56,10 @@ const userForm = reactive({
   name: '',
   email: '',
   role: 'lecturer' as UserRole,
+  isLecturer: false,
+  canBookCourses: false,
   password: '',
-  sendInvite: false,
+  sendInvite: true,
   useDefaultPassword: false,
   companyId: SENTINEL_NONE,
   bio: '',
@@ -98,11 +101,69 @@ const fileForm = reactive({
   courseId: SENTINEL_NONE,
 })
 
-const roleOptions = computed(() => [
-  { label: t('roles.lecturer'), value: 'lecturer' },
-  { label: t('roles.company'), value: 'company' },
-  { label: t('roles.admin'), value: 'admin' },
-])
+const isManagementTargetRole = computed(
+  () => userForm.role === 'admin' || userForm.role === 'manager',
+)
+
+const actsAsLecturerInForm = computed(
+  () => userForm.role === 'lecturer' || (isManagementTargetRole.value && userForm.isLecturer),
+)
+
+watch(
+  () => userForm.role,
+  (nextRole, prevRole) => {
+    if (!userModalOpen.value || editingUserId.value || nextRole === prevRole) return
+    if (nextRole === 'lecturer') {
+      userForm.isLecturer = false
+      userForm.canBookCourses = false
+      userForm.payoutMode = 'percent'
+      userForm.payoutRaw = '50'
+    } else if (nextRole === 'admin' || nextRole === 'manager') {
+      if (userForm.isLecturer) {
+        userForm.canBookCourses = true
+        userForm.payoutMode = 'fixed'
+        userForm.payoutRaw = '0'
+      } else {
+        userForm.canBookCourses = false
+      }
+    } else {
+      userForm.isLecturer = false
+      userForm.canBookCourses = false
+    }
+  },
+)
+
+watch(
+  () => userForm.isLecturer,
+  (enabled) => {
+    if (!userModalOpen.value || !isManagementTargetRole.value) return
+    if (enabled) {
+      userForm.canBookCourses = true
+      if (!editingUserId.value) {
+        userForm.payoutMode = 'fixed'
+        userForm.payoutRaw = '0'
+      }
+    } else {
+      userForm.canBookCourses = false
+    }
+  },
+)
+
+const roleOptions = computed(() => {
+  const base: Array<{ label: string; value: UserRole }> = [
+    { label: t('roles.lecturer'), value: 'lecturer' },
+    { label: t('roles.company'), value: 'company' },
+  ]
+  if (isAdmin.value) {
+    base.push(
+      { label: t('roles.manager'), value: 'manager' },
+      { label: t('roles.admin'), value: 'admin' },
+    )
+  } else if (editingUserId.value && userForm.role === 'manager') {
+    base.push({ label: t('roles.manager'), value: 'manager' })
+  }
+  return base
+})
 
 const payoutOptions = computed(() => [
   { label: t('courses.payoutPercent'), value: 'percent' },
@@ -140,13 +201,21 @@ const fileCategoryItems = computed(() => [
   { label: 'Material', value: 'material' },
 ])
 
+const dualLecturerCheckboxLabel = computed(() =>
+  locale.value === 'en'
+    ? 'Also active as lecturer (dual role, e.g. €0 fee / 100% platform)'
+    : 'Auch als Dozent aktiv (Dual-Account, z. B. 0 € Eigenanteil / 100 % Plattform)',
+)
+
 function openCreateUser() {
   editingUserId.value = null
   userForm.name = ''
   userForm.email = ''
   userForm.role = 'lecturer'
+  userForm.isLecturer = false
+  userForm.canBookCourses = false
   userForm.password = ''
-  userForm.sendInvite = false
+  userForm.sendInvite = true
   userForm.useDefaultPassword = false
   userForm.companyId = props.companies[0]?.id ?? SENTINEL_NONE
   userForm.bio = ''
@@ -162,6 +231,8 @@ function openEditUser(acc: AccountUserRow) {
   userForm.name = acc.name
   userForm.email = acc.email
   userForm.role = acc.role
+  userForm.isLecturer = Boolean(acc.isLecturer)
+  userForm.canBookCourses = Boolean(acc.canBookCourses)
   userForm.password = ''
   userForm.sendInvite = false
   userForm.useDefaultPassword = false
@@ -242,6 +313,8 @@ async function copyInviteUrl() {
 async function submitUser() {
   const companyIdValue =
     userForm.role === 'company' && userForm.companyId !== SENTINEL_NONE ? userForm.companyId : null
+  const isDual = isManagementTargetRole.value && userForm.isLecturer
+  const canBook = actsAsLecturerInForm.value ? userForm.canBookCourses : false
 
   if (editingUserId.value) {
     savingUser.value = true
@@ -253,6 +326,8 @@ async function submitUser() {
           email: userForm.email.trim(),
           role: userForm.role,
           companyId: companyIdValue,
+          isLecturer: userForm.role === 'lecturer' ? true : isDual,
+          canBookCourses: canBook,
           bio: userForm.bio.trim(),
           ...(userForm.password.trim() ? { password: userForm.password } : {}),
         },
@@ -272,7 +347,7 @@ async function submitUser() {
   }
 
   let payoutValue: number | undefined
-  if (userForm.role === 'lecturer') {
+  if (actsAsLecturerInForm.value) {
     if (userForm.payoutMode === 'percent') {
       const n = Number(userForm.payoutRaw.replace(',', '.'))
       if (!Number.isFinite(n) || n < 0 || n > 100) {
@@ -311,10 +386,12 @@ async function submitUser() {
         sendInvite: shouldSendInvite,
         useDefaultPassword: !trimmedPw && userForm.useDefaultPassword,
         companyId: companyIdValue,
+        isLecturer: userForm.role === 'lecturer' ? true : isDual,
+        canBookCourses: canBook,
         bio: userForm.bio.trim() || undefined,
-        headline: userForm.headline.trim() || undefined,
-        phone: userForm.phone.trim() || undefined,
-        payoutMode: userForm.role === 'lecturer' ? userForm.payoutMode : undefined,
+        headline: actsAsLecturerInForm.value ? userForm.headline.trim() || undefined : undefined,
+        phone: actsAsLecturerInForm.value ? userForm.phone.trim() || undefined : undefined,
+        payoutMode: actsAsLecturerInForm.value ? userForm.payoutMode : undefined,
         payoutValue,
       },
     })
@@ -324,7 +401,7 @@ async function submitUser() {
     })
     userModalOpen.value = false
     emit('saved')
-    if (created?.inviteUrl) {
+    if (created?.inviteUrl && !trimmedPw) {
       openInviteLink(created.inviteUrl, created.email || userForm.email.trim())
     }
   } catch (err) {
@@ -434,7 +511,9 @@ defineExpose({
               v-model="userForm.role"
               :items="roleOptions"
               value-key="value"
-              :disabled="editingUserId === currentUserId"
+              :disabled="
+                editingUserId === currentUserId || (!isAdmin && userForm.role === 'manager')
+              "
               class="w-full"
             />
           </UFormField>
@@ -444,7 +523,7 @@ defineExpose({
                 ? locale === 'en'
                   ? 'New password (optional)'
                   : 'Neues Passwort (optional)'
-                : t('auth.passwordLabel')
+                : `${t('auth.passwordLabel')} (${t('common.optional')})`
             "
           >
             <UInput
@@ -457,12 +536,29 @@ defineExpose({
                     ? 'Leave blank to keep'
                     : 'Leer lassen zum Behalten'
                   : locale === 'en'
-                    ? 'Optional — or send invite'
-                    : 'Optional — sonst Einladungslink'
+                    ? 'Optional fallback start password'
+                    : 'Optionales Start-Passwort'
               "
               class="w-full"
             />
           </UFormField>
+        </div>
+
+        <!-- Dual-Account & Booking Approval Controls -->
+        <div
+          v-if="isManagementTargetRole || actsAsLecturerInForm"
+          class="lum-glass-panel space-y-2.5 rounded-2xl p-3.5 text-xs"
+        >
+          <UCheckbox
+            v-if="isManagementTargetRole"
+            v-model="userForm.isLecturer"
+            :label="dualLecturerCheckboxLabel"
+          />
+          <UCheckbox
+            v-if="actsAsLecturerInForm"
+            v-model="userForm.canBookCourses"
+            :label="t('directory.canBookCourses')"
+          />
         </div>
 
         <div v-if="!editingUserId" class="lum-subtile space-y-2 rounded-2xl p-3 text-xs">
@@ -498,7 +594,7 @@ defineExpose({
           <UTextarea v-model="userForm.bio" :rows="2" class="w-full" />
         </UFormField>
 
-        <template v-if="userForm.role === 'lecturer' && !editingUserId">
+        <template v-if="actsAsLecturerInForm && !editingUserId">
           <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <UFormField :label="t('directory.headline')">
               <UInput v-model="userForm.headline" class="w-full" />
@@ -641,7 +737,7 @@ defineExpose({
     </template>
   </UModal>
 
-  <!-- Admin File Metadata Edit Modal -->
+  <!-- Management File Metadata Edit Modal -->
   <UModal
     v-model:open="fileModalOpen"
     :title="locale === 'en' ? 'Edit file metadata' : 'Dateieigenschaften bearbeiten'"
