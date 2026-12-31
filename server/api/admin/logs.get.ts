@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { listAuditLogs } from '../../dao/audit.dao'
-import { getJobCounts, listJobs } from '../../dao/users.dao'
+import { getJobCounts, listJobs } from '../../dao/jobs.dao'
 import { handleApiError, parseWithSchema, requireManagementActor } from '../../utils/api'
 
 const limitSchema = z.coerce.number().int().min(1).max(1000)

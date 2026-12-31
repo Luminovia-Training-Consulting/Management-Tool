@@ -381,9 +381,6 @@ function openLecturer(id: string) {
   slideoverOpen.value = true
 }
 
-const LECTURER_TONES: readonly LuminoviaTone[] = ['mint', 'blue', 'lilac', 'sky', 'peach', 'yellow']
-const lecturerTone = (index: number): LuminoviaTone =>
-  LECTURER_TONES[index % LECTURER_TONES.length] ?? 'mint'
 const safeTone = (tone: LuminoviaTone | undefined): LuminoviaTone =>
   tone && LUMINOVIA_TONES.includes(tone) ? tone : 'blue'
 </script>
@@ -495,31 +492,24 @@ const safeTone = (tone: LuminoviaTone | undefined): LuminoviaTone =>
         class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3"
       >
         <button
-          v-for="(lec, idx) in filteredLecturers"
+          v-for="lec in filteredLecturers"
           :key="lec.id"
           type="button"
-          :class="`tone-${lecturerTone(idx)}`"
-          class="surface-tile surface-tile-interactive group relative flex h-full w-full cursor-pointer flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5 text-left"
+          class="tone-slate surface-tile surface-tile-interactive group relative flex h-full w-full cursor-pointer flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5 text-left"
           @click="openLecturer(lec.id)"
         >
-          <span
-            class="pointer-events-none absolute -top-10 -right-10 size-32 rounded-full opacity-20 blur-2xl"
-            style="background: var(--tone)"
-            aria-hidden="true"
-          />
-
           <div class="relative space-y-3">
             <div class="flex items-start justify-between gap-3">
               <div class="flex min-w-0 items-center gap-3">
                 <ToneAvatarOrb
                   :name="lec.name"
                   :avatar-file-id="lec.avatarFileId ?? null"
-                  :tone="lecturerTone(idx)"
+                  tone="blue"
                   size="lg"
                 />
                 <div class="min-w-0">
                   <div
-                    class="font-display truncate text-base font-bold text-[var(--lum-fg)] transition-colors group-hover:text-[var(--tone)]"
+                    class="font-display truncate text-base font-bold text-[var(--lum-fg)] transition-colors group-hover:text-[var(--lum-primary)]"
                   >
                     {{ lec.name }}
                   </div>
@@ -666,15 +656,8 @@ const safeTone = (tone: LuminoviaTone | undefined): LuminoviaTone =>
         <article
           v-for="comp in filteredCompanies"
           :key="comp.id"
-          :class="`tone-${safeTone(comp.labelTone)}`"
-          class="surface-tile surface-tile-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
+          class="tone-slate surface-tile surface-tile-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
         >
-          <span
-            class="pointer-events-none absolute -top-10 -right-10 size-32 rounded-full opacity-20 blur-2xl"
-            style="background: var(--tone)"
-            aria-hidden="true"
-          />
-
           <div class="relative flex items-start justify-between gap-3">
             <div class="flex min-w-0 items-center gap-3">
               <ToneAvatarOrb

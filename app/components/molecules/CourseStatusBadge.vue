@@ -7,7 +7,7 @@ interface StatusMeta {
 }
 
 const STATUS_META: Record<string, StatusMeta> = {
-  draft: { color: 'neutral', dot: 'bg-slate-400' },
+  draft: { color: 'neutral', dot: 'bg-slate-500' },
   published: { color: 'info', dot: 'bg-sky-500' },
   assigned: { color: 'primary', dot: 'bg-blue-500' },
   completed: { color: 'success', dot: 'bg-emerald-500' },
@@ -20,7 +20,7 @@ const STATUS_META: Record<string, StatusMeta> = {
   closed: { color: 'neutral', dot: 'bg-slate-500' },
   current: { color: 'primary', dot: 'bg-blue-500' },
   upcoming: { color: 'info', dot: 'bg-sky-500' },
-  past: { color: 'neutral', dot: 'bg-slate-400' },
+  past: { color: 'neutral', dot: 'bg-slate-500' },
   pending: { color: 'warning', dot: 'bg-amber-500' },
   processing: { color: 'info', dot: 'bg-sky-500' },
   failed: { color: 'error', dot: 'bg-rose-500' },
@@ -34,7 +34,7 @@ const props = defineProps<{
 const { t } = useLocale()
 
 const meta = computed<StatusMeta>(
-  () => STATUS_META[props.status] ?? { color: 'neutral', dot: 'bg-slate-400' },
+  () => STATUS_META[props.status] ?? { color: 'neutral', dot: 'bg-slate-500' },
 )
 
 const label = computed(() => {

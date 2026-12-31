@@ -22,7 +22,7 @@ const containerClasses = computed(() => {
 
 <template>
   <div
-    class="grid shrink-0 place-items-center bg-white shadow-sm ring-1 ring-white/25 dark:ring-white/15"
+    class="grid shrink-0 place-items-center bg-white shadow-sm ring-1 ring-slate-200/80 dark:ring-white/15"
     :class="containerClasses"
   >
     <svg viewBox="0 0 64 64" class="size-full" aria-hidden="true">

@@ -5,7 +5,7 @@
 Zentrale Full-Stack-Plattform auf einem einzelnen VPS zur Steuerung von Weiterbildungskursen, Dozenten, Partnerunternehmen, Abrechnungen, Dokumenten und Support – entwickelt für **Luminovia Training & Consulting**.
 
 - **Sprache / Locale:** Deutsch & Englisch (`DE`/`EN`) mit `Europe/Berlin`-Zeitzone
-- **Design:** Luminovia 2027 Luminous Glassmorphism („Ambient Aurora Canvas · Midnight Glass Rail · Optical Cobalt“) in Hell, Dunkel & System (`Light`/`Dark`/`System`)
+- **Design:** Neutral Business-Elegant 2027 Verwaltungs-CMS (solide Porcelain `#ffffff` / Slate-Obsidian `#111827`-Flächen, Executive `#1d4ed8`-Akzent, saubere Obsidian-Navy-Sidebar ohne Pastelltropfen & 6-stellige Commit-Version im Footer) in Hell, Dunkel & System (`Light`/`Dark`/`System`)
 - **Architektur:** Siehe [AGENTS.md](./AGENTS.md) und [`docs/`](./docs/architecture.md)
 
 ---
@@ -32,17 +32,17 @@ Zentrale Full-Stack-Plattform auf einem einzelnen VPS zur Steuerung von Weiterbi
 
 ## Tech Stack
 
-| Schicht                | Technologie                                          | Details                                                                                                                                  |
-| ---------------------- | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| **Runtime & DB**       | Bun + `bun:sqlite`                                   | SQLite im `WAL`-Modus (`foreign_keys = ON`, `busy_timeout = 5000`), Passwort-Hashing über `Bun.password` (**Argon2id**)                  |
-| **Framework**          | Nuxt 4 (`ssr: false`)                                | Nitro `bun`-Preset, SPA-Frontend mit `@nuxt/ui` v4 & Tailwind CSS v4                                                                     |
-| **ORM & Validierung**  | Drizzle ORM + Zod v4                                 | `0 Raw SQL` in Anwendungs-DAOs; gemeinsame Schemas unter `shared/schemas/`                                                               |
-| **Authentifizierung**  | `nuxt-auth-utils` v0.6+                              | Verschlüsselte Session-Cookies via `NUXT_APP_SECRET` (kein `NUXT_SESSION_PASSWORD`)                                                      |
-| **E-Mail & Scheduler** | `nodemailer` Outbox + 30s Scheduler                  | Transaktionale `jobs`-Tabelle, Nitro-Task `jobs:flush` (Cron `* * * * *`) & 30s-Intervall-Laufzeitprüfung für Outbox/7-Tage-Erinnerungen |
-| **Kalender & Datum**   | `date-fns`, `@date-fns/tz`, `ical-generator`         | Kalendertage als `YYYY-MM-DD` in `Europe/Berlin`, Zeitstempel in UTC ISO-8601                                                            |
-| **Dateispeicher**      | Privates `/data/files`                               | Kein öffentliches Static-Serving; RBAC-geprüftes Streaming über API-Routen                                                               |
-| **Deployment**         | Docker Compose + Caddy 2                             | Reverse Proxy (zstd/gzip, HTTPS, Security Headers) + App-Container mit **1 Volume (`/data`)**                                            |
-| **Qualität & Tests**   | `oxfmt`, `oxlint`, `vue-tsc`, `bun test`, Playwright | Strikte Architektur-Tests, DAO-Integrationstests und E2E-Tests                                                                           |
+| Schicht                | Technologie                                          | Details                                                                                                                                                                                           |
+| ---------------------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Runtime & DB**       | Bun + `bun:sqlite`                                   | SQLite im `WAL`-Modus (`foreign_keys = ON`, `busy_timeout = 5000`), Passwort-Hashing über `Bun.password` (**Argon2id**)                                                                           |
+| **Framework**          | Nuxt 4 (`ssr: false`)                                | Nitro `bun`-Preset, SPA-Frontend mit `@nuxt/ui` v4 & Tailwind CSS v4                                                                                                                              |
+| **ORM & Validierung**  | Drizzle ORM + Zod v4                                 | `0 Raw SQL` in Anwendungs-DAOs; gemeinsame Schemas unter `shared/schemas/`                                                                                                                        |
+| **Authentifizierung**  | `nuxt-auth-utils` v0.6+                              | Persistente, sliding `nuxt-auth-session`-Cookies (`HttpOnly; SameSite=Lax; Secure`, 30 Tage bei `rememberMe !== false`, 12h sonst, 1h Sliding-Refresh, Live-SQLite-Prüfung) via `NUXT_APP_SECRET` |
+| **E-Mail & Scheduler** | `nodemailer` Outbox + 30s Scheduler                  | Transaktionale `jobs`-Tabelle, Nitro-Task `jobs:flush` (Cron `* * * * *`) & einzelner überlappungsgeschützter 30s-Scheduler (`02.scheduler.ts`)                                                   |
+| **Kalender & Datum**   | `date-fns`, `@date-fns/tz`, `ical-generator`         | Kalendertage als `YYYY-MM-DD` in `Europe/Berlin`, Zeitstempel in UTC ISO-8601                                                                                                                     |
+| **Dateispeicher**      | Privates `/data/files`                               | Kein öffentliches Static-Serving; RBAC-geprüftes Streaming über API-Routen                                                                                                                        |
+| **Deployment**         | Docker Compose + Caddy 2                             | Reverse Proxy (zstd/gzip, HTTPS, Security Headers) + App-Container mit **1 Volume (`/data`)**                                                                                                     |
+| **Qualität & Tests**   | `oxfmt`, `oxlint`, `vue-tsc`, `bun test`, Playwright | Strikte Architektur-Tests, DAO-Integrationstests und E2E-Tests                                                                                                                                    |
 
 ---
 
@@ -127,10 +127,10 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-- Der App-Container läuft als **Non-Root-Benutzer `bun`** (`.dockerignore` schließt `data`, `.git`, `.env*`, Tests und Doku aus), synchronisiert beim Start deklarativ das Drizzle-Schema (`server/plugins/01.bootstrap.ts`, 18 Tabellen, 0 Migrationsdateien), lädt die 9 zweisprachigen Standard-Wiki-Artikel aus `shared/data/default-wiki.luminovia.v1.json` und stellt den Standard-Admin (`DEFAULT_ADMIN_EMAIL`, Standard `info@luminovia.org`) sicher.
+- Der App-Container läuft als **Non-Root-Benutzer `bun`** (`.dockerignore` schließt `data`, `.git`, `.env*`, Tests und Doku aus), synchronisiert beim Start deklarativ das Drizzle-Schema (`server/plugins/01.bootstrap.ts`, 18 Tabellen, 0 Migrationsdateien), lädt die 9 zweisprachigen Standard-Wiki-Artikel aus `shared/data/default-wiki.luminovia.v1.json` und stellt den Standard-Admin (`DEFAULT_ADMIN_EMAIL`, Standard `info@luminovia.org`) sicher. Bestehende Admin-Passwörter bleiben über Neustarts hinweg erhalten, sofern nicht explizit `FORCE_RESET_DEFAULT_ADMIN=true` gesetzt ist.
 - **Admin-Einstellungen & Onboarding:** Über **`/settings`** verwaltet `admin` SMTP-Einstellungen inkl. Live-Testmail, Standard-Plattformanteil (`defaultPlatformShareBps`), Standard-Sprache/-Theme, optionales Startpasswort sowie den geschützten Datensatz-Reset (`RESET LUMINOVIA`). Neue Benutzer können über einmalige RAM-Einladungslinks (**`/activate?token=...`**, 72h gültig) ihr Passwort selbst setzen; angemeldete Benutzer ändern ihr Passwort unter **`/profile`**.
 - **CLI für Automationen & KI-Agenten:** `bun run cms health --json`, `stats`, `users list|create|invite`, `courses list`, `smtp status|set|test`, `export`, `import`, `dataset reset --confirm "RESET LUMINOVIA"` (lokal über DAOs oder remote via `--url https://cms.luminovia.org`).
-- Healthcheck: `GET /api/health` (prüft SQLite-Status, `journalMode`, `foreignKeys` und Zeitzone `Europe/Berlin`).
+- **KVM 2 Deploy-Verifizierung:** Nach jedem Deploy prüft die CI/CD-Pipeline automatisch `GET /api/health` (`ok == true` und 6-stellige `version` passend zum Sidebar-Footer) auf `cms.luminovia.org` sowie `portal.luminovia.org`, führt einen Smoke-Login gegen `POST /api/auth/login` aus und verifiziert den `nuxt-auth-session`-Cookie-Header inklusive `Max-Age`.
 - Caddy setzt `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Strict-Transport-Security` (HSTS) und `Permissions-Policy`.
 - Backups und Snapshots der VM sowie des Volumes `/data` werden direkt über **Hostinger** verwaltet (keine separaten Backup-Skripte im Repository).
 
@@ -143,7 +143,7 @@ docker compose up -d --build
 - [docs/architecture.md](./docs/architecture.md) — Systemarchitektur, Scheduler & ER-Diagramm (18 Tabellen)
 - [docs/workflows.md](./docs/workflows.md) — End-to-End-Prozesse, Fristen (14/7 Tage), Änderungsanträge, Onboarding & Vergütung
 - [docs/json-schemas.md](./docs/json-schemas.md) — `luminovia.v1` JSON- & ZIP-Import/Export-Spezifikation
-- [docs/design-system-2027.md](./docs/design-system-2027.md) — 2027 Luminous Glassmorphism, 8 Töne, Typografie & 3 Layout-Archetypen
+- [docs/design-system-2027.md](./docs/design-system-2027.md) — Business-Elegant 2027 Verwaltungs-CMS Design System, 8 Mikro-Badge-Töne, Typografie & 3 Layout-Archetypen
 - [SECURITY.md](./SECURITY.md) — Sicherheitsarchitektur & Schwachstellenmeldung
 - [CONTRIBUTING.md](./CONTRIBUTING.md) — Richtlinien für autorisierte Mitwirkende
 

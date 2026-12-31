@@ -384,17 +384,6 @@ const steps = computed(() => [
         class="tone-peach surface-hero relative flex flex-col items-center justify-center gap-5 overflow-hidden rounded-3xl p-8 text-center sm:p-10"
         style="border: 2px dashed color-mix(in oklab, var(--tone) 45%, var(--lum-hairline))"
       >
-        <span
-          class="pointer-events-none absolute -top-12 -right-12 size-44 rounded-full opacity-22 blur-3xl"
-          style="background: var(--tone)"
-          aria-hidden="true"
-        />
-        <span
-          class="pointer-events-none absolute -bottom-14 -left-10 size-40 rounded-full opacity-16 blur-3xl"
-          style="background: var(--lum-blob-yellow)"
-          aria-hidden="true"
-        />
-
         <div
           class="lum-orb relative grid size-16 place-items-center rounded-full ring-4 ring-[var(--lum-surface)]/80"
           aria-hidden="true"

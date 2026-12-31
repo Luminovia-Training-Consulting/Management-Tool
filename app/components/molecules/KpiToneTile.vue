@@ -12,34 +12,28 @@ const props = withDefaults(
   }>(),
   {
     sub: undefined,
-    tone: 'blue',
+    tone: 'slate',
     mono: false,
   },
 )
 
 const safeTone = computed<LuminoviaTone>(() =>
-  LUMINOVIA_TONES.includes(props.tone) ? props.tone : 'blue',
+  LUMINOVIA_TONES.includes(props.tone) ? props.tone : 'slate',
 )
 </script>
 
 <template>
   <div
     :class="`tone-${safeTone}`"
-    class="surface-tile surface-tile-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
+    class="surface-tile surface-tile-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden p-5"
   >
-    <span
-      class="pointer-events-none absolute -top-8 -right-8 size-28 rounded-full opacity-25 blur-2xl"
-      style="background: var(--tone)"
-      aria-hidden="true"
-    />
-
     <div class="relative flex items-start justify-between gap-3">
       <p class="text-xs font-semibold tracking-wide text-[var(--lum-muted)]">{{ label }}</p>
       <span
-        class="lum-orb grid size-11 shrink-0 place-items-center rounded-full ring-2 ring-[var(--lum-surface)]/80"
+        class="lum-orb grid size-10 shrink-0 place-items-center rounded-full"
         aria-hidden="true"
       >
-        <UIcon :name="icon" class="size-5" />
+        <UIcon :name="icon" class="size-4.5" />
       </span>
     </div>
 

@@ -88,21 +88,14 @@ function canModifyTarget(acc: AccountUserRow): boolean {
   <div
     v-else
     role="region"
-    :aria-label="locale === 'en' ? 'Accounts' : 'Accounts'"
+    :aria-label="locale === 'en' ? 'Accounts' : 'Konten'"
     class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3"
   >
     <article
       v-for="acc in props.users"
       :key="acc.id"
-      :class="`tone-${roleTone(acc.role)}`"
-      class="surface-tile surface-tile-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
+      class="tone-slate surface-tile surface-tile-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
     >
-      <span
-        class="pointer-events-none absolute -top-10 -right-10 size-28 rounded-full opacity-20 blur-2xl"
-        style="background: var(--tone)"
-        aria-hidden="true"
-      />
-
       <div class="relative space-y-3">
         <div class="flex items-start justify-between gap-3">
           <div class="flex min-w-0 items-center gap-3">

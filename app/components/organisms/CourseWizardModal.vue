@@ -300,7 +300,7 @@ const statusOptions = computed(() => [
   { label: t('courses.saveDraft'), value: 'draft' },
   { label: t('courses.publishNow'), value: 'published' },
   { label: t('courses.assignDirect'), value: 'assigned' },
-  ...(isEditing.value || isManagement.value
+  ...(isManagement.value
     ? [
         { label: t('statuses.completed'), value: 'completed' },
         { label: t('statuses.cancelled'), value: 'cancelled' },
@@ -755,7 +755,10 @@ const stepBadgeClass = (n: 1 | 2 | 3) =>
             />
           </UFormField>
 
-          <UFormField v-if="!isTemplateMode" :label="t('courses.forceAssignLecturer')">
+          <UFormField
+            v-if="!isTemplateMode && isManagement"
+            :label="t('courses.forceAssignLecturer')"
+          >
             <USelect
               v-model="f.lecturerId"
               :items="lecturerItems"

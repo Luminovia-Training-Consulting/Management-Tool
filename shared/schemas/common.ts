@@ -9,10 +9,6 @@ export function isManagementRole(role?: string | null): boolean {
   return role === 'admin' || role === 'manager'
 }
 
-export function isAdminRole(role?: string | null): boolean {
-  return role === 'admin'
-}
-
 export const LUMINOVIA_TONES = [
   'blue',
   'sky',
@@ -124,10 +120,11 @@ export const timeHhMmSchema = z
   .string()
   .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Time must be formatted as HH:mm')
 
-export const utcTimestampSchema = z.iso.datetime()
+const utcTimestampSchema = z.iso.datetime()
 
 export const healthResponseSchema = z.object({
   ok: z.boolean(),
+  version: z.string().min(3),
   database: z.object({
     journalMode: z.string(),
     foreignKeys: z.number(),
@@ -136,5 +133,3 @@ export const healthResponseSchema = z.object({
   timezone: z.literal('Europe/Berlin'),
   timestamp: utcTimestampSchema,
 })
-
-export type HealthResponse = z.infer<typeof healthResponseSchema>

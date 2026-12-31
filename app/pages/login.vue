@@ -5,11 +5,13 @@ definePageMeta({
   layout: 'auth',
 })
 
+const route = useRoute()
 const { locale, t } = useLocale()
 const { refreshSession } = useAuthSession()
 
 const email = ref('')
 const password = ref('')
+const rememberMe = ref(true)
 const loading = ref(false)
 const errorMsg = ref<string | null>(null)
 
@@ -23,10 +25,18 @@ async function submitLogin() {
       body: {
         email: email.value.trim(),
         password: password.value,
+        rememberMe: rememberMe.value,
       },
     })
     await refreshSession()
-    await navigateTo('/')
+    const rawRedirect = typeof route.query.redirect === 'string' ? route.query.redirect : ''
+    const target =
+      rawRedirect.startsWith('/') &&
+      !rawRedirect.startsWith('//') &&
+      !rawRedirect.startsWith('/login')
+        ? rawRedirect
+        : '/'
+    await navigateTo(target)
   } catch (err) {
     const e = err as { statusCode?: number; data?: { code?: string; data?: { code?: string } } }
     const code = e?.data?.code ?? e?.data?.data?.code
@@ -48,27 +58,10 @@ async function submitLogin() {
     <div
       class="lum-glass-panel grid w-full overflow-hidden rounded-[2rem] shadow-[0_32px_80px_-28px_rgba(10,24,60,0.34)] lg:grid-cols-12"
     >
-      <!-- Left: Luminous Aurora Smoked-Glass Brand Panel -->
+      <!-- Left: Brand Panel -->
       <section
         class="sidebar-surface relative flex flex-col justify-between gap-8 overflow-hidden p-8 text-white sm:p-10 lg:col-span-6 lg:p-12"
       >
-        <div
-          aria-hidden="true"
-          class="pointer-events-none absolute -top-20 -left-16 size-64 rounded-full bg-blue-500/32 blur-3xl"
-        />
-        <div
-          aria-hidden="true"
-          class="pointer-events-none absolute right-0 -bottom-24 size-72 rounded-full bg-indigo-500/30 blur-3xl"
-        />
-        <div
-          aria-hidden="true"
-          class="pointer-events-none absolute -bottom-16 left-1/4 size-56 rounded-full bg-teal-400/22 blur-3xl"
-        />
-        <div
-          aria-hidden="true"
-          class="pointer-events-none absolute top-1/2 -right-12 size-48 rounded-full bg-amber-300/12 blur-3xl"
-        />
-
         <div class="relative z-10 flex items-center gap-3.5">
           <LuminoviaLogo size="lg" />
           <div>
@@ -85,7 +78,7 @@ async function submitLogin() {
           <span
             class="inline-flex items-center gap-1.5 rounded-full border border-white/22 bg-white/10 px-3.5 py-1 text-[11px] font-semibold tracking-wider text-white/92 uppercase shadow-[inset_0_1px_0_rgba(255,255,255,0.28)] backdrop-blur-md"
           >
-            <UIcon name="i-lucide-sparkles" class="size-3.5 text-amber-300" aria-hidden="true" />
+            <UIcon name="i-lucide-shield-check" class="size-3.5 text-blue-200" aria-hidden="true" />
             Luminovia Portal 2027
           </span>
           <h1 class="font-display text-3xl leading-tight font-bold tracking-tight sm:text-4xl">
@@ -124,9 +117,9 @@ async function submitLogin() {
         </div>
       </section>
 
-      <!-- Right: Frosted Glass Production Login Form -->
+      <!-- Right: Solid Production Login Form -->
       <section
-        class="flex flex-col justify-center gap-6 bg-[var(--lum-surface-glass-strong)] p-8 backdrop-blur-2xl sm:p-10 lg:col-span-6 lg:p-12"
+        class="flex flex-col justify-center gap-6 bg-[var(--lum-surface)] p-8 sm:p-10 lg:col-span-6 lg:p-12"
       >
         <div class="space-y-1.5">
           <h2 class="font-display text-2xl font-bold tracking-tight text-[var(--lum-fg)]">
@@ -171,6 +164,8 @@ async function submitLogin() {
               class="w-full"
             />
           </UFormField>
+
+          <UCheckbox v-model="rememberMe" :label="t('auth.rememberMe')" />
 
           <UButton
             type="submit"

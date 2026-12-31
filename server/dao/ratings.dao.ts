@@ -197,6 +197,8 @@ export function createRating(
         subject: `[Luminovia] Neue Bewertung erhalten (${input.stars}/5 Sterne)`,
         text: `Hallo ${lecturer.name},\n\nSie haben eine neue Bewertung von ${actor.name}${dto.companyName ? ` (${dto.companyName})` : ''} erhalten:\nSterne: ${input.stars}/5\nKommentar: ${created.comment}`,
         nowIso,
+        category: 'rating',
+        link: '/profile',
       })
       insertAuditLogInTx(tx, {
         actor,
@@ -287,7 +289,10 @@ export function deleteRating(
     (tx) => {
       const existing = tx.select().from(ratings).where(eq(ratings.id, ratingId)).get()
       if (!existing) throw new DaoError(404, 'RATING_NOT_FOUND', 'Rating not found')
-      if (actor.role === 'company' && existing.companyId !== actor.companyId) {
+      if (
+        actor.role === 'company' &&
+        (!actor.companyId || existing.companyId !== actor.companyId)
+      ) {
         throw new DaoError(403, 'FORBIDDEN', 'You can only delete your own company ratings')
       }
       const nowIso = nowUtcIso()

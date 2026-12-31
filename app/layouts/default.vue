@@ -3,7 +3,54 @@ import AppGlassTopbar from '~/components/organisms/AppGlassTopbar.vue'
 import AppNavySidebar from '~/components/organisms/AppNavySidebar.vue'
 import PwaInstallBanner from '~/components/molecules/PwaInstallBanner.vue'
 
+const VISIBILITY_REFRESH_THRESHOLD_MS = 15 * 60 * 1000
+const INTERVAL_REFRESH_MS = 30 * 60 * 1000
+
 const mobileOpen = ref(false)
+const { loggedIn, refreshSession } = useAuthSession()
+
+let lastRefreshAt = Date.now()
+let refreshing = false
+let keepAliveInterval: ReturnType<typeof setInterval> | null = null
+
+async function keepSessionAlive() {
+  if (refreshing) return
+  refreshing = true
+  try {
+    await refreshSession()
+    lastRefreshAt = Date.now()
+    if (!loggedIn.value) {
+      await navigateTo('/login')
+    }
+  } finally {
+    refreshing = false
+  }
+}
+
+function onVisibilityChange() {
+  if (document.visibilityState !== 'visible') return
+  if (Date.now() - lastRefreshAt > VISIBILITY_REFRESH_THRESHOLD_MS) {
+    void keepSessionAlive()
+  }
+}
+
+onMounted(() => {
+  lastRefreshAt = Date.now()
+  document.addEventListener('visibilitychange', onVisibilityChange)
+  keepAliveInterval = setInterval(() => {
+    if (document.visibilityState === 'visible') {
+      void keepSessionAlive()
+    }
+  }, INTERVAL_REFRESH_MS)
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+  if (keepAliveInterval !== null) {
+    clearInterval(keepAliveInterval)
+    keepAliveInterval = null
+  }
+})
 </script>
 
 <template>

@@ -67,8 +67,12 @@ export default defineNuxtPlugin(() => {
   })
 
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {
-      // Service worker registration failure should not interrupt app usage.
-    })
+    const swVersion = encodeURIComponent(String(useRuntimeConfig().public.commitHash || 'dev000'))
+    navigator.serviceWorker
+      .register(`/sw.js?v=${swVersion}`, { scope: '/', updateViaCache: 'none' })
+      .then((reg) => reg.update().catch(() => undefined))
+      .catch(() => {
+        // Service worker registration failure should not interrupt app usage.
+      })
   }
 })

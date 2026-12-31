@@ -68,12 +68,6 @@ async function submitPasswordChange() {
 
 <template>
   <div class="tone-lilac lum-glass-panel relative space-y-5 overflow-hidden rounded-3xl p-6">
-    <span
-      class="pointer-events-none absolute -top-14 -right-14 size-44 rounded-full opacity-22 blur-3xl"
-      style="background: var(--tone)"
-      aria-hidden="true"
-    />
-
     <div class="relative flex items-center gap-3">
       <ToneAvatarOrb icon="i-lucide-sliders-horizontal" tone="lilac" size="lg" />
       <div class="min-w-0">

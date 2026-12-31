@@ -24,13 +24,10 @@ import {
 } from '../../shared/schemas/support'
 
 export {
-  ACCESS_TYPES,
-  COURSE_PAYOUT_MODES,
   COURSE_STATUSES,
   EDITABLE_FILE_CATEGORIES,
   EXPORT_ENTITIES,
   FILE_CATEGORIES,
-  IMPORT_EXPORT_SCHEMA_VERSION,
   IMPORT_TARGET_MODES,
   INVOICE_STATUSES,
   LUMINOVIA_TONES,
@@ -46,14 +43,14 @@ export {
 
 export type JsonObj = Record<string, unknown>
 
-export const SESSION_SECURITY = [{ sessionCookie: [] }]
-export const JSON_CONTENT = (schema: JsonObj) => ({ 'application/json': { schema } })
+const SESSION_SECURITY = [{ sessionCookie: [] }]
+const JSON_CONTENT = (schema: JsonObj) => ({ 'application/json': { schema } })
 export const ID_PARAM = { name: 'id', in: 'path', required: true, schema: { type: 'string' } }
 export const ref = (name: string): JsonObj => ({ $ref: `#/components/schemas/${name}` })
 export const arrOf = (name: string): JsonObj => ({ type: 'array', items: ref(name) })
 const err = (description: string) => ({ description, content: JSON_CONTENT(ref('ApiError')) })
 
-export const ERR = {
+const ERR = {
   400: err('Validation or bad request error'),
   401: err('Authentication required'),
   403: err('Insufficient role or tenant permissions'),
@@ -63,7 +60,7 @@ export const ERR = {
   502: err('Upstream SMTP relay error'),
 } as const
 
-export type ErrCode = keyof typeof ERR
+type ErrCode = keyof typeof ERR
 
 export function q(
   name: string,
@@ -128,7 +125,7 @@ export const deletedIdSchema: JsonObj = {
   required: ['deleted', 'id'],
 }
 
-export const multipartFile = {
+const multipartFile = {
   required: true,
   content: {
     'multipart/form-data': {
@@ -246,7 +243,7 @@ export const wikiUpsertReq = body(
   },
 )
 
-export const INVOICE_URGENCIES = [
+const INVOICE_URGENCIES = [
   'paid',
   'rejected',
   'overdue',
@@ -313,7 +310,7 @@ export const OPENAPI_SECURITY_SCHEMES = {
   sessionCookie: {
     type: 'apiKey',
     in: 'cookie',
-    name: 'nuxt-session',
+    name: 'nuxt-auth-session',
     description:
       'Encrypted nuxt-auth-utils session cookie issued by POST /api/auth/login or POST /api/auth/activate.',
   },

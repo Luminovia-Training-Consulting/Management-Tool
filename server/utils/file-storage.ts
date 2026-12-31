@@ -1,13 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  unlinkSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve, sep } from 'node:path'
 
 const LECTURER_FOLDER_CATEGORIES = new Set(['cv', 'qualification', 'invoice', 'avatar', 'material'])
@@ -67,16 +59,6 @@ export function writeStoredFile(filesDir: string, storedName: string, data: Uint
   mkdirSync(dirname(fullPath), { recursive: true })
   writeFileSync(fullPath, data)
   return fullPath
-}
-
-export function readStoredFile(filesDir: string, storedName: string): Buffer | null {
-  try {
-    const fullPath = resolveSafeStoredFilePath(filesDir, storedName)
-    if (!existsSync(fullPath)) return null
-    return readFileSync(fullPath)
-  } catch {
-    return null
-  }
 }
 
 function pruneEmptyParents(baseDir: string, startDir: string): void {

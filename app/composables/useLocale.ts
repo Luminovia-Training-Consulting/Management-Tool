@@ -29,6 +29,7 @@ export function useLocale() {
     default: () => 'de',
     sameSite: 'lax',
     path: '/',
+    maxAge: 60 * 60 * 24 * 365,
   })
 
   const locale = computed<AppLocale>(() => (cookie.value === 'en' ? 'en' : 'de'))

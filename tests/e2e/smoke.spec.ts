@@ -10,6 +10,7 @@ test('health endpoint reports SQLite WAL mode and Berlin timezone', async ({ req
   expect(health.database.journalMode).toBe('wal')
   expect(health.database.foreignKeys).toBe(1)
   expect(health.timezone).toBe('Europe/Berlin')
+  expect(health.version).toMatch(/^[0-9a-f]{6}$|^dev000$/)
 })
 
 test('PWA manifest and Service Worker are served with valid headers', async ({ request }) => {
@@ -55,6 +56,9 @@ test('unauthenticated users redirect to login without demo quick-login cards and
 
   await expect(page.getByLabel(/E-Mail-Adresse/)).toBeVisible()
   await expect(page.getByLabel(/Passwort/)).toBeVisible()
+  const rememberMeCheckbox = page.getByRole('checkbox', { name: 'Angemeldet bleiben (30 Tage)' })
+  await expect(rememberMeCheckbox).toBeVisible()
+  await expect(rememberMeCheckbox).toBeChecked()
   await expect(page.getByRole('button', { name: 'Anmelden', exact: true })).toBeVisible()
 
   // Demo quick-login cards must NOT be rendered
@@ -113,11 +117,34 @@ test('admin settings save, dataset reset confirmation guard, and RAM invite onbo
   page,
   context,
 }) => {
+  const healthRes = await page.request.get('/api/health')
+  expect(healthRes.ok()).toBeTruthy()
+  const health = await healthRes.json()
+  expect(health.version).toMatch(/^[0-9a-f]{6}$|^dev000$/)
+
   await page.goto('/login')
+  const rememberMeCheckbox = page.getByRole('checkbox', { name: 'Angemeldet bleiben (30 Tage)' })
+  await expect(rememberMeCheckbox).toBeVisible()
+  await expect(rememberMeCheckbox).toBeChecked()
   await page.getByLabel(/E-Mail-Adresse/).fill('info@luminovia.org')
   await page.getByLabel(/Passwort/).fill(DEMO_PASSWORD)
   await page.getByRole('button', { name: 'Anmelden', exact: true }).click()
   await expect(page).toHaveURL(/\/$/)
+
+  // Verify persistent HttpOnly SameSite=Lax session cookie (> 20 days expiry)
+  const cookies = await context.cookies()
+  const sessionCookie = cookies.find((cookie) => cookie.name === 'nuxt-auth-session')
+  expect(sessionCookie).toBeDefined()
+  expect(sessionCookie!.httpOnly).toBe(true)
+  expect(sessionCookie!.sameSite).toBe('Lax')
+  expect(sessionCookie!.expires).toBeGreaterThan(Date.now() / 1000 + 86400 * 20)
+
+  // Verify desktop sidebar footer displays the exact 6-char commit signature from /api/health
+  const sidebarVersion = page
+    .getByRole('complementary', { name: 'Luminovia' })
+    .getByTestId('sidebar-version')
+  await expect(sidebarVersion).toBeVisible()
+  await expect(sidebarVersion.locator('code')).toHaveText(health.version)
 
   // Verify Topbar Notification Bell opens, renders controls, and can mark notifications read
   const bellButton = page.getByRole('button', { name: 'Benachrichtigungen' })

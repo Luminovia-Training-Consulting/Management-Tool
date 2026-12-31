@@ -1,4 +1,5 @@
-const SERVICE_WORKER_SOURCE = `const CACHE_NAME = 'luminovia-pwa-v1';
+function buildServiceWorkerSource(commitHash: string): string {
+  return `const CACHE_NAME = 'luminovia-pwa-${commitHash}';
 const STATIC_ASSETS = [
   '/manifest.webmanifest',
   '/favicon.svg',
@@ -46,34 +47,52 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  const isStaticAsset =
-    url.pathname.startsWith('/_nuxt/') ||
-    url.pathname.endsWith('.png') ||
-    url.pathname.endsWith('.svg') ||
-    url.pathname.endsWith('.webmanifest');
-
-  if (isStaticAsset) {
+  if (url.pathname.startsWith('/_nuxt/')) {
     event.respondWith(
       caches.open(CACHE_NAME).then(async (cache) => {
         const cached = await cache.match(req);
-        const networkPromise = fetch(req)
-          .then((res) => {
-            if (res && res.ok && res.type === 'basic') {
-              cache.put(req, res.clone()).catch(() => undefined);
-            }
-            return res;
-          })
-          .catch(() => cached);
-        return cached || networkPromise;
+        if (cached) return cached;
+        const res = await fetch(req);
+        if (res && res.ok && res.type === 'basic') {
+          cache.put(req, res.clone()).catch(() => undefined);
+        }
+        return res;
+      }),
+    );
+    return;
+  }
+
+  const isBrandAsset =
+    url.pathname.endsWith('.webmanifest') ||
+    url.pathname.endsWith('.png') ||
+    url.pathname.endsWith('.svg');
+
+  if (isBrandAsset) {
+    event.respondWith(
+      caches.open(CACHE_NAME).then(async (cache) => {
+        try {
+          const res = await fetch(req);
+          if (res && res.ok && res.type === 'basic') {
+            cache.put(req, res.clone()).catch(() => undefined);
+          }
+          return res;
+        } catch {
+          const cached = await cache.match(req);
+          if (cached) return cached;
+          return new Response('', { status: 504 });
+        }
       }),
     );
   }
 });
 `
+}
 
 export default defineEventHandler((event) => {
+  const commitHash =
+    String(useRuntimeConfig().public.commitHash || 'v1').replace(/[^a-z0-9_-]/gi, '') || 'v1'
   setResponseHeader(event, 'Content-Type', 'application/javascript; charset=utf-8')
   setResponseHeader(event, 'Service-Worker-Allowed', '/')
   setResponseHeader(event, 'Cache-Control', 'no-cache, no-store, must-revalidate')
-  return SERVICE_WORKER_SOURCE
+  return buildServiceWorkerSource(commitHash)
 })

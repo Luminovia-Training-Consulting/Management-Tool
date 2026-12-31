@@ -81,6 +81,7 @@ const parseSmtpUpdate = (cur: Record<string, unknown>, f: Flags) =>
     defaultLocale: cur.defaultLocale,
     defaultColorMode: cur.defaultColorMode,
     defaultOnboardingPassword: cur.defaultOnboardingPassword,
+    defaultPlatformShareBps: cur.defaultPlatformShareBps,
   })
 const parseUserCreate = (f: Flags) =>
   createUserSchema.parse({
@@ -123,7 +124,7 @@ function printHelp(): void {
   console.log(
     `Luminovia CLI (bun run cms) | Flags: --json | --url <url> | --email <e> | --password <pw>
   health | stats | help | users list | users invite --id <id>
-  users create --email <e> --name <n> --role <admin|lecturer|company> [--password <pw>] [--company-id <id>] [--send-invite]
+  users create --email <e> --name <n> --role <admin|manager|lecturer|company> [--password <pw>] [--company-id <id>] [--send-invite]
   courses list [--status <draft|published|assigned|completed|cancelled>]
   smtp status | smtp test --to <email> | smtp set --host <h> --port <p> [--user <u>] [--pass <pw>] [--from <f>] [--secure]
   export <entity> [--out path.json] | import <file.json> | dataset reset --confirm "RESET LUMINOVIA" [--drop-wiki] [--drop-settings]`,
@@ -141,7 +142,6 @@ async function syncSchemaQuiet(): Promise<void> {
 }
 
 async function resolveLocalActor(): Promise<SessionActor> {
-  await syncSchemaQuiet()
   const email = (process.env.DEFAULT_ADMIN_EMAIL || 'info@luminovia.org').trim().toLowerCase()
   const found = findUserForLogin(email)
   if (found?.role === 'admin')
@@ -172,8 +172,13 @@ async function createRemoteReq(baseUrl: string, flags: Flags): Promise<ApiReq> {
     if (init.body && !headers.has('content-type')) headers.set('content-type', 'application/json')
     const res = await fetch(`${origin}${path}`, { ...init, headers })
     const pair = (res.headers.getSetCookie?.() ?? [])
-      .map((c) => c.split(';')[0])
-      .find((c) => c?.startsWith('nuxt-session='))
+      .filter((raw) => !/;\s*max-age\s*=\s*0(?:\s*;|$)/i.test(raw))
+      .map((c) => c.split(';')[0]?.trim() ?? '')
+      .find(
+        (c) =>
+          c.startsWith('nuxt-auth-session=') &&
+          c.slice('nuxt-auth-session='.length).trim().length > 0,
+      )
     if (pair) cookie = pair
     if (!res.ok) throw new Error(`HTTP ${res.status} ${path}: ${(await res.text()).slice(0, 300)}`)
     return (await res.json()) as T
@@ -184,7 +189,12 @@ async function createRemoteReq(baseUrl: string, flags: Flags): Promise<ApiReq> {
 
 async function runRemote(pos: string[], f: Flags, baseUrl: string): Promise<unknown> {
   const [cmd, sub, arg3] = pos
-  if (cmd === 'health') return (await fetch(`${baseUrl.replace(/\/+$/, '')}/api/health`)).json()
+  if (cmd === 'health') {
+    const res = await fetch(`${baseUrl.replace(/\/+$/, '')}/api/health`)
+    if (!res.ok)
+      throw new Error(`HTTP ${res.status} /api/health: ${(await res.text()).slice(0, 300)}`)
+    return res.json()
+  }
   const req = await createRemoteReq(baseUrl, f)
   if (cmd === 'stats') {
     const [u, c, k, inv, t, l] = await Promise.all([

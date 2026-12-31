@@ -228,7 +228,7 @@ export function getLecturerDetail(
     .from(users)
     .where(and(eq(users.id, lecturerId), isLecturerPredicate()))
     .get()
-  if (!user) {
+  if (!user || (actor.role === 'company' && !user.isActive)) {
     throw new DaoError(404, 'LECTURER_NOT_FOUND', 'Lecturer not found')
   }
 

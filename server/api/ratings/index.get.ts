@@ -1,4 +1,4 @@
-import { listRatings } from '../../dao/finance.dao'
+import { listRatings } from '../../dao/ratings.dao'
 import { handleApiError, requireActor } from '../../utils/api'
 
 export default defineEventHandler(async (event) => {

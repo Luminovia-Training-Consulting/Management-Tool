@@ -20,12 +20,12 @@ function crc32(bytes: Uint8Array): number {
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 
-export interface ZipEntryInput {
+interface ZipEntryInput {
   name: string
   data: string | Uint8Array
 }
 
-export interface ExtractedJsonEntry {
+interface ExtractedJsonEntry {
   path: string
   content: string
   parsed: unknown
@@ -147,7 +147,7 @@ const MAX_TOTAL_EXTRACTED_BYTES = 50 * 1024 * 1024
 const MAX_TOTAL_ZIP_ENTRIES = 2_000
 const DEFAULT_MAX_ZIP_DEPTH = 2
 
-export interface ExtractZipOptions {
+interface ExtractZipOptions {
   maxDepth?: number
   maxEntries?: number
   maxEntryBytes?: number

@@ -9,7 +9,7 @@ export const NOTIFICATION_CATEGORIES = [
   'system',
 ] as const
 
-export const notificationCategorySchema = z.enum(NOTIFICATION_CATEGORIES)
+const notificationCategorySchema = z.enum(NOTIFICATION_CATEGORIES)
 export type NotificationCategory = z.infer<typeof notificationCategorySchema>
 
 export const listNotificationsQuerySchema = z.object({
@@ -22,4 +22,3 @@ export type ListNotificationsQuery = z.infer<typeof listNotificationsQuerySchema
 export const markNotificationReadSchema = z.object({
   isRead: z.boolean().default(true),
 })
-export type MarkNotificationReadInput = z.infer<typeof markNotificationReadSchema>

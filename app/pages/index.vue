@@ -3,7 +3,7 @@ import { formatEuroCents } from '#shared/utils/money'
 import type { CourseItem } from '~/components/organisms/CourseCardGrid.vue'
 
 interface FinanceSummary {
-  role: 'admin' | 'lecturer' | 'company'
+  role: 'admin' | 'manager' | 'lecturer' | 'company'
   year: number | null
   totalCourses: number
   avgRating: number | null
@@ -33,7 +33,7 @@ const detailOpen = ref(false)
 async function loadDashboard() {
   loading.value = true
   try {
-    const courseQuery = isLecturer.value ? { scope: 'mine' } : undefined
+    const courseQuery = !isManagement.value && isLecturer.value ? { scope: 'mine' } : undefined
     const [courseRes, summaryRes] = await Promise.all([
       $fetch<CourseItem[]>('/api/courses', { query: courseQuery }),
       $fetch<FinanceSummary>('/api/finance/summary'),
@@ -88,7 +88,7 @@ const kpis = computed(() => {
         value: formatEuroCents(s?.totalRevenueCents ?? 0, locale.value),
         sub: allYearsLabel,
         icon: 'i-lucide-trending-up',
-        tone: 'mint' as const,
+        tone: 'slate' as const,
         mono: true,
       },
       {
@@ -96,7 +96,7 @@ const kpis = computed(() => {
         value: formatEuroCents(s?.totalProfitCents ?? 0, locale.value),
         sub: t('finance.profit'),
         icon: 'i-lucide-wallet',
-        tone: 'lilac' as const,
+        tone: 'slate' as const,
         mono: true,
       },
       {
@@ -104,7 +104,7 @@ const kpis = computed(() => {
         value: s?.openInvoicesCount ?? 0,
         sub: t('statuses.open'),
         icon: 'i-lucide-file-text',
-        tone: 'yellow' as const,
+        tone: 'blue' as const,
         mono: true,
       },
     ]
@@ -125,7 +125,7 @@ const kpis = computed(() => {
         value: formatEuroCents(s?.totalEarnedCents ?? 0, locale.value),
         sub: allYearsLabel,
         icon: 'i-lucide-wallet',
-        tone: 'mint' as const,
+        tone: 'slate' as const,
         mono: true,
       },
       {
@@ -133,7 +133,7 @@ const kpis = computed(() => {
         value: `${(s?.utilizationPercent ?? 0).toFixed(1)}%`,
         sub: `${s?.taughtDays ?? 0} / 220 ${t('finance.daysCount')}`,
         icon: 'i-lucide-trending-up',
-        tone: 'sky' as const,
+        tone: 'slate' as const,
         mono: true,
       },
       {
@@ -141,7 +141,7 @@ const kpis = computed(() => {
         value: avgLabel,
         sub: t('directory.ratingsHeading'),
         icon: 'i-lucide-star',
-        tone: 'yellow' as const,
+        tone: 'blue' as const,
         mono: true,
       },
     ]
@@ -161,7 +161,7 @@ const kpis = computed(() => {
       value: s?.upcomingCourses ?? upcomingCourses.value.length,
       sub: t('statuses.upcoming'),
       icon: 'i-lucide-calendar-days',
-      tone: 'sky' as const,
+      tone: 'slate' as const,
       mono: true,
     },
     {
@@ -169,7 +169,7 @@ const kpis = computed(() => {
       value: formatEuroCents(s?.totalSpendCents ?? 0, locale.value),
       sub: allYearsLabel,
       icon: 'i-lucide-wallet',
-      tone: 'mint' as const,
+      tone: 'slate' as const,
       mono: true,
     },
     {
@@ -177,7 +177,7 @@ const kpis = computed(() => {
       value: avgLabel,
       sub: t('directory.ratingsHeading'),
       icon: 'i-lucide-star',
-      tone: 'yellow' as const,
+      tone: 'blue' as const,
       mono: true,
     },
   ]
@@ -196,29 +196,29 @@ const quickLinks = computed(() => {
         to: '/directory',
         label: t('nav.directory'),
         icon: 'i-lucide-users',
-        tone: 'lilac' as const,
+        tone: 'slate' as const,
       },
-      { to: '/finance', label: t('nav.finance'), icon: 'i-lucide-wallet', tone: 'mint' as const },
+      { to: '/finance', label: t('nav.finance'), icon: 'i-lucide-wallet', tone: 'slate' as const },
       {
         to: '/import-export',
         label: t('nav.importExport'),
         icon: 'i-lucide-arrow-left-right',
-        tone: 'sky' as const,
+        tone: 'slate' as const,
       },
       { to: '/logs', label: t('nav.logs'), icon: 'i-lucide-scroll-text', tone: 'slate' as const },
     ]
   }
   if (isLecturer.value) {
     return [
-      { to: '/board', label: t('nav.board'), icon: 'i-lucide-briefcase', tone: 'mint' as const },
+      { to: '/board', label: t('nav.board'), icon: 'i-lucide-briefcase', tone: 'blue' as const },
       {
         to: '/calendar',
         label: t('nav.calendar'),
         icon: 'i-lucide-calendar-days',
-        tone: 'sky' as const,
+        tone: 'slate' as const,
       },
-      { to: '/finance', label: t('nav.finance'), icon: 'i-lucide-wallet', tone: 'blue' as const },
-      { to: '/profile', label: t('nav.profile'), icon: 'i-lucide-user', tone: 'lilac' as const },
+      { to: '/finance', label: t('nav.finance'), icon: 'i-lucide-wallet', tone: 'slate' as const },
+      { to: '/profile', label: t('nav.profile'), icon: 'i-lucide-user', tone: 'slate' as const },
       {
         to: '/support',
         label: t('nav.support'),
@@ -233,10 +233,10 @@ const quickLinks = computed(() => {
       to: '/calendar',
       label: t('nav.calendar'),
       icon: 'i-lucide-calendar-days',
-      tone: 'sky' as const,
+      tone: 'slate' as const,
     },
-    { to: '/directory', label: t('nav.directory'), icon: 'i-lucide-users', tone: 'lilac' as const },
-    { to: '/finance', label: t('nav.finance'), icon: 'i-lucide-wallet', tone: 'mint' as const },
+    { to: '/directory', label: t('nav.directory'), icon: 'i-lucide-users', tone: 'slate' as const },
+    { to: '/finance', label: t('nav.finance'), icon: 'i-lucide-wallet', tone: 'slate' as const },
     { to: '/support', label: t('nav.support'), icon: 'i-lucide-life-buoy', tone: 'slate' as const },
   ]
 })
@@ -261,8 +261,9 @@ function openCourse(course: CourseItem) {
 }
 
 function handleEditFromDetail() {
+  const courseId = selectedCourse.value?.id
   detailOpen.value = false
-  navigateTo('/courses')
+  navigateTo(courseId ? { path: '/courses', query: { edit: courseId } } : '/courses')
 }
 </script>
 
@@ -317,17 +318,11 @@ function handleEditFromDetail() {
     <section class="grid grid-cols-1 gap-5 lg:grid-cols-12">
       <!-- Left: Upcoming Sessions Bento Card -->
       <div
-        class="tone-sky surface-bento relative flex flex-col gap-4 overflow-hidden rounded-3xl p-5 sm:p-6 lg:col-span-7"
+        class="tone-slate surface-bento relative flex flex-col gap-4 overflow-hidden rounded-3xl p-5 sm:p-6 lg:col-span-7"
       >
-        <span
-          class="pointer-events-none absolute -top-12 -right-12 size-36 rounded-full opacity-20 blur-3xl"
-          style="background: var(--tone)"
-          aria-hidden="true"
-        />
-
         <div class="relative flex flex-wrap items-center justify-between gap-3">
           <div class="flex items-center gap-3">
-            <ToneAvatarOrb icon="i-lucide-calendar-days" tone="sky" size="md" />
+            <ToneAvatarOrb icon="i-lucide-calendar-days" tone="blue" size="md" />
             <div>
               <h2 class="font-display text-base font-bold text-[var(--lum-fg)]">
                 {{ locale === 'en' ? 'Next sessions' : 'Nächste Termine' }}
@@ -384,8 +379,7 @@ function handleEditFromDetail() {
             v-for="c in upcomingCourses.slice(0, 3)"
             :key="c.id"
             type="button"
-            :class="`tone-${c.companyTone}`"
-            class="surface-tile surface-tile-interactive group flex w-full cursor-pointer items-center gap-3.5 rounded-2xl p-3.5 text-left focus-visible:ring-3 focus-visible:ring-[var(--lum-primary)]/35 focus-visible:outline-none"
+            class="tone-slate surface-tile surface-tile-interactive group flex w-full cursor-pointer items-center gap-3.5 rounded-2xl p-3.5 text-left focus-visible:ring-3 focus-visible:ring-[var(--lum-primary)]/35 focus-visible:outline-none"
             @click="openCourse(c)"
           >
             <div
@@ -427,7 +421,7 @@ function handleEditFromDetail() {
         </div>
       </div>
 
-      <!-- Right: Balanced 5-Tile Colorful Action Bento Grid -->
+      <!-- Right: Balanced 5-Tile Action Bento Grid -->
       <nav
         :aria-label="t('dashboard.quickActions')"
         class="grid h-full grid-cols-2 gap-3 lg:col-span-5"
@@ -444,12 +438,6 @@ function handleEditFromDetail() {
           ]"
           class="surface-tile surface-tile-interactive group relative flex gap-3 overflow-hidden rounded-3xl p-4 focus-visible:ring-3 focus-visible:ring-[var(--lum-primary)]/35 focus-visible:outline-none"
         >
-          <span
-            class="pointer-events-none absolute -top-6 -right-6 size-20 rounded-full opacity-22 blur-2xl"
-            style="background: var(--tone)"
-            aria-hidden="true"
-          />
-
           <template v-if="idx === quickLinks.length - 1">
             <div class="relative flex min-w-0 items-center gap-3">
               <ToneAvatarOrb :icon="item.icon" :tone="item.tone" size="md" />
@@ -459,7 +447,7 @@ function handleEditFromDetail() {
             </div>
             <UIcon
               name="i-lucide-arrow-up-right"
-              class="relative size-4 shrink-0 text-[var(--lum-muted)] transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[var(--tone)]"
+              class="relative size-4 shrink-0 text-[var(--lum-muted)] transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[var(--lum-primary)]"
               aria-hidden="true"
             />
           </template>

@@ -1,9 +1,7 @@
 import type { UserRole } from '#shared/schemas/common'
 
-type ExtendedRole = UserRole | 'manager'
-
 interface SessionUserExtended {
-  role?: ExtendedRole
+  role?: UserRole
   isLecturer?: boolean
   canBookCourses?: boolean
 }
@@ -13,7 +11,7 @@ export function useAuthSession() {
   const { locale, t } = useLocale()
 
   const extUser = computed(() => user.value as (typeof user.value & SessionUserExtended) | null)
-  const effectiveRole = computed<ExtendedRole | undefined>(() => extUser.value?.role)
+  const effectiveRole = computed<UserRole | undefined>(() => extUser.value?.role)
 
   const isAdmin = computed(() => effectiveRole.value === 'admin')
   const isManager = computed(() => effectiveRole.value === 'manager')

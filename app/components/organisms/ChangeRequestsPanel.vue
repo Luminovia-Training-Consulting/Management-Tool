@@ -20,7 +20,6 @@ const { isManagement, isCompany } = useAuthSession()
 const toast = useToast()
 
 const requests = ref<ChangeRequestDto[]>([])
-const loading = ref(false)
 const busyId = ref<string | null>(null)
 const noteById = reactive<Record<string, string>>({})
 
@@ -38,24 +37,28 @@ const form = reactive<{
   reason: '',
 })
 
-const typeItems = computed<Array<{ label: string; value: ChangeRequestType }>>(() => [
-  {
-    label: locale.value === 'en' ? 'Remove lecturer' : 'Dozent entfernen',
-    value: 'remove_lecturer',
-  },
-  {
-    label: locale.value === 'en' ? 'Block lecturer' : 'Dozent sperren',
-    value: 'block_lecturer',
-  },
-  {
-    label: locale.value === 'en' ? 'Cancel course' : 'Kurs stornieren',
-    value: 'cancel_course',
-  },
-  {
-    label: locale.value === 'en' ? 'Update course' : 'Kurs ändern',
-    value: 'update_course',
-  },
-])
+const typeItems = computed<Array<{ label: string; value: ChangeRequestType; disabled?: boolean }>>(
+  () => [
+    {
+      label: locale.value === 'en' ? 'Remove lecturer' : 'Dozent entfernen',
+      value: 'remove_lecturer',
+      disabled: !form.lecturerId,
+    },
+    {
+      label: locale.value === 'en' ? 'Block lecturer' : 'Dozent sperren',
+      value: 'block_lecturer',
+      disabled: !form.lecturerId,
+    },
+    {
+      label: locale.value === 'en' ? 'Cancel course' : 'Kurs stornieren',
+      value: 'cancel_course',
+    },
+    {
+      label: locale.value === 'en' ? 'Update course' : 'Kurs ändern',
+      value: 'update_course',
+    },
+  ],
+)
 
 function typeLabel(type: ChangeRequestType): string {
   return typeItems.value.find((x) => x.value === type)?.label ?? type
@@ -63,14 +66,11 @@ function typeLabel(type: ChangeRequestType): string {
 
 async function load() {
   if (!isManagement.value && !isCompany.value) return
-  loading.value = true
   try {
     const res = await $fetch<ChangeRequestDto[]>('/api/change-requests')
     requests.value = Array.isArray(res) ? res : []
   } catch {
     requests.value = []
-  } finally {
-    loading.value = false
   }
 }
 
@@ -82,7 +82,12 @@ watch(
     if (!p || !isCompany.value) return
     form.courseId = p.courseId ?? null
     form.lecturerId = p.lecturerId ?? null
-    form.requestType = p.requestType ?? 'remove_lecturer'
+    const requestedType = p.requestType ?? (form.lecturerId ? 'remove_lecturer' : 'cancel_course')
+    form.requestType =
+      !form.lecturerId &&
+      (requestedType === 'remove_lecturer' || requestedType === 'block_lecturer')
+        ? 'cancel_course'
+        : requestedType
     form.reason = ''
     createOpen.value = true
   },
@@ -182,7 +187,9 @@ defineExpose({ reload: load })
           {{ requests.length }}
         </UBadge>
       </div>
-      <span class="font-mono text-[11px] text-[var(--lum-muted)]">change-requests.json</span>
+      <span v-if="isManagement" class="font-mono text-[11px] text-[var(--lum-muted)]"
+        >change-requests.json</span
+      >
     </div>
 
     <div class="grid grid-cols-1 gap-3 lg:grid-cols-2">

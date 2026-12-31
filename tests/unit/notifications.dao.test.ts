@@ -14,7 +14,8 @@ import {
   rejectLecturerFromCourse,
 } from '../../server/dao/courses.dao'
 import { createFileRecord } from '../../server/dao/files.dao'
-import { createInvoice, createRating } from '../../server/dao/finance.dao'
+import { createInvoice } from '../../server/dao/finance.dao'
+import { createRating } from '../../server/dao/ratings.dao'
 import {
   clearReadNotifications,
   deleteNotification,

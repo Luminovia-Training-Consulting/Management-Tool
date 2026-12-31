@@ -23,7 +23,8 @@ import {
   getFileRecordById,
   listFiles,
 } from '../../server/dao/files.dao'
-import { createInvoice, createRating, deleteInvoice } from '../../server/dao/finance.dao'
+import { createInvoice, deleteInvoice } from '../../server/dao/finance.dao'
+import { createRating } from '../../server/dao/ratings.dao'
 import { getLecturerDetail, updateLecturerProfile } from '../../server/dao/lecturers.dao'
 import { syncDatabaseSchema } from '../../server/dao/schema-sync.dao'
 import {

@@ -1,13 +1,19 @@
 import { wikiArticleSchema } from '../../../shared/schemas/support'
 import { upsertWikiArticle } from '../../dao/support.dao'
-import { handleApiError, parseWithSchema, requireManagementActor } from '../../utils/api'
+import {
+  handleApiError,
+  parseWithSchema,
+  requireManagementActor,
+  requireRouteParam,
+} from '../../utils/api'
 
 export default defineEventHandler(async (event) => {
   try {
     const actor = await requireManagementActor(event)
+    const id = requireRouteParam(event, 'id')
     const rawBody = await readBody(event).catch(() => undefined)
     const input = parseWithSchema(wikiArticleSchema, rawBody)
-    return upsertWikiArticle(actor, input)
+    return upsertWikiArticle(actor, input, id)
   } catch (error) {
     handleApiError(error)
   }

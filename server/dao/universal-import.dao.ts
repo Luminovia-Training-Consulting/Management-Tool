@@ -5,7 +5,6 @@ import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import {
   companies,
-  companyLecturerBlocks,
   courses,
   files,
   invoices,
@@ -33,7 +32,12 @@ import {
 import { nowUtcIso } from '../../shared/utils/dates'
 import { DaoError, importAuditLogRecords, insertAuditLogInTx } from './audit.dao'
 import type { DbOrTx, SessionActor } from './audit.dao'
-import { computeCourseSchedule, createCourseInTx, hasLecturerOverlapInTx } from './courses.dao'
+import {
+  computeCourseSchedule,
+  createCourseInTx,
+  hasLecturerOverlapInTx,
+  isLecturerBlockedInTx,
+} from './courses.dao'
 import { resolveOrCreateImportCompanyInTx } from './import-export.dao'
 import { createTemplateInTx } from './templates.dao'
 
@@ -74,17 +78,6 @@ function extractEntityItems(
     400,
     'INVALID_IMPORT_PAYLOAD',
     `Expected an array in "items" or "data.${nestedKey}" for import`,
-  )
-}
-
-function extractLogItems(items: unknown[] | undefined, data: unknown): unknown[] {
-  if (Array.isArray(items)) return items
-  if (Array.isArray(data)) return data
-  if (isPlainObject(data) && Array.isArray(data.auditLogs)) return data.auditLogs
-  throw new DaoError(
-    400,
-    'INVALID_IMPORT_PAYLOAD',
-    'Expected an array in "items" or "data.auditLogs" for log import',
   )
 }
 
@@ -133,19 +126,12 @@ function generateImportTicketCodeInTx(tx: DbOrTx, year = 2027): string {
     .where(like(supportTickets.ticketCode, `${prefix}%`))
     .all()
     .map((r) => r.ticketCode)
-  const taken = new Set(codes)
   let maxNum = 0
   for (const code of codes) {
     const n = Number.parseInt(code.slice(prefix.length), 10)
     if (Number.isFinite(n) && n > maxNum) maxNum = n
   }
-  let next = maxNum + 1
-  let candidate = `${prefix}${String(next).padStart(4, '0')}`
-  while (taken.has(candidate)) {
-    next += 1
-    candidate = `${prefix}${String(next).padStart(4, '0')}`
-  }
-  return candidate
+  return `${prefix}${String(maxNum + 1).padStart(4, '0')}`
 }
 
 const optionalEmailSchema = z.union([z.string().trim().email(), z.literal('')]).optional()
@@ -514,18 +500,8 @@ function importCourseItemsInTx(tx: DbOrTx, actor: SessionActor, rawItems: unknow
           ? rawStatus
           : 'draft'
 
-    if (lecturerId) {
-      const blocked = tx
-        .select({ id: companyLecturerBlocks.id })
-        .from(companyLecturerBlocks)
-        .where(
-          and(
-            eq(companyLecturerBlocks.companyId, companyId),
-            eq(companyLecturerBlocks.lecturerId, lecturerId),
-          ),
-        )
-        .get()
-      if (blocked) lecturerId = null
+    if (lecturerId && isLecturerBlockedInTx(tx, companyId, lecturerId)) {
+      lecturerId = null
     }
     if (status === 'published') {
       lecturerId = null
@@ -784,97 +760,54 @@ export function importEntityEnvelope(
   return db.transaction(
     (tx) => {
       const details: Record<string, number> = {}
+      const getItems = (key: string) => extractEntityItems(envelope.items, envelope.data, key)
       switch (envelope.entity) {
-        case 'wiki': {
+        case 'wiki':
           if (!isMgmt)
             throw new DaoError(403, 'FORBIDDEN', 'Only management can import wiki articles')
-          details.wiki = importWikiItemsInTx(
-            tx,
-            extractEntityItems(envelope.items, envelope.data, 'wiki'),
-            nowIso,
-          )
+          details.wiki = importWikiItemsInTx(tx, getItems('wiki'), nowIso)
           break
-        }
-        case 'companies': {
+        case 'companies':
           if (!isMgmt) throw new DaoError(403, 'FORBIDDEN', 'Only management can import companies')
-          details.companies = importCompanyItemsInTx(
-            tx,
-            extractEntityItems(envelope.items, envelope.data, 'companies'),
-            nowIso,
-          )
+          details.companies = importCompanyItemsInTx(tx, getItems('companies'), nowIso)
           break
-        }
-        case 'lecturers': {
+        case 'lecturers':
           if (!isMgmt) throw new DaoError(403, 'FORBIDDEN', 'Only management can import lecturers')
           details.lecturers = importLecturerItemsInTx(
             tx,
-            extractEntityItems(envelope.items, envelope.data, 'lecturers'),
+            getItems('lecturers'),
             fallbackPasswordHash,
             nowIso,
           )
           break
-        }
-        case 'templates': {
+        case 'templates':
           if (actor.role === 'lecturer')
             throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot import course templates')
-          details.templates = importTemplateItemsInTx(
-            tx,
-            actor,
-            extractEntityItems(envelope.items, envelope.data, 'templates'),
-          )
+          details.templates = importTemplateItemsInTx(tx, actor, getItems('templates'))
           break
-        }
-        case 'courses': {
+        case 'courses':
           if (actor.role === 'lecturer')
             throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot import courses')
-          details.courses = importCourseItemsInTx(
-            tx,
-            actor,
-            extractEntityItems(envelope.items, envelope.data, 'courses'),
-          )
+          details.courses = importCourseItemsInTx(tx, actor, getItems('courses'))
           break
-        }
-        case 'invoices': {
+        case 'invoices':
           if (actor.role === 'company')
             throw new DaoError(403, 'FORBIDDEN', 'Companies cannot import lecturer invoices')
-          details.invoices = importInvoiceItemsInTx(
-            tx,
-            actor,
-            extractEntityItems(envelope.items, envelope.data, 'invoices'),
-            nowIso,
-          )
+          details.invoices = importInvoiceItemsInTx(tx, actor, getItems('invoices'), nowIso)
           break
-        }
-        case 'ratings': {
+        case 'ratings':
           if (actor.role === 'lecturer')
             throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot import ratings')
-          details.ratings = importRatingItemsInTx(
-            tx,
-            actor,
-            extractEntityItems(envelope.items, envelope.data, 'ratings'),
-            nowIso,
-          )
+          details.ratings = importRatingItemsInTx(tx, actor, getItems('ratings'), nowIso)
           break
-        }
-        case 'tickets': {
-          details.tickets = importTicketItemsInTx(
-            tx,
-            actor,
-            extractEntityItems(envelope.items, envelope.data, 'tickets'),
-            nowIso,
-          )
+        case 'tickets':
+          details.tickets = importTicketItemsInTx(tx, actor, getItems('tickets'), nowIso)
           break
-        }
-        case 'logs': {
+        case 'logs':
           if (actor.role !== 'admin')
             throw new DaoError(403, 'FORBIDDEN', 'Only admins can import audit logs')
-          details.logs = importLogItemsInTx(
-            tx,
-            extractLogItems(envelope.items, envelope.data),
-            nowIso,
-          )
+          details.logs = importLogItemsInTx(tx, getItems('auditLogs'), nowIso)
           break
-        }
         case 'bundle': {
           if (!isPlainObject(envelope.data)) {
             throw new DaoError(

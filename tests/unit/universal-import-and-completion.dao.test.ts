@@ -5,14 +5,8 @@ import type { SessionActor } from '../../server/dao/audit.dao'
 import { createCompany, listCompanies } from '../../server/dao/companies.dao'
 import { completeCourse, createCourse, listCourses } from '../../server/dao/courses.dao'
 import { createFileRecord } from '../../server/dao/files.dao'
-import {
-  createInvoice,
-  createRating,
-  deleteRating,
-  listInvoices,
-  listRatings,
-  updateInvoiceStatus,
-} from '../../server/dao/finance.dao'
+import { createInvoice, listInvoices, updateInvoiceStatus } from '../../server/dao/finance.dao'
+import { createRating, deleteRating, listRatings } from '../../server/dao/ratings.dao'
 import { exportEntityData, importEntityEnvelope } from '../../server/dao/import-export.dao'
 import { syncDatabaseSchema } from '../../server/dao/schema-sync.dao'
 import {
@@ -224,6 +218,7 @@ async function createSeededWorldA() {
       bodyEn: 'All entities can be safely exported and imported as JSON.',
       sortOrder: 10,
     },
+    undefined,
     db,
   )
 

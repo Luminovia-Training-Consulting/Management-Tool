@@ -1,7 +1,12 @@
 import { activateAccountSchema } from '../../../shared/schemas/settings'
 import { DaoError } from '../../dao/audit.dao'
 import { activateUserWithPassword, getPublicInviteUser } from '../../dao/users.dao'
-import { handleApiError, parseWithSchema } from '../../utils/api'
+import {
+  buildSessionUserPayload,
+  handleApiError,
+  parseWithSchema,
+  sessionConfigFor,
+} from '../../utils/api'
 import { consumeInviteToken, peekInviteToken } from '../../utils/invite-tokens'
 
 export default defineEventHandler(async (event) => {
@@ -39,11 +44,21 @@ export default defineEventHandler(async (event) => {
       )
     }
 
-    const user = activateUserWithPassword(consumed.userId, passwordHash, input.name)
-    await setUserSession(event, {
-      user,
-      loggedInAt: new Date().toISOString(),
-    })
+    const user = buildSessionUserPayload(
+      activateUserWithPassword(consumed.userId, passwordHash, input.name),
+    )
+    const nowIso = new Date().toISOString()
+    // refreshedAt/rememberMe extend UserSession beyond the base #auth-utils declaration.
+    await setUserSession(
+      event,
+      {
+        user,
+        loggedInAt: nowIso,
+        refreshedAt: nowIso,
+        rememberMe: true,
+      } as Parameters<typeof setUserSession>[1],
+      sessionConfigFor(true),
+    )
 
     return { ok: true, user }
   } catch (error) {

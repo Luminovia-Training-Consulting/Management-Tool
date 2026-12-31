@@ -1,11 +1,6 @@
 <script setup lang="ts">
 import { formatBytes as formatSize } from '#shared/utils/format'
-import {
-  euroToCentsSchema,
-  type LuminoviaTone,
-  type PayoutModeType,
-  type UserRole,
-} from '#shared/schemas/common'
+import { euroToCentsSchema, type PayoutModeType, type UserRole } from '#shared/schemas/common'
 import { formatPayoutRule } from '#shared/utils/money'
 import type { LecturerRatingItem } from '~/components/organisms/LecturerRatingsSection.vue'
 import { extractApiErrorCode, formatApiError } from '~/utils/error'
@@ -14,7 +9,6 @@ export interface DirectoryCompanyOption {
   id: string
   code: string
   name: string
-  labelTone: LuminoviaTone
 }
 interface LecturerFile {
   id: string
@@ -23,17 +17,12 @@ interface LecturerFile {
   originalName: string
   mimeType: string
   sizeBytes: number
-  courseId: string | null
-  canDelete?: boolean
-  createdAt: string
 }
 interface LecturerBlock {
   id: string
   companyId: string
   companyName: string
-  lecturerId: string
   reason: string
-  createdAt: string
 }
 interface LecturerDetail {
   id: string
@@ -376,6 +365,7 @@ async function deleteFile(fileId: string) {
     await $fetch(`/api/files/${fileId}`, { method: 'DELETE' })
     toast.add({ color: 'success', title: t('profile.fileDeleted') })
     await fetchDetail()
+    emit('updated')
   } catch (err) {
     toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   }

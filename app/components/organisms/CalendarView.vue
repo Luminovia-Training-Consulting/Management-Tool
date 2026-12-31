@@ -145,6 +145,12 @@ const companyLegend = computed(() => {
   return Array.from(seen.values())
 })
 
+watch(companyLegend, (list) => {
+  if (selectedCompanyId.value !== 'all' && !list.some((c) => c.id === selectedCompanyId.value)) {
+    selectedCompanyId.value = 'all'
+  }
+})
+
 const filteredCourses = computed(() =>
   selectedCompanyId.value === 'all'
     ? activeCourses.value
@@ -246,43 +252,39 @@ function personalEventsFor(ymd: string): PersonalCalendarEvent[] {
   return personalByDate.value.get(ymd) ?? []
 }
 
+const combinedItemsByDay = computed(() => {
+  const map = new Map<string, CombinedCellItem[]>()
+  for (const cell of visibleCells.value) {
+    const courses = (eventsByDate.value.get(cell.ymd) ?? []).map(
+      (entry, idx): CombinedCellItem => ({
+        kind: 'course',
+        key: `c-${entry.course.id}-${idx}`,
+        entry,
+      }),
+    )
+    const personal = (personalByDate.value.get(cell.ymd) ?? []).map((event): CombinedCellItem => ({
+      kind: 'personal',
+      key: `p-${event.id}`,
+      event,
+    }))
+    map.set(cell.ymd, [...courses, ...personal])
+  }
+  return map
+})
+
 function combinedItemsFor(ymd: string): CombinedCellItem[] {
-  const courses = dayEntriesFor(ymd).map((entry, idx): CombinedCellItem => ({
-    kind: 'course',
-    key: `c-${entry.course.id}-${idx}`,
-    entry,
-  }))
-  const personal = personalEventsFor(ymd).map((event): CombinedCellItem => ({
-    kind: 'personal',
-    key: `p-${event.id}`,
-    event,
-  }))
-  return [...courses, ...personal]
+  return combinedItemsByDay.value.get(ymd) ?? []
 }
 
 function dayTileClass(cell: { ymd: string; inMonth: boolean; isToday: boolean }): string[] {
-  const entries = dayEntriesFor(cell.ymd)
-  if (entries.length > 0 && entries[0]) {
-    return [
-      `tone-${entries[0].course.companyTone}`,
-      'surface-tile surface-tile-interactive',
-      cell.isToday ? 'ring-2 ring-[var(--lum-brand)]/45' : '',
-    ]
-  }
-  const personal = personalEventsFor(cell.ymd)
-  if (personal.length > 0 && personal[0]) {
-    return [
-      `tone-${personal[0].tone}`,
-      'surface-tile surface-tile-interactive',
-      cell.isToday ? 'ring-2 ring-[var(--lum-brand)]/45' : '',
-    ]
-  }
   if (cell.isToday) {
-    return ['tone-sky surface-tile ring-2 ring-[var(--lum-brand)]/45']
+    return [
+      'border border-[var(--lum-primary)]/45 bg-[var(--lum-surface)] ring-2 ring-[var(--lum-brand)]/35 hover:border-[var(--lum-primary)]/60',
+    ]
   }
   if (cell.inMonth) {
     return [
-      'border border-[var(--lum-hairline)]/80 bg-[var(--lum-surface)]/92 hover:border-[var(--lum-primary)]/45 hover:shadow-sm',
+      'border border-[var(--lum-hairline)]/80 bg-[var(--lum-surface)] hover:border-[var(--lum-primary)]/45 hover:shadow-sm',
     ]
   }
   return ['border border-transparent bg-[var(--lum-surface-muted)]/45 opacity-65 hover:opacity-95']
@@ -430,7 +432,7 @@ function handleDeletePersonalEvent(ev: PersonalCalendarEvent) {
     </div>
 
     <!-- Modern Rounded Bento Calendar Grid -->
-    <div class="tone-sky surface-bento space-y-2 rounded-3xl p-3 sm:p-4">
+    <div class="tone-slate surface-bento space-y-2 rounded-3xl p-3 sm:p-4">
       <div class="grid grid-cols-7 gap-1.5 sm:gap-2">
         <div
           v-for="wd in weekdayLabels"
@@ -458,7 +460,6 @@ function handleDeletePersonalEvent(ev: PersonalCalendarEvent) {
           v-for="cell in visibleCells"
           :key="cell.ymd"
           type="button"
-          style="border-radius: 1rem"
           class="flex w-full cursor-pointer flex-col items-stretch justify-start gap-1.5 rounded-2xl p-1.5 text-left transition-all duration-150 focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)] focus-visible:outline-none sm:p-2"
           :class="[
             viewMode === 'month' ? 'min-h-22 sm:min-h-28' : 'min-h-56 sm:min-h-72',

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, asc, desc, eq, gte, inArray, lte, or } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, inArray, lte } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import { calendarEvents, companies, courses, courseSessions, users } from '../db/schema'
@@ -61,39 +61,6 @@ function mapCalendarEventDto(row: CalendarEventRow): CalendarEventDto {
   }
 }
 
-export function generateIcsToken(): string {
-  return randomUUID().replaceAll('-', '') + randomUUID().replaceAll('-', '').slice(0, 8)
-}
-
-export function rotateIcsToken(
-  actor: SessionActor,
-  db: AppDatabase = getDb().db,
-): { icsToken: string } {
-  const nextToken = generateIcsToken()
-  return db.transaction(
-    (tx) => {
-      const updated = tx
-        .update(users)
-        .set({ icsToken: nextToken, updatedAt: nowUtcIso() })
-        .where(eq(users.id, actor.id))
-        .returning({ icsToken: users.icsToken })
-        .get()
-      if (!updated) {
-        throw new DaoError(404, 'USER_NOT_FOUND', 'User not found')
-      }
-      insertAuditLogInTx(tx, {
-        actor,
-        action: 'user.ics_token_rotated',
-        entityType: 'user',
-        entityId: actor.id,
-        summary: `Rotated ICS calendar feed token for ${actor.email}`,
-      })
-      return { icsToken: nextToken }
-    },
-    { behavior: 'immediate' },
-  )
-}
-
 export function findUserByIcsToken(
   token: string,
   db: AppDatabase = getDb().db,
@@ -148,7 +115,7 @@ export function listCoursesForIcs(
       .where(inArray(courses.status, ['published', 'assigned', 'completed']))
       .orderBy(desc(courses.firstStartDate))
       .all()
-  } else if (user.role === 'lecturer' || user.isLecturer) {
+  } else if (user.role === 'lecturer') {
     courseRows = db
       .select()
       .from(courses)
@@ -329,6 +296,16 @@ export function updateCalendarEvent(
         throw new DaoError(500, 'EVENT_UPDATE_FAILED', 'Failed to update calendar event')
       }
 
+      insertAuditLogInTx(tx, {
+        actor,
+        action: 'calendar_event.updated',
+        entityType: 'calendar_event',
+        entityId: id,
+        summary: `Updated personal calendar event "${updated.title}"`,
+        details: { startDate: updated.startDate, endDate: updated.endDate },
+        nowIso,
+      })
+
       return mapCalendarEventDto(updated)
     },
     { behavior: 'immediate' },
@@ -371,23 +348,4 @@ export function deleteCalendarEvent(
     },
     { behavior: 'immediate' },
   )
-}
-
-export function listCalendarEventsForUserInRange(
-  userId: string,
-  from: string,
-  to: string,
-  db: AppDatabase = getDb().db,
-): CalendarEventRow[] {
-  return db
-    .select()
-    .from(calendarEvents)
-    .where(
-      and(
-        eq(calendarEvents.userId, userId),
-        or(and(lte(calendarEvents.startDate, to), gte(calendarEvents.endDate, from))),
-      ),
-    )
-    .orderBy(asc(calendarEvents.startDate), asc(calendarEvents.startTime))
-    .all()
 }

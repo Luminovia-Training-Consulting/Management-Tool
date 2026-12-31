@@ -158,16 +158,9 @@ function resolvePlatformSharePercent(course: CourseItem): number | null {
       v-for="course in props.courses"
       :key="course.id"
       type="button"
-      :class="`tone-${course.companyTone}`"
-      class="surface-bento surface-bento-interactive group relative flex h-full w-full cursor-pointer flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5 text-left focus-visible:ring-3 focus-visible:ring-[var(--lum-primary)]/35 focus-visible:outline-none"
+      class="tone-slate surface-bento surface-bento-interactive group relative flex h-full w-full cursor-pointer flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5 text-left focus-visible:ring-3 focus-visible:ring-[var(--lum-primary)]/35 focus-visible:outline-none"
       @click="emit('select', course)"
     >
-      <span
-        class="pointer-events-none absolute -top-10 -right-10 size-28 rounded-full opacity-18 blur-2xl"
-        style="background: var(--tone)"
-        aria-hidden="true"
-      />
-
       <div class="relative w-full space-y-3.5">
         <!-- Header row: orb + code pill + status badges -->
         <div class="flex flex-wrap items-center justify-between gap-2">

@@ -15,10 +15,16 @@ export interface DbSchemaSyncAdapter {
   compactDatabase: () => void
 }
 
+export interface DatabaseHealth {
+  journalMode: string
+  foreignKeys: number
+  sqliteVersion: string
+}
+
 export interface DbClient {
   sqlite: Database
   db: AppDatabase
-  readHealth: () => { journalMode: string; foreignKeys: number; sqliteVersion: string }
+  readHealth: () => DatabaseHealth
   close: () => void
 }
 
@@ -26,6 +32,19 @@ const schemaSyncAdapters = new WeakMap<AppDatabase, DbSchemaSyncAdapter>()
 
 export function getDbSchemaSyncAdapter(db: AppDatabase): DbSchemaSyncAdapter | undefined {
   return schemaSyncAdapters.get(db)
+}
+
+interface TableInfoRow {
+  name: string
+  type: string
+  notnull: number
+  dflt_value: string | null
+}
+
+function fallbackLiteral(colType: string): string {
+  if (/INT|REAL|NUM|FLOA|DOUB/i.test(colType)) return '0'
+  if (/BLOB/i.test(colType)) return "X''"
+  return "''"
 }
 
 export function createDbClient(dbPath: string): DbClient {
@@ -67,29 +86,68 @@ export function createDbClient(dbPath: string): DbClient {
     }
   }) as typeof db.transaction
 
+  const buildRebuildCopySql = (
+    newTable: string,
+    sourceTable: string,
+    explicitTargetCols?: string[],
+  ): string | null => {
+    const escapedSource = sourceTable.replaceAll('"', '""')
+    const escapedNewTable = newTable.replaceAll('"', '""')
+    const infoRows = sqlite.query(`PRAGMA table_info("${escapedSource}")`).all() as TableInfoRow[]
+    const newInfoRows = sqlite
+      .query(`PRAGMA table_info("${escapedNewTable}")`)
+      .all() as TableInfoRow[]
+    if (infoRows.length === 0 || newInfoRows.length === 0) return null
+
+    const oldColsByName = new Map(infoRows.map((r) => [r.name, r]))
+    const newColsByName = new Map(newInfoRows.map((r) => [r.name, r]))
+    const insertCols: string[] = []
+    const selectExprs: string[] = []
+    const includedCols = new Set<string>()
+    const candidateCols = explicitTargetCols ?? newInfoRows.map((col) => col.name)
+
+    for (const col of candidateCols) {
+      const oldCol = oldColsByName.get(col)
+      const newCol = newColsByName.get(col)
+      if (!oldCol || !newCol || includedCols.has(col)) continue
+      const quotedCol = `"${col.replaceAll('"', '""')}"`
+      insertCols.push(quotedCol)
+      includedCols.add(col)
+      if (newCol.notnull === 1 && oldCol.notnull === 0) {
+        selectExprs.push(
+          `COALESCE(${quotedCol}, ${newCol.dflt_value ?? fallbackLiteral(newCol.type)})`,
+        )
+      } else {
+        selectExprs.push(quotedCol)
+      }
+    }
+
+    for (const newCol of newInfoRows) {
+      if (oldColsByName.has(newCol.name) || includedCols.has(newCol.name)) continue
+      if (newCol.notnull === 1 && newCol.dflt_value === null) {
+        const quotedCol = `"${newCol.name.replaceAll('"', '""')}"`
+        insertCols.push(quotedCol)
+        selectExprs.push(fallbackLiteral(newCol.type))
+        includedCols.add(newCol.name)
+      }
+    }
+
+    if (insertCols.length === 0) return 'SELECT 1;'
+    return `INSERT INTO "${escapedNewTable}" (${insertCols.join(', ')}) SELECT ${selectExprs.join(', ')} FROM "${escapedSource}";`
+  }
+
   const sanitizeSyncStatement = (stmt: string): string => {
-    const indexFixed = stmt.replace(
-      /^(\s*CREATE\s+(?:UNIQUE\s+)?INDEX)\s+(?!IF\s+NOT\s+EXISTS\b)/i,
-      '$1 IF NOT EXISTS ',
-    )
+    const indexFixed = stmt
+      .replace(/^(\s*CREATE\s+(?:UNIQUE\s+)?INDEX)\s+(?!IF\s+NOT\s+EXISTS\b)/i, '$1 IF NOT EXISTS ')
+      .replace(/^(\s*DROP\s+INDEX)\s+(?!IF\s+EXISTS\b)/i, '$1 IF EXISTS ')
     const rebuildMatch = indexFixed.match(
       /^(\s*INSERT\s+INTO\s+[`"](__new_[^`"]+)[`"]\s*)\(([^)]+)\)\s*SELECT\s+(.+?)\s+FROM\s+[`"]([^`"]+)[`"]\s*;?\s*$/is,
     )
     if (!rebuildMatch) return indexFixed
-    const [, prefix, , rawTargetCols, , sourceTable] = rebuildMatch
-    if (!prefix || !rawTargetCols || !sourceTable) return indexFixed
-    const escapedSource = sourceTable.replaceAll('"', '""')
-    const infoRows = sqlite.query(`PRAGMA table_info("${escapedSource}")`).all() as Array<{
-      name: string
-    }>
-    if (infoRows.length === 0) return indexFixed
-    const existingCols = new Set(infoRows.map((r) => r.name))
-    const targetCols = rawTargetCols
-      .split(',')
-      .map((c) => c.trim().replace(/^[`"]|[`"]$/g, ''))
-      .filter((col) => existingCols.has(col))
-    const colsSql = targetCols.map((c) => `"${c.replaceAll('"', '""')}"`).join(', ')
-    return `${prefix}(${colsSql}) SELECT ${colsSql} FROM \`${sourceTable}\`;`
+    const [, , newTable, rawTargetCols, , sourceTable] = rebuildMatch
+    if (!newTable || !rawTargetCols || !sourceTable) return indexFixed
+    const explicitCols = rawTargetCols.split(',').map((c) => c.trim().replace(/^[`"]|[`"]$/g, ''))
+    return buildRebuildCopySql(newTable, sourceTable, explicitCols) ?? indexFixed
   }
 
   schemaSyncAdapters.set(db, {
@@ -107,9 +165,18 @@ export function createDbClient(dbPath: string): DbClient {
       if (obsolete.length === 0) return []
       sqlite.exec('PRAGMA foreign_keys = OFF;')
       try {
-        for (const tableName of obsolete) {
-          const escaped = tableName.replaceAll('"', '""')
-          sqlite.exec(`DROP TABLE IF EXISTS "${escaped}";`)
+        sqlite.exec('BEGIN IMMEDIATE;')
+        try {
+          for (const tableName of obsolete) {
+            const escaped = tableName.replaceAll('"', '""')
+            sqlite.exec(`DROP TABLE IF EXISTS "${escaped}";`)
+          }
+          sqlite.exec('COMMIT;')
+        } catch (error) {
+          try {
+            sqlite.exec('ROLLBACK;')
+          } catch {}
+          throw error
         }
       } finally {
         sqlite.exec('PRAGMA foreign_keys = ON;')
@@ -117,16 +184,78 @@ export function createDbClient(dbPath: string): DbClient {
       return obsolete
     },
     applyStatements: (statements) => {
+      const pending = statements.filter((raw) => {
+        const trimmed = raw.trim()
+        if (!trimmed) return false
+        if (/^PRAGMA\s+foreign_keys\b/i.test(trimmed)) return false
+        if (
+          /^(?:BEGIN(?:\s+(?:DEFERRED|IMMEDIATE|EXCLUSIVE))?(?:\s+TRANSACTION)?|COMMIT(?:\s+TRANSACTION)?|ROLLBACK(?:\s+TRANSACTION)?)\s*;?$/i.test(
+            trimmed,
+          )
+        ) {
+          return false
+        }
+        return true
+      })
+      if (pending.length === 0) return
+
+      const rebuildTargetTables = new Set<string>()
+      for (const raw of pending) {
+        const createNewMatch = raw.match(/^\s*CREATE\s+TABLE\s+[`"]__new_([^`"]+)[`"]/i)
+        if (createNewMatch?.[1]) rebuildTargetTables.add(createNewMatch[1])
+      }
+
+      const createdNewTables = new Set<string>()
+      const copiedNewTables = new Set<string>()
       const seenIndexStatements = new Set<string>()
+      sqlite.exec('PRAGMA foreign_keys = OFF;')
       try {
-        for (const raw of statements) {
-          const stmt = sanitizeSyncStatement(raw)
-          if (/^\s*CREATE\s+(?:UNIQUE\s+)?INDEX\b/i.test(stmt)) {
-            const key = stmt.trim().replace(/\s+/g, ' ')
-            if (seenIndexStatements.has(key)) continue
-            seenIndexStatements.add(key)
+        sqlite.exec('BEGIN IMMEDIATE;')
+        try {
+          for (const raw of pending) {
+            const deleteMatch = raw.match(/^\s*DELETE\s+FROM\s+[`"]([^`"]+)[`"]\s*;?\s*$/i)
+            if (deleteMatch?.[1] && rebuildTargetTables.has(deleteMatch[1])) {
+              continue
+            }
+
+            const dropTableMatch = raw.match(
+              /^\s*DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?[`"]([^`"]+)[`"]\s*;?\s*$/i,
+            )
+            if (dropTableMatch?.[1]) {
+              const sourceTable = dropTableMatch[1]
+              const newTable = `__new_${sourceTable}`
+              if (createdNewTables.has(newTable) && !copiedNewTables.has(newTable)) {
+                const copySql = buildRebuildCopySql(newTable, sourceTable)
+                if (copySql) {
+                  sqlite.exec(copySql)
+                  copiedNewTables.add(newTable)
+                }
+              }
+            }
+
+            const stmt = sanitizeSyncStatement(raw)
+            const createNewMatch = stmt.match(/^\s*CREATE\s+TABLE\s+[`"](__new_[^`"]+)[`"]/i)
+            if (createNewMatch?.[1]) {
+              createdNewTables.add(createNewMatch[1])
+            }
+            const insertNewMatch = stmt.match(/^\s*INSERT\s+INTO\s+[`"](__new_[^`"]+)[`"]/i)
+            if (insertNewMatch?.[1]) {
+              copiedNewTables.add(insertNewMatch[1])
+            }
+
+            if (/^\s*CREATE\s+(?:UNIQUE\s+)?INDEX\b/i.test(stmt)) {
+              const key = stmt.trim().replace(/\s+/g, ' ')
+              if (seenIndexStatements.has(key)) continue
+              seenIndexStatements.add(key)
+            }
+            sqlite.exec(stmt)
           }
-          sqlite.exec(stmt)
+          sqlite.exec('COMMIT;')
+        } catch (error) {
+          try {
+            sqlite.exec('ROLLBACK;')
+          } catch {}
+          throw error
         }
       } finally {
         sqlite.exec('PRAGMA foreign_keys = ON;')

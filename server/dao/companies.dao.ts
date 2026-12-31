@@ -720,6 +720,7 @@ export function blockLecturerForCompany(
         `Unternehmen: ${company.name}\nDozent: ${lecturer.name} (${lecturer.email})\nDurchgeführt von: ${actor.name} (${actor.email})\nGrund: ${reason || 'Nicht angegeben'}\n\nDer Dozent sieht ab sofort keine offenen Kurse dieses Unternehmens mehr.`,
         undefined,
         nowIso,
+        { category: 'course', link: '/directory' },
       )
 
       return {
@@ -817,6 +818,9 @@ export function listCompanyBlocks(
 ): CompanyBlockDto[] {
   if (actor.role === 'lecturer') {
     throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot list company blocks')
+  }
+  if (actor.role === 'company' && companyId !== undefined && actor.companyId !== companyId) {
+    throw new DaoError(403, 'FORBIDDEN', 'You can only view blocks for your own company')
   }
   const targetCompanyId = actor.role === 'company' ? actor.companyId : companyId
   if (actor.role === 'company' && !targetCompanyId) return []

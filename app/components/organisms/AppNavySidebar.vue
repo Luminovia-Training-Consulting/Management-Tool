@@ -1,113 +1,7 @@
 <script setup lang="ts">
 import LuminoviaLogo from '~/components/molecules/LuminoviaLogo.vue'
+import { SIDEBAR_GROUPS, type AppRouteEntry } from '~/utils/navigation'
 import type { UserRole } from '#shared/schemas/common'
-
-type NavRole = UserRole | 'manager'
-
-interface NavItem {
-  to: string
-  labelKey: string
-  icon: string
-  iconBg: string
-  roles?: NavRole[]
-}
-
-interface NavGroup {
-  labelKey: string
-  items: NavItem[]
-}
-
-const NAV_GROUPS: NavGroup[] = [
-  {
-    labelKey: 'nav.groupWork',
-    items: [
-      {
-        to: '/',
-        labelKey: 'nav.dashboard',
-        icon: 'i-lucide-layout-dashboard',
-        iconBg: 'bg-blue-400/16 text-blue-200 ring-1 ring-blue-300/18',
-      },
-      {
-        to: '/board',
-        labelKey: 'nav.board',
-        icon: 'i-lucide-briefcase',
-        iconBg: 'bg-emerald-400/16 text-emerald-200 ring-1 ring-emerald-300/18',
-        roles: ['admin', 'manager', 'lecturer'],
-      },
-      {
-        to: '/courses',
-        labelKey: 'nav.courses',
-        icon: 'i-lucide-book-open',
-        iconBg: 'bg-sky-400/16 text-sky-200 ring-1 ring-sky-300/18',
-      },
-      {
-        to: '/materials',
-        labelKey: 'nav.materials',
-        icon: 'i-lucide-folder-open',
-        iconBg: 'bg-cyan-400/16 text-cyan-200 ring-1 ring-cyan-300/18',
-      },
-      {
-        to: '/calendar',
-        labelKey: 'nav.calendar',
-        icon: 'i-lucide-calendar-days',
-        iconBg: 'bg-indigo-400/16 text-indigo-200 ring-1 ring-indigo-300/18',
-      },
-      {
-        to: '/directory',
-        labelKey: 'nav.directory',
-        icon: 'i-lucide-users',
-        iconBg: 'bg-violet-400/16 text-violet-200 ring-1 ring-violet-300/18',
-        roles: ['admin', 'manager', 'company'],
-      },
-    ],
-  },
-  {
-    labelKey: 'nav.groupAdmin',
-    items: [
-      {
-        to: '/finance',
-        labelKey: 'nav.finance',
-        icon: 'i-lucide-wallet',
-        iconBg: 'bg-amber-400/16 text-amber-200 ring-1 ring-amber-300/18',
-      },
-      {
-        to: '/import-export',
-        labelKey: 'nav.importExport',
-        icon: 'i-lucide-arrow-left-right',
-        iconBg: 'bg-sky-400/16 text-sky-200 ring-1 ring-sky-300/18',
-        roles: ['admin', 'manager', 'company'],
-      },
-      {
-        to: '/support',
-        labelKey: 'nav.support',
-        icon: 'i-lucide-life-buoy',
-        iconBg: 'bg-teal-400/16 text-teal-200 ring-1 ring-teal-300/18',
-      },
-      {
-        to: '/logs',
-        labelKey: 'nav.logs',
-        icon: 'i-lucide-scroll-text',
-        iconBg: 'bg-slate-300/16 text-slate-200 ring-1 ring-white/16',
-        roles: ['admin', 'manager'],
-      },
-      {
-        to: '/settings',
-        labelKey: 'nav.settings',
-        icon: 'i-lucide-settings',
-        iconBg: 'bg-slate-300/16 text-slate-200 ring-1 ring-white/16',
-        roles: ['admin'],
-      },
-      {
-        to: '/profile',
-        labelKey: 'nav.profile',
-        icon: 'i-lucide-user',
-        iconBg: 'bg-slate-300/16 text-slate-200 ring-1 ring-white/16',
-      },
-    ],
-  },
-]
-
-const STORAGE_KEY = 'lum_sidebar_collapsed'
 
 const mobileOpen = defineModel<boolean>('mobileOpen', { default: false })
 
@@ -115,11 +9,20 @@ const route = useRoute()
 const { t } = useLocale()
 const { user, isCompany, roleLabel } = useAuthSession()
 
-const collapsed = ref(false)
+const collapsed = useCookie<boolean>('lum_sidebar_collapsed', {
+  default: () => false,
+  maxAge: 60 * 60 * 24 * 365,
+  sameSite: 'lax',
+  path: '/',
+})
+
+const commitHash = computed(() =>
+  String(useRuntimeConfig().public.commitHash || 'dev000').slice(0, 6),
+)
 
 const visibleGroups = computed(() => {
-  const role = user.value?.role as NavRole | undefined
-  return NAV_GROUPS.map((group) => ({
+  const role = user.value?.role as UserRole | undefined
+  return SIDEBAR_GROUPS.map((group) => ({
     ...group,
     items: group.items.filter((item) => {
       if (!item.roles) return true
@@ -128,14 +31,14 @@ const visibleGroups = computed(() => {
   })).filter((group) => group.items.length > 0)
 })
 
-const mobilePrimaryItems = computed<NavItem[]>(() => {
+const mobilePrimaryItems = computed<AppRouteEntry[]>(() => {
   const targets = isCompany.value
     ? ['/', '/courses', '/calendar', '/finance']
     : ['/', '/board', '/courses', '/calendar']
   const all = visibleGroups.value.flatMap((group) => group.items)
   return targets
     .map((target) => all.find((item) => item.to === target))
-    .filter((item): item is NavItem => Boolean(item))
+    .filter((item): item is AppRouteEntry => Boolean(item))
 })
 
 function isActive(to: string): boolean {
@@ -145,11 +48,6 @@ function isActive(to: string): boolean {
 
 function toggleCollapsed() {
   collapsed.value = !collapsed.value
-  try {
-    localStorage.setItem(STORAGE_KEY, collapsed.value ? '1' : '0')
-  } catch {
-    // Ignore storage errors in restricted browsing contexts.
-  }
 }
 
 function onKeydown(event: KeyboardEvent) {
@@ -176,11 +74,6 @@ watch(
 )
 
 onMounted(() => {
-  try {
-    collapsed.value = localStorage.getItem(STORAGE_KEY) === '1'
-  } catch {
-    collapsed.value = false
-  }
   window.addEventListener('keydown', onKeydown)
 })
 
@@ -190,34 +83,20 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <!-- Desktop Floating 2027 Midnight Glass Rail -->
+  <!-- Desktop Obsidian-Navy Rail -->
   <aside
     :aria-label="t('brand.name')"
-    class="sidebar-surface sticky top-3 hidden h-[calc(100dvh-1.5rem)] shrink-0 flex-col overflow-hidden rounded-[1.75rem] border border-white/14 text-white backdrop-blur-2xl transition-[width] duration-200 lg:my-3 lg:ml-3 lg:flex"
-    :class="collapsed ? 'w-[4.75rem]' : 'w-64'"
+    class="sidebar-surface sticky top-3 hidden h-[calc(100dvh-1.5rem)] shrink-0 flex-col overflow-hidden rounded-2xl border border-white/10 text-white transition-[width] duration-200 lg:my-3 lg:ml-3 lg:flex"
+    :class="collapsed ? 'w-[4.5rem]' : 'w-60'"
   >
-    <!-- Soft layered internal aurora refraction orbs -->
-    <div
-      aria-hidden="true"
-      class="pointer-events-none absolute -top-16 -left-16 size-48 rounded-full bg-blue-500/24 blur-3xl"
-    />
-    <div
-      aria-hidden="true"
-      class="pointer-events-none absolute right-0 -bottom-20 size-52 rounded-full bg-indigo-500/22 blur-3xl"
-    />
-    <div
-      aria-hidden="true"
-      class="pointer-events-none absolute -bottom-12 -left-12 size-40 rounded-full bg-teal-400/18 blur-3xl"
-    />
-
     <!-- Brand Header -->
     <div
-      class="relative z-10 flex h-14 shrink-0 items-center border-b border-white/10"
-      :class="collapsed ? 'justify-center px-2' : 'gap-2.5 px-3.5'"
+      class="relative z-10 flex h-12 shrink-0 items-center border-b border-white/10"
+      :class="collapsed ? 'justify-center px-2' : 'gap-2.5 px-3'"
     >
       <NuxtLink
         to="/"
-        class="flex min-w-0 items-center gap-2.5 rounded-xl focus-visible:ring-2 focus-visible:ring-white/75 focus-visible:outline-none"
+        class="flex min-w-0 items-center gap-2 rounded-lg focus-visible:ring-2 focus-visible:ring-white/75 focus-visible:outline-none"
         :class="collapsed ? '' : 'flex-1'"
       >
         <LuminoviaLogo size="sm" />
@@ -225,7 +104,7 @@ onBeforeUnmount(() => {
           <div class="font-display truncate text-sm leading-tight font-bold tracking-tight">
             {{ t('brand.name') }}
           </div>
-          <div class="truncate text-[10px] font-medium tracking-wide text-white/65">
+          <div class="truncate text-[10px] font-medium tracking-wide text-white/60">
             {{ t('brand.subtitle') }}
           </div>
         </div>
@@ -237,7 +116,7 @@ onBeforeUnmount(() => {
         :title="t('nav.collapseSidebar')"
         :aria-label="t('nav.collapseSidebar')"
         :aria-expanded="!collapsed"
-        class="grid size-7 shrink-0 cursor-pointer place-items-center rounded-lg border border-white/10 bg-white/6 text-white/75 transition-colors hover:bg-white/14 hover:text-white focus-visible:ring-2 focus-visible:ring-white/75 focus-visible:outline-none"
+        class="grid size-6 shrink-0 cursor-pointer place-items-center rounded-md border border-white/10 bg-white/[0.06] text-white/75 transition-colors hover:bg-white/[0.12] hover:text-white focus-visible:ring-2 focus-visible:ring-white/75 focus-visible:outline-none"
         @click="toggleCollapsed"
       >
         <UIcon name="i-lucide-panel-left-close" class="size-3.5" aria-hidden="true" />
@@ -245,25 +124,25 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- Collapsed Toggle -->
-    <div v-if="collapsed" class="relative z-10 flex justify-center border-b border-white/10 py-2">
+    <div v-if="collapsed" class="relative z-10 flex justify-center border-b border-white/10 py-1.5">
       <button
         type="button"
         :title="t('nav.collapseSidebar')"
         :aria-label="t('nav.collapseSidebar')"
         :aria-expanded="!collapsed"
-        class="grid size-7 cursor-pointer place-items-center rounded-lg border border-white/10 bg-white/6 text-white/75 transition-colors hover:bg-white/14 hover:text-white focus-visible:ring-2 focus-visible:ring-white/75 focus-visible:outline-none"
+        class="grid size-6 cursor-pointer place-items-center rounded-md border border-white/10 bg-white/[0.06] text-white/75 transition-colors hover:bg-white/[0.12] hover:text-white focus-visible:ring-2 focus-visible:ring-white/75 focus-visible:outline-none"
         @click="toggleCollapsed"
       >
         <UIcon name="i-lucide-panel-left-open" class="size-3.5" aria-hidden="true" />
       </button>
     </div>
 
-    <!-- Compact Scrollable Navigation (fits 900px+ without scrollbar) -->
-    <nav class="lum-scrollbar-dark relative z-10 flex-1 space-y-3.5 overflow-y-auto px-2.5 py-2.5">
+    <!-- Compact Navigation (no scrollbar on ~760px-820px heights) -->
+    <nav class="lum-scrollbar-dark relative z-10 flex-1 space-y-2.5 overflow-y-auto px-2 py-2">
       <div v-for="group in visibleGroups" :key="group.labelKey">
         <div
           v-if="!collapsed"
-          class="mb-1.5 px-2.5 text-[10px] font-semibold tracking-[0.12em] text-white/60 uppercase"
+          class="mb-1 px-2 text-[10px] font-semibold tracking-[0.12em] text-white/55 uppercase"
         >
           {{ t(group.labelKey) }}
         </div>
@@ -274,24 +153,20 @@ onBeforeUnmount(() => {
               :title="collapsed ? t(item.labelKey) : undefined"
               :aria-label="collapsed ? t(item.labelKey) : undefined"
               :aria-current="isActive(item.to) ? 'page' : undefined"
-              class="group relative flex items-center rounded-xl text-[13px] font-medium transition-all duration-150 focus-visible:ring-2 focus-visible:ring-white/75 focus-visible:outline-none"
+              class="group relative flex items-center rounded-lg text-[13px] font-medium transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-white/75 focus-visible:outline-none"
               :class="[
-                collapsed ? 'justify-center p-1.5' : 'gap-2.5 px-2.5 py-1.5',
+                collapsed ? 'justify-center p-1.5' : 'gap-2.5 px-2 py-1',
                 isActive(item.to)
                   ? 'lum-glass-nav-active text-white'
-                  : 'border border-transparent text-white/82 hover:translate-x-0.5 hover:border-white/10 hover:bg-white/8 hover:text-white',
+                  : 'border border-transparent text-slate-300 hover:bg-white/[0.07] hover:text-white',
               ]"
             >
-              <!-- Glowing left indicator pill -->
               <span
-                v-if="isActive(item.to) && !collapsed"
-                aria-hidden="true"
-                class="absolute top-1/2 -left-1 h-4.5 w-[3px] -translate-y-1/2 rounded-full bg-sky-300 shadow-[0_0_10px_rgba(125,211,252,0.9)]"
-              />
-              <span
-                class="grid size-7 shrink-0 place-items-center rounded-lg shadow-[inset_0_1px_0_rgba(255,255,255,0.2)] transition-transform duration-150 group-hover:scale-105"
+                class="grid size-6 shrink-0 place-items-center rounded-md transition-colors duration-150"
                 :class="
-                  isActive(item.to) ? 'bg-white/22 text-white ring-1 ring-white/30' : item.iconBg
+                  isActive(item.to)
+                    ? 'bg-blue-500/25 text-white ring-1 ring-blue-300/30'
+                    : 'bg-white/[0.06] text-slate-300 ring-1 ring-white/10 group-hover:text-white'
                 "
                 aria-hidden="true"
               >
@@ -304,14 +179,15 @@ onBeforeUnmount(() => {
       </div>
     </nav>
 
-    <!-- Bottom Compact Profile Pill -->
-    <div v-if="user" class="relative z-10 shrink-0 border-t border-white/10 p-2.5">
+    <!-- Bottom Profile Card & 6-Char Commit Version Footer -->
+    <div class="relative z-10 shrink-0 border-t border-white/10 p-2">
       <NuxtLink
+        v-if="user"
         to="/profile"
         :title="collapsed ? user.name : undefined"
         :aria-label="collapsed ? user.name : undefined"
-        class="flex items-center rounded-xl border border-white/12 bg-white/8 backdrop-blur-md transition-all hover:border-white/22 hover:bg-white/14 focus-visible:ring-2 focus-visible:ring-white/75 focus-visible:outline-none"
-        :class="collapsed ? 'justify-center p-1.5' : 'gap-2.5 p-2'"
+        class="flex items-center rounded-xl border border-white/10 bg-white/[0.06] transition-colors hover:border-white/20 hover:bg-white/[0.1] focus-visible:ring-2 focus-visible:ring-white/75 focus-visible:outline-none"
+        :class="collapsed ? 'justify-center p-1.5' : 'gap-2 p-1.5'"
       >
         <ToneAvatarOrb :name="user.name" :avatar-file-id="user.avatarFileId ?? null" size="sm" />
         <template v-if="!collapsed">
@@ -319,41 +195,49 @@ onBeforeUnmount(() => {
             <div class="truncate text-xs leading-tight font-semibold text-white">
               {{ user.name }}
             </div>
-            <div class="truncate text-[10px] font-medium text-white/68">{{ roleLabel }}</div>
+            <div class="truncate text-[10px] font-medium text-white/60">{{ roleLabel }}</div>
           </div>
           <UIcon
             name="i-lucide-chevron-right"
-            class="size-3.5 shrink-0 text-white/60"
+            class="size-3.5 shrink-0 text-white/55"
             aria-hidden="true"
           />
         </template>
       </NuxtLink>
+
+      <div
+        v-if="!collapsed"
+        data-testid="sidebar-version"
+        class="mt-1.5 flex items-center justify-between px-1.5 text-[10px] text-white/45"
+      >
+        <span>{{ t('brand.version') }}</span>
+        <code class="font-mono-num tracking-wider text-white/75">{{ commitHash }}</code>
+      </div>
+      <div
+        v-else
+        data-testid="sidebar-version"
+        class="font-mono-num mt-1.5 text-center text-[9px] tracking-tight text-white/60"
+        :title="`${t('brand.version')} ${commitHash}`"
+      >
+        {{ commitHash }}
+      </div>
     </div>
   </aside>
 
-  <!-- Mobile Slide-in Glass Drawer -->
+  <!-- Mobile Slide-in Drawer -->
   <USlideover
     v-model:open="mobileOpen"
     side="left"
     :title="t('brand.name')"
     :description="t('brand.subtitle')"
     :ui="{
-      content: 'sidebar-surface w-72 max-w-[85vw] border-r border-white/14 p-0 text-white',
+      content: 'sidebar-surface w-72 max-w-[85vw] border-r border-white/10 p-0 text-white',
     }"
   >
     <template #content="{ close }">
       <div class="relative flex h-full flex-col overflow-hidden">
         <div
-          aria-hidden="true"
-          class="pointer-events-none absolute -top-16 -left-16 size-48 rounded-full bg-blue-500/24 blur-3xl"
-        />
-        <div
-          aria-hidden="true"
-          class="pointer-events-none absolute right-0 -bottom-20 size-52 rounded-full bg-indigo-500/22 blur-3xl"
-        />
-
-        <div
-          class="relative z-10 flex h-14 shrink-0 items-center justify-between border-b border-white/10 px-4"
+          class="relative z-10 flex h-12 shrink-0 items-center justify-between border-b border-white/10 px-4"
         >
           <NuxtLink to="/" class="flex min-w-0 items-center gap-2.5" @click="close">
             <LuminoviaLogo size="sm" />
@@ -361,7 +245,7 @@ onBeforeUnmount(() => {
               <div class="font-display truncate text-sm leading-tight font-bold tracking-tight">
                 {{ t('brand.name') }}
               </div>
-              <div class="truncate text-[10px] font-medium text-white/65">
+              <div class="truncate text-[10px] font-medium text-white/60">
                 {{ t('brand.subtitle') }}
               </div>
             </div>
@@ -371,16 +255,16 @@ onBeforeUnmount(() => {
             color="neutral"
             variant="ghost"
             icon="i-lucide-x"
-            class="text-white/80 hover:bg-white/12 hover:text-white"
+            class="text-white/80 hover:bg-white/10 hover:text-white"
             :aria-label="t('common.close')"
             @click="close"
           />
         </div>
 
-        <nav class="lum-scrollbar-dark relative z-10 flex-1 space-y-4 overflow-y-auto px-3 py-3">
+        <nav class="lum-scrollbar-dark relative z-10 flex-1 space-y-3 overflow-y-auto px-3 py-3">
           <div v-for="group in visibleGroups" :key="group.labelKey">
             <div
-              class="mb-1.5 px-2.5 text-[10px] font-semibold tracking-[0.12em] text-white/60 uppercase"
+              class="mb-1 px-2 text-[10px] font-semibold tracking-[0.12em] text-white/55 uppercase"
             >
               {{ t(group.labelKey) }}
             </div>
@@ -389,29 +273,24 @@ onBeforeUnmount(() => {
                 <NuxtLink
                   :to="item.to"
                   :aria-current="isActive(item.to) ? 'page' : undefined"
-                  class="relative flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm font-medium transition-all"
+                  class="relative flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm font-medium transition-colors"
                   :class="
                     isActive(item.to)
                       ? 'lum-glass-nav-active text-white'
-                      : 'border border-transparent text-white/82 hover:bg-white/8 hover:text-white'
+                      : 'border border-transparent text-slate-300 hover:bg-white/[0.07] hover:text-white'
                   "
                   @click="close"
                 >
                   <span
-                    v-if="isActive(item.to)"
-                    aria-hidden="true"
-                    class="absolute top-1/2 -left-1 h-5 w-[3px] -translate-y-1/2 rounded-full bg-sky-300 shadow-[0_0_10px_rgba(125,211,252,0.9)]"
-                  />
-                  <span
-                    class="grid size-7 shrink-0 place-items-center rounded-lg shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]"
+                    class="grid size-6 shrink-0 place-items-center rounded-md"
                     :class="
                       isActive(item.to)
-                        ? 'bg-white/22 text-white ring-1 ring-white/30'
-                        : item.iconBg
+                        ? 'bg-blue-500/25 text-white ring-1 ring-blue-300/30'
+                        : 'bg-white/[0.06] text-slate-300 ring-1 ring-white/10'
                     "
                     aria-hidden="true"
                   >
-                    <UIcon :name="item.icon" class="size-4" />
+                    <UIcon :name="item.icon" class="size-3.5" />
                   </span>
                   <span class="truncate">{{ t(item.labelKey) }}</span>
                 </NuxtLink>
@@ -421,12 +300,12 @@ onBeforeUnmount(() => {
         </nav>
 
         <div
-          v-if="user"
           class="relative z-10 shrink-0 border-t border-white/10 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
         >
           <NuxtLink
+            v-if="user"
             to="/profile"
-            class="flex items-center gap-2.5 rounded-xl border border-white/12 bg-white/8 p-2 backdrop-blur-md transition-colors hover:bg-white/14"
+            class="flex items-center gap-2.5 rounded-xl border border-white/10 bg-white/[0.06] p-2 transition-colors hover:bg-white/[0.1]"
             @click="close"
           >
             <ToneAvatarOrb
@@ -436,20 +315,28 @@ onBeforeUnmount(() => {
             />
             <div class="min-w-0 flex-1">
               <div class="truncate text-xs font-semibold text-white">{{ user.name }}</div>
-              <div class="truncate text-[10px] text-white/68">{{ roleLabel }}</div>
+              <div class="truncate text-[10px] text-white/60">{{ roleLabel }}</div>
             </div>
             <UIcon
               name="i-lucide-chevron-right"
-              class="size-3.5 shrink-0 text-white/60"
+              class="size-3.5 shrink-0 text-white/55"
               aria-hidden="true"
             />
           </NuxtLink>
+
+          <div
+            data-testid="sidebar-version-mobile"
+            class="mt-1.5 flex items-center justify-between px-1.5 text-[10px] text-white/45"
+          >
+            <span>{{ t('brand.version') }}</span>
+            <code class="font-mono-num tracking-wider text-white/75">{{ commitHash }}</code>
+          </div>
         </div>
       </div>
     </template>
   </USlideover>
 
-  <!-- Mobile Floating Glass Bottom Navigation Bar -->
+  <!-- Mobile Bottom Navigation Bar -->
   <nav
     :aria-label="t('brand.name')"
     class="lum-glass-topbar fixed right-2 bottom-2 left-2 z-20 grid grid-cols-5 rounded-2xl px-1 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] lg:hidden"

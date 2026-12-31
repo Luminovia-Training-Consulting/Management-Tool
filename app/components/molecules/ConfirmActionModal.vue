@@ -5,13 +5,11 @@ const props = withDefaults(
   defineProps<{
     title: string
     description?: string
-    confirmLabel?: string
     danger?: boolean
     loading?: boolean
   }>(),
   {
     description: undefined,
-    confirmLabel: undefined,
     danger: false,
     loading: false,
   },
@@ -23,9 +21,8 @@ const emit = defineEmits<{
 
 const { t } = useLocale()
 
-const resolvedConfirmLabel = computed(
-  () =>
-    props.confirmLabel ?? (props.danger ? t('common.confirmDeleteAction') : t('common.confirm')),
+const resolvedConfirmLabel = computed(() =>
+  props.danger ? t('common.confirmDeleteAction') : t('common.confirm'),
 )
 
 const resolvedDescription = computed(
@@ -34,22 +31,26 @@ const resolvedDescription = computed(
 </script>
 
 <template>
-  <UModal v-model:open="open" :title="title" :description="resolvedDescription">
-    <template v-if="danger && resolvedDescription" #description>
-      <div
-        class="mt-2 flex items-start gap-2.5 rounded-xl border border-rose-500/25 bg-rose-500/8 p-3 text-sm text-rose-800 dark:text-rose-200"
-      >
-        <UIcon
-          name="i-lucide-alert-triangle"
-          class="mt-0.5 size-4 shrink-0 text-rose-600 dark:text-rose-300"
-          aria-hidden="true"
-        />
-        <span class="leading-relaxed">{{ resolvedDescription }}</span>
+  <UModal
+    v-model:open="open"
+    :title="title"
+    :description="danger ? undefined : resolvedDescription"
+  >
+    <template v-if="(danger && resolvedDescription) || $slots.default" #body>
+      <div class="space-y-3">
+        <div
+          v-if="danger && resolvedDescription"
+          class="flex items-start gap-2.5 rounded-xl border border-rose-500/25 bg-rose-500/8 p-3 text-sm text-rose-800 dark:text-rose-200"
+        >
+          <UIcon
+            name="i-lucide-alert-triangle"
+            class="mt-0.5 size-4 shrink-0 text-rose-600 dark:text-rose-300"
+            aria-hidden="true"
+          />
+          <span class="leading-relaxed">{{ resolvedDescription }}</span>
+        </div>
+        <slot />
       </div>
-    </template>
-
-    <template v-if="$slots.default" #body>
-      <slot />
     </template>
 
     <template #footer>

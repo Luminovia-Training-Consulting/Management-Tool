@@ -1,6 +1,9 @@
 services:
   app:
-    build: .
+    build:
+      context: .
+      args:
+        BUILD_COMMIT: ${BUILD_COMMIT:-dev000}
     restart: unless-stopped
     stop_grace_period: 15s
     env_file:

@@ -37,7 +37,11 @@ async function signOut(page: Page) {
 
 async function navigateViaSidebar(page: Page, linkName: string, expectedUrl: RegExp) {
   const sidebar = page.getByRole('complementary', { name: 'Luminovia' })
-  await sidebar.getByRole('link', { name: linkName, exact: true }).click()
+  if (linkName === 'Mein Profil') {
+    await sidebar.locator('a[href="/profile"]').click()
+  } else {
+    await sidebar.getByRole('link', { name: linkName, exact: true }).click()
+  }
   await expect(page).toHaveURL(expectedUrl)
 }
 

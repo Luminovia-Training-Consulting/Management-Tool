@@ -26,7 +26,7 @@ type StagedAuditOp =
   | { type: 'clear' }
   | { type: 'upsert'; entries: AuditLogRecord[] }
 
-export interface AuditFileStore {
+interface AuditFileStore {
   readonly filePath: string | null
   beginTx: () => void
   commitTx: () => void
@@ -41,7 +41,7 @@ const storesByKey = new WeakMap<object, AuditFileStore>()
 const dbPathByKey = new WeakMap<object, string>()
 let defaultDbKey: object | null = null
 
-export function resolveAuditLogFilePath(dbPath: string): string | null {
+function resolveAuditLogFilePath(dbPath: string): string | null {
   if (process.env.AUDIT_LOG_PATH) return resolve(process.env.AUDIT_LOG_PATH)
   if (dbPath === ':memory:') return null
   return resolve(join(dirname(dbPath), 'logs', 'audit.jsonl'))

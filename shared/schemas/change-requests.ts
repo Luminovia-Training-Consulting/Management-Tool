@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-export const CHANGE_REQUEST_TYPES = [
+const CHANGE_REQUEST_TYPES = [
   'remove_lecturer',
   'block_lecturer',
   'cancel_course',
@@ -8,14 +8,14 @@ export const CHANGE_REQUEST_TYPES = [
 ] as const
 export type ChangeRequestType = (typeof CHANGE_REQUEST_TYPES)[number]
 
-export const changeRequestPatchSchema = z.object({
+const changeRequestPatchSchema = z.object({
   title: z.string().trim().min(2).max(200).optional(),
   description: z.string().trim().max(8000).optional(),
   className: z.string().trim().max(120).optional(),
   meetingLink: z.string().trim().max(500).nullable().optional(),
   credentialsProvided: z.boolean().optional(),
 })
-export type ChangeRequestPatch = z.infer<typeof changeRequestPatchSchema>
+type ChangeRequestPatch = z.infer<typeof changeRequestPatchSchema>
 
 export const createChangeRequestSchema = z.object({
   courseId: z.string().trim().min(1).nullable().optional(),

@@ -32,7 +32,6 @@ const loading = ref(true)
 
 const selectedCourse = ref<CourseItem | null>(null)
 const detailOpen = ref(false)
-const changeRequestsRef = ref<{ reload: () => Promise<void> } | null>(null)
 const changeRequestPrefill = ref<{
   courseId?: string | null
   lecturerId?: string | null
@@ -138,6 +137,9 @@ onMounted(async () => {
   await loadAll()
   if (route.query.new === '1' && canManage.value) {
     openCreateWizard()
+  } else if (typeof route.query.edit === 'string' && canManage.value) {
+    const target = courses.value.find((c) => c.id === route.query.edit)
+    if (target) openEditWizard(target)
   }
 })
 
@@ -501,7 +503,6 @@ async function handleDeleteLabel(id: string) {
 
     <ChangeRequestsPanel
       v-if="isManagement || isCompany"
-      ref="changeRequestsRef"
       :prefill="changeRequestPrefill"
       @resolved="loadAll"
       @clear-prefill="changeRequestPrefill = null"
@@ -583,7 +584,7 @@ async function handleDeleteLabel(id: string) {
     <!-- Templates Tab Grid -->
     <template v-if="activeTab === 'templates' && canManage">
       <div v-if="loading" class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-        <div v-for="i in 6" :key="i" class="surface-bento tone-lilac space-y-4 rounded-3xl p-5">
+        <div v-for="i in 6" :key="i" class="surface-bento tone-slate space-y-4 rounded-3xl p-5">
           <div class="flex items-center justify-between gap-2">
             <div class="shimmer-bar size-10 rounded-full" />
             <div class="shimmer-bar h-7 w-24 rounded-full" />
@@ -600,21 +601,14 @@ async function handleDeleteLabel(id: string) {
         icon="i-lucide-bookmark-plus"
         :title="t('courses.noTemplates')"
         :description="t('courses.noTemplatesDesc')"
-        tone="lilac"
+        tone="slate"
       />
       <div v-else class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
         <article
           v-for="tpl in filteredTemplates"
           :key="tpl.id"
-          :class="`tone-${tpl.companyTone}`"
-          class="surface-tile surface-tile-interactive relative flex flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
+          class="tone-slate surface-tile surface-tile-interactive relative flex flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
         >
-          <span
-            class="pointer-events-none absolute -top-8 -right-8 size-28 rounded-full opacity-22 blur-2xl"
-            style="background: var(--tone)"
-            aria-hidden="true"
-          />
-
           <div class="relative space-y-3.5">
             <div class="flex items-center justify-between gap-2">
               <ToneAvatarOrb icon="i-lucide-bookmark-plus" :tone="tpl.companyTone" size="md" />

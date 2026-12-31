@@ -1,5 +1,5 @@
 import { listFiles } from '../../dao/files.dao'
-import { listRatings } from '../../dao/finance.dao'
+import { listRatings } from '../../dao/ratings.dao'
 import { getLecturerDetail } from '../../dao/lecturers.dao'
 import { handleApiError, requireActor, requireRouteParam } from '../../utils/api'
 

@@ -6,13 +6,18 @@ COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile
 
 COPY . .
+ARG BUILD_COMMIT=dev000
+ENV BUILD_COMMIT=${BUILD_COMMIT} NUXT_PUBLIC_COMMIT_HASH=${BUILD_COMMIT}
 RUN bun --bun nuxt build
 
 FROM oven/bun:1-slim AS runner
 
 WORKDIR /app
 
-ENV NODE_ENV=production \
+ARG BUILD_COMMIT=dev000
+ENV BUILD_COMMIT=${BUILD_COMMIT} \
+    NUXT_PUBLIC_COMMIT_HASH=${BUILD_COMMIT} \
+    NODE_ENV=production \
     DATABASE_PATH=/data/luminovia.db \
     FILES_DIR=/data/files \
     TZ=Europe/Berlin \

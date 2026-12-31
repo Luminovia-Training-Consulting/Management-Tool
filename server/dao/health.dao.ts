@@ -1,11 +1,7 @@
 import { getDb } from '../db/client'
-import type { DbClient } from '../db/client'
+import type { DatabaseHealth, DbClient } from '../db/client'
 
-export interface DatabaseHealth {
-  journalMode: string
-  foreignKeys: number
-  sqliteVersion: string
-}
+export type { DatabaseHealth }
 
 export function getDatabaseHealth(client: DbClient = getDb()): DatabaseHealth {
   return client.readHealth()

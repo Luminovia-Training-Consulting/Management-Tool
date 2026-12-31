@@ -11,7 +11,7 @@ import type { UserRole } from '../../shared/schemas/common'
 import type { NotificationCategory } from '../../shared/schemas/notifications'
 import { nowUtcIso } from '../../shared/utils/dates'
 
-export type AppTx = Parameters<Parameters<AppDatabase['transaction']>[0]>[0]
+type AppTx = Parameters<Parameters<AppDatabase['transaction']>[0]>[0]
 export type DbOrTx = AppDatabase | AppTx
 
 export interface SessionActor {
@@ -35,7 +35,7 @@ export class DaoError extends Error {
   }
 }
 
-export interface AuditLogInput {
+interface AuditLogInput {
   actor: SessionActor | { id: string | null; email: string; role: string }
   action: string
   entityType: string
@@ -45,7 +45,7 @@ export interface AuditLogInput {
   nowIso?: string
 }
 
-export interface AuditLogDto {
+interface AuditLogDto {
   id: string
   actorUserId: string | null
   actorEmail: string
@@ -64,7 +64,7 @@ export interface EmailAttachmentRef {
   filename?: string
 }
 
-export interface EmailOutboxInput {
+interface EmailOutboxInput {
   to: string
   subject: string
   text: string
@@ -318,15 +318,6 @@ export function enqueueEmailsInTx(
     count += 1
   }
   return count
-}
-
-export function getActiveAdminEmailsInTx(tx: DbOrTx): string[] {
-  return tx
-    .select({ email: users.email })
-    .from(users)
-    .where(and(eq(users.role, 'admin'), eq(users.isActive, true)))
-    .all()
-    .map((row) => row.email)
 }
 
 export function getActiveManagementEmailsInTx(tx: DbOrTx): string[] {

@@ -88,4 +88,50 @@ describe('OpenAPI 3.1.0 specification coverage', () => {
 
     expect(missing, `Undocumented API routes found:\n${missing.join('\n')}`).toEqual([])
   })
+
+  test('spec documents sessionCookie name, /api/health version, and /api/auth/login rememberMe', () => {
+    const spec = buildOpenApiSpec() as {
+      components: {
+        securitySchemes: {
+          sessionCookie?: { name?: string }
+        }
+      }
+      paths: {
+        '/api/health': {
+          get: {
+            responses: {
+              '200': {
+                content: {
+                  'application/json': {
+                    schema: { properties?: Record<string, unknown> }
+                  }
+                }
+              }
+            }
+          }
+        }
+        '/api/auth/login': {
+          post: {
+            requestBody: {
+              content: {
+                'application/json': {
+                  schema: { properties?: Record<string, unknown> }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    expect(spec.components.securitySchemes.sessionCookie?.name).toBe('nuxt-auth-session')
+
+    const healthProps =
+      spec.paths['/api/health'].get.responses['200'].content['application/json'].schema.properties
+    expect(healthProps).toHaveProperty('version')
+
+    const loginProps =
+      spec.paths['/api/auth/login'].post.requestBody.content['application/json'].schema.properties
+    expect(loginProps).toHaveProperty('rememberMe')
+  })
 })

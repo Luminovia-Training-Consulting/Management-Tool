@@ -1,5 +1,5 @@
 import { updateRatingSchema } from '../../../shared/schemas/finance'
-import { updateRating } from '../../dao/finance.dao'
+import { updateRating } from '../../dao/ratings.dao'
 import { handleApiError, parseWithSchema, requireActor, requireRouteParam } from '../../utils/api'
 
 export default defineEventHandler(async (event) => {

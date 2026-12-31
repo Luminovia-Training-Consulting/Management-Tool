@@ -33,7 +33,7 @@ export const UNIVERSAL_IMPORT_ENTITIES = [
   'bundle',
 ] as const
 export type UniversalImportEntity = (typeof UNIVERSAL_IMPORT_ENTITIES)[number]
-export const universalImportEntitySchema = z.enum(UNIVERSAL_IMPORT_ENTITIES)
+const universalImportEntitySchema = z.enum(UNIVERSAL_IMPORT_ENTITIES)
 
 export const universalEntityImportSchema = z.object({
   schemaVersion: z.literal(IMPORT_EXPORT_SCHEMA_VERSION).optional(),
@@ -42,11 +42,10 @@ export const universalEntityImportSchema = z.object({
   items: z.array(z.unknown()).optional(),
   data: z.unknown().optional(),
 })
-export type UniversalEntityImportInput = z.infer<typeof universalEntityImportSchema>
 
 export const IMPORT_TARGET_MODES = ['draft', 'published', 'assigned', 'template'] as const
 export type ImportTargetMode = (typeof IMPORT_TARGET_MODES)[number]
-export const importTargetModeSchema = z.enum(IMPORT_TARGET_MODES)
+const importTargetModeSchema = z.enum(IMPORT_TARGET_MODES)
 
 export const importCourseItemSchema = z.object({
   clientKey: z.string().trim().min(1).max(120).optional(),
@@ -108,13 +107,12 @@ export const importEnvelopeSchema = z.object({
   courses: z.array(importCourseItemSchema).optional(),
 })
 
-export const executeImportItemSchema = importCourseItemSchema.extend({
+const executeImportItemSchema = importCourseItemSchema.extend({
   selected: z.boolean().default(true),
   overrideCompanyId: z.string().trim().min(1).nullable().optional(),
   overrideLecturerId: z.string().trim().min(1).nullable().optional(),
   overrideTargetMode: importTargetModeSchema.optional(),
 })
-export type ExecuteImportItem = z.infer<typeof executeImportItemSchema>
 
 export const executeImportRequestSchema = z.object({
   globalTargetMode: importTargetModeSchema.default('draft'),

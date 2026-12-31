@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 
-export interface InviteTokenEntry {
+interface InviteTokenEntry {
   token: string
   userId: string
   email: string
@@ -40,6 +40,12 @@ export function issueInviteToken(
   const store = getStore()
   const now = Date.now()
   pruneExpired(store, now)
+
+  for (const [key, existing] of store.entries()) {
+    if (existing.userId === userId) {
+      store.delete(key)
+    }
+  }
 
   if (store.size >= MAX_ENTRIES) {
     const overflow = store.size - MAX_ENTRIES + 1

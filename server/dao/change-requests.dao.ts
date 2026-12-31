@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { and, eq, gte } from 'drizzle-orm'
 import { getDb } from '../db/client'
@@ -48,7 +48,12 @@ function readAll(db: AppDatabase): ChangeRequestDto[] {
 function writeAll(db: AppDatabase, items: ChangeRequestDto[]): void {
   const filePath = resolveStoreFilePath(db)
   if (filePath === null) {
-    memoryStores.set(db, [...items])
+    if (items.length === 0) memoryStores.delete(db)
+    else memoryStores.set(db, [...items])
+    return
+  }
+  if (items.length === 0) {
+    rmSync(filePath, { force: true })
     return
   }
   mkdirSync(dirname(filePath), { recursive: true })
@@ -59,6 +64,23 @@ function writeAll(db: AppDatabase, items: ChangeRequestDto[]): void {
 
 export function clearChangeRequests(db: AppDatabase = getDb().db): void {
   writeAll(db, [])
+}
+
+export function purgeChangeRequestsForScope(
+  scope: { companyId?: string; courseId?: string },
+  db: AppDatabase = getDb().db,
+): number {
+  if (!scope.companyId && !scope.courseId) return 0
+  const items = readAll(db)
+  if (items.length === 0) return 0
+  const remaining = items.filter((r) => {
+    if (scope.companyId && r.companyId === scope.companyId) return false
+    if (scope.courseId && r.courseId === scope.courseId) return false
+    return true
+  })
+  const removed = items.length - remaining.length
+  if (removed > 0) writeAll(db, remaining)
+  return removed
 }
 
 const REQUEST_TYPE_LABELS: Record<ChangeRequestDto['requestType'], string> = {
@@ -339,6 +361,26 @@ export function resolveChangeRequest(
                 text: `Ihre Zuweisung für den Kurs "${course.title}" (${course.courseCode}) wurde im Rahmen einer Sperre durch das Management aufgehoben.`,
                 nowIso,
               })
+            }
+            if (company) {
+              const sessionRows = tx
+                .select({
+                  startDate: courseSessions.startDate,
+                  endDate: courseSessions.endDate,
+                  startTime: courseSessions.startTime,
+                  endTime: courseSessions.endTime,
+                })
+                .from(courseSessions)
+                .where(eq(courseSessions.courseId, course.id))
+                .all()
+              notifyAvailableLecturersInTx(
+                tx,
+                { ...course, status: 'published', lecturerId: null },
+                company,
+                sessionRows,
+                nowIso,
+                req.lecturerId,
+              )
             }
           }
         } else if (req.requestType === 'cancel_course' && req.courseId) {

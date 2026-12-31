@@ -34,7 +34,7 @@ interface JobCounts {
 }
 
 const { locale, t } = useLocale()
-const { isAdmin, isManagement } = useAuthSession()
+const { isManagement } = useAuthSession()
 const toast = useToast()
 
 const activeTab = ref<'audit' | 'jobs'>('audit')

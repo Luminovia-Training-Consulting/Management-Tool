@@ -18,16 +18,16 @@ export default defineNitroPlugin(async () => {
     const passwordHash = await Bun.password.hash(defaultAdminPassword, { algorithm: 'argon2id' })
     ensureDefaultAdminUser({ email: defaultAdminEmail, name: defaultAdminName, passwordHash })
   } else {
-    const matches = await Bun.password.verify(defaultAdminPassword, existingAdmin.passwordHash)
-    if (!matches || !existingAdmin.isActive || existingAdmin.role !== 'admin') {
-      const passwordHash = matches
-        ? existingAdmin.passwordHash
-        : await Bun.password.hash(defaultAdminPassword, { algorithm: 'argon2id' })
+    const forceReset = process.env.FORCE_RESET_DEFAULT_ADMIN === 'true'
+    if (forceReset || !existingAdmin.isActive || existingAdmin.role !== 'admin') {
+      const passwordHash = forceReset
+        ? await Bun.password.hash(defaultAdminPassword, { algorithm: 'argon2id' })
+        : existingAdmin.passwordHash
       ensureDefaultAdminUser({
         email: defaultAdminEmail,
         name: defaultAdminName,
         passwordHash,
-        updateExistingPassword: !matches,
+        updateExistingPassword: forceReset,
       })
     }
   }

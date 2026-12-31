@@ -38,12 +38,10 @@ import {
   safeJsonParse,
 } from './audit.dao'
 import type { DbOrTx, SessionActor } from './audit.dao'
-import { generateIcsToken } from './calendar.dao'
 import { mapCompanyDto } from './companies.dao'
 import type { CompanyDto } from './companies.dao'
 
-export type { IcsCourseDto } from './calendar.dao'
-export { findUserByIcsToken, listCoursesForIcs, rotateIcsToken } from './calendar.dao'
+export { findUserByIcsToken } from './calendar.dao'
 export type { JobCountsDto, JobDto } from './jobs.dao'
 export { getJobCounts, listJobs } from './jobs.dao'
 
@@ -96,7 +94,7 @@ export interface SafeUserDto {
   updatedAt: string
 }
 
-function isCompanyActive(dbOrTx: DbOrTx, companyId: string | null): boolean {
+export function isCompanyActive(dbOrTx: DbOrTx, companyId: string | null): boolean {
   if (!companyId) return true
   const comp = dbOrTx
     .select({ isActive: companies.isActive })
@@ -150,7 +148,7 @@ function insertDefaultLecturerProfile(
     .run()
 }
 
-function mapSessionUser(row: UserRow): VerifiedSessionUser {
+export function mapSessionUser(row: UserRow): VerifiedSessionUser {
   return {
     id: row.id,
     email: row.email,
@@ -316,17 +314,31 @@ export function updateOwnBasicProfile(
       const existing = tx.select().from(users).where(eq(users.id, actor.id)).get()
       if (!existing) throw new DaoError(404, 'USER_NOT_FOUND', 'User not found')
       const nowIso = nowUtcIso()
+      const nextBio = input.bio !== undefined ? input.bio.trim() : existing.bio
       const updated = tx
         .update(users)
         .set({
           name: input.name && input.name.trim() ? input.name.trim() : existing.name,
-          bio: input.bio !== undefined ? input.bio.trim() : existing.bio,
+          bio: nextBio,
           updatedAt: nowIso,
         })
         .where(eq(users.id, actor.id))
         .returning()
         .get()
       if (!updated) throw new DaoError(500, 'USER_UPDATE_FAILED', 'Failed to update profile')
+      if ((updated.role === 'lecturer' || updated.isLecturer) && input.bio !== undefined) {
+        const existingProfile = tx
+          .select({ userId: lecturerProfiles.userId })
+          .from(lecturerProfiles)
+          .where(eq(lecturerProfiles.userId, actor.id))
+          .get()
+        if (existingProfile) {
+          tx.update(lecturerProfiles)
+            .set({ bio: nextBio, updatedAt: nowIso })
+            .where(eq(lecturerProfiles.userId, actor.id))
+            .run()
+        }
+      }
       insertAuditLogInTx(tx, {
         actor,
         action: 'user.profile_updated',
@@ -499,11 +511,17 @@ export function updateUserByAdmin(
           if (existing.role === 'admin' || nextRole === 'admin') {
             throw new DaoError(403, 'FORBIDDEN', 'Only admins can modify admin accounts or roles')
           }
+          if (existing.role === 'manager' && actor.id !== existing.id) {
+            throw new DaoError(403, 'FORBIDDEN', 'Management cannot modify other manager accounts')
+          }
+          if (actor.id === existing.id && nextRole !== existing.role) {
+            throw new DaoError(403, 'FORBIDDEN', 'Managers cannot change their own role')
+          }
           if (nextRole !== existing.role && nextRole === 'manager') {
             throw new DaoError(403, 'FORBIDDEN', 'Only admins can grant the manager role')
           }
         }
-        if (actor.id === userId && nextRole !== 'admin') {
+        if (actor.id === userId && actor.role === 'admin' && nextRole !== 'admin') {
           throw new DaoError(409, 'CANNOT_DEMOTE_SELF', 'You cannot remove your own admin role')
         }
         const nextEmail =
@@ -660,12 +678,17 @@ export function updateUserStatus(
     (tx) => {
       const existing = tx.select().from(users).where(eq(users.id, userId)).get()
       if (!existing) throw new DaoError(404, 'USER_NOT_FOUND', 'User not found')
-      if (actor.role !== 'admin' && existing.role === 'admin') {
-        throw new DaoError(
-          403,
-          'FORBIDDEN',
-          'Only admins can activate or deactivate admin accounts',
-        )
+      if (actor.role !== 'admin') {
+        if (existing.role === 'admin') {
+          throw new DaoError(
+            403,
+            'FORBIDDEN',
+            'Only admins can activate or deactivate admin accounts',
+          )
+        }
+        if (existing.role === 'manager' && actor.id !== existing.id) {
+          throw new DaoError(403, 'FORBIDDEN', 'Management cannot modify other manager accounts')
+        }
       }
       const nowIso = nowUtcIso()
       const nextVersion = isActive ? existing.sessionVersion : existing.sessionVersion + 1
@@ -796,24 +819,36 @@ export function deleteUserCascading(
   )
 }
 
-export function bumpSessionVersion(userId: string, db: AppDatabase = getDb().db): number {
+export function generateIcsToken(): string {
+  return randomUUID().replaceAll('-', '') + randomUUID().replaceAll('-', '').slice(0, 8)
+}
+
+export function rotateIcsToken(
+  actor: SessionActor,
+  db: AppDatabase = getDb().db,
+): { icsToken: string } {
+  const nextToken = generateIcsToken()
   return db.transaction(
     (tx) => {
-      const existing = tx
-        .select({ sessionVersion: users.sessionVersion })
-        .from(users)
-        .where(eq(users.id, userId))
-        .get()
-      if (!existing) throw new DaoError(404, 'USER_NOT_FOUND', 'User not found')
-      const nextVersion = existing.sessionVersion + 1
+      const nowIso = nowUtcIso()
       const updated = tx
         .update(users)
-        .set({ sessionVersion: nextVersion, updatedAt: nowUtcIso() })
-        .where(eq(users.id, userId))
-        .returning({ sessionVersion: users.sessionVersion })
+        .set({ icsToken: nextToken, updatedAt: nowIso })
+        .where(eq(users.id, actor.id))
+        .returning({ icsToken: users.icsToken })
         .get()
-      if (!updated) throw new DaoError(404, 'USER_NOT_FOUND', 'User not found')
-      return updated.sessionVersion
+      if (!updated) {
+        throw new DaoError(404, 'USER_NOT_FOUND', 'User not found')
+      }
+      insertAuditLogInTx(tx, {
+        actor,
+        action: 'user.ics_token_rotated',
+        entityType: 'user',
+        entityId: actor.id,
+        summary: `Rotated ICS calendar feed token for ${actor.email}`,
+        nowIso,
+      })
+      return { icsToken: nextToken }
     },
     { behavior: 'immediate' },
   )

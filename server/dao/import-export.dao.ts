@@ -23,7 +23,8 @@ import {
   listCourses,
 } from './courses.dao'
 import type { CourseDto } from './courses.dao'
-import { getFinanceSummary, listInvoices, listRatings } from './finance.dao'
+import { getFinanceSummary, listInvoices } from './finance.dao'
+import { listRatings } from './ratings.dao'
 import { listTickets, listWikiArticles } from './support.dao'
 import { createTemplateInTx, listTemplates } from './templates.dao'
 import type { CourseTemplateDto } from './templates.dao'
@@ -32,7 +33,6 @@ import { listLecturers } from './lecturers.dao'
 import { listJobs } from './users.dao'
 
 export { importEntityEnvelope } from './universal-import.dao'
-export type { UniversalImportResult } from './universal-import.dao'
 
 export interface ExportEnvelope<T = unknown> {
   schemaVersion: typeof IMPORT_EXPORT_SCHEMA_VERSION

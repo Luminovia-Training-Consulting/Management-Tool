@@ -18,7 +18,7 @@ import {
   rejectLecturerFromCourse,
   updateCourse,
 } from '../../server/dao/courses.dao'
-import { createRating } from '../../server/dao/finance.dao'
+import { createRating } from '../../server/dao/ratings.dao'
 import {
   getLecturerDetail,
   updateLecturerPayout,

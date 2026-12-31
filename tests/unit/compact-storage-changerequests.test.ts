@@ -288,7 +288,53 @@ describe('compact storage, per-lecturer folders, template materials & change req
       expect(String((remJob!.payload as { text?: string }).text ?? '')).toContain('/materials')
 
       const deletedTpl = deleteTemplate(w.admin, tpl.id, w.client.db)
-      expect(deletedTpl.storedFileNames).toEqual([`companies/${w.comp.id}/material/slides.pdf`])
+      expect(deletedTpl.deleted).toBe(true)
+      expect(deletedTpl.storedFileNames).toBeUndefined()
+
+      const reattached = listFiles(w.lecActor, { courseId: course.id }, w.client.db)
+      expect(
+        reattached.some(
+          (f) => f.label === 'Master Slides' && f.courseId === course.id && f.templateId === null,
+        ),
+      ).toBe(true)
+
+      const unreferencedTpl = createTemplate(
+        w.compActor,
+        {
+          companyId: w.comp.id,
+          title: 'Unreferenced Template',
+          description: 'No derived courses',
+          className: '',
+          labels: [],
+          requiresExam: false,
+          requiresCertification: false,
+          accessType: 'company_credentials',
+          credentialsProvided: true,
+          meetingLink: null,
+          companyPriceCents: 150000,
+          lecturerPayoutOverrideMode: 'auto',
+          lecturerPayoutOverrideValue: null,
+          defaultSessions: [],
+          internalNotes: '',
+        },
+        w.client.db,
+      )
+      const orphanStoredName = `companies/${w.comp.id}/material/orphan-slides.pdf`
+      createFileRecord(
+        w.compActor,
+        {
+          templateId: unreferencedTpl.id,
+          category: 'material',
+          label: 'Orphan Slides',
+          originalName: 'orphan-slides.pdf',
+          storedName: orphanStoredName,
+          mimeType: 'application/pdf',
+          sizeBytes: 512,
+        },
+        w.client.db,
+      )
+      const deletedUnreferenced = deleteTemplate(w.admin, unreferencedTpl.id, w.client.db)
+      expect(deletedUnreferenced.storedFileNames).toEqual([orphanStoredName])
     } finally {
       w.client.close()
     }
@@ -534,6 +580,137 @@ describe('compact storage, per-lecturer folders, template materials & change req
       expect(second.appliedStatements).toBe(0)
     } finally {
       client.close()
+    }
+  })
+
+  test('syncDatabaseSchema performs atomic copy-sort-drop rebuild preserving rows and child FKs', async () => {
+    const client = createDbClient(':memory:')
+    try {
+      await syncDatabaseSchema(client.db)
+
+      client.sqlite.exec('PRAGMA foreign_keys = OFF;')
+      client.sqlite.exec('DROP TABLE courses;')
+      client.sqlite.exec(`
+        CREATE TABLE \`courses\` (
+          \`id\` text PRIMARY KEY NOT NULL,
+          \`course_code\` text NOT NULL,
+          \`company_id\` text NOT NULL,
+          \`lecturer_id\` text,
+          \`template_id\` text,
+          \`description\` text NOT NULL,
+          \`class_name\` text DEFAULT '' NOT NULL,
+          \`labels_json\` text DEFAULT '[]' NOT NULL,
+          \`status\` text DEFAULT 'draft' NOT NULL,
+          \`requires_exam\` integer DEFAULT false NOT NULL,
+          \`requires_certification\` integer DEFAULT false NOT NULL,
+          \`access_type\` text DEFAULT 'company_credentials' NOT NULL,
+          \`credentials_provided\` integer DEFAULT false NOT NULL,
+          \`meeting_link\` text,
+          \`company_price_cents\` integer DEFAULT 0 NOT NULL,
+          \`lecturer_payout_mode\` text DEFAULT 'auto' NOT NULL,
+          \`lecturer_payout_value\` integer,
+          \`lecturer_fee_cents\` integer DEFAULT 0 NOT NULL,
+          \`internal_notes\` text,
+          \`first_start_date\` text NOT NULL,
+          \`last_end_date\` text NOT NULL,
+          \`total_days\` integer,
+          \`terms_confirmed_at\` text,
+          \`reminder_sent_at\` text,
+          \`start_notification_sent_at\` text,
+          \`created_at\` text NOT NULL,
+          \`updated_at\` text NOT NULL,
+          FOREIGN KEY (\`company_id\`) REFERENCES \`companies\`(\`id\`) ON UPDATE no action ON DELETE cascade,
+          FOREIGN KEY (\`lecturer_id\`) REFERENCES \`users\`(\`id\`) ON UPDATE no action ON DELETE set null,
+          FOREIGN KEY (\`template_id\`) REFERENCES \`course_templates\`(\`id\`) ON UPDATE no action ON DELETE set null
+        );
+        CREATE UNIQUE INDEX \`courses_course_code_unique\` ON \`courses\` (\`course_code\`);
+        CREATE INDEX \`courses_company_start_idx\` ON \`courses\` (\`company_id\`,\`first_start_date\`);
+        CREATE INDEX \`courses_company_start_idx_dup\` ON \`courses\` (\`company_id\`,\`first_start_date\`);
+        CREATE INDEX \`courses_lecturer_start_idx\` ON \`courses\` (\`lecturer_id\`,\`first_start_date\`);
+        CREATE INDEX \`courses_status_start_idx\` ON \`courses\` (\`status\`,\`first_start_date\`);
+      `)
+      client.sqlite.exec('PRAGMA foreign_keys = ON;')
+
+      client.sqlite.exec(`
+        INSERT INTO companies (id, code, name, contact_person, contact_email, created_at, updated_at)
+        VALUES ('comp-rb', 'RB', 'Rebuild GmbH', 'Eva', 'eva@rebuild.de', '2026-01-01', '2026-01-01');
+        INSERT INTO users (id, email, password_hash, name, role, created_at, updated_at)
+        VALUES ('usr-rb', 'lec@rebuild.de', 'hash', 'Lec Rebuild', 'lecturer', '2026-01-01', '2026-01-01');
+        INSERT INTO courses (id, course_code, company_id, lecturer_id, description, internal_notes, first_start_date, last_end_date, total_days, created_at, updated_at)
+        VALUES ('crs-rb', 'K-RB-1', 'comp-rb', 'usr-rb', 'Rebuild course', NULL, '2027-03-01', '2027-03-03', NULL, '2026-01-01', '2026-01-01');
+        INSERT INTO course_sessions (id, course_id, start_date, end_date, start_time, end_time, label, sort_order)
+        VALUES ('sess-rb', 'crs-rb', '2027-03-01', '2027-03-03', '09:00', '17:00', 'Day 1', 0);
+        INSERT INTO files (id, owner_user_id, course_id, category, original_name, stored_name, mime_type, size_bytes, created_at)
+        VALUES ('file-rb', 'usr-rb', 'crs-rb', 'material', 'rb.pdf', 'rb-mat.pdf', 'application/pdf', 456, '2026-01-01');
+        INSERT INTO invoices (id, invoice_number, lecturer_id, course_id, file_id, amount_cents, created_at, updated_at)
+        VALUES ('inv-rb', 'RE-RB-1', 'usr-rb', 'crs-rb', 'file-rb', 2500, '2026-01-01', '2026-01-01');
+      `)
+
+      const first = await syncDatabaseSchema(client.db)
+      expect(first.appliedStatements).toBeGreaterThan(0)
+
+      const rebuiltCourse = client.db.query.courses
+        .findFirst({ where: (c, { eq }) => eq(c.id, 'crs-rb') })
+        .sync()
+      expect(rebuiltCourse).toBeDefined()
+      expect(rebuiltCourse?.title).toBe('')
+      expect(rebuiltCourse?.internalNotes).toBe('')
+      expect(rebuiltCourse?.totalDays).toBe(1)
+      expect(rebuiltCourse?.description).toBe('Rebuild course')
+
+      const childSession = client.db.query.courseSessions
+        .findFirst({ where: (cs, { eq }) => eq(cs.id, 'sess-rb') })
+        .sync()
+      expect(childSession?.courseId).toBe('crs-rb')
+
+      const childFile = client.db.query.files
+        .findFirst({ where: (f, { eq }) => eq(f.id, 'file-rb') })
+        .sync()
+      expect(childFile?.courseId).toBe('crs-rb')
+
+      const childInvoice = client.db.query.invoices
+        .findFirst({ where: (i, { eq }) => eq(i.id, 'inv-rb') })
+        .sync()
+      expect(childInvoice?.courseId).toBe('crs-rb')
+      expect(childInvoice?.fileId).toBe('file-rb')
+
+      expect(client.sqlite.query('PRAGMA foreign_key_check').all()).toEqual([])
+
+      const second = await syncDatabaseSchema(client.db)
+      expect(second.droppedTables).toEqual([])
+      expect(second.appliedStatements).toBe(0)
+    } finally {
+      client.close()
+    }
+  })
+
+  test('change-requests.json is physically unlinked once the last pending request is resolved', async () => {
+    const w = await setupWorld()
+    try {
+      const changeRequestsPath = join(w.dir, 'logs', 'change-requests.json')
+      expect(existsSync(changeRequestsPath)).toBe(false)
+
+      const req = createChangeRequest(
+        w.compActor,
+        {
+          lecturerId: w.lecActor.id,
+          requestType: 'block_lecturer',
+          reason: 'Temporäre Sperrung prüfen',
+        },
+        w.client.db,
+      )
+      expect(existsSync(changeRequestsPath)).toBe(true)
+
+      resolveChangeRequest(
+        w.admin,
+        req.id,
+        { decision: 'reject', resolutionNote: 'Abgelehnt' },
+        w.client.db,
+      )
+      expect(listChangeRequests(w.admin, w.client.db)).toEqual([])
+      expect(existsSync(changeRequestsPath)).toBe(false)
+    } finally {
+      w.client.close()
     }
   })
 })

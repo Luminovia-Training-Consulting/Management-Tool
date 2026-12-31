@@ -1,86 +1,7 @@
 <script setup lang="ts">
 import type { AppLocale } from '#shared/i18n/messages'
 import type { UserRole } from '#shared/schemas/common'
-
-type NavRole = UserRole | 'manager'
-
-interface RouteEntry {
-  to: string
-  labelKey: string
-  groupKey: string
-  icon: string
-  roles?: NavRole[]
-}
-
-const ROUTES: RouteEntry[] = [
-  {
-    to: '/',
-    labelKey: 'nav.dashboard',
-    groupKey: 'nav.groupWork',
-    icon: 'i-lucide-layout-dashboard',
-  },
-  {
-    to: '/board',
-    labelKey: 'nav.board',
-    groupKey: 'nav.groupWork',
-    icon: 'i-lucide-briefcase',
-    roles: ['admin', 'manager', 'lecturer'],
-  },
-  {
-    to: '/courses',
-    labelKey: 'nav.courses',
-    groupKey: 'nav.groupWork',
-    icon: 'i-lucide-book-open',
-  },
-  {
-    to: '/materials',
-    labelKey: 'nav.materials',
-    groupKey: 'nav.groupWork',
-    icon: 'i-lucide-folder-open',
-  },
-  {
-    to: '/calendar',
-    labelKey: 'nav.calendar',
-    groupKey: 'nav.groupWork',
-    icon: 'i-lucide-calendar-days',
-  },
-  {
-    to: '/directory',
-    labelKey: 'nav.directory',
-    groupKey: 'nav.groupWork',
-    icon: 'i-lucide-users',
-    roles: ['admin', 'manager', 'company'],
-  },
-  { to: '/finance', labelKey: 'nav.finance', groupKey: 'nav.groupAdmin', icon: 'i-lucide-wallet' },
-  {
-    to: '/import-export',
-    labelKey: 'nav.importExport',
-    groupKey: 'nav.groupAdmin',
-    icon: 'i-lucide-arrow-left-right',
-    roles: ['admin', 'manager', 'company'],
-  },
-  {
-    to: '/support',
-    labelKey: 'nav.support',
-    groupKey: 'nav.groupAdmin',
-    icon: 'i-lucide-life-buoy',
-  },
-  {
-    to: '/logs',
-    labelKey: 'nav.logs',
-    groupKey: 'nav.groupAdmin',
-    icon: 'i-lucide-scroll-text',
-    roles: ['admin', 'manager'],
-  },
-  {
-    to: '/settings',
-    labelKey: 'nav.settings',
-    groupKey: 'nav.groupAdmin',
-    icon: 'i-lucide-settings',
-    roles: ['admin'],
-  },
-  { to: '/profile', labelKey: 'nav.profile', groupKey: 'nav.groupAdmin', icon: 'i-lucide-user' },
-]
+import { APP_ROUTES } from '~/utils/navigation'
 
 const emit = defineEmits<{
   openMobileMenu: []
@@ -98,8 +19,8 @@ const query = ref('')
 const activeIndex = ref(0)
 
 const allowedRoutes = computed(() => {
-  const role = user.value?.role as NavRole | undefined
-  return ROUTES.filter((item) => {
+  const role = user.value?.role as UserRole | undefined
+  return APP_ROUTES.filter((item) => {
     if (!item.roles) return true
     return role ? item.roles.includes(role) : false
   })
@@ -107,9 +28,9 @@ const allowedRoutes = computed(() => {
 
 const currentRouteEntry = computed(
   () =>
-    ROUTES.find(
+    APP_ROUTES.find(
       (item) => item.to !== '/' && (route.path === item.to || route.path.startsWith(`${item.to}/`)),
-    ) ?? ROUTES[0],
+    ) ?? APP_ROUTES[0],
 )
 
 const currentRouteTitle = computed(() =>
@@ -141,7 +62,7 @@ const localeOptions: { value: AppLocale; label: string; aria: string }[] = [
 ]
 
 const roleBadgeColor = computed<'primary' | 'secondary' | 'success' | 'info' | 'neutral'>(() => {
-  switch (user.value?.role as NavRole | undefined) {
+  switch (user.value?.role as UserRole | undefined) {
     case 'admin':
       return 'primary'
     case 'manager':
@@ -446,7 +367,7 @@ onBeforeUnmount(() => {
                   class="size-4 text-[var(--lum-muted)]"
                   aria-hidden="true"
                 />
-                <span>{{ locale === 'en' ? 'System & SMTP' : 'System & SMTP' }}</span>
+                <span>System & SMTP</span>
                 <UIcon
                   name="i-lucide-chevron-right"
                   class="ml-auto size-3.5 text-[var(--lum-muted)]"

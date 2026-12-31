@@ -1,15 +1,25 @@
 import { and, eq, inArray, like } from 'drizzle-orm'
-import { companyLecturerBlocks, courses, courseSessions, lecturerProfiles } from '../db/schema'
+import {
+  companyLecturerBlocks,
+  courses,
+  courseSessions,
+  lecturerProfiles,
+  users,
+} from '../db/schema'
 import type { LecturerProfileRow } from '../db/schema'
+import { isManagementRole } from '../../shared/schemas/common'
 import type { CoursePayoutMode } from '../../shared/schemas/common'
-import { sessionsOverlap } from '../../shared/utils/dates'
+import { formatBerlinDate, sessionsOverlap } from '../../shared/utils/dates'
 import type { SessionDateRange } from '../../shared/utils/dates'
 import { computeLecturerFeeCents } from '../../shared/utils/money'
 import type { AppDatabase } from '../db/client'
 import type { DbOrTx } from './audit.dao'
 import { getDefaultPlatformShareBps } from './settings.dao'
 
-export function generateCourseCodeInTx(tx: DbOrTx, year = 2027): string {
+export function generateCourseCodeInTx(
+  tx: DbOrTx,
+  year = Number(formatBerlinDate().slice(0, 4)),
+): string {
   const prefix = `KRS-${year}-`
   const codes = tx
     .select({ courseCode: courses.courseCode })
@@ -62,6 +72,14 @@ export function resolveCourseLecturerFeeInTx(
       .from(lecturerProfiles)
       .where(eq(lecturerProfiles.userId, params.lecturerId))
       .get()
+  }
+  if (!profile && params.lecturerId) {
+    const user = tx
+      .select({ role: users.role })
+      .from(users)
+      .where(eq(users.id, params.lecturerId))
+      .get()
+    if (user && isManagementRole(user.role)) return 0
   }
   const fallbackBps = Math.max(0, 10000 - getDefaultPlatformShareBps(tx as AppDatabase))
   return computeLecturerFeeCents({

@@ -298,12 +298,6 @@ async function runUniversalImport() {
     <div
       class="tone-lilac surface-tile relative flex flex-wrap items-center justify-between gap-4 overflow-hidden rounded-3xl p-5"
     >
-      <span
-        class="pointer-events-none absolute -top-8 -right-8 size-28 rounded-full opacity-22 blur-2xl"
-        style="background: var(--tone)"
-        aria-hidden="true"
-      />
-
       <div class="relative flex min-w-0 flex-wrap items-center gap-3">
         <ToneAvatarOrb icon="i-lucide-database" tone="lilac" size="md" />
         <input

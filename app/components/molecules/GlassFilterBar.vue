@@ -12,16 +12,12 @@ const search = defineModel<string>('search', { default: '' })
 
 const props = withDefaults(
   defineProps<{
-    placeholder?: string
     activeCount?: number
     chips?: FilterChipItem[]
-    toolbarLabel?: string
   }>(),
   {
-    placeholder: undefined,
     activeCount: 0,
     chips: () => [],
-    toolbarLabel: undefined,
   },
 )
 
@@ -42,7 +38,7 @@ const hasChipsRow = computed(() => props.chips.length > 0)
   <div class="space-y-2">
     <div
       role="search"
-      :aria-label="toolbarLabel ?? t('common.filter')"
+      :aria-label="t('common.filter')"
       class="lum-glass-panel flex flex-wrap items-center justify-between gap-2 rounded-2xl p-2 sm:rounded-full sm:px-2.5 sm:py-1.5"
     >
       <!-- Optional inline primary segmented tabs -->
@@ -53,13 +49,13 @@ const hasChipsRow = computed(() => props.chips.length > 0)
         <slot name="tabs" />
       </div>
 
-      <!-- Translucent search input + optional actions + sleek Filter popover trigger -->
+      <!-- Search input + optional actions + Filter popover trigger -->
       <div
         class="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2"
         :class="$slots.tabs ? 'sm:flex-initial' : 'w-full justify-between'"
       >
         <div
-          class="lum-glass-pill flex h-9 min-w-[12rem] flex-1 items-center gap-2 rounded-full px-3 focus-within:border-[var(--lum-primary)] focus-within:ring-2 focus-within:ring-[var(--lum-primary)]/25"
+          class="lum-glass-pill flex h-9 min-w-[12rem] flex-1 items-center gap-2 rounded-full pr-1.5 pl-3 focus-within:border-[var(--lum-primary)] focus-within:ring-2 focus-within:ring-[var(--lum-primary)]/25"
           :class="$slots.tabs ? 'sm:w-60 sm:flex-initial lg:w-72' : 'sm:max-w-sm'"
         >
           <UIcon
@@ -70,15 +66,15 @@ const hasChipsRow = computed(() => props.chips.length > 0)
           <input
             v-model="search"
             type="search"
-            :placeholder="placeholder ?? t('common.search')"
-            :aria-label="placeholder ?? t('common.search')"
+            :placeholder="t('common.search')"
+            :aria-label="t('common.search')"
             class="h-full w-full min-w-0 bg-transparent text-xs font-medium text-[var(--lum-fg)] placeholder:text-[var(--lum-muted)]/75 focus:outline-none [&::-webkit-search-cancel-button]:hidden"
           />
           <button
             v-if="search"
             type="button"
-            :aria-label="t('common.reset')"
-            class="grid size-5 shrink-0 cursor-pointer place-items-center rounded-full text-[var(--lum-muted)] transition-colors hover:bg-[var(--lum-surface-muted)] hover:text-[var(--lum-fg)] focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)] focus-visible:outline-none"
+            :aria-label="locale === 'en' ? 'Clear search' : 'Suche leeren'"
+            class="grid size-6 shrink-0 cursor-pointer place-items-center rounded-full text-[var(--lum-muted)] transition-colors hover:bg-[var(--lum-surface-muted)] hover:text-[var(--lum-fg)] focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)] focus-visible:outline-none"
             @click="search = ''"
           >
             <UIcon name="i-lucide-x" class="size-3.5" aria-hidden="true" />
@@ -161,17 +157,19 @@ const hasChipsRow = computed(() => props.chips.length > 0)
         :class="
           chip.tone ? `tone-${chip.tone} lum-pill-tone` : 'lum-glass-pill text-[var(--lum-fg)]'
         "
-        class="inline-flex items-center gap-1.5 rounded-full py-0.5 pr-1.5 pl-2.5 text-[11px] font-semibold"
+        class="inline-flex items-center gap-1 rounded-full py-0.5 pr-0.5 pl-2.5 text-[11px] font-semibold"
       >
         <UIcon v-if="chip.icon" :name="chip.icon" class="size-3 shrink-0" aria-hidden="true" />
         <span class="max-w-48 truncate">{{ chip.label }}</span>
         <button
           type="button"
-          :aria-label="`${t('common.delete')} ${chip.label}`"
-          class="grid size-4 shrink-0 cursor-pointer place-items-center rounded-full opacity-75 transition-opacity hover:bg-black/10 hover:opacity-100 focus-visible:ring-1 focus-visible:ring-current focus-visible:outline-none dark:hover:bg-white/15"
+          :aria-label="
+            locale === 'en' ? `Remove filter ${chip.label}` : `Filter entfernen: ${chip.label}`
+          "
+          class="grid size-6 shrink-0 cursor-pointer place-items-center rounded-full opacity-80 transition-opacity hover:bg-black/10 hover:opacity-100 focus-visible:ring-1 focus-visible:ring-current focus-visible:outline-none dark:hover:bg-white/15"
           @click="emit('removeChip', chip.key)"
         >
-          <UIcon name="i-lucide-x" class="size-2.5" aria-hidden="true" />
+          <UIcon name="i-lucide-x" class="size-3" aria-hidden="true" />
         </button>
       </span>
 

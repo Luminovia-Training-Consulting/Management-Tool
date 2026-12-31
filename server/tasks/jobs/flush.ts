@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs'
 import { eq } from 'drizzle-orm'
+import type { EmailAttachmentRef } from '../../dao/audit.dao'
 import { enqueueDueCourseReminders } from '../../dao/courses.dao'
 import {
   claimDueJobs,
@@ -12,11 +13,6 @@ import { getDb } from '../../db/client'
 import { files } from '../../db/schema'
 import { resolveFilesDir, resolveSafeStoredFilePath } from '../../utils/file-storage'
 import { createSmtpTransport } from '../../utils/mailer'
-
-interface EmailAttachmentRef {
-  fileId: string
-  filename?: string
-}
 
 interface EmailJobPayload {
   to: string

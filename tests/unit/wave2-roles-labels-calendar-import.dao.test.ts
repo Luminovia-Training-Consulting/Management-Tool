@@ -28,13 +28,12 @@ import { createFileRecord } from '../../server/dao/files.dao'
 import {
   computeInvoiceUrgency,
   createInvoice,
-  createRating,
   deleteInvoice,
-  deleteRating,
   getFinanceSummary,
   updateInvoiceByAdmin,
   updateInvoiceStatus,
 } from '../../server/dao/finance.dao'
+import { createRating, deleteRating } from '../../server/dao/ratings.dao'
 import {
   executeCourseImport,
   exportCoursesAsZip,
@@ -338,6 +337,7 @@ describe('Wave 2 & 3 — 4-Role Matrix, Booking Approval, Labels, Calendar, Invo
           bodyEn: 'Body',
           sortOrder: 50,
         },
+        undefined,
         w.db,
       )
       expect(wiki.slug).toBe('manager-ops-guide')

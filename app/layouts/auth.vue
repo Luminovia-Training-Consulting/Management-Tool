@@ -9,19 +9,6 @@ const colorModeAriaLabel = computed(() =>
 
 <template>
   <div class="lum-app-canvas relative flex min-h-dvh flex-col overflow-x-clip text-[var(--lum-fg)]">
-    <div
-      aria-hidden="true"
-      class="pointer-events-none absolute -top-36 -left-24 size-[28rem] rounded-full bg-[var(--lum-blob-blue)]/18 blur-3xl"
-    />
-    <div
-      aria-hidden="true"
-      class="pointer-events-none absolute -right-24 -bottom-24 size-[26rem] rounded-full bg-[var(--lum-blob-mint)]/18 blur-3xl"
-    />
-    <div
-      aria-hidden="true"
-      class="pointer-events-none absolute top-1/3 right-1/4 size-80 rounded-full bg-[var(--lum-blob-violet)]/14 blur-3xl"
-    />
-
     <header class="relative z-10 flex items-center justify-end px-4 py-4 sm:px-6 lg:px-8">
       <div class="lum-glass-pill inline-flex items-center gap-1 rounded-full p-1">
         <UButton

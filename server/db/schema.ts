@@ -647,11 +647,8 @@ export const calendarEventsRelations = relations(calendarEvents, ({ one }) => ({
 }))
 
 export type CompanyRow = typeof companies.$inferSelect
-export type NewCompanyRow = typeof companies.$inferInsert
 export type UserRow = typeof users.$inferSelect
-export type NewUserRow = typeof users.$inferInsert
 export type LecturerProfileRow = typeof lecturerProfiles.$inferSelect
-export type CompanyLecturerBlockRow = typeof companyLecturerBlocks.$inferSelect
 export type CourseTemplateRow = typeof courseTemplates.$inferSelect
 export type CourseRow = typeof courses.$inferSelect
 export type CourseSessionRow = typeof courseSessions.$inferSelect
@@ -662,8 +659,6 @@ export type SupportTicketRow = typeof supportTickets.$inferSelect
 export type SupportMessageRow = typeof supportMessages.$inferSelect
 export type WikiArticleRow = typeof wikiArticles.$inferSelect
 export type JobRow = typeof jobs.$inferSelect
-export type NewJobRow = typeof jobs.$inferInsert
-export type SystemSettingRow = typeof systemSettings.$inferSelect
 export type NotificationRow = typeof notifications.$inferSelect
 export type CourseLabelRow = typeof courseLabels.$inferSelect
 export type CalendarEventRow = typeof calendarEvents.$inferSelect

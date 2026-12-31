@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, asc, desc, eq, inArray, like } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, like, ne } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import { supportMessages, supportTickets, users, wikiArticles } from '../db/schema'
@@ -16,7 +16,7 @@ import type {
 } from '../../shared/schemas/support'
 import { isManagementRole } from '../../shared/schemas/common'
 import type { LuminoviaTone } from '../../shared/schemas/common'
-import { nowUtcIso } from '../../shared/utils/dates'
+import { formatBerlinDate, nowUtcIso } from '../../shared/utils/dates'
 import {
   DaoError,
   enqueueEmailInTx,
@@ -75,7 +75,7 @@ export interface WikiArticleDto {
   updatedAt: string
 }
 
-function generateTicketCodeInTx(tx: DbOrTx, year = 2027): string {
+function generateTicketCodeInTx(tx: DbOrTx, year = Number(formatBerlinDate().slice(0, 4))): string {
   const prefix = `SUP-${year}-`
   const codes = tx
     .select({ ticketCode: supportTickets.ticketCode })
@@ -315,6 +315,7 @@ export function createTicket(
         `Von: ${actor.name} (${actor.email}, ${actor.role})\nKategorie: ${created.category}\nPriorität: ${created.priority}\n\n${input.body.trim()}`,
         undefined,
         nowIso,
+        { category: 'support', link: '/support' },
       )
 
       insertAuditLogInTx(tx, {
@@ -410,6 +411,8 @@ export function replyToTicket(
           subject: `[Luminovia Support] Antwort auf Ticket ${ticket.ticketCode}: ${ticket.subject}`,
           text: `Neue Antwort von ${actor.name}:\n\n${input.body.trim()}`,
           nowIso,
+          category: 'support',
+          link: '/support',
         })
       } else {
         const managementEmails = getActiveManagementEmailsInTx(tx)
@@ -420,6 +423,7 @@ export function replyToTicket(
           `Von: ${actor.name} (${actor.email})\n\n${input.body.trim()}`,
           undefined,
           nowIso,
+          { category: 'support', link: '/support' },
         )
       }
 
@@ -562,6 +566,8 @@ export function updateTicketStatus(
             subject: `[Luminovia Support] Ticket ${ticket.ticketCode} Status: ${nextStatus}`,
             text: `Der Status Ihres Tickets "${nextSubject}" (${ticket.ticketCode}) wurde auf "${nextStatus}" geändert.`,
             nowIso,
+            category: 'support',
+            link: '/support',
           })
         } else {
           const managementEmails = getActiveManagementEmailsInTx(tx)
@@ -572,6 +578,7 @@ export function updateTicketStatus(
             `${actor.name} hat den Status von Ticket ${ticket.ticketCode} auf "${nextStatus}" geändert.`,
             undefined,
             nowIso,
+            { category: 'support', link: '/support' },
           )
         }
       }
@@ -793,6 +800,7 @@ export function getWikiArticleBySlug(slug: string, db: AppDatabase = getDb().db)
 export function upsertWikiArticle(
   actor: SessionActor,
   input: WikiArticleInput,
+  targetId?: string,
   db: AppDatabase = getDb().db,
 ): WikiArticleDto {
   requireManagement(actor)
@@ -801,12 +809,33 @@ export function upsertWikiArticle(
     (tx) => {
       const slug = input.slug.trim().toLowerCase()
       const nowIso = nowUtcIso()
-      const existing = tx.select().from(wikiArticles).where(eq(wikiArticles.slug, slug)).get()
+      const existing = targetId
+        ? tx.select().from(wikiArticles).where(eq(wikiArticles.id, targetId)).get()
+        : tx.select().from(wikiArticles).where(eq(wikiArticles.slug, slug)).get()
+
+      if (targetId && !existing) {
+        throw new DaoError(404, 'WIKI_NOT_FOUND', 'Wiki article not found')
+      }
 
       if (existing) {
+        if (targetId) {
+          const slugCollision = tx
+            .select({ id: wikiArticles.id })
+            .from(wikiArticles)
+            .where(and(eq(wikiArticles.slug, slug), ne(wikiArticles.id, targetId)))
+            .get()
+          if (slugCollision) {
+            throw new DaoError(
+              409,
+              'WIKI_SLUG_CONFLICT',
+              `A wiki article with slug "${slug}" already exists`,
+            )
+          }
+        }
         const updated = tx
           .update(wikiArticles)
           .set({
+            slug,
             category: input.category,
             tone: input.tone,
             titleDe: input.titleDe.trim(),

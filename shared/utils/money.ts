@@ -1,8 +1,8 @@
-export type PayoutMode = 'percent' | 'fixed' | 'daily'
+import type { PayoutModeType } from '../schemas/common'
 
-export interface ComputeLecturerFeeParams {
+interface ComputeLecturerFeeParams {
   companyPriceCents: number
-  mode: PayoutMode
+  mode: PayoutModeType
   /** For 'percent': basis points (5000 = 50.00%). For 'fixed'/'daily': integer cents. */
   value: number
   totalDays: number
@@ -43,7 +43,7 @@ export function formatEuroCents(cents: number, locale: 'de' | 'en' = 'de'): stri
  * Formats a payout rule for human-readable display.
  */
 export function formatPayoutRule(
-  mode: PayoutMode,
+  mode: PayoutModeType,
   value: number,
   locale: 'de' | 'en' = 'de',
 ): string {

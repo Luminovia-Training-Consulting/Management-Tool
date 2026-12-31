@@ -6,8 +6,14 @@ import {
 import { updateCompany } from '../../dao/companies.dao'
 import { listFiles } from '../../dao/files.dao'
 import { updateLecturerProfile } from '../../dao/lecturers.dao'
-import { getUserProfile, updateOwnBasicProfile } from '../../dao/users.dao'
-import { handleApiError, parseWithSchema, requireActor } from '../../utils/api'
+import { getUserProfile, updateOwnBasicProfile, verifySessionUser } from '../../dao/users.dao'
+import {
+  buildSessionUserPayload,
+  handleApiError,
+  parseWithSchema,
+  requireActor,
+  sessionConfigFor,
+} from '../../utils/api'
 
 export default defineEventHandler(async (event) => {
   try {
@@ -50,6 +56,25 @@ export default defineEventHandler(async (event) => {
       if (basic.name !== undefined || basic.bio !== undefined) {
         updateOwnBasicProfile(actor, basic)
       }
+    }
+
+    const currentSession = await getUserSession(event)
+    const verified = currentSession.user
+      ? verifySessionUser(actor.id, currentSession.user.sessionVersion)
+      : null
+    if (verified) {
+      const rememberMe = currentSession.rememberMe !== false
+      const nowIso = new Date().toISOString()
+      await setUserSession(
+        event,
+        {
+          user: buildSessionUserPayload(verified),
+          loggedInAt: currentSession.loggedInAt ?? nowIso,
+          refreshedAt: nowIso,
+          rememberMe,
+        },
+        sessionConfigFor(rememberMe),
+      )
     }
 
     const profile = getUserProfile(actor)

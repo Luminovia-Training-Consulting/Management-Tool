@@ -11,11 +11,8 @@ import {
 } from '../../server/dao/files.dao'
 import {
   createInvoice,
-  createRating,
-  deleteRating,
   getFinanceSummary,
   listInvoices,
-  listRatings,
   updateInvoiceStatus,
 } from '../../server/dao/finance.dao'
 import type {
@@ -23,6 +20,7 @@ import type {
   CompanyFinanceSummaryDto,
   LecturerFinanceSummaryDto,
 } from '../../server/dao/finance.dao'
+import { createRating, deleteRating, listRatings } from '../../server/dao/ratings.dao'
 import { getLecturerDetail } from '../../server/dao/lecturers.dao'
 import { syncDatabaseSchema } from '../../server/dao/schema-sync.dao'
 import {
@@ -38,6 +36,7 @@ import {
 } from '../../server/dao/support.dao'
 import { createUser, listJobs } from '../../server/dao/users.dao'
 import { createDbClient } from '../../server/db/client'
+import { formatBerlinDate } from '../../shared/utils/dates'
 
 const DUMMY_HASH = '$argon2id$v=19$m=65536,t=2,p=1$dummy$dummyhashvalue'
 
@@ -683,7 +682,8 @@ describe('support tickets, bilingual wiki & audit log RBAC', () => {
         },
         w.db,
       )
-      expect(ticket.ticketCode).toMatch(/^SUP-2027-\d{4}$/)
+      const berlinYear = formatBerlinDate().slice(0, 4)
+      expect(ticket.ticketCode).toMatch(new RegExp(`^SUP-${berlinYear}-\\d{4}$`))
       expect(ticket.status).toBe('open')
       expect(ticket.messageCount).toBe(1)
       expect(emails(w.db, 'Neues Ticket').map((e) => e.to)).toContain(w.admin.email)
@@ -751,6 +751,7 @@ describe('support tickets, bilingual wiki & audit log RBAC', () => {
               bodyEn: 'B',
               sortOrder: 1,
             },
+            undefined,
             w.db,
           ),
         403,
@@ -771,6 +772,7 @@ describe('support tickets, bilingual wiki & audit log RBAC', () => {
           bodyEn: 'Detailed EN guide',
           sortOrder: 10,
         },
+        undefined,
         w.db,
       )
       expect(created.slug).toBe('job-board-guide')
@@ -790,6 +792,7 @@ describe('support tickets, bilingual wiki & audit log RBAC', () => {
           bodyEn: 'New EN',
           sortOrder: 5,
         },
+        undefined,
         w.db,
       )
       expect(updated.id).toBe(created.id)

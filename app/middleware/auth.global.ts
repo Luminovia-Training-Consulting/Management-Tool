@@ -9,14 +9,16 @@ export default defineNuxtRouteMiddleware(async (to) => {
     to.path === '/login' || to.path === '/activate' || to.path.startsWith('/activate/')
 
   if (!loggedIn.value && !isPublicRoute) {
-    return navigateTo('/login')
+    return to.path === '/'
+      ? navigateTo('/login')
+      : navigateTo({ path: '/login', query: { redirect: to.fullPath } })
   }
 
   if (loggedIn.value && to.path === '/login') {
     return navigateTo('/')
   }
 
-  const sessionUser = user.value as { role?: string; isLecturer?: boolean } | null
+  const sessionUser = user.value as { role?: string } | null
   const role = sessionUser?.role
   const isManagement = role === 'admin' || role === 'manager'
 
@@ -30,7 +32,6 @@ export default defineNuxtRouteMiddleware(async (to) => {
 
   if (
     role === 'lecturer' &&
-    !(sessionUser?.isLecturer && isManagement) &&
     (to.path === '/directory' ||
       to.path.startsWith('/directory/') ||
       to.path === '/import-export' ||

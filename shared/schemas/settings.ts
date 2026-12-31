@@ -18,7 +18,6 @@ export type UpdateSystemSettingsInput = z.infer<typeof updateSystemSettingsSchem
 export const smtpTestSchema = z.object({
   to: z.string().trim().email('Bitte geben Sie eine gültige Empfänger-E-Mail-Adresse ein.'),
 })
-export type SmtpTestInput = z.infer<typeof smtpTestSchema>
 
 export const resetDatasetSchema = z.object({
   confirmation: z.string().trim(),
@@ -37,10 +36,8 @@ export const activateAccountSchema = z.object({
     .max(120)
     .optional(),
 })
-export type ActivateAccountInput = z.infer<typeof activateAccountSchema>
 
 export const changeOwnPasswordSchema = z.object({
   currentPassword: z.string().min(1, 'Bitte geben Sie Ihr aktuelles Passwort ein.').max(200),
   newPassword: z.string().min(8, 'Das neue Passwort muss mindestens 8 Zeichen lang sein.').max(200),
 })
-export type ChangeOwnPasswordInput = z.infer<typeof changeOwnPasswordSchema>

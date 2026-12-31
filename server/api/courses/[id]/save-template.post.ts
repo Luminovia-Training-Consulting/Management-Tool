@@ -6,13 +6,6 @@ import { handleApiError, requireActor, requireRouteParam } from '../../../utils/
 export default defineEventHandler(async (event) => {
   try {
     const actor = await requireActor(event)
-    if (actor.role === 'lecturer') {
-      throw createError({
-        statusCode: 403,
-        statusMessage: 'Lecturers cannot save courses as templates',
-      })
-    }
-
     const id = requireRouteParam(event, 'id')
     const course = getCourseById(actor, id)
     const isMgmt = isManagementRole(actor.role)

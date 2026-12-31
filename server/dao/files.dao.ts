@@ -94,6 +94,43 @@ interface TemplateRef {
   companyId: string
 }
 
+const COURSE_REF_COLUMNS = {
+  id: courses.id,
+  courseCode: courses.courseCode,
+  title: courses.title,
+  companyId: courses.companyId,
+  templateId: courses.templateId,
+  lecturerId: courses.lecturerId,
+  status: courses.status,
+}
+
+function loadLecturerFileContext(
+  db: AppDatabase,
+  userId: string,
+  preloadedCourses?: CourseRef[],
+): { blockedCompanyIds: Set<string>; takenCourses: CourseRef[] } {
+  const blockedCompanyIds = new Set(
+    db
+      .select({ companyId: companyLecturerBlocks.companyId })
+      .from(companyLecturerBlocks)
+      .where(eq(companyLecturerBlocks.lecturerId, userId))
+      .all()
+      .map((b) => b.companyId),
+  )
+  const takenCourses = preloadedCourses
+    ? preloadedCourses.filter(
+        (c) => c.lecturerId === userId && (c.status === 'assigned' || c.status === 'completed'),
+      )
+    : db
+        .select(COURSE_REF_COLUMNS)
+        .from(courses)
+        .where(
+          and(eq(courses.lecturerId, userId), inArray(courses.status, ['assigned', 'completed'])),
+        )
+        .all()
+  return { blockedCompanyIds, takenCourses }
+}
+
 export function areCoursesEquivalent(
   a: Pick<CourseRef, 'id' | 'companyId' | 'templateId' | 'title'>,
   b: Pick<CourseRef, 'id' | 'companyId' | 'templateId' | 'title'>,
@@ -304,18 +341,7 @@ export function listFiles(
       .all()
       .map((c) => [c.id, c.name]),
   )
-  const allCourses = db
-    .select({
-      id: courses.id,
-      courseCode: courses.courseCode,
-      title: courses.title,
-      companyId: courses.companyId,
-      templateId: courses.templateId,
-      lecturerId: courses.lecturerId,
-      status: courses.status,
-    })
-    .from(courses)
-    .all()
+  const allCourses = db.select(COURSE_REF_COLUMNS).from(courses).all()
   const courseMap = new Map(allCourses.map((c) => [c.id, c]))
   const templateMap = new Map(
     db
@@ -330,22 +356,7 @@ export function listFiles(
   )
 
   const lecturerContext =
-    actor.role === 'lecturer'
-      ? {
-          blockedCompanyIds: new Set(
-            db
-              .select({ companyId: companyLecturerBlocks.companyId })
-              .from(companyLecturerBlocks)
-              .where(eq(companyLecturerBlocks.lecturerId, actor.id))
-              .all()
-              .map((b) => b.companyId),
-          ),
-          takenCourses: allCourses.filter(
-            (c) =>
-              c.lecturerId === actor.id && (c.status === 'assigned' || c.status === 'completed'),
-          ),
-        }
-      : undefined
+    actor.role === 'lecturer' ? loadLecturerFileContext(db, actor.id, allCourses) : undefined
 
   const referenceCourse = filters?.sameCourseForId
     ? courseMap.get(filters.sameCourseForId)
@@ -426,19 +437,7 @@ export function getFileRecordById(
     .where(eq(users.id, row.ownerUserId))
     .get()
   const fileCourse = row.courseId
-    ? db
-        .select({
-          id: courses.id,
-          courseCode: courses.courseCode,
-          title: courses.title,
-          companyId: courses.companyId,
-          templateId: courses.templateId,
-          lecturerId: courses.lecturerId,
-          status: courses.status,
-        })
-        .from(courses)
-        .where(eq(courses.id, row.courseId))
-        .get()
+    ? db.select(COURSE_REF_COLUMNS).from(courses).where(eq(courses.id, row.courseId)).get()
     : undefined
   const fileTemplate = row.templateId
     ? db
@@ -453,36 +452,7 @@ export function getFileRecordById(
     : undefined
 
   const lecturerContext =
-    actor.role === 'lecturer'
-      ? {
-          blockedCompanyIds: new Set(
-            db
-              .select({ companyId: companyLecturerBlocks.companyId })
-              .from(companyLecturerBlocks)
-              .where(eq(companyLecturerBlocks.lecturerId, actor.id))
-              .all()
-              .map((b) => b.companyId),
-          ),
-          takenCourses: db
-            .select({
-              id: courses.id,
-              courseCode: courses.courseCode,
-              title: courses.title,
-              companyId: courses.companyId,
-              templateId: courses.templateId,
-              lecturerId: courses.lecturerId,
-              status: courses.status,
-            })
-            .from(courses)
-            .where(
-              and(
-                eq(courses.lecturerId, actor.id),
-                inArray(courses.status, ['assigned', 'completed']),
-              ),
-            )
-            .all(),
-        }
-      : undefined
+    actor.role === 'lecturer' ? loadLecturerFileContext(db, actor.id) : undefined
 
   if (
     !canActorViewFile(
@@ -581,15 +551,7 @@ export function createFileRecord(
 
       if (targetCourseId) {
         courseRef = tx
-          .select({
-            id: courses.id,
-            courseCode: courses.courseCode,
-            title: courses.title,
-            companyId: courses.companyId,
-            templateId: courses.templateId,
-            lecturerId: courses.lecturerId,
-            status: courses.status,
-          })
+          .select(COURSE_REF_COLUMNS)
           .from(courses)
           .where(eq(courses.id, targetCourseId))
           .get()
@@ -776,15 +738,7 @@ export function updateFileRecord(
 
       if (nextCourseId) {
         courseRef = tx
-          .select({
-            id: courses.id,
-            courseCode: courses.courseCode,
-            title: courses.title,
-            companyId: courses.companyId,
-            templateId: courses.templateId,
-            lecturerId: courses.lecturerId,
-            status: courses.status,
-          })
+          .select(COURSE_REF_COLUMNS)
           .from(courses)
           .where(eq(courses.id, nextCourseId))
           .get()
@@ -868,19 +822,7 @@ export function deleteFileRecord(
       }
 
       const courseRef = existing.courseId
-        ? tx
-            .select({
-              id: courses.id,
-              courseCode: courses.courseCode,
-              title: courses.title,
-              companyId: courses.companyId,
-              templateId: courses.templateId,
-              lecturerId: courses.lecturerId,
-              status: courses.status,
-            })
-            .from(courses)
-            .where(eq(courses.id, existing.courseId))
-            .get()
+        ? tx.select(COURSE_REF_COLUMNS).from(courses).where(eq(courses.id, existing.courseId)).get()
         : undefined
 
       tx.update(users).set({ avatarFileId: null }).where(eq(users.avatarFileId, fileId)).run()

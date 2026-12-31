@@ -1,7 +1,13 @@
 import { changeOwnPasswordSchema } from '../../../shared/schemas/settings'
 import { DaoError } from '../../dao/audit.dao'
 import { changeOwnPassword, findUserForLogin } from '../../dao/users.dao'
-import { handleApiError, parseWithSchema, requireActor } from '../../utils/api'
+import {
+  buildSessionUserPayload,
+  handleApiError,
+  parseWithSchema,
+  requireActor,
+  sessionConfigFor,
+} from '../../utils/api'
 
 export default defineEventHandler(async (event) => {
   try {
@@ -28,19 +34,21 @@ export default defineEventHandler(async (event) => {
     const { sessionVersion } = changeOwnPassword(actor, newPasswordHash)
 
     const currentSession = await getUserSession(event)
-    await setUserSession(event, {
-      user: {
-        id: record.id,
-        email: record.email,
-        name: record.name,
-        role: record.role,
-        companyId: record.companyId,
-        bio: record.bio,
-        avatarFileId: record.avatarFileId,
-        sessionVersion,
+    const rememberMe = currentSession.rememberMe !== false
+    const nowIso = new Date().toISOString()
+    await setUserSession(
+      event,
+      {
+        user: buildSessionUserPayload({
+          ...record,
+          sessionVersion,
+        }),
+        loggedInAt: currentSession.loggedInAt ?? nowIso,
+        refreshedAt: nowIso,
+        rememberMe,
       },
-      loggedInAt: currentSession.loggedInAt ?? new Date().toISOString(),
-    })
+      sessionConfigFor(rememberMe),
+    )
 
     return { ok: true, sessionVersion }
   } catch (error) {

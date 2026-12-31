@@ -57,6 +57,7 @@ export function buildOpenApiSpec(): JsonObj {
             'Healthy status',
             obj({
               ok: B,
+              version: S,
               database: obj({ journalMode: S, foreignKeys: I, sqliteVersion: S }),
               timezone: { type: 'string', const: 'Europe/Berlin' },
               timestamp: DT,
@@ -79,7 +80,10 @@ export function buildOpenApiSpec(): JsonObj {
       '/api/auth/login': {
         post: op('Auth', 'Authenticate and issue session cookie', {
           auth: false,
-          req: body({ email: EM, password: S }, { required: ['email', 'password'] }),
+          req: body(
+            { email: EM, password: S, rememberMe: { type: 'boolean', default: true } },
+            { required: ['email', 'password'] },
+          ),
           ok: ok200('Authenticated session'),
           errs: [400, 401, 403],
         }),

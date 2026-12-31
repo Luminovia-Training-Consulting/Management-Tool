@@ -4,19 +4,16 @@ import { luminoviaToneSchema, payoutModeSchema, userRoleSchema } from './common'
 export const loginSchema = z.object({
   email: z.string().trim().email('Please enter a valid email address'),
   password: z.string().min(1, 'Password is required'),
+  rememberMe: z.boolean().optional().default(true),
 })
-export type LoginInput = z.infer<typeof loginSchema>
+export type LoginInput = z.input<typeof loginSchema>
 
 export const createUserSchema = z
   .object({
     email: z.string().trim().email('Please enter a valid email address'),
     name: z.string().trim().min(2).max(120),
     role: userRoleSchema,
-    password: z
-      .string()
-      .min(8, 'Das Passwort muss mindestens 8 Zeichen lang sein')
-      .max(200)
-      .optional(),
+    password: z.string().min(8, 'Password must be at least 8 characters').max(200).optional(),
     sendInvite: z.boolean().optional(),
     useDefaultPassword: z.boolean().optional(),
     companyId: z.string().trim().min(1).nullable().optional(),

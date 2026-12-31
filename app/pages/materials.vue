@@ -185,9 +185,11 @@ const filteredFiles = computed(() => {
   })
 })
 
-const CARD_TONES: readonly LuminoviaTone[] = ['sky', 'mint', 'blue', 'lilac', 'peach', 'yellow']
-function cardTone(index: number): LuminoviaTone {
-  return CARD_TONES[index % CARD_TONES.length] ?? 'sky'
+function fileFormatTone(file: MaterialFileRow): LuminoviaTone {
+  const cat = classifyMaterialFormat(file)
+  if (cat === 'pdf') return 'blue'
+  if (cat === 'office' || cat === 'image') return 'sky'
+  return 'slate'
 }
 
 async function loadMaterials() {
@@ -196,7 +198,7 @@ async function loadMaterials() {
     const [filesRes, coursesRes, templatesRes] = await Promise.all([
       $fetch<MaterialFileRow[]>('/api/files', { query: { category: 'material' } }),
       $fetch<CourseOptionRow[]>('/api/courses', {
-        query: isLecturer.value ? { scope: 'mine' } : undefined,
+        query: !isManagement.value && isLecturer.value ? { scope: 'mine' } : undefined,
       }).catch(() => []),
       isManagement.value || isCompany.value
         ? $fetch<TemplateOptionRow[]>('/api/templates').catch(() => [])
@@ -308,17 +310,17 @@ async function confirmDelete() {
         </h2>
         <span class="text-xs text-[var(--lum-muted)]">
           {{
-            isLecturer
+            isManagement
               ? locale === 'en'
-                ? 'Visible only to lecturers assigned to the same course, company & management.'
-                : 'Sichtbar nur für Dozenten desselben Kurses, Unternehmen & Management.'
-              : isCompany
+                ? 'Full visibility across all courses.'
+                : 'Volle Übersicht über alle Kurse.'
+              : isLecturer
                 ? locale === 'en'
+                  ? 'Visible only to lecturers assigned to the same course, company & management.'
+                  : 'Sichtbar nur für Dozenten desselben Kurses, Unternehmen & Management.'
+                : locale === 'en'
                   ? 'Scoped to your company courses.'
                   : 'Auf Kurse deines Unternehmens begrenzt.'
-                : locale === 'en'
-                  ? 'Full visibility across all courses.'
-                  : 'Volle Übersicht über alle Kurse.'
           }}
         </span>
       </div>
@@ -411,26 +413,19 @@ async function confirmDelete() {
       v-else-if="filteredFiles.length === 0"
       icon="i-lucide-folder-open"
       :title="t('materials.noMaterials')"
-      tone="sky"
+      tone="slate"
     />
 
     <div v-else class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
       <article
-        v-for="(file, idx) in filteredFiles"
+        v-for="file in filteredFiles"
         :key="file.id"
-        :class="`tone-${cardTone(idx)}`"
-        class="surface-tile surface-tile-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
+        class="tone-slate surface-tile surface-tile-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
       >
-        <span
-          class="pointer-events-none absolute -top-10 -right-10 size-28 rounded-full opacity-18 blur-2xl"
-          style="background: var(--tone)"
-          aria-hidden="true"
-        />
-
         <div class="relative space-y-3">
           <div class="flex items-start justify-between gap-3">
             <div class="flex min-w-0 items-center gap-3">
-              <ToneAvatarOrb icon="i-lucide-file-text" :tone="cardTone(idx)" size="md" />
+              <ToneAvatarOrb icon="i-lucide-file-text" :tone="fileFormatTone(file)" size="md" />
               <div class="min-w-0">
                 <div class="truncate text-sm font-bold text-[var(--lum-fg)]">
                   {{ file.label || file.originalName }}

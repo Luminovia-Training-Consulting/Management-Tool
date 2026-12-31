@@ -1,12 +1,12 @@
 import { eq } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
-import { companies, users } from '../db/schema'
-import type { UserRow } from '../db/schema'
+import { users } from '../db/schema'
 import type { UserRole } from '../../shared/schemas/common'
 import { nowUtcIso } from '../../shared/utils/dates'
 import { DaoError, enqueueEmailInTx, insertAuditLogInTx, requireManagement } from './audit.dao'
-import type { DbOrTx, SessionActor } from './audit.dao'
+import type { SessionActor } from './audit.dao'
+import { isCompanyActive, mapSessionUser } from './users.dao'
 import type { VerifiedSessionUser } from './users.dao'
 
 function escapeHtml(raw: string): string {
@@ -16,31 +16,6 @@ function escapeHtml(raw: string): string {
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;')
     .replaceAll("'", '&#39;')
-}
-
-function isCompanyActiveLocal(dbOrTx: DbOrTx, companyId: string | null): boolean {
-  if (!companyId) return true
-  const company = dbOrTx
-    .select({ isActive: companies.isActive })
-    .from(companies)
-    .where(eq(companies.id, companyId))
-    .get()
-  return company ? company.isActive : true
-}
-
-function mapSessionUserLocal(row: UserRow): VerifiedSessionUser {
-  return {
-    id: row.id,
-    email: row.email,
-    name: row.name,
-    role: row.role,
-    companyId: row.companyId,
-    isLecturer: row.role === 'lecturer' || Boolean(row.isLecturer),
-    canBookCourses: Boolean(row.canBookCourses),
-    bio: row.bio ?? '',
-    avatarFileId: row.avatarFileId ?? null,
-    sessionVersion: row.sessionVersion,
-  }
 }
 
 export function getInviteTargetUser(
@@ -61,8 +36,8 @@ export function getInviteTargetUser(
     .where(eq(users.id, userId))
     .get()
   if (!row) throw new DaoError(404, 'USER_NOT_FOUND', 'Benutzer wurde nicht gefunden.')
-  if (actor.role !== 'admin' && row.role === 'admin')
-    throw new DaoError(403, 'FORBIDDEN', 'Only admins can invite admin accounts')
+  if (actor.role !== 'admin' && (row.role === 'admin' || row.role === 'manager'))
+    throw new DaoError(403, 'FORBIDDEN', 'Only admins can invite admin or manager accounts')
   return row
 }
 
@@ -82,8 +57,8 @@ export function enqueueInviteEmail(
         .where(eq(users.id, userId))
         .get()
       if (!target) throw new DaoError(404, 'USER_NOT_FOUND', 'Benutzer wurde nicht gefunden.')
-      if (actor.role !== 'admin' && target.role === 'admin')
-        throw new DaoError(403, 'FORBIDDEN', 'Only admins can invite admin accounts')
+      if (actor.role !== 'admin' && (target.role === 'admin' || target.role === 'manager'))
+        throw new DaoError(403, 'FORBIDDEN', 'Only admins can invite admin or manager accounts')
       const nowIso = nowUtcIso()
       const note = hasDefaultPassword
         ? 'Hinweis: Alternativ wurde ein vorläufiges Startpasswort eingerichtet. Sie können Ihr Passwort jederzeit über den Link unten selbst festlegen.'
@@ -117,7 +92,7 @@ export function getPublicInviteUser(
   db: AppDatabase = getDb().db,
 ): { id: string; email: string; name: string; role: UserRole } | null {
   const row = db.select().from(users).where(eq(users.id, userId)).get()
-  if (!row || !row.isActive || !isCompanyActiveLocal(db, row.companyId)) return null
+  if (!row || !row.isActive || !isCompanyActive(db, row.companyId)) return null
   return { id: row.id, email: row.email, name: row.name, role: row.role }
 }
 
@@ -133,7 +108,7 @@ export function activateUserWithPassword(
       if (!existing || !existing.isActive) {
         throw new DaoError(404, 'INVITE_USER_INVALID', 'Benutzerkonto ist nicht aktiv.')
       }
-      if (!isCompanyActiveLocal(tx, existing.companyId)) {
+      if (!isCompanyActive(tx, existing.companyId)) {
         throw new DaoError(403, 'COMPANY_INACTIVE', 'Zugehöriges Unternehmen ist deaktiviert.')
       }
       const nowIso = nowUtcIso()
@@ -156,7 +131,7 @@ export function activateUserWithPassword(
         details: { sessionVersion: nextVersion },
         nowIso,
       })
-      return mapSessionUserLocal(updated)
+      return mapSessionUser(updated)
     },
     { behavior: 'immediate' },
   )

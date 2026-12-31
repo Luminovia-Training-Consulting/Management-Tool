@@ -24,7 +24,7 @@ const safeTone = computed<LuminoviaTone>(() =>
     class="lum-pill-tone inline-flex max-w-full items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold"
   >
     <span class="size-1.5 shrink-0 rounded-full bg-[var(--tone)]" aria-hidden="true" />
-    <span v-if="code" class="font-mono-num shrink-0 opacity-80">{{ code }}</span>
+    <span v-if="code" class="font-mono-num shrink-0">{{ code }}</span>
     <span class="truncate">{{ name }}</span>
   </span>
 </template>

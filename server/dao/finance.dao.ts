@@ -27,10 +27,7 @@ import {
   requireAdmin,
   requireManagement,
 } from './audit.dao'
-import type { SessionActor } from './audit.dao'
-
-export { createRating, deleteRating, listRatings, updateRating } from './ratings.dao'
-export type { RatingDto } from './ratings.dao'
+import type { DbOrTx, SessionActor } from './audit.dao'
 
 export type InvoiceUrgency =
   | 'paid'
@@ -186,26 +183,24 @@ function utilizationPct(taughtDays: number, yearSpan = 1): number {
 
 function buildInvoiceDto(
   row: InvoiceRow,
-  userMap: Map<string, { name: string; email: string; avatarFileId: string | null }>,
-  courseMap: Map<string, { courseCode: string; title: string }>,
-  fileMap: Map<string, string>,
+  lecturer: { name: string; email: string; avatarFileId: string | null } | undefined,
+  course: { courseCode: string; title: string } | undefined,
+  fileName: string | null,
   todayBerlin: string,
 ): InvoiceDto {
-  const lec = userMap.get(row.lecturerId)
-  const course = row.courseId ? courseMap.get(row.courseId) : undefined
   const dueDate = row.dueDate ?? null
   return {
     id: row.id,
     invoiceNumber: row.invoiceNumber,
     lecturerId: row.lecturerId,
-    lecturerName: lec?.name ?? 'Unknown',
-    lecturerEmail: lec?.email ?? '',
-    lecturerAvatarFileId: lec?.avatarFileId ?? null,
+    lecturerName: lecturer?.name ?? 'Unknown',
+    lecturerEmail: lecturer?.email ?? '',
+    lecturerAvatarFileId: lecturer?.avatarFileId ?? null,
     courseId: row.courseId,
     courseCode: course?.courseCode ?? null,
     courseTitle: course?.title ?? null,
     fileId: row.fileId,
-    fileName: row.fileId ? (fileMap.get(row.fileId) ?? null) : null,
+    fileName,
     amountCents: row.amountCents,
     status: row.status,
     notes: row.notes,
@@ -218,10 +213,7 @@ function buildInvoiceDto(
   }
 }
 
-function loadInvoiceDtoInTx(
-  tx: Parameters<Parameters<AppDatabase['transaction']>[0]>[0],
-  row: InvoiceRow,
-): InvoiceDto {
+function loadInvoiceDtoInTx(tx: DbOrTx, row: InvoiceRow): InvoiceDto {
   const lecturer = tx
     .select({ name: users.name, email: users.email, avatarFileId: users.avatarFileId })
     .from(users)
@@ -241,29 +233,13 @@ function loadInvoiceDtoInTx(
         .where(eq(files.id, row.fileId))
         .get()
     : undefined
-  const dueDate = row.dueDate ?? null
-  return {
-    id: row.id,
-    invoiceNumber: row.invoiceNumber,
-    lecturerId: row.lecturerId,
-    lecturerName: lecturer?.name ?? 'Unknown',
-    lecturerEmail: lecturer?.email ?? '',
-    lecturerAvatarFileId: lecturer?.avatarFileId ?? null,
-    courseId: row.courseId,
-    courseCode: course?.courseCode ?? null,
-    courseTitle: course?.title ?? null,
-    fileId: row.fileId,
-    fileName: file?.originalName ?? null,
-    amountCents: row.amountCents,
-    status: row.status,
-    notes: row.notes,
-    dueDate,
-    urgency: computeInvoiceUrgency(row.status, dueDate),
-    paidAt: row.paidAt,
-    paidByUserId: row.paidByUserId,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  }
+  return buildInvoiceDto(
+    row,
+    lecturer ? { ...lecturer, avatarFileId: lecturer.avatarFileId ?? null } : undefined,
+    course,
+    file?.originalName ?? null,
+    formatBerlinDate(),
+  )
 }
 
 export function listInvoices(
@@ -313,11 +289,19 @@ export function listInvoices(
   )
 
   const todayBerlin = formatBerlinDate()
-  return rows.map((row) => buildInvoiceDto(row, userMap, courseMap, fileMap, todayBerlin))
+  return rows.map((row) =>
+    buildInvoiceDto(
+      row,
+      userMap.get(row.lecturerId),
+      row.courseId ? courseMap.get(row.courseId) : undefined,
+      row.fileId ? (fileMap.get(row.fileId) ?? null) : null,
+      todayBerlin,
+    ),
+  )
 }
 
 const ALREADY_INVOICED_MSG =
-  'Für diesen Kurs existiert bereits eine Rechnung. Bitte lösche zuerst die bestehende Rechnung, um eine neue hochzuladen.'
+  'Für diesen Kurs existiert bereits eine aktive Rechnung. Abgelehnte Rechnungen blockieren keinen neuen Upload; offene Rechnungen können vom Admin gelöscht werden.'
 
 export function createInvoice(
   actor: SessionActor,
@@ -362,7 +346,7 @@ export function createInvoice(
         const existingForCourse = tx
           .select({ id: invoices.id })
           .from(invoices)
-          .where(eq(invoices.courseId, input.courseId))
+          .where(and(eq(invoices.courseId, input.courseId), ne(invoices.status, 'rejected')))
           .get()
         if (existingForCourse) {
           throw new DaoError(409, 'COURSE_ALREADY_INVOICED', ALREADY_INVOICED_MSG)
@@ -433,6 +417,7 @@ export function createInvoice(
         `Dozent: ${dto.lecturerName} (${dto.lecturerEmail})\nRechnungsnummer: ${row.invoiceNumber}\nBetrag: ${(row.amountCents / 100).toFixed(2)} EUR${dto.dueDate ? `\nFällig bis: ${dto.dueDate}` : ''}${dto.courseTitle ? `\nKurs: ${dto.courseTitle} (${dto.courseCode})` : ''}`,
         undefined,
         nowIso,
+        { category: 'finance', link: '/finance' },
       )
 
       return dto
@@ -484,6 +469,8 @@ export function updateInvoiceStatus(
           subject: `[Luminovia] Rechnungsstatus aktualisiert: ${updated.invoiceNumber} (${updated.status})`,
           text: `Hallo ${dto.lecturerName},\n\nder Status Ihrer Rechnung ${updated.invoiceNumber} wurde auf "${updated.status}" gesetzt.${updated.notes ? `\nHinweis: ${updated.notes}` : ''}`,
           nowIso,
+          category: 'finance',
+          link: '/finance',
         })
       }
 
@@ -531,7 +518,13 @@ export function updateInvoiceByAdmin(
         const duplicateForCourse = tx
           .select({ id: invoices.id })
           .from(invoices)
-          .where(and(eq(invoices.courseId, nextCourseId), ne(invoices.id, invoiceId)))
+          .where(
+            and(
+              eq(invoices.courseId, nextCourseId),
+              ne(invoices.id, invoiceId),
+              ne(invoices.status, 'rejected'),
+            ),
+          )
           .get()
         if (duplicateForCourse) {
           throw new DaoError(409, 'COURSE_ALREADY_INVOICED', ALREADY_INVOICED_MSG)
@@ -707,7 +700,11 @@ export function getFinanceSummary(
     .from(invoices)
     .all()
     .filter((inv) => !yearPrefix || inv.createdAt.startsWith(yearPrefix))
-  const allRatings = db.select().from(ratings).all()
+  const allRatings = db
+    .select()
+    .from(ratings)
+    .all()
+    .filter((r) => !yearPrefix || r.createdAt.startsWith(yearPrefix))
 
   if (isManagementRole(actor.role) && scope !== 'personal') {
     const billable = allCourses.filter((c) => c.status === 'assigned' || c.status === 'completed')

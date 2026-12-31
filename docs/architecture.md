@@ -18,10 +18,10 @@ flowchart LR
 
   subgraph Server["Nitro Server (Bun Preset · Port 3000)"]
     API["server/api/* (100 Endpunkte inkl. /api/health)\nZod Validation · RBAC · Session · /api/openapi.json"]
-    Auth["nuxt-auth-utils v0.6\n(NUXT_APP_SECRET + sessionVersion)"]
-    Scheduler["30s Scheduler & Cron Task\njobs:flush (* * * * *)"]
+    Auth["nuxt-auth-utils v0.6\n(nuxt-auth-session · 30d Sliding + Live SQLite)"]
+    Scheduler["Single 30s Scheduler (02.scheduler.ts)\nOverlap-guarded · jobs:flush (* * * * *)"]
     DAO["server/dao/*.dao.ts\nStrict Boundary · 4-Role Stripping\nSynchronous IMMEDIATE Tx"]
-    Migrate["server/plugins/01.bootstrap.ts\nDeclarative Drizzle Schema Sync (18 Tabellen)"]
+    Migrate["server/plugins/01.bootstrap.ts\nAtomic Copy-Sort-Drop Schema Sync (18 Tabellen)"]
   end
 
   subgraph Volume["Persistent Volume (/data)"]
@@ -280,22 +280,28 @@ erDiagram
   - `company`: sieht nur eigene Kurse sowie `companyPriceCents`; entfernt `lecturerFeeCents`, `marginCents`, `platformSharePercent` und `internalNotes`.
   - `lecturer`: sieht zugewiesene sowie nicht gesperrte veröffentlichte Kurse + `lecturerFeeCents` (Buchung erfordert `canBookCourses: true`); entfernt `companyPriceCents`, `marginCents`, `platformSharePercent` und `internalNotes`.
 
-### 2. SQLite-Konfiguration & Transaktionen
+### 2. SQLite-Konfiguration, Atomarer Schema-Sync & Transaktionen
 
-In `server/db/client.ts` wird `bun:sqlite` wie folgt initialisiert:
+In [`server/db/client.ts`](../server/db/client.ts) wird `bun:sqlite` wie folgt initialisiert:
 
 - `PRAGMA busy_timeout = 5000;`
 - `PRAGMA journal_mode = WAL;`
 - `PRAGMA foreign_keys = ON;`
 - `PRAGMA synchronous = NORMAL;`
 
+Der Zero-Migration-Schema-Sync (`syncDatabaseSchema` in [`server/dao/schema-sync.dao.ts`](../server/dao/schema-sync.dao.ts)) arbeitet **atomar im Copy-Sort-Drop-Verfahren**:
+
+- `PRAGMA foreign_keys = OFF;` wird strikt **außerhalb** der Transaktion `BEGIN IMMEDIATE ... COMMIT` ausgeführt (`ROLLBACK` bei Fehler, `PRAGMA foreign_keys = ON;` im `finally`-Block).
+- Beim Tabellen-Rebuild werden Spalten sicher gemappt (`COALESCE` / Fallback-Literale für neue `NOT NULL`-Spalten), Indizes als `CREATE [UNIQUE] INDEX IF NOT EXISTS` dedupliziert und veraltete Tabellen entfernt.
+- Der Bootstrap ([`server/plugins/01.bootstrap.ts`](../server/plugins/01.bootstrap.ts)) bewahrt bestehende Admin-Passwörter über Neustarts hinweg, sofern nicht `FORCE_RESET_DEFAULT_ADMIN=true` gesetzt ist.
+
 Alle schreibenden Zustandsübergänge verwenden **synchrone `IMMEDIATE`-Transaktionen** (`db.transaction((tx) => { ... }, { behavior: 'immediate' })`). Passwort-Hashing (`Bun.password`, Argon2id) und Dateisystem-Operationen finden **außerhalb** der Transaktion statt.
 
-### 3. Outbox-E-Mail-Queue & 30s-Scheduler
+### 3. Outbox-E-Mail-Queue & Einzelner 30s-Scheduler
 
 Benutzer-HTTP-Mutationen senden niemals direkt per SMTP. Stattdessen wird innerhalb derselben Transaktion ein Eintrag in `jobs` (`type: 'email:send'`, optional mit internen Dateianhängen wie dem aktuellsten Dozenten-CV bei Kursbuchungen) erzeugt:
 
-- **Ausführung:** Nitro-Task `jobs:flush` (Cron `* * * * *` in `nuxt.config.ts`) und 30s-Scheduler-Intervall für Outbox-Zustellung sowie 7-Tage-Vorab-Erinnerungen.
+- **Ausführung:** Ein einziger, überlappungsgeschützter 30s-Scheduler ([`server/plugins/02.scheduler.ts`](../server/plugins/02.scheduler.ts) mit `isRunning`-Guard, `timer.unref()` und `close`-Hook-Bereinigung) ruft `runTask('jobs:flush')` für Outbox-Zustellung sowie 7-Tage-Vorab-Erinnerungen auf (ergänzend Cron `* * * * *` in `nuxt.config.ts`).
 - **Locking:** Claimed Jobs erhalten ein `lockedUntil`-Lease von **60 Sekunden** (`claimDueJobs`).
 - **Retries:** Exponentielles Backoff ab **30 Sekunden** (`30s * 2^(attempts - 1)`), maximal **5 Versuche** (`maxAttempts = 5`), danach Status `failed`.
 - **Batch-Größe:** Bis zu 25 fällige Jobs pro Durchlauf.
@@ -307,11 +313,14 @@ Benutzer-HTTP-Mutationen senden niemals direkt per SMTP. Stattdessen wird innerh
 - **Zeitstempel:** UTC **ISO-8601** (z. B. `2027-03-15T08:00:00.000Z`).
 - **Auslastungsbasis:** `STANDARD_WORKING_DAYS_PER_YEAR = 220` Arbeitstage/Jahr.
 
-### 5. Privater Dateispeicher, Hardening & Deployment
+### 5. Privater Dateispeicher, Vorlagen-Vererbung, PWA & Hardening
 
 - **Caddy 2 (`Caddyfile`) & Nitro:** Terminiert HTTPS/TLS für `SITE_DOMAIN`, aktiviert `zstd`/`gzip` (sowie Nitro `compressPublicAssets` für `gzip`/`brotli`), setzt Security-Header (`X-Content-Type-Options: nosniff` inkl. `/api/**`-RouteRules, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Strict-Transport-Security`, `Permissions-Policy`) sowie `immutable`-Caching für `/_nuxt/*`.
-- **App-Container (`Dockerfile` + `.dockerignore`):** Multi-Stage-Build mit `oven/bun:1-slim`, läuft als **Non-Root-Benutzer `bun`** und führt `bun .output/server/index.mjs` auf Port `3000` aus. `.dockerignore` schließt `data`, `.git`, `.env*`, `tests` und `docs` aus. Healthcheck prüft `GET /api/health`.
-- **Persistenz:** `./data:/data` hält `/data/luminovia.db` (+ WAL/SHM), `/data/logs/audit.jsonl`, `/data/logs/change-requests.json` und `/data/files/lecturers/<id>/<kategorie>/`.
+- **App-Container (`Dockerfile` + `.dockerignore`):** Multi-Stage-Build mit `oven/bun:1-slim`, läuft als **Non-Root-Benutzer `bun`** und führt `bun .output/server/index.mjs` auf Port `3000` aus. `.dockerignore` schließt `data`, `.git`, `.env*`, `tests` und `docs` aus. Healthcheck prüft `GET /api/health` (inkl. 6-stelliger `version`).
+- **Persistenz & flüchtige Dateien:** `./data:/data` hält `/data/luminovia.db` (+ WAL/SHM), `/data/logs/audit.jsonl`, `/data/logs/change-requests.json` und `/data/files/lecturers/<id>/<kategorie>/`. Sobald keine offenen Änderungsanträge mehr vorliegen, wird `change-requests.json` physisch via `rmSync(..., { force: true })` **entfernt**.
+- **Vorlagen-Löschung (`deleteTemplate`):** Wenn noch mindestens ein Kurs eine zu löschende Vorlage referenziert, werden exklusive vererbte Vorlagen-Dateien (`material`) in [`server/dao/templates.dao.ts`](../server/dao/templates.dao.ts) sicher auf diesen Kurs umgehängt (`courseId: referencingCourse.id, templateId: null`), statt sie zu löschen.
+- **PWA Cache-Busting (`/sw.js`):** [`server/routes/sw.js.get.ts`](../server/routes/sw.js.get.ts) liefert einen dynamischen Service Worker mit Commit-Hash-Cache-Namen (`luminovia-pwa-<commitHash>`), der bei `activate` ältere Caches sofort entfernt.
+- **1-Jahres-Präferenz-Cookies:** UI-Sprache (`lum_locale` in [`app/composables/useLocale.ts`](../app/composables/useLocale.ts)) und Sidebar-Status (`lum_sidebar_collapsed` in [`app/components/organisms/AppNavySidebar.vue`](../app/components/organisms/AppNavySidebar.vue)) werden als 1-Jahres-Cookies (`maxAge: 31536000`, `sameSite: 'lax'`) gespeichert.
 - **Backups:** VM-Backups und Snapshots erfolgen direkt über **Hostinger** (kein separates Backup-Skript im Repository).
 - **CMS-CLI:** [`scripts/cms.ts`](../scripts/cms.ts) (`bun run cms`) steuert Health, Stats, Benutzer/Einladungen, Kurse, SMTP, Import/Export und Dataset-Reset im lokalen DAO-Modus oder remote via `--url` (`--json` für Automationen).
 

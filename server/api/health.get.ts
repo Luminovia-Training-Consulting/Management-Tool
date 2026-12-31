@@ -4,9 +4,11 @@ import { getDatabaseHealth } from '../dao/health.dao'
 
 export default defineEventHandler(() => {
   const database = getDatabaseHealth()
+  const version = String(useRuntimeConfig().public.commitHash || 'dev000')
 
   return healthResponseSchema.parse({
     ok: database.journalMode === 'wal' && database.foreignKeys === 1,
+    version,
     database,
     timezone: BERLIN_TIMEZONE,
     timestamp: nowUtcIso(),

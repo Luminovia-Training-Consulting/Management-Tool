@@ -226,12 +226,6 @@ const exportCards = computed(() => {
         :class="`tone-${card.tone}`"
         class="surface-tile surface-tile-interactive relative flex flex-col justify-between gap-4 overflow-hidden rounded-3xl p-6"
       >
-        <span
-          class="pointer-events-none absolute -top-8 -right-8 size-28 rounded-full opacity-20 blur-2xl"
-          style="background: var(--tone)"
-          aria-hidden="true"
-        />
-
         <div class="relative space-y-3">
           <div class="flex items-start justify-between gap-3">
             <span

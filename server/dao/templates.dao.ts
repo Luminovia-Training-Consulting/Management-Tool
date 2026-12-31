@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { and, desc, eq, isNull } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
-import { companies, courseTemplates, files } from '../db/schema'
+import { companies, courses, courseTemplates, files } from '../db/schema'
 import type { CompanyRow, CourseTemplateRow } from '../db/schema'
 import type {
   CourseSessionInput,
@@ -115,25 +115,6 @@ export function listTemplates(
   )
 
   return rows.map((row) => mapTemplateDto(actor, row, companyMap.get(row.companyId)))
-}
-
-export function getTemplateById(
-  actor: SessionActor,
-  templateId: string,
-  db: AppDatabase = getDb().db,
-): CourseTemplateDto {
-  if (actor.role === 'lecturer') {
-    throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot access course templates')
-  }
-  const row = db.select().from(courseTemplates).where(eq(courseTemplates.id, templateId)).get()
-  if (!row) {
-    throw new DaoError(404, 'TEMPLATE_NOT_FOUND', 'Course template not found')
-  }
-  if (actor.role === 'company' && row.companyId !== actor.companyId) {
-    throw new DaoError(403, 'FORBIDDEN', 'You can only view your own company templates')
-  }
-  const company = db.select().from(companies).where(eq(companies.id, row.companyId)).get()
-  return mapTemplateDto(actor, row, company)
 }
 
 export function createTemplateInTx(
@@ -361,16 +342,32 @@ export function deleteTemplate(
         throw new DaoError(403, 'FORBIDDEN', 'You can only delete your own company templates')
       }
 
+      const referencingCourse = tx
+        .select({ id: courses.id })
+        .from(courses)
+        .where(eq(courses.templateId, templateId))
+        .get()
+
       const exclusiveMats = tx
         .select({ id: files.id, storedName: files.storedName })
         .from(files)
         .where(and(eq(files.templateId, templateId), isNull(files.courseId)))
         .all()
-      const storedFileNames = exclusiveMats.map((m) => m.storedName)
+      let storedFileNames: string[] = []
+      let reattachedMaterials = 0
       if (exclusiveMats.length > 0) {
-        tx.delete(files)
-          .where(and(eq(files.templateId, templateId), isNull(files.courseId)))
-          .run()
+        if (referencingCourse) {
+          tx.update(files)
+            .set({ courseId: referencingCourse.id, templateId: null })
+            .where(and(eq(files.templateId, templateId), isNull(files.courseId)))
+            .run()
+          reattachedMaterials = exclusiveMats.length
+        } else {
+          storedFileNames = exclusiveMats.map((m) => m.storedName)
+          tx.delete(files)
+            .where(and(eq(files.templateId, templateId), isNull(files.courseId)))
+            .run()
+        }
       }
 
       const company = tx.select().from(companies).where(eq(companies.id, existing.companyId)).get()
@@ -382,7 +379,7 @@ export function deleteTemplate(
         entityType: 'course_template',
         entityId: templateId,
         summary: `Deleted course template "${existing.title}"`,
-        details: { deletedMaterials: storedFileNames.length },
+        details: { deletedMaterials: storedFileNames.length, reattachedMaterials },
         nowIso,
       })
       enqueueEmailsInTx(

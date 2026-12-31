@@ -37,7 +37,7 @@ const eventForm = reactive({
 async function loadCalendarData() {
   loading.value = true
   try {
-    const courseQuery = isLecturer.value ? { scope: 'mine' } : undefined
+    const courseQuery = !isManagement.value && isLecturer.value ? { scope: 'mine' } : undefined
     const [courseRes, eventsRes] = await Promise.all([
       $fetch<CourseItem[]>('/api/courses', { query: courseQuery }).catch(() => []),
       $fetch<PersonalCalendarEvent[]>('/api/calendar/events').catch(() => []),
@@ -83,8 +83,9 @@ function openCourse(course: CourseItem) {
 }
 
 function handleEdit() {
+  const courseId = selectedCourse.value?.id
   detailOpen.value = false
-  navigateTo('/courses')
+  navigateTo(courseId ? { path: '/courses', query: { edit: courseId } } : '/courses')
 }
 
 function openCreatePersonalEvent(defaultDate?: string) {

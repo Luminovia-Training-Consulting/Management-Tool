@@ -4,7 +4,6 @@ export interface PreviewableFile {
   originalName: string
   label?: string
   mimeType: string
-  sizeBytes?: number
 }
 
 const open = defineModel<boolean>('open', { default: false })
@@ -39,7 +38,7 @@ const isIframeSafe = computed(() => {
     :title="
       file?.label || file?.originalName || (locale === 'en' ? 'File preview' : 'Dateivorschau')
     "
-    :description="file?.originalName || ''"
+    :description="file?.label ? file.originalName : undefined"
     :ui="{ content: 'max-w-4xl' }"
   >
     <template #body>

@@ -1,6 +1,11 @@
 import { loginSchema } from '../../../shared/schemas/auth'
 import { findUserForLogin } from '../../dao/users.dao'
-import { handleApiError, parseWithSchema } from '../../utils/api'
+import {
+  buildSessionUserPayload,
+  handleApiError,
+  parseWithSchema,
+  sessionConfigFor,
+} from '../../utils/api'
 
 export default defineEventHandler(async (event) => {
   try {
@@ -31,23 +36,21 @@ export default defineEventHandler(async (event) => {
       })
     }
 
-    const user = {
-      id: record.id,
-      email: record.email,
-      name: record.name,
-      role: record.role,
-      companyId: record.companyId,
-      isLecturer: Boolean(record.isLecturer),
-      canBookCourses: Boolean(record.canBookCourses),
-      bio: record.bio,
-      avatarFileId: record.avatarFileId,
-      sessionVersion: record.sessionVersion,
-    }
+    const user = buildSessionUserPayload(record)
+    const nowIso = new Date().toISOString()
+    const rememberMe = (input as { rememberMe?: boolean }).rememberMe !== false
 
-    await setUserSession(event, {
-      user,
-      loggedInAt: new Date().toISOString(),
-    })
+    // refreshedAt/rememberMe extend UserSession beyond the base #auth-utils declaration.
+    await setUserSession(
+      event,
+      {
+        user,
+        loggedInAt: nowIso,
+        refreshedAt: nowIso,
+        rememberMe,
+      } as Parameters<typeof setUserSession>[1],
+      sessionConfigFor(rememberMe),
+    )
 
     return { user }
   } catch (error) {

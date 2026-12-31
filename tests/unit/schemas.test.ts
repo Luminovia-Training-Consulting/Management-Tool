@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'bun:test'
-import { euroToCentsSchema, isoDateSchema, userRoleSchema } from '../../shared/schemas/common'
+import { loginSchema } from '../../shared/schemas/auth'
+import {
+  euroToCentsSchema,
+  healthResponseSchema,
+  isoDateSchema,
+  userRoleSchema,
+} from '../../shared/schemas/common'
 import { formatBerlinDate } from '../../shared/utils/dates'
 
 describe('shared schemas & Europe/Berlin date helpers', () => {
@@ -38,5 +44,39 @@ describe('shared schemas & Europe/Berlin date helpers', () => {
     expect(formatBerlinDate(new Date('2026-03-31T22:30:00.000Z'))).toBe('2026-04-01')
     // 2026-01-15 22:30 UTC is 2026-01-15 23:30 CET (Europe/Berlin)
     expect(formatBerlinDate(new Date('2026-01-15T22:30:00.000Z'))).toBe('2026-01-15')
+  })
+
+  test('loginSchema defaults rememberMe to true and accepts false', () => {
+    const defaultParsed = loginSchema.parse({
+      email: 'admin@luminovia.test',
+      password: 'secret',
+    })
+    expect(defaultParsed.rememberMe).toBe(true)
+
+    const falseParsed = loginSchema.parse({
+      email: 'admin@luminovia.test',
+      password: 'secret',
+      rememberMe: false,
+    })
+    expect(falseParsed.rememberMe).toBe(false)
+  })
+
+  test('healthResponseSchema requires version with minimum length 3', () => {
+    const valid = {
+      ok: true,
+      version: '1.3.0',
+      database: {
+        journalMode: 'wal',
+        foreignKeys: 1,
+        sqliteVersion: '3.46.0',
+      },
+      timezone: 'Europe/Berlin' as const,
+      timestamp: '2026-12-31T12:00:00.000Z',
+    }
+    expect(healthResponseSchema.parse(valid).version).toBe('1.3.0')
+
+    expect(healthResponseSchema.safeParse({ ...valid, version: '1.' }).success).toBe(false)
+    const { version: _omitted, ...missingVersion } = valid
+    expect(healthResponseSchema.safeParse(missingVersion).success).toBe(false)
   })
 })

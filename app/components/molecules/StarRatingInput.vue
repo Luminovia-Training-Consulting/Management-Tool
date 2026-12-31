@@ -138,14 +138,14 @@ function onClickSelect(event: MouseEvent) {
 
 <style scoped>
 .star-rating-wrapper {
-  --star-filled: #f59e0b;
-  --star-empty: #cbd5e1;
+  --star-filled: #d97706;
+  --star-empty: #94a3b8;
   --icon-star: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23000' d='M12 2.25l2.92 5.91 6.53.95-4.72 4.6 1.11 6.5L12 17.14l-5.84 3.07 1.11-6.5-4.72-4.6 6.53-.95L12 2.25z'/%3E%3C/svg%3E");
 }
 
 :global(.dark) .star-rating-wrapper {
   --star-filled: #fbbf24;
-  --star-empty: #475569;
+  --star-empty: #64748b;
 }
 
 .lum-star-rating {

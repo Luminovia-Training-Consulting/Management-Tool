@@ -109,7 +109,6 @@ const lecForm = reactive({
   website: '',
 })
 const compForm = reactive({
-  name: '',
   userName: '',
   userBio: '',
   description: '',
@@ -171,7 +170,7 @@ async function loadProfile() {
       Object.assign(lecForm, lp, { name: res.user.name, skillsCsv: skills.join(', ') })
     }
     if (res.company) {
-      const { id: _i, code: _c, logoFileId: _l, ...co } = res.company
+      const { id: _i, code: _c, logoFileId: _l, name: _n, ...co } = res.company
       Object.assign(compForm, co, {
         userName: res.user.name,
         userBio: res.user.bio ?? '',
@@ -188,7 +187,7 @@ async function loadProfile() {
           () => [],
         ),
         $fetch<Array<{ id: string; title: string }>>('/api/courses', {
-          query: isLecturer.value ? { scope: 'mine' } : undefined,
+          query: !isManagement.value && isLecturer.value ? { scope: 'mine' } : undefined,
         }).catch(() => []),
       ])
       myRatings.value = Array.isArray(ratingsRes) ? ratingsRes : []
@@ -212,14 +211,7 @@ async function saveProfile() {
   saving.value = true
   try {
     const { skillsCsv: _s, ...lecRest } = lecForm
-    const {
-      name: _n,
-      labelTone: _t,
-      defaultHasCredentials,
-      website,
-      address,
-      ...compStr
-    } = compForm
+    const { labelTone: _t, defaultHasCredentials, website, address, ...compStr } = compForm
     const body = isLecturer.value
       ? { ...trimFields(lecRest), skills: parsedSkills.value }
       : isCompany.value
@@ -353,8 +345,6 @@ const parsedSkills = computed(() =>
     .map((s) => s.trim())
     .filter(Boolean),
 )
-const SKILL_TONES: readonly LuminoviaTone[] = ['mint', 'blue', 'lilac', 'sky', 'peach', 'yellow']
-const skillTone = (idx: number): LuminoviaTone => SKILL_TONES[idx % SKILL_TONES.length] ?? 'blue'
 const FILE_TONES: Partial<Record<FileCategory, LuminoviaTone>> = {
   cv: 'blue',
   qualification: 'sky',
@@ -558,8 +548,7 @@ const fileActions = (file: UserFile) => [
               <span
                 v-for="(skill, idx) in parsedSkills"
                 :key="`${skill}-${idx}`"
-                :class="`tone-${skillTone(idx)}`"
-                class="lum-pill-tone inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold"
+                class="tone-slate lum-pill-tone inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold"
               >
                 {{ skill }}
               </span>

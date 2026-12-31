@@ -136,7 +136,7 @@ const boardKpis = computed(() => [
     value: courses.value.length,
     sub: locale.value === 'en' ? 'Available to claim' : 'Sofort übernehmbar',
     icon: 'i-lucide-briefcase',
-    tone: 'mint' as const,
+    tone: 'blue' as const,
     mono: true,
   },
   {
@@ -144,7 +144,7 @@ const boardKpis = computed(() => [
     value: totalTeachingDays.value,
     sub: t('courses.daysCount', { count: totalTeachingDays.value }),
     icon: 'i-lucide-calendar-days',
-    tone: 'sky' as const,
+    tone: 'slate' as const,
     mono: true,
   },
   {
@@ -152,7 +152,7 @@ const boardKpis = computed(() => [
     value: companyFilters.value.length,
     sub: locale.value === 'en' ? 'With open dates' : 'Mit offenen Terminen',
     icon: 'i-lucide-building-2',
-    tone: 'lilac' as const,
+    tone: 'slate' as const,
     mono: true,
   },
 ])
@@ -185,8 +185,9 @@ function openCourse(course: CourseItem) {
 }
 
 function handleEdit() {
+  const courseId = selectedCourse.value?.id
   detailOpen.value = false
-  navigateTo('/courses')
+  navigateTo(courseId ? { path: '/courses', query: { edit: courseId } } : '/courses')
 }
 </script>
 
@@ -196,7 +197,7 @@ function handleEdit() {
       :eyebrow="t('courses.boardEyebrow')"
       :title="t('courses.boardTitle')"
       :subtitle="t('courses.boardSubtitle')"
-      tone="mint"
+      tone="blue"
     >
       <template #actions>
         <UButton

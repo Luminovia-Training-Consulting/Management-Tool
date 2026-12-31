@@ -486,7 +486,7 @@ function statusTone(status: InvoiceStatus): 'yellow' | 'mint' | 'pink' | 'slate'
             >
               <div class="inline-flex items-center justify-end gap-1">
                 <UButton
-                  v-if="inv.status !== 'paid'"
+                  v-if="inv.status === 'open'"
                   color="success"
                   variant="soft"
                   size="xs"
@@ -613,13 +613,19 @@ function statusTone(status: InvoiceStatus): 'yellow' | 'mint' | 'pink' | 'slate'
             </UButton>
           </div>
 
-          <div v-if="!isManagement && selected.notes" class="lum-subtile rounded-2xl p-3.5 text-xs">
+          <div
+            v-if="!showManagementControls && selected.notes"
+            class="lum-subtile rounded-2xl p-3.5 text-xs"
+          >
             <div class="mb-1 font-semibold text-[var(--lum-muted)]">{{ t('common.notes') }}</div>
             <p class="whitespace-pre-line text-[var(--lum-fg)]">{{ selected.notes }}</p>
           </div>
 
           <!-- Management Edit Form (Admin & Manager) -->
-          <div v-if="isManagement" class="space-y-3 border-t border-[var(--lum-hairline)] pt-4">
+          <div
+            v-if="showManagementControls"
+            class="space-y-3 border-t border-[var(--lum-hairline)] pt-4"
+          >
             <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <UFormField :label="t('finance.invoiceNumber')">
                 <UInput v-model="editNumber" class="font-mono-num w-full" />
@@ -655,7 +661,7 @@ function statusTone(status: InvoiceStatus): 'yellow' | 'mint' | 'pink' | 'slate'
                 {{ t('common.save') }}
               </UButton>
               <UButton
-                v-if="selected.status !== 'paid'"
+                v-if="selected.status === 'open'"
                 color="success"
                 variant="soft"
                 icon="i-lucide-check-circle"

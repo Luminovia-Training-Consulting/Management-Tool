@@ -28,7 +28,6 @@ import {
   nowUtcIso,
   sessionsOverlap,
 } from '../../shared/utils/dates'
-import { computeLecturerFeeCents } from '../../shared/utils/money'
 import {
   DaoError,
   enqueueEmailInTx,
@@ -47,14 +46,8 @@ import {
 } from './course-workflow.dao'
 import type { ComputedSchedule } from './course-workflow.dao'
 import { ensureLabelsExistInTx } from './labels.dao'
-import { getDefaultPlatformShareBps } from './settings.dao'
 
-export {
-  generateCourseCodeInTx,
-  hasLecturerOverlapInTx,
-  isLecturerBlockedInTx,
-  resolveCourseLecturerFeeInTx,
-} from './course-rules.dao'
+export { hasLecturerOverlapInTx, isLecturerBlockedInTx } from './course-rules.dao'
 export type { ComputedSchedule } from './course-workflow.dao'
 export {
   cancelCourseByLecturer,
@@ -158,9 +151,9 @@ function getBlockedCompanyIdsForLecturer(db: DbOrTx, lecturerId: string): Set<st
 }
 
 interface LecturerPreviewContext {
+  db: DbOrTx
   profile: LecturerProfileRow | undefined
   assignedSessions: CourseSessionRow[]
-  fallbackBps: number
 }
 
 function mapCourseDto(
@@ -244,28 +237,16 @@ function mapCourseDto(
 
   const isOpenJob = course.status === 'published' && course.lecturerId === null
   base.isOpenJob = isOpenJob
-  if (isOpenJob) {
-    const overrideMode =
-      course.lecturerPayoutMode !== 'auto' ? course.lecturerPayoutMode : undefined
-    const overrideValue =
-      overrideMode !== undefined &&
-      course.lecturerPayoutValue !== null &&
-      course.lecturerPayoutValue !== undefined
-        ? course.lecturerPayoutValue
-        : undefined
-    const profile = lecturerContext?.profile
-    const mode =
-      overrideMode !== undefined && overrideValue !== undefined
-        ? overrideMode
-        : (profile?.payoutMode ?? 'percent')
-    const fallbackBps = lecturerContext?.fallbackBps ?? 5000
-    base.lecturerFeeCents = computeLecturerFeeCents({
+  if (isOpenJob && lecturerContext) {
+    base.lecturerFeeCents = resolveCourseLecturerFeeInTx(lecturerContext.db, {
       companyPriceCents: course.companyPriceCents,
-      mode,
-      value: overrideValue ?? profile?.payoutValue ?? fallbackBps,
       totalDays: course.totalDays,
+      lecturerPayoutMode: course.lecturerPayoutMode,
+      lecturerPayoutValue: course.lecturerPayoutValue,
+      lecturerId: actor.id,
+      previewProfile: lecturerContext.profile ?? null,
     })
-    base.hasConflict = (lecturerContext?.assignedSessions ?? []).some((existing) =>
+    base.hasConflict = lecturerContext.assignedSessions.some((existing) =>
       sessions.some((cand) => sessionsOverlap(existing, cand)),
     )
   } else {
@@ -315,8 +296,7 @@ export function loadCourseDtoInTx(tx: DbOrTx, actor: SessionActor, courseId: str
             .where(inArray(courseSessions.courseId, assignedIds))
             .all()
         : []
-    const fallbackBps = Math.max(0, 10000 - getDefaultPlatformShareBps(tx as AppDatabase))
-    lecturerContext = { profile, assignedSessions, fallbackBps }
+    lecturerContext = { db: tx, profile, assignedSessions }
   }
   return mapCourseDto(
     actor,
@@ -350,7 +330,6 @@ export function listCourses(
   let blockedCompanyIds = new Set<string>()
   let lecturerProfile: LecturerProfileRow | undefined
   const lecturerAssignedSessions: CourseSessionRow[] = []
-  const fallbackBps = needsLecturerCtx ? Math.max(0, 10000 - getDefaultPlatformShareBps(db)) : 5000
   if (needsLecturerCtx) {
     blockedCompanyIds = getBlockedCompanyIdsForLecturer(db, actor.id)
     lecturerProfile = db.query.lecturerProfiles
@@ -419,7 +398,7 @@ export function listCourses(
         c.sessions,
         todayBerlin,
         needsLecturerCtx
-          ? { profile: lecturerProfile, assignedSessions: lecturerAssignedSessions, fallbackBps }
+          ? { db, profile: lecturerProfile, assignedSessions: lecturerAssignedSessions }
           : undefined,
       ),
     )
@@ -669,28 +648,31 @@ export function updateCourse(
           ? 'assigned'
           : (input.status ?? existing.status)
 
-      if (
-        actor.role === 'company' &&
-        existing.status !== 'draft' &&
-        nextStatus === 'cancelled' &&
-        existing.status !== 'cancelled'
-      ) {
+      if (actor.role === 'company' && existing.status !== 'draft') {
         const daysUntilStart = daysBetweenBerlinDates(formatBerlinDate(), existing.firstStartDate)
         if (daysUntilStart < COMPANY_DELETE_MIN_DAYS_BEFORE) {
+          if (nextStatus === 'cancelled' && existing.status !== 'cancelled') {
+            throw new DaoError(
+              409,
+              'DELETE_DEADLINE_PASSED',
+              `Non-draft courses can only be cancelled at least ${COMPANY_DELETE_MIN_DAYS_BEFORE} days before start (${daysUntilStart} days remaining)`,
+            )
+          }
           throw new DaoError(
             409,
-            'DELETE_DEADLINE_PASSED',
-            `Non-draft courses can only be cancelled at least ${COMPANY_DELETE_MIN_DAYS_BEFORE} days before start (${daysUntilStart} days remaining)`,
+            'UPDATE_DEADLINE_PASSED',
+            'Kursänderungen innerhalb von 7 Tagen vor Kursstart erfordern einen Änderungsantrag.',
           )
         }
       }
 
+      const companyChanged = nextCompanyId !== existing.companyId
       const lecturerChanged = nextLecturerId !== existing.lecturerId
-      if (nextLecturerId && (lecturerChanged || nextStatus === 'assigned')) {
+      if (nextLecturerId && (lecturerChanged || companyChanged || nextStatus === 'assigned')) {
         validateAssignedLecturerInTx(tx, {
           companyId: nextCompanyId,
           lecturerId: nextLecturerId,
-          checkBlock: lecturerChanged,
+          checkBlock: Boolean(lecturerChanged || companyChanged),
           checkOverlap:
             nextStatus === 'assigned' && Boolean(lecturerChanged || input.sessions || input.status),
           sessions: schedule.sortedSessions,
@@ -753,6 +735,11 @@ export function updateCourse(
           firstStartDate: schedule.firstStartDate,
           lastEndDate: schedule.lastEndDate,
           totalDays: schedule.totalDays,
+          termsConfirmedAt: !nextLecturerId
+            ? null
+            : lecturerChanged
+              ? nowIso
+              : existing.termsConfirmedAt,
           reminderSentAt:
             lecturerChanged || (input.sessions && nextStatus === 'assigned')
               ? null

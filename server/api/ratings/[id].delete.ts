@@ -1,4 +1,4 @@
-import { deleteRating } from '../../dao/finance.dao'
+import { deleteRating } from '../../dao/ratings.dao'
 import { handleApiError, requireActor, requireRouteParam } from '../../utils/api'
 
 export default defineEventHandler(async (event) => {

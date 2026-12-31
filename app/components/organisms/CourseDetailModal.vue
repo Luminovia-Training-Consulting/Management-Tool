@@ -236,7 +236,7 @@ async function handleCancelByLecturer() {
   try {
     const updated = await $fetch<CourseItem>(`/api/courses/${props.course.id}/cancel`, {
       method: 'POST',
-      body: { reason: ui.cancelReason.valueOf().trim() },
+      body: { reason: ui.cancelReason.trim() },
     })
     toast.add({
       color: 'success',
@@ -831,6 +831,7 @@ async function handleSubmitCourseRating() {
           </UButton>
           <template v-if="canManageCourse">
             <UButton
+              v-if="!isUnder7DaysForCompany"
               color="primary"
               variant="soft"
               size="sm"

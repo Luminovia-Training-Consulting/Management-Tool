@@ -137,6 +137,7 @@ jobs:
           DEFAULT_ADMIN_EMAIL: ${{ secrets.DEFAULT_ADMIN_EMAIL }}
           DEFAULT_ADMIN_PASSWORD: ${{ secrets.DEFAULT_ADMIN_PASSWORD }}
           NUXT_APP_SECRET: ${{ secrets.NUXT_APP_SECRET }}
+          GITHUB_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           REMOTE_ENV_B64="$(
@@ -144,6 +145,7 @@ jobs:
               printf 'DEFAULT_ADMIN_EMAIL=%q\n' "$DEFAULT_ADMIN_EMAIL"
               printf 'DEFAULT_ADMIN_PASSWORD=%q\n' "$DEFAULT_ADMIN_PASSWORD"
               printf 'NUXT_APP_SECRET=%q\n' "$NUXT_APP_SECRET"
+              printf 'GITHUB_SHA=%q\n' "$GITHUB_SHA"
             } | base64 -w0
           )"
           ssh -o BatchMode=yes -o ConnectTimeout=20 "${VPS_USER}@${VPS_HOST}" "REMOTE_ENV_B64='${REMOTE_ENV_B64}' bash -s" << 'REMOTE_SCRIPT'
@@ -181,7 +183,11 @@ jobs:
 
           if [ -d /opt/luminovia/.git ]; then
             git -C /opt/luminovia fetch --prune origin main
-            git -C /opt/luminovia reset --hard origin/main
+            if [ -n "${GITHUB_SHA:-}" ] && git -C /opt/luminovia cat-file -e "${GITHUB_SHA}^{commit}" 2>/dev/null; then
+              git -C /opt/luminovia reset --hard "$GITHUB_SHA"
+            else
+              git -C /opt/luminovia reset --hard origin/main
+            fi
             git -C /opt/luminovia clean -fd -e data -e .env
           elif [ -d /opt/luminovia ]; then
             rm -rf /tmp/luminovia-repo-sync
@@ -195,27 +201,43 @@ jobs:
           mkdir -p /opt/luminovia/data/files
           chown -R 1000:1000 /opt/luminovia/data
 
-          EFFECTIVE_SECRET="$NUXT_APP_SECRET"
+          EFFECTIVE_SECRET="$(printf '%s' "${NUXT_APP_SECRET:-}" | tr -d '\r')"
+          SMTP_LINES=""
           if [ -f /opt/luminovia/.env ]; then
+            SMTP_LINES="$(grep -E '^SMTP_' /opt/luminovia/.env || true)"
             EXISTING_SECRET="$(grep -E '^NUXT_APP_SECRET=' /opt/luminovia/.env | head -n1 | cut -d= -f2- || true)"
+            EXISTING_SECRET="$(printf '%s' "$EXISTING_SECRET" | tr -d '\r')"
+            EXISTING_SECRET="${EXISTING_SECRET#\"}"
+            EXISTING_SECRET="${EXISTING_SECRET%\"}"
+            EXISTING_SECRET="${EXISTING_SECRET#\'}"
+            EXISTING_SECRET="${EXISTING_SECRET%\'}"
             if [ -n "$EXISTING_SECRET" ]; then
               EFFECTIVE_SECRET="$EXISTING_SECRET"
             fi
           fi
+          if [ "${#EFFECTIVE_SECRET}" -lt 32 ]; then
+            EFFECTIVE_SECRET="$(openssl rand -base64 32 | tr -d '\r\n')"
+          fi
+
+          BUILD_COMMIT="$(git -C /opt/luminovia rev-parse --short=6 HEAD)"
 
           umask 077
           {
             printf 'NUXT_APP_SECRET=%s\n' "$EFFECTIVE_SECRET"
+            printf 'BUILD_COMMIT=%s\n' "$BUILD_COMMIT"
             printf 'SITE_DOMAIN="cms.luminovia.org, portal.luminovia.org"\n'
             printf 'APP_URL=https://cms.luminovia.org\n'
             printf 'TZ=Europe/Berlin\n'
             printf 'DEFAULT_ADMIN_EMAIL=%s\n' "$DEFAULT_ADMIN_EMAIL"
             printf 'DEFAULT_ADMIN_PASSWORD=%s\n' "$DEFAULT_ADMIN_PASSWORD"
+            if [ -n "$SMTP_LINES" ]; then
+              printf '%s\n' "$SMTP_LINES"
+            fi
           } > /opt/luminovia/.env
           chmod 600 /opt/luminovia/.env
 
           cd /opt/luminovia
-          DOCKER_BUILDKIT=1 COMPOSE_DOCKER_CLI_BUILD=1 docker compose up -d --build --remove-orphans
+          BUILD_COMMIT="$BUILD_COMMIT" DOCKER_BUILDKIT=1 COMPOSE_DOCKER_CLI_BUILD=1 docker compose up -d --build --remove-orphans
 
           APP_OK=0
           for attempt in $(seq 1 18); do
@@ -240,45 +262,53 @@ jobs:
         env:
           DEFAULT_ADMIN_EMAIL: ${{ secrets.DEFAULT_ADMIN_EMAIL }}
           DEFAULT_ADMIN_PASSWORD: ${{ secrets.DEFAULT_ADMIN_PASSWORD }}
+          GITHUB_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
 
-          echo "Waiting for TLS certificate and health on https://cms.luminovia.org/api/health ..."
+          EXPECTED_VERSION="$(printf '%s' "$GITHUB_SHA" | cut -c1-6 | tr 'A-F' 'a-f')"
+          LOGIN_HEADERS="$(mktemp)"
+          trap 'rm -f "$LOGIN_HEADERS"' EXIT
+
+          echo "Waiting for TLS certificate and health on https://cms.luminovia.org/api/health (expected version: ${EXPECTED_VERSION}) ..."
           CMS_HEALTH=""
           for attempt in $(seq 1 24); do
             if CMS_HEALTH="$(curl -fsS --max-time 10 https://cms.luminovia.org/api/health 2>/dev/null)"; then
-              if printf '%s' "$CMS_HEALTH" | jq -e '.ok == true and .database.journalMode == "wal"' >/dev/null; then
+              if printf '%s' "$CMS_HEALTH" | jq -e --arg v "$EXPECTED_VERSION" '.ok == true and .database.journalMode == "wal" and .version == $v' >/dev/null; then
                 echo "cms.luminovia.org health OK (attempt ${attempt})"
                 break
               fi
             fi
             sleep 5
           done
-          printf '%s\n' "$CMS_HEALTH" | jq -e '.ok == true and .database.journalMode == "wal"' >/dev/null
+          printf '%s\n' "$CMS_HEALTH" | jq -e --arg v "$EXPECTED_VERSION" '.ok == true and .database.journalMode == "wal" and .version == $v' >/dev/null
 
           echo "Checking PWA manifest and Service Worker on https://cms.luminovia.org ..."
           curl -fsS --max-time 10 https://cms.luminovia.org/manifest.webmanifest | jq -e '.name and .display == "standalone" and (.icons | length >= 3)' >/dev/null
-          SW_BODY="$(curl -fsS --max-time 10 https://cms.luminovia.org/sw.js)"
-          printf '%s' "$SW_BODY" | grep -q "luminovia-pwa"
+          SW_RAW="$(curl -fsS --max-time 10 -i https://cms.luminovia.org/sw.js)"
+          SW_HEADERS="$(printf '%s' "$SW_RAW" | sed '/^\r\{0,1\}$/q')"
+          printf '%s\n' "$SW_HEADERS" | grep -qiE '^cache-control:.*no-cache'
+          printf '%s' "$SW_RAW" | grep -q "luminovia-pwa-${EXPECTED_VERSION}"
 
           echo "Checking https://portal.luminovia.org/api/health ..."
           PORTAL_HEALTH=""
           for attempt in $(seq 1 12); do
             if PORTAL_HEALTH="$(curl -fsS --max-time 10 https://portal.luminovia.org/api/health 2>/dev/null)"; then
-              if printf '%s' "$PORTAL_HEALTH" | jq -e '.ok == true' >/dev/null; then
+              if printf '%s' "$PORTAL_HEALTH" | jq -e --arg v "$EXPECTED_VERSION" '.ok == true and .version == $v' >/dev/null; then
                 echo "portal.luminovia.org health OK (attempt ${attempt})"
                 break
               fi
             fi
             sleep 5
           done
-          printf '%s\n' "$PORTAL_HEALTH" | jq -e '.ok == true' >/dev/null
+          printf '%s\n' "$PORTAL_HEALTH" | jq -e --arg v "$EXPECTED_VERSION" '.ok == true and .version == $v' >/dev/null
 
           echo "Verifying default admin login on https://cms.luminovia.org/api/auth/login ..."
           LOGIN_PAYLOAD="$(jq -n --arg email "$DEFAULT_ADMIN_EMAIL" --arg password "$DEFAULT_ADMIN_PASSWORD" '{email: $email, password: $password}')"
           LOGIN_RESP=""
           for attempt in $(seq 1 10); do
-            if LOGIN_RESP="$(curl -fsS --max-time 15 -X POST -H 'Content-Type: application/json' --data-binary "$LOGIN_PAYLOAD" https://cms.luminovia.org/api/auth/login 2>/dev/null)"; then
+            : > "$LOGIN_HEADERS"
+            if LOGIN_RESP="$(curl -fsS --max-time 15 -D "$LOGIN_HEADERS" -X POST -H 'Content-Type: application/json' --data-binary "$LOGIN_PAYLOAD" https://cms.luminovia.org/api/auth/login 2>/dev/null)"; then
               if printf '%s' "$LOGIN_RESP" | jq -e --arg email "$DEFAULT_ADMIN_EMAIL" '.user.role == "admin" and .user.email == ($email | ascii_downcase)' >/dev/null; then
                 echo "Default admin login verified successfully (attempt ${attempt})."
                 break
@@ -287,3 +317,12 @@ jobs:
             sleep 2
           done
           printf '%s\n' "$LOGIN_RESP" | jq -e --arg email "$DEFAULT_ADMIN_EMAIL" '.user.role == "admin" and .user.email == ($email | ascii_downcase)' >/dev/null
+          if ! grep -qiE '^set-cookie:.*nuxt-auth-session=' "$LOGIN_HEADERS"; then
+            echo "ERROR: Missing nuxt-auth-session Set-Cookie header on login response" >&2
+            exit 1
+          fi
+          if ! grep -qiE '^set-cookie:.*nuxt-auth-session=.*max-age=' "$LOGIN_HEADERS"; then
+            echo "ERROR: Missing Max-Age attribute on nuxt-auth-session cookie" >&2
+            exit 1
+          fi
+          echo "Session cookie attributes verified (nuxt-auth-session + Max-Age present)."

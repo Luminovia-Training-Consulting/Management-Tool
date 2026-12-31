@@ -8,7 +8,7 @@ import { nowUtcIso } from '../../shared/utils/dates'
 import { insertAuditLogInTx } from './audit.dao'
 import type { DbOrTx } from './audit.dao'
 
-export interface EnsureDefaultAdminInput {
+interface EnsureDefaultAdminInput {
   email: string
   name?: string
   passwordHash: string
@@ -24,7 +24,7 @@ function makeIcsToken(): string {
   return randomUUID().replaceAll('-', '') + randomUUID().replaceAll('-', '').slice(0, 8)
 }
 
-export const DEFAULT_WIKI_ARTICLES = defaultWikiBundle.data as ReadonlyArray<{
+const DEFAULT_WIKI_ARTICLES = defaultWikiBundle.data as ReadonlyArray<{
   id: string
   slug: string
   category: 'workflow' | 'lecturers' | 'companies' | 'billing' | 'import_export'

@@ -28,30 +28,13 @@ watch(
   },
 )
 
-const CYCLE_TONES: readonly LuminoviaTone[] = [
-  'blue',
-  'mint',
-  'lilac',
-  'sky',
-  'peach',
-  'yellow',
-  'pink',
-]
-
-function hashString(input: string): number {
-  let hash = 0
-  for (let i = 0; i < input.length; i += 1) {
-    hash = (hash * 31 + input.charCodeAt(i)) >>> 0
-  }
-  return hash
-}
+const showImage = computed(() => Boolean(props.avatarFileId && !imgFailed.value))
 
 const resolvedTone = computed<LuminoviaTone>(() => {
   if (props.tone && LUMINOVIA_TONES.includes(props.tone)) {
     return props.tone
   }
-  const seed = props.code ?? props.name ?? 'luminovia'
-  return CYCLE_TONES[hashString(seed) % CYCLE_TONES.length] ?? 'blue'
+  return 'slate'
 })
 
 const initials = computed(() => {
@@ -86,10 +69,10 @@ const sizeClasses = computed(() => {
   <span
     :class="[`tone-${resolvedTone}`, sizeClasses.box]"
     class="lum-orb font-display inline-grid shrink-0 place-items-center overflow-hidden rounded-full font-bold tracking-tight ring-2 ring-[var(--lum-surface)]"
-    aria-hidden="true"
+    :aria-hidden="showImage ? undefined : 'true'"
   >
     <img
-      v-if="avatarFileId && !imgFailed"
+      v-if="showImage && avatarFileId"
       :src="`/api/files/${encodeURIComponent(avatarFileId)}?inline=1`"
       :alt="name || code || 'Avatar'"
       class="size-full object-cover"

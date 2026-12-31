@@ -5,10 +5,91 @@ import type { ZodType } from 'zod'
 import { isManagementRole } from '../../shared/schemas/common'
 import { DaoError } from '../dao/audit.dao'
 import type { SessionActor } from '../dao/audit.dao'
+import { verifySessionUser } from '../dao/users.dao'
+import type { VerifiedSessionUser } from '../dao/users.dao'
 import {
   ensurePathInsideDir as assertPathInsideBaseDir,
   ensureFilesDir as getStorageSafeFilesDir,
 } from './file-storage'
+
+export const SLIDING_SESSION_REFRESH_MS = 60 * 60 * 1000
+export const PERSISTENT_SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30
+export const SHORT_SESSION_MAX_AGE_SECONDS = 60 * 60 * 12
+
+export interface SessionStateLike {
+  user?: {
+    id: string
+    email: string
+    name: string
+    role: string
+    companyId: string | null
+    isLecturer?: boolean
+    canBookCourses?: boolean
+    bio?: string
+    avatarFileId?: string | null
+    sessionVersion: number
+  }
+  loggedInAt?: string
+  refreshedAt?: string
+  rememberMe?: boolean
+}
+
+export function sessionConfigFor(rememberMe: boolean): { maxAge: number } {
+  return {
+    maxAge: rememberMe ? PERSISTENT_SESSION_MAX_AGE_SECONDS : SHORT_SESSION_MAX_AGE_SECONDS,
+  }
+}
+
+export function buildSessionUserPayload(verified: VerifiedSessionUser) {
+  return {
+    id: verified.id,
+    email: verified.email,
+    name: verified.name,
+    role: verified.role,
+    companyId: verified.companyId ?? null,
+    isLecturer: Boolean(verified.role === 'lecturer' || verified.isLecturer),
+    canBookCourses: Boolean(verified.canBookCourses),
+    bio: verified.bio,
+    avatarFileId: verified.avatarFileId,
+    sessionVersion: verified.sessionVersion,
+  }
+}
+
+export function shouldResealSession(
+  session: SessionStateLike,
+  verified: VerifiedSessionUser,
+): boolean {
+  const user = session.user
+  const fresh = buildSessionUserPayload(verified)
+
+  if (!user) {
+    return true
+  }
+
+  const claimsChanged =
+    user.email !== fresh.email ||
+    user.name !== fresh.name ||
+    user.role !== fresh.role ||
+    (user.companyId ?? null) !== fresh.companyId ||
+    Boolean(user.isLecturer) !== fresh.isLecturer ||
+    Boolean(user.canBookCourses) !== fresh.canBookCourses ||
+    user.bio !== fresh.bio ||
+    (user.avatarFileId ?? null) !== (fresh.avatarFileId ?? null) ||
+    user.sessionVersion !== fresh.sessionVersion
+
+  if (claimsChanged) {
+    return true
+  }
+
+  if (session.rememberMe !== false) {
+    const timestamp = Date.parse(String(session.refreshedAt || session.loggedInAt || ''))
+    if (!Number.isFinite(timestamp) || Date.now() - timestamp > SLIDING_SESSION_REFRESH_MS) {
+      return true
+    }
+  }
+
+  return false
+}
 
 export function toHttpStatusMessage(raw: string, fallback = 'Request Error'): string {
   const ascii = raw
@@ -40,14 +121,43 @@ export async function requireActor(event: H3Event): Promise<SessionActor> {
     })
   }
 
+  const verified = verifySessionUser(user.id, user.sessionVersion)
+  if (!verified) {
+    await clearUserSession(event)
+    throw createError({
+      statusCode: 401,
+      statusMessage: 'Authentication required',
+      message: 'Authentication required',
+    })
+  }
+
+  const sessionState = session as SessionStateLike
+  const rememberMe = sessionState.rememberMe !== false
+  const freshUser = buildSessionUserPayload(verified)
+
+  if (shouldResealSession(sessionState, verified)) {
+    const nowIso = new Date().toISOString()
+    // refreshedAt/rememberMe extend UserSession beyond the base #auth-utils declaration.
+    await setUserSession(
+      event,
+      {
+        user: freshUser,
+        loggedInAt: sessionState.loggedInAt || nowIso,
+        refreshedAt: nowIso,
+        rememberMe,
+      } as Parameters<typeof setUserSession>[1],
+      sessionConfigFor(rememberMe),
+    )
+  }
+
   return {
-    id: user.id,
-    email: user.email,
-    name: user.name,
-    role: user.role,
-    companyId: user.companyId ?? null,
-    isLecturer: Boolean(user.role === 'lecturer' || user.isLecturer),
-    canBookCourses: Boolean(user.canBookCourses),
+    id: verified.id,
+    email: verified.email,
+    name: verified.name,
+    role: verified.role,
+    companyId: verified.companyId ?? null,
+    isLecturer: Boolean(verified.role === 'lecturer' || verified.isLecturer),
+    canBookCourses: Boolean(verified.canBookCourses),
   }
 }
 

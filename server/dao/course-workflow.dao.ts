@@ -36,12 +36,8 @@ import {
   insertAuditLogInTx,
 } from './audit.dao'
 import type { DbOrTx, SessionActor } from './audit.dao'
-import {
-  hasLecturerOverlapInTx,
-  isLecturerBlockedInTx,
-  loadCourseDtoInTx,
-  resolveCourseLecturerFeeInTx,
-} from './courses.dao'
+import { resolveCourseLecturerFeeInTx } from './course-rules.dao'
+import { hasLecturerOverlapInTx, isLecturerBlockedInTx, loadCourseDtoInTx } from './courses.dao'
 import type { CourseDto } from './courses.dao'
 
 export interface ComputedSchedule {
@@ -576,11 +572,7 @@ export function rejectLecturerFromCourse(
         .from(users)
         .where(eq(users.id, rejectedLecturerId))
         .get()
-      const company = tx
-        .select({ name: companies.name })
-        .from(companies)
-        .where(eq(companies.id, course.companyId))
-        .get()
+      const company = tx.select().from(companies).where(eq(companies.id, course.companyId)).get()
       const nowIso = nowUtcIso()
       const reason = input.reason.trim()
       tx.update(courses)
@@ -628,12 +620,7 @@ export function rejectLecturerFromCourse(
         })
       }
 
-      const companyFull = tx
-        .select()
-        .from(companies)
-        .where(eq(companies.id, course.companyId))
-        .get()
-      if (companyFull) {
+      if (company) {
         const sessionRows = tx
           .select({
             startDate: courseSessions.startDate,
@@ -647,7 +634,7 @@ export function rejectLecturerFromCourse(
         notifyAvailableLecturersInTx(
           tx,
           { ...course, status: 'published', lecturerId: null },
-          companyFull,
+          company,
           sessionRows,
           nowIso,
           rejectedLecturerId,

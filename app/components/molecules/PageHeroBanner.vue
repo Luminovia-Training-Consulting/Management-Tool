@@ -11,32 +11,21 @@ const props = withDefaults(
   {
     eyebrow: undefined,
     subtitle: undefined,
-    tone: 'blue',
+    tone: 'slate',
   },
 )
 
 const safeTone = computed<LuminoviaTone>(() =>
-  LUMINOVIA_TONES.includes(props.tone) ? props.tone : 'blue',
+  LUMINOVIA_TONES.includes(props.tone) ? props.tone : 'slate',
 )
 </script>
 
 <template>
   <section
     :class="`tone-${safeTone}`"
-    class="surface-hero relative flex flex-col gap-5 overflow-hidden rounded-3xl p-6 sm:flex-row sm:items-center sm:justify-between sm:p-8"
+    class="surface-hero relative flex flex-col gap-5 overflow-hidden p-6 sm:flex-row sm:items-center sm:justify-between sm:p-7"
   >
-    <span
-      class="pointer-events-none absolute -top-16 -right-12 size-56 rounded-full opacity-22 blur-3xl"
-      style="background: var(--tone)"
-      aria-hidden="true"
-    />
-    <span
-      class="pointer-events-none absolute -bottom-20 left-1/3 size-44 rounded-full opacity-10 blur-3xl"
-      style="background: color-mix(in oklab, var(--tone, var(--lum-primary)) 50%, var(--lum-brand))"
-      aria-hidden="true"
-    />
-
-    <div class="relative min-w-0 space-y-2.5">
+    <div class="relative min-w-0 space-y-2">
       <span
         v-if="eyebrow"
         class="lum-pill-tone inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold tracking-wider uppercase"

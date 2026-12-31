@@ -1,10 +1,12 @@
 import { updateUserByAdmin } from '../../dao/users.dao'
 import { updateAdminUserSchema } from '../../../shared/schemas/auth'
 import {
+  buildSessionUserPayload,
   handleApiError,
   parseWithSchema,
   requireManagementActor,
   requireRouteParam,
+  sessionConfigFor,
 } from '../../utils/api'
 
 export default defineEventHandler(async (event) => {
@@ -16,7 +18,23 @@ export default defineEventHandler(async (event) => {
     const passwordHash = input.password
       ? await Bun.password.hash(input.password, { algorithm: 'argon2id' })
       : undefined
-    return updateUserByAdmin(actor, id, input, passwordHash)
+    const updated = updateUserByAdmin(actor, id, input, passwordHash)
+    if (id === actor.id) {
+      const currentSession = await getUserSession(event)
+      const rememberMe = currentSession.rememberMe !== false
+      const nowIso = new Date().toISOString()
+      await setUserSession(
+        event,
+        {
+          user: buildSessionUserPayload(updated),
+          loggedInAt: currentSession.loggedInAt ?? nowIso,
+          refreshedAt: nowIso,
+          rememberMe,
+        },
+        sessionConfigFor(rememberMe),
+      )
+    }
+    return updated
   } catch (error) {
     handleApiError(error)
   }

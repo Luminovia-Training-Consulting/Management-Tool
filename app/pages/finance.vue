@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { euroToCentsSchema, type LuminoviaTone } from '#shared/schemas/common'
+import { euroToCentsSchema } from '#shared/schemas/common'
 import { formatEuroCents } from '#shared/utils/money'
 import type { CourseItem } from '~/components/organisms/CourseCardGrid.vue'
 import type {
@@ -88,7 +88,12 @@ const displayedInvoices = computed(() =>
 
 const invoicedCourseIds = computed(
   () =>
-    new Set(invoices.value.map((inv) => inv.courseId).filter((id): id is string => Boolean(id))),
+    new Set(
+      invoices.value
+        .filter((inv) => inv.status !== 'rejected')
+        .map((inv) => inv.courseId)
+        .filter((id): id is string => Boolean(id)),
+    ),
 )
 
 const eligibleCourses = computed(() =>
@@ -400,9 +405,6 @@ const adminPerLecturer = computed<FinanceChartAdminPerLecturer[]>(() =>
 const companyPerLecturer = computed<CompanyPerLecturer[]>(() =>
   isCompany.value ? ((summary.value?.perLecturer ?? []) as CompanyPerLecturer[]) : [],
 )
-const LECTURER_TONES: readonly LuminoviaTone[] = ['blue', 'mint', 'lilac', 'sky', 'peach', 'yellow']
-const lecturerTone = (index: number): LuminoviaTone =>
-  LECTURER_TONES[index % LECTURER_TONES.length] ?? 'blue'
 const profitSharePercent = (row: FinanceChartAdminPerCompany): number =>
   !row.totalSpendCents || row.totalSpendCents <= 0
     ? 0
@@ -527,22 +529,16 @@ const profitSharePercent = (row: FinanceChartAdminPerCompany): number =>
         class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3"
       >
         <article
-          v-for="(row, idx) in adminPerLecturer"
+          v-for="row in adminPerLecturer"
           :key="row.lecturerId"
-          :class="`tone-${lecturerTone(idx)}`"
-          class="surface-bento surface-bento-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
+          class="tone-slate surface-bento surface-bento-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
         >
-          <span
-            class="pointer-events-none absolute -top-10 -right-10 size-32 rounded-full opacity-18 blur-2xl"
-            style="background: var(--tone)"
-            aria-hidden="true"
-          />
           <div class="relative space-y-3">
             <div class="flex items-start gap-3">
               <ToneAvatarOrb
                 :name="row.lecturerName"
                 :avatar-file-id="row.lecturerAvatarFileId ?? null"
-                :tone="lecturerTone(idx)"
+                tone="blue"
                 size="lg"
               />
               <div class="min-w-0 flex-1">
@@ -562,7 +558,7 @@ const profitSharePercent = (row: FinanceChartAdminPerCompany): number =>
                 <span class="font-semibold text-[var(--lum-muted)]">{{
                   t('finance.utilization')
                 }}</span>
-                <span class="font-mono-num font-bold text-[var(--tone)]"
+                <span class="font-mono-num font-bold text-[var(--lum-primary)]"
                   >{{ row.utilizationPercent.toFixed(1) }}%</span
                 >
               </div>
@@ -579,7 +575,7 @@ const profitSharePercent = (row: FinanceChartAdminPerCompany): number =>
                   :style="{
                     width: `${Math.min(100, Math.max(0, row.utilizationPercent))}%`,
                     background:
-                      'linear-gradient(90deg, var(--tone), color-mix(in oklab, var(--tone) 68%, var(--lum-primary)))',
+                      'linear-gradient(90deg, var(--lum-primary), color-mix(in oklab, var(--lum-primary) 68%, var(--tone)))',
                   }"
                 />
               </div>
@@ -639,14 +635,8 @@ const profitSharePercent = (row: FinanceChartAdminPerCompany): number =>
         <article
           v-for="row in summary?.perCompany ?? []"
           :key="row.companyId"
-          :class="`tone-${row.labelTone}`"
-          class="surface-tile surface-tile-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
+          class="tone-slate surface-tile surface-tile-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
         >
-          <span
-            class="pointer-events-none absolute -top-10 -right-10 size-32 rounded-full opacity-20 blur-2xl"
-            style="background: var(--tone)"
-            aria-hidden="true"
-          />
           <div class="relative flex items-start justify-between gap-3">
             <div class="flex min-w-0 items-center gap-3">
               <ToneAvatarOrb
@@ -708,7 +698,7 @@ const profitSharePercent = (row: FinanceChartAdminPerCompany): number =>
                 class="h-full rounded-full transition-all duration-300"
                 :style="{
                   width: `${profitSharePercent(row)}%`,
-                  background: 'linear-gradient(90deg, var(--tone), var(--lum-success))',
+                  background: 'linear-gradient(90deg, var(--lum-primary), var(--lum-success))',
                 }"
               />
             </div>
@@ -728,21 +718,15 @@ const profitSharePercent = (row: FinanceChartAdminPerCompany): number =>
         class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3"
       >
         <article
-          v-for="(row, idx) in companyPerLecturer"
+          v-for="row in companyPerLecturer"
           :key="row.lecturerId"
-          :class="`tone-${lecturerTone(idx)}`"
-          class="surface-bento surface-bento-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
+          class="tone-slate surface-bento surface-bento-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
         >
-          <span
-            class="pointer-events-none absolute -top-10 -right-10 size-32 rounded-full opacity-18 blur-2xl"
-            style="background: var(--tone)"
-            aria-hidden="true"
-          />
           <div class="relative flex items-start gap-3">
             <ToneAvatarOrb
               :name="row.lecturerName"
               :avatar-file-id="row.lecturerAvatarFileId ?? null"
-              :tone="lecturerTone(idx)"
+              tone="blue"
               size="lg"
             />
             <div class="min-w-0 flex-1 space-y-1.5">
