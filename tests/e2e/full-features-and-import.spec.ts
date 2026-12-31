@@ -24,10 +24,12 @@ async function signIn(page: Page, email: string, password = DEMO_PASSWORD) {
 }
 
 async function signOut(page: Page) {
+  const trigger = page.getByTestId('profile-menu-trigger')
   const logoutBtn = page.getByRole('button', { name: /^(Abmelden|Sign out)$/ })
-  if (!(await logoutBtn.isVisible())) {
-    await page.getByTestId('profile-menu-trigger').click()
+  if ((await trigger.getAttribute('aria-expanded')) !== 'true') {
+    await trigger.click()
   }
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true')
   await expect(logoutBtn).toBeVisible()
   await logoutBtn.click()
   await expect(page).toHaveURL(/\/login$/)
@@ -338,14 +340,13 @@ test('full feature coverage across OpenAPI, wizard, templates, ZIP/JSON import, 
     await expect(page.locator('html')).toHaveAttribute('lang', 'en')
     await expect(page.getByText('Quickstart: Universal JSON Import')).toBeVisible()
 
-    const deutschBtn = page.getByRole('button', { name: 'Deutsch' })
-    if (!(await deutschBtn.isVisible())) {
-      await page.getByTestId('profile-menu-trigger').click()
+    const profileTrigger = page.getByTestId('profile-menu-trigger')
+    if ((await profileTrigger.getAttribute('aria-expanded')) !== 'true') {
+      await profileTrigger.click()
     }
-    await deutschBtn.click()
+    await page.getByRole('button', { name: 'Deutsch' }).click()
     await expect(page.locator('html')).toHaveAttribute('lang', 'de')
     await expect(page.getByText('Schnellstart: Universeller JSON-Import')).toBeVisible()
-    await page.keyboard.press('Escape')
 
     await signOut(page)
   })

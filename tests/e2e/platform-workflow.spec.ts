@@ -14,10 +14,12 @@ async function signIn(page: Page, email: string, password = DEMO_PASSWORD) {
 }
 
 async function signOut(page: Page) {
+  const trigger = page.getByTestId('profile-menu-trigger')
   const logoutBtn = page.getByRole('button', { name: /^(Abmelden|Sign out)$/ })
-  if (!(await logoutBtn.isVisible())) {
-    await page.getByTestId('profile-menu-trigger').click()
+  if ((await trigger.getAttribute('aria-expanded')) !== 'true') {
+    await trigger.click()
   }
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true')
   await expect(logoutBtn).toBeVisible()
   await logoutBtn.click()
   await expect(page).toHaveURL(/\/login$/)
