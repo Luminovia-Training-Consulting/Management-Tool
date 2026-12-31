@@ -17,11 +17,11 @@ flowchart LR
   end
 
   subgraph Server["Nitro Server (Bun Preset · Port 3000)"]
-    API["server/api/* (85 Endpunkte inkl. /api/health)\nZod Validation · RBAC · Session · /api/openapi.json"]
+    API["server/api/* (89 Endpunkte inkl. /api/health)\nZod Validation · RBAC · Session · /api/openapi.json"]
     Auth["nuxt-auth-utils v0.6\n(NUXT_APP_SECRET + sessionVersion)"]
     Scheduler["30s Scheduler & Cron Task\njobs:flush (* * * * *)"]
     DAO["server/dao/*.dao.ts\nStrict Boundary · 3-Role Stripping\nSynchronous IMMEDIATE Tx"]
-    Migrate["server/plugins/01.bootstrap.ts\nDeclarative Drizzle Schema Sync (16 Tabellen)"]
+    Migrate["server/plugins/01.bootstrap.ts\nDeclarative Drizzle Schema Sync (17 Tabellen)"]
   end
 
   subgraph Volume["Persistent Volume (/data)"]
@@ -65,6 +65,7 @@ erDiagram
   USERS ||--o{ RATINGS : "receives / writes"
   USERS ||--o{ SUPPORT_TICKETS : "opens"
   USERS ||--o{ SUPPORT_MESSAGES : "replies"
+  USERS ||--o{ NOTIFICATIONS : "receives"
 
   COURSE_TEMPLATES ||--o{ COURSES : "instantiates"
   COURSES ||--o{ COURSE_SESSIONS : "scheduled sessions"
@@ -228,6 +229,18 @@ erDiagram
     text value_json "SMTP & onboarding defaults"
     text updated_at "UTC ISO-8601"
   }
+
+  NOTIFICATIONS {
+    text id PK
+    text user_id FK
+    text category "tender | course | finance | rating | support | system"
+    text title
+    text body
+    text link
+    int is_read "0 | 1"
+    text read_at "UTC ISO-8601"
+    text created_at "UTC ISO-8601"
+  }
 ```
 
 ---
@@ -278,9 +291,9 @@ Benutzer-HTTP-Mutationen senden niemals direkt per SMTP. Stattdessen wird innerh
 - **Backups:** VM-Backups und Snapshots erfolgen direkt über **Hostinger** (kein separates Backup-Skript im Repository).
 - **CMS-CLI:** [`scripts/cms.ts`](../scripts/cms.ts) (`bun run cms`) steuert Health, Stats, Benutzer/Einladungen, Kurse, SMTP, Import/Export und Dataset-Reset im lokalen DAO-Modus oder remote via `--url` (`--json` für Automationen).
 
-### 6. OpenAPI-Spezifikation & API-Übersicht (85 Endpunkte)
+### 6. OpenAPI-Spezifikation & API-Übersicht (89 Endpunkte)
 
-- **Umfang:** `server/api/` stellt insgesamt **85 HTTP-Endpunkte** bereit (inkl. `GET /api/health`, `GET /api/openapi.json` und `GET /api/settings/defaults`).
+- **Umfang:** `server/api/` stellt insgesamt **89 HTTP-Endpunkte** bereit (inkl. `GET /api/health`, `GET /api/openapi.json` und `GET /api/settings/defaults`).
 - **Maschinenlesbare OpenAPI-Spezifikation:** `GET /api/openapi.json` wird dynamisch als OpenAPI `3.1.0` aus [`server/utils/openapi.ts`](../server/utils/openapi.ts) und [`server/utils/openapi-schemas.ts`](../server/utils/openapi-schemas.ts) ausgeliefert (Schemas, Routen, `sessionCookie`-Security-Scheme und Tag-Gruppen).
 - **Universeller Roundtrip-Import:** `POST /api/import/entity` erlaubt den direkten JSON-Envelope-Import (`luminovia.v1`) für `courses`, `templates`, `companies`, `invoices`, `ratings`, `tickets`, `wiki`, `logs` und `bundle`.
 - **Vollständige Referenz:** Alle Routen, Rollenregeln, Payloads und `DaoError`-Codes sind in [api.md](./api.md) dokumentiert.

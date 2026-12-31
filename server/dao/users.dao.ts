@@ -10,6 +10,7 @@ import {
   files,
   invoices,
   lecturerProfiles,
+  notifications,
   ratings,
   supportMessages,
   supportTickets,
@@ -708,6 +709,7 @@ export function deleteUserCascading(
         .run()
 
       tx.delete(files).where(eq(files.ownerUserId, userId)).run()
+      tx.delete(notifications).where(eq(notifications.userId, userId)).run()
       tx.delete(lecturerProfiles).where(eq(lecturerProfiles.userId, userId)).run()
       tx.delete(users).where(eq(users.id, userId)).run()
 

@@ -265,6 +265,7 @@ export function resetPlatformDataset(
         .map((r) => r.storedName)
 
       const clearOrder = [
+        s.notifications,
         s.supportMessages,
         s.supportTickets,
         s.ratings,

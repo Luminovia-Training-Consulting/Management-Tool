@@ -845,6 +845,45 @@ export function buildOpenApiSpec(): JsonObj {
           errs: [401, 403, 404],
         }),
       },
+      '/api/notifications': {
+        get: op('Notifications', 'List in-app notifications for the current user', {
+          params: [
+            q('unreadOnly', E(['true', 'false', '1', '0'])),
+            q('category', E(oa.NOTIFICATION_CATEGORIES)),
+            q('limit', intRange(1, 100)),
+          ],
+          ok: ok200(
+            'Notification list and unread count',
+            obj({ items: arrOf('NotificationDto'), unreadCount: I }),
+          ),
+          errs: [400, 401],
+        }),
+      },
+      '/api/notifications/read-all': {
+        post: op('Notifications', 'Mark all notifications as read for the current user', {
+          ok: ok200('Update summary', obj({ updated: I })),
+          errs: [401],
+        }),
+      },
+      '/api/notifications/{id}': {
+        patch: op('Notifications', 'Toggle read/unread state of a notification', {
+          params: [ID_PARAM],
+          req: body({ isRead: B }),
+          ok: ok200('Updated notification', ref('NotificationDto')),
+          errs: [400, 401, 404],
+        }),
+        delete: op(
+          'Notifications',
+          'Delete a single notification or clear all read notifications (id=clear-read)',
+          {
+            params: [ID_PARAM],
+            ok: ok200('Deletion summary', {
+              oneOf: [obj({ deleted: B, id: S }), obj({ deleted: I })],
+            }),
+            errs: [401, 404],
+          },
+        ),
+      },
     },
   }
 }

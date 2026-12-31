@@ -10,6 +10,7 @@ import {
   courseTemplates,
   files,
   invoices,
+  notifications,
   ratings,
   supportMessages,
   supportTickets,
@@ -522,6 +523,7 @@ export function deleteCompanyCascading(
           .set({ createdByUserId: null })
           .where(inArray(courseTemplates.createdByUserId, companyUserIds))
           .run()
+        tx.delete(notifications).where(inArray(notifications.userId, companyUserIds)).run()
         tx.delete(users).where(inArray(users.id, companyUserIds)).run()
       }
 

@@ -248,6 +248,8 @@ onBeforeUnmount(() => {
         :aria-label="colorModeAriaLabel"
       />
 
+      <NotificationBellSlideover v-if="user" />
+
       <UButton
         v-if="canInstall"
         color="primary"

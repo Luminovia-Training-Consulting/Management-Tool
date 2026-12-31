@@ -15,6 +15,7 @@ import {
   IMPORT_TARGET_MODES,
   UNIVERSAL_IMPORT_ENTITIES,
 } from '../../shared/schemas/import-export'
+import { NOTIFICATION_CATEGORIES } from '../../shared/schemas/notifications'
 import {
   TICKET_CATEGORIES,
   TICKET_PRIORITIES,
@@ -33,6 +34,7 @@ export {
   IMPORT_TARGET_MODES,
   INVOICE_STATUSES,
   LUMINOVIA_TONES,
+  NOTIFICATION_CATEGORIES,
   PAYOUT_MODES,
   TICKET_CATEGORIES,
   TICKET_PRIORITIES,
@@ -164,6 +166,10 @@ export const OPENAPI_TAGS = [
   },
   { name: 'Support', description: 'Support tickets, threaded messages, and moderation' },
   { name: 'Wiki', description: 'Bilingual knowledge base articles (DE/EN)' },
+  {
+    name: 'Notifications',
+    description: 'In-app notification bell mirrored from email outbox and tender alerts',
+  },
   { name: 'Import / Export', description: 'luminovia.v1 JSON and ZIP import/export endpoints' },
   {
     name: 'Admin',
@@ -432,6 +438,21 @@ export const OPENAPI_SCHEMAS: Record<string, JsonObj> = {
       sortOrder: { type: 'integer' },
       updatedAt: { type: 'string', format: 'date-time' },
     },
+  },
+  NotificationDto: {
+    type: 'object',
+    properties: {
+      id: { type: 'string' },
+      userId: { type: 'string' },
+      category: { type: 'string', enum: [...NOTIFICATION_CATEGORIES] },
+      title: { type: 'string' },
+      body: { type: 'string' },
+      link: { type: 'string' },
+      isRead: { type: 'boolean' },
+      readAt: { type: ['string', 'null'], format: 'date-time' },
+      createdAt: { type: 'string', format: 'date-time' },
+    },
+    required: ['id', 'userId', 'category', 'title', 'body', 'link', 'isRead', 'createdAt'],
   },
   UniversalImportEnvelope: {
     type: 'object',

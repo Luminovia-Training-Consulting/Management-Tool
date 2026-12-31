@@ -119,6 +119,20 @@ test('admin settings save, dataset reset confirmation guard, and RAM invite onbo
   await page.getByRole('button', { name: 'Anmelden', exact: true }).click()
   await expect(page).toHaveURL(/\/$/)
 
+  // Verify Topbar Notification Bell opens, renders controls, and can mark notifications read
+  const bellButton = page.getByRole('button', { name: 'Benachrichtigungen' })
+  await expect(bellButton).toBeVisible()
+  await bellButton.click()
+  const bellDialog = page.getByRole('dialog')
+  await expect(bellDialog).toBeVisible()
+  await expect(bellDialog.getByText('Benachrichtigungen')).toBeVisible()
+  const markAllBtn = bellDialog.getByRole('button', { name: /Alle als gelesen markieren/i })
+  if ((await markAllBtn.count()) > 0 && (await markAllBtn.isEnabled())) {
+    await markAllBtn.click()
+  }
+  await page.keyboard.press('Escape')
+  await expect(bellDialog).toBeHidden()
+
   // Open /settings and save SMTP & onboarding defaults
   await page.goto('/settings')
   await expect(page).toHaveURL(/\/settings$/)

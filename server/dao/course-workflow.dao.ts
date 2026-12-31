@@ -83,6 +83,7 @@ export function notifyAvailableLecturersInTx(
   company: CompanyRow,
   sessions: SessionDateRange[],
   nowIso: string,
+  excludeLecturerId?: string,
 ): void {
   const activeLecturers = tx
     .select({ id: users.id, email: users.email })
@@ -100,7 +101,9 @@ export function notifyAvailableLecturersInTx(
   const eligibleEmails = activeLecturers
     .filter(
       (lec) =>
-        !blockedIds.has(lec.id) && !hasLecturerOverlapInTx(tx, lec.id, sessions, course.id).overlap,
+        lec.id !== excludeLecturerId &&
+        !blockedIds.has(lec.id) &&
+        !hasLecturerOverlapInTx(tx, lec.id, sessions, course.id).overlap,
     )
     .map((lec) => lec.email)
   if (eligibleEmails.length === 0) return
@@ -111,6 +114,7 @@ export function notifyAvailableLecturersInTx(
     `Ein neuer Kurs wurde im Job Board veröffentlicht:\n\nKurs: ${course.title} (${course.courseCode})\nUnternehmen: ${company.name}\nZeitraum: ${course.firstStartDate} bis ${course.lastEndDate} (${course.totalDays} Tage)\n\nSie können diesen Kurs direkt im Portal übernehmen, da aktuell keine Terminüberschneidung vorliegt.`,
     undefined,
     nowIso,
+    { category: 'tender', link: '/board' },
   )
 }
 
@@ -277,6 +281,27 @@ export function cancelCourseByLecturer(
         `Dozent ${actor.name} (${actor.email}) hat den Kurs "${course.title}" (${course.courseCode}) abgesagt.\nGrund: ${reason.trim() || 'Nicht angegeben'}\nDer Kurs wurde automatisch wieder im Job Board veröffentlicht.`,
         nowIso,
       )
+      const companyRow = tx.select().from(companies).where(eq(companies.id, course.companyId)).get()
+      if (companyRow) {
+        const sessionRows = tx
+          .select({
+            startDate: courseSessions.startDate,
+            endDate: courseSessions.endDate,
+            startTime: courseSessions.startTime,
+            endTime: courseSessions.endTime,
+          })
+          .from(courseSessions)
+          .where(eq(courseSessions.courseId, course.id))
+          .all()
+        notifyAvailableLecturersInTx(
+          tx,
+          { ...course, status: 'published', lecturerId: null },
+          companyRow,
+          sessionRows,
+          nowIso,
+          actor.id,
+        )
+      }
       insertAuditLogInTx(tx, {
         actor,
         action: 'course.cancelled_by_lecturer',
@@ -431,6 +456,32 @@ export function rejectLecturerFromCourse(
           text: `Ihre Zuweisung für den Kurs "${course.title}" (${course.courseCode}) wurde aufgehoben.${reason ? `\nBegründung: ${reason}` : ''}`,
           nowIso,
         })
+      }
+
+      const companyFull = tx
+        .select()
+        .from(companies)
+        .where(eq(companies.id, course.companyId))
+        .get()
+      if (companyFull) {
+        const sessionRows = tx
+          .select({
+            startDate: courseSessions.startDate,
+            endDate: courseSessions.endDate,
+            startTime: courseSessions.startTime,
+            endTime: courseSessions.endTime,
+          })
+          .from(courseSessions)
+          .where(eq(courseSessions.courseId, course.id))
+          .all()
+        notifyAvailableLecturersInTx(
+          tx,
+          { ...course, status: 'published', lecturerId: null },
+          companyFull,
+          sessionRows,
+          nowIso,
+          rejectedLecturerId,
+        )
       }
 
       insertAuditLogInTx(tx, {

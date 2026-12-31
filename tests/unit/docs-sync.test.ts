@@ -85,8 +85,8 @@ describe('Documentation integrity and codebase parity', () => {
     const tableCount = (schemaSource.match(/sqliteTable\s*\(/g) ?? []).length
     const routeCount = collectRouteFiles('server/api').length
 
-    expect(tableCount).toBe(16)
-    expect(routeCount).toBeGreaterThanOrEqual(85)
+    expect(tableCount).toBe(17)
+    expect(routeCount).toBeGreaterThanOrEqual(89)
 
     const agents = readFileSync('AGENTS.md', 'utf8')
     expect(agents).toContain(`\`${tableCount}\``)

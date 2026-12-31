@@ -377,6 +377,30 @@ export const systemSettings = sqliteTable('system_settings', {
   updatedAt: text('updated_at').notNull(),
 })
 
+export const notifications = sqliteTable(
+  'notifications',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    category: text('category', {
+      enum: ['tender', 'course', 'finance', 'rating', 'support', 'system'],
+    })
+      .notNull()
+      .default('system'),
+    title: text('title').notNull(),
+    body: text('body').notNull(),
+    link: text('link').notNull().default('/'),
+    isRead: integer('is_read', { mode: 'boolean' }).notNull().default(false),
+    readAt: text('read_at'),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    index('notifications_user_read_created_idx').on(table.userId, table.isRead, table.createdAt),
+  ],
+)
+
 export const companiesRelations = relations(companies, ({ many }) => ({
   users: many(users),
   templates: many(courseTemplates),
@@ -406,6 +430,7 @@ export const usersRelations = relations(users, ({ one, many }) => ({
   authoredRatings: many(ratings, { relationName: 'ratingAuthor' }),
   supportTickets: many(supportTickets),
   supportMessages: many(supportMessages),
+  notifications: many(notifications),
 }))
 
 export const lecturerProfilesRelations = relations(lecturerProfiles, ({ one }) => ({
@@ -549,6 +574,13 @@ export const supportMessagesRelations = relations(supportMessages, ({ one }) => 
   }),
 }))
 
+export const notificationsRelations = relations(notifications, ({ one }) => ({
+  user: one(users, {
+    fields: [notifications.userId],
+    references: [users.id],
+  }),
+}))
+
 export type CompanyRow = typeof companies.$inferSelect
 export type NewCompanyRow = typeof companies.$inferInsert
 export type UserRow = typeof users.$inferSelect
@@ -568,3 +600,4 @@ export type AuditLogRow = typeof auditLogs.$inferSelect
 export type JobRow = typeof jobs.$inferSelect
 export type NewJobRow = typeof jobs.$inferInsert
 export type SystemSettingRow = typeof systemSettings.$inferSelect
+export type NotificationRow = typeof notifications.$inferSelect

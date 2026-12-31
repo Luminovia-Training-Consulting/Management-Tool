@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import { and, desc, eq } from 'drizzle-orm'
+import { and, desc, eq, inArray } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
-import { auditLogs, jobs, users } from '../db/schema'
+import { auditLogs, companies, jobs, notifications, users } from '../db/schema'
 import type { AuditLogRow, JobRow } from '../db/schema'
 import type { UserRole } from '../../shared/schemas/common'
+import type { NotificationCategory } from '../../shared/schemas/notifications'
 import { nowUtcIso } from '../../shared/utils/dates'
 
 export type AppTx = Parameters<Parameters<AppDatabase['transaction']>[0]>[0]
@@ -60,6 +61,10 @@ export interface EmailOutboxInput {
   html?: string
   runAfterIso?: string
   nowIso?: string
+  category?: NotificationCategory
+  link?: string
+  skipInApp?: boolean
+  notifiedUserIds?: Set<string>
 }
 
 export function safeJsonParse<T>(raw: string, fallback: T): T {
@@ -113,6 +118,113 @@ export function insertAuditLogInTx(tx: DbOrTx, input: AuditLogInput): AuditLogRo
   return row
 }
 
+function inferNotificationMeta(
+  subject: string,
+  explicitCategory?: NotificationCategory,
+  explicitLink?: string,
+): { category: NotificationCategory; title: string; link: string } {
+  const title = subject.replace(/^\[Luminovia\]\s*/i, '').trim() || subject.trim()
+  if (explicitCategory && explicitLink) {
+    return { category: explicitCategory, title, link: explicitLink }
+  }
+  if (/Neuer Kurs verfügbar|Ausschreibung|Job Board/i.test(subject)) {
+    return {
+      category: explicitCategory ?? 'tender',
+      title,
+      link: explicitLink ?? '/board',
+    }
+  }
+  if (/Rechnung/i.test(subject)) {
+    return {
+      category: explicitCategory ?? 'finance',
+      title,
+      link: explicitLink ?? '/finance',
+    }
+  }
+  if (/Bewertung/i.test(subject)) {
+    return {
+      category: explicitCategory ?? 'rating',
+      title,
+      link: explicitLink ?? '/profile',
+    }
+  }
+  if (/Support|Ticket/i.test(subject)) {
+    return {
+      category: explicitCategory ?? 'support',
+      title,
+      link: explicitLink ?? '/support',
+    }
+  }
+  if (/Kurs|Dozent|Erinnerung|Sperre/i.test(subject)) {
+    return {
+      category: explicitCategory ?? 'course',
+      title,
+      link: explicitLink ?? '/courses',
+    }
+  }
+  return {
+    category: explicitCategory ?? 'system',
+    title,
+    link: explicitLink ?? '/',
+  }
+}
+
+function mirrorEmailToNotificationsInTx(tx: DbOrTx, input: EmailOutboxInput, nowIso: string): void {
+  const normalizedTo = input.to.trim().toLowerCase()
+  if (!normalizedTo) return
+
+  const directUsers = tx
+    .select({ id: users.id })
+    .from(users)
+    .where(and(eq(users.email, normalizedTo), eq(users.isActive, true)))
+    .all()
+
+  const matchingCompanies = tx
+    .select({ id: companies.id })
+    .from(companies)
+    .where(and(eq(companies.contactEmail, normalizedTo), eq(companies.isActive, true)))
+    .all()
+
+  const companyUsers =
+    matchingCompanies.length > 0
+      ? tx
+          .select({ id: users.id })
+          .from(users)
+          .where(
+            and(
+              inArray(
+                users.companyId,
+                matchingCompanies.map((c) => c.id),
+              ),
+              eq(users.isActive, true),
+            ),
+          )
+          .all()
+      : []
+
+  const meta = inferNotificationMeta(input.subject, input.category, input.link)
+  const body = input.text.trim().slice(0, 600)
+  const seen = input.notifiedUserIds ?? new Set<string>()
+
+  for (const recipient of [...directUsers, ...companyUsers]) {
+    if (seen.has(recipient.id)) continue
+    seen.add(recipient.id)
+    tx.insert(notifications)
+      .values({
+        id: randomUUID(),
+        userId: recipient.id,
+        category: meta.category,
+        title: meta.title,
+        body,
+        link: meta.link,
+        isRead: false,
+        readAt: null,
+        createdAt: nowIso,
+      })
+      .run()
+  }
+}
+
 export function enqueueEmailInTx(tx: DbOrTx, input: EmailOutboxInput): JobRow {
   const nowIso = input.nowIso ?? nowUtcIso()
   const row = tx
@@ -141,6 +253,11 @@ export function enqueueEmailInTx(tx: DbOrTx, input: EmailOutboxInput): JobRow {
   if (!row) {
     throw new DaoError(500, 'JOB_INSERT_FAILED', 'Failed to enqueue email job')
   }
+
+  if (!input.skipInApp) {
+    mirrorEmailToNotificationsInTx(tx, input, nowIso)
+  }
+
   return row
 }
 
@@ -151,8 +268,10 @@ export function enqueueEmailsInTx(
   text: string,
   html?: string,
   nowIso?: string,
+  options?: { category?: NotificationCategory; link?: string; skipInApp?: boolean },
 ): number {
   const seen = new Set<string>()
+  const notifiedUserIds = new Set<string>()
   const ts = nowIso ?? nowUtcIso()
   let count = 0
 
@@ -162,7 +281,17 @@ export function enqueueEmailsInTx(
     const key = email.toLowerCase()
     if (seen.has(key)) continue
     seen.add(key)
-    enqueueEmailInTx(tx, { to: email, subject, text, html, nowIso: ts })
+    enqueueEmailInTx(tx, {
+      to: email,
+      subject,
+      text,
+      html,
+      nowIso: ts,
+      category: options?.category,
+      link: options?.link,
+      skipInApp: options?.skipInApp,
+      notifiedUserIds,
+    })
     count += 1
   }
   return count
