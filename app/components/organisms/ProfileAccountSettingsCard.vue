@@ -12,7 +12,7 @@ const confirmPassword = ref('')
 const savingPassword = ref(false)
 const passwordError = ref<string | null>(null)
 
-const themePreference = computed(() => colorMode.preference || 'light')
+const themePreference = computed(() => colorMode.preference || 'system')
 
 const localeOptions: { value: AppLocale; code: string; label: string }[] = [
   { value: 'de', code: 'DE', label: 'Deutsch' },
@@ -20,9 +20,9 @@ const localeOptions: { value: AppLocale; code: string; label: string }[] = [
 ]
 
 const themeOptions = computed(() => [
+  { value: 'system', icon: 'i-lucide-monitor', label: t('accountPrefs.themeSystem') },
   { value: 'light', icon: 'i-lucide-sun', label: t('accountPrefs.themeLight') },
   { value: 'dark', icon: 'i-lucide-moon', label: t('accountPrefs.themeDark') },
-  { value: 'system', icon: 'i-lucide-monitor', label: t('accountPrefs.themeSystem') },
 ])
 
 async function submitPasswordChange() {
@@ -67,7 +67,7 @@ async function submitPasswordChange() {
 </script>
 
 <template>
-  <div class="tone-lilac lum-glass-panel relative space-y-5 overflow-hidden rounded-3xl p-6">
+  <div class="tone-lilac surface-tile relative space-y-5 overflow-hidden rounded-3xl p-6">
     <div class="relative flex items-center gap-3">
       <ToneAvatarOrb icon="i-lucide-sliders-horizontal" tone="lilac" size="lg" />
       <div class="min-w-0">

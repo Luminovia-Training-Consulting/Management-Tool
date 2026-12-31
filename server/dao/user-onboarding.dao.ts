@@ -63,12 +63,12 @@ export function enqueueInviteEmail(
       const note = hasDefaultPassword
         ? 'Hinweis: Alternativ wurde ein vorläufiges Startpasswort eingerichtet. Sie können Ihr Passwort jederzeit über den Link unten selbst festlegen.'
         : 'Bitte legen Sie über den folgenden Link Ihr persönliches Passwort fest, um Ihren Zugang zu aktivieren.'
-      const text = `Hallo ${target.name},\n\nwillkommen im Luminovia Portal 2027! Ihr Konto wurde für Sie angelegt.\n${note}\n\nAktivierungslink (72 Stunden gültig): ${inviteUrl}\n\nViele Grüße\nIhr Luminovia Team`
+      const text = `Hallo ${target.name},\n\nwillkommen im Luminovia CMS! Ihr Konto wurde für Sie angelegt.\n${note}\n\nAktivierungslink (72 Stunden gültig): ${inviteUrl}\n\nViele Grüße\nIhr Luminovia Team`
       const safeUrl = escapeHtml(inviteUrl)
-      const html = `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#18181b;line-height:1.5;max-width:560px;"><h2 style="margin:0 0 12px;color:#0758ff;">Willkommen im Luminovia Portal 2027</h2><p>Hallo ${escapeHtml(target.name)},</p><p>Ihr Konto (${escapeHtml(target.email)}) wurde erfolgreich angelegt. ${note}</p><p style="margin:20px 0;"><a href="${safeUrl}" style="background:#0758ff;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;display:inline-block;">Konto aktivieren &amp; Passwort festlegen</a></p><p style="font-size:13px;color:#71717a;">Dieser Link ist 72 Stunden gültig. URL:<br>${safeUrl}</p></div>`
+      const html = `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#18181b;line-height:1.5;max-width:560px;"><h2 style="margin:0 0 12px;color:#0758ff;">Willkommen im Luminovia CMS</h2><p>Hallo ${escapeHtml(target.name)},</p><p>Ihr Konto (${escapeHtml(target.email)}) wurde erfolgreich angelegt. ${note}</p><p style="margin:20px 0;"><a href="${safeUrl}" style="background:#0758ff;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;display:inline-block;">Konto aktivieren &amp; Passwort festlegen</a></p><p style="font-size:13px;color:#71717a;">Dieser Link ist 72 Stunden gültig. URL:<br>${safeUrl}</p></div>`
       enqueueEmailInTx(tx, {
         to: target.email,
-        subject: 'Willkommen im Luminovia Portal – Konto aktivieren',
+        subject: 'Willkommen im Luminovia CMS – Konto aktivieren',
         text,
         html,
         nowIso,

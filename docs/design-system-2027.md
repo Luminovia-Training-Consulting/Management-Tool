@@ -21,9 +21,9 @@ Die verbindlichen CSS-Tokens und Oberflächen-Rezepte liegen in [`app/assets/css
 | `--lum-hairline`             | `#e2e8f0`                   | `#243044`                   | Klare 1px-Haarlinien & Tabellenränder (auf `.tone-slate` & `.lum-card` unverändert neutral)         |
 | `--lum-glass-border`         | `#e2e8f0`                   | `#243044`                   | Einheitliche Karten- und Panel-Rahmen                                                               |
 | `--lum-glass-highlight`      | `rgba(255, 255, 255, 0.88)` | `rgba(255, 255, 255, 0.05)` | Subtiler oberer `inset`-Kantenreflex (u. a. in `.lum-orb`)                                          |
-| `--tone-shimmer`             | `9%`                        | `12%`                       | Radialer Eck-Schimmer auf chromatischen `.tone-*` Tiles (`0%` auf `.tone-slate`)                    |
-| `--tone-wash`                | `2.8%`                      | `3.5%`                      | Zarter Flächen-Verlauf auf chromatischen `.tone-*` Tiles (`0%` auf `.tone-slate`)                   |
-| `--tone-border`              | `22%`                       | `24%`                       | Feine tonale Rahmenkante auf chromatischen `.tone-*` Tiles (`0%` auf `.tone-slate`)                 |
+| `--tone-shimmer`             | `13%`                       | `16%`                       | Radialer Eck-Schimmer auf chromatischen `.tone-*` Tiles (`0%` auf `.tone-slate`)                    |
+| `--tone-wash`                | `4.2%`                      | `5%`                        | Zarter Flächen-Verlauf auf chromatischen `.tone-*` Tiles (`0%` auf `.tone-slate`)                   |
+| `--tone-border`              | `26%`                       | `28%`                       | Feine tonale Rahmenkante auf chromatischen `.tone-*` Tiles (`0%` auf `.tone-slate`)                 |
 | `--lum-fg`                   | `#0f172a`                   | `#f8fafc`                   | Primärtext (hoher WCAG-Kontrast)                                                                    |
 | `--lum-muted`                | `#475569`                   | `#94a3b8`                   | Sekundärtext & Labels                                                                               |
 | `--lum-primary`              | `#1d4ed8`                   | `#60a5fa`                   | Executive Royal Blue für Primäraktionen & Fokusringe                                                |

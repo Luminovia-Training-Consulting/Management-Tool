@@ -241,7 +241,7 @@ async function runUniversalImport() {
 </script>
 
 <template>
-  <div class="lum-card space-y-5 rounded-3xl p-5 sm:p-6">
+  <div class="tone-lilac surface-bento space-y-5 rounded-3xl p-5 sm:p-6">
     <div class="flex flex-wrap items-start justify-between gap-3">
       <div class="space-y-1">
         <h2 class="font-display text-lg font-bold text-[var(--lum-fg)]">

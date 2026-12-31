@@ -29,11 +29,15 @@ export default defineNuxtConfig({
   devtools: { enabled: !process.env.PLAYWRIGHT },
   ssr: false,
   modules: ['@nuxt/ui', 'nuxt-auth-utils'],
+  colorMode: {
+    preference: 'system',
+    fallback: 'light',
+  },
   components: [{ path: '~/components', pathPrefix: false }],
   css: ['~/assets/css/main.css'],
   app: {
     head: {
-      title: 'Luminovia Portal 2027',
+      title: 'Luminovia CMS',
       htmlAttrs: {
         lang: 'de',
       },
@@ -43,7 +47,7 @@ export default defineNuxtConfig({
         { name: 'color-scheme', content: 'light dark' },
         { name: 'theme-color', content: '#1d4ed8' },
         { name: 'apple-mobile-web-app-capable', content: 'yes' },
-        { name: 'apple-mobile-web-app-title', content: 'Luminovia' },
+        { name: 'apple-mobile-web-app-title', content: 'Luminovia CMS' },
         { name: 'apple-mobile-web-app-status-bar-style', content: 'black-translucent' },
       ],
       link: [

@@ -420,7 +420,8 @@ async function confirmDelete() {
       <article
         v-for="file in filteredFiles"
         :key="file.id"
-        class="tone-slate surface-tile surface-tile-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
+        :class="`tone-${fileFormatTone(file)}`"
+        class="surface-tile surface-tile-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
       >
         <div class="relative space-y-3">
           <div class="flex items-start justify-between gap-3">

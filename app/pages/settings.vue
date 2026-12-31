@@ -40,7 +40,7 @@ const form = reactive({
   smtpPass: '',
   smtpFrom: 'noreply@luminovia.org',
   defaultLocale: 'de' as 'de' | 'en',
-  defaultColorMode: 'light' as 'light' | 'dark' | 'system',
+  defaultColorMode: 'system' as 'light' | 'dark' | 'system',
   defaultOnboardingPassword: '',
   defaultPlatformSharePercent: 50,
 })
@@ -59,9 +59,9 @@ const localeItems = [
 ]
 
 const colorModeItems = computed(() => [
+  { label: t('accountPrefs.themeSystem'), value: 'system' },
   { label: t('accountPrefs.themeLight'), value: 'light' },
   { label: t('accountPrefs.themeDark'), value: 'dark' },
-  { label: t('accountPrefs.themeSystem'), value: 'system' },
 ])
 
 const clampedSharePercent = computed(() => {
@@ -79,9 +79,9 @@ function applyDto(dto: SystemSettingsDto) {
   form.smtpFrom = dto.smtpFrom || 'noreply@luminovia.org'
   form.defaultLocale = dto.defaultLocale === 'en' ? 'en' : 'de'
   form.defaultColorMode =
-    dto.defaultColorMode === 'dark' || dto.defaultColorMode === 'system'
+    dto.defaultColorMode === 'light' || dto.defaultColorMode === 'dark'
       ? dto.defaultColorMode
-      : 'light'
+      : 'system'
   form.defaultOnboardingPassword = dto.defaultOnboardingPassword ?? ''
   const rawBps =
     typeof dto.defaultPlatformShareBps === 'number' && Number.isFinite(dto.defaultPlatformShareBps)

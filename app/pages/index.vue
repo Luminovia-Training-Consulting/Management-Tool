@@ -24,6 +24,7 @@ const { locale, t } = useLocale()
 const { user, isManagement, isLecturer, isCompany } = useAuthSession()
 
 const courses = ref<CourseItem[]>([])
+const openBoardCount = ref(0)
 const summary = ref<FinanceSummary | null>(null)
 const loading = ref(true)
 
@@ -33,15 +34,21 @@ const detailOpen = ref(false)
 async function loadDashboard() {
   loading.value = true
   try {
-    const courseQuery = !isManagement.value && isLecturer.value ? { scope: 'mine' } : undefined
-    const [courseRes, summaryRes] = await Promise.all([
+    const isPureLecturer = !isManagement.value && isLecturer.value
+    const courseQuery = isPureLecturer ? { scope: 'mine' } : undefined
+    const [courseRes, summaryRes, boardRes] = await Promise.all([
       $fetch<CourseItem[]>('/api/courses', { query: courseQuery }),
       $fetch<FinanceSummary>('/api/finance/summary'),
+      isPureLecturer
+        ? $fetch<CourseItem[]>('/api/courses', { query: { scope: 'job_board' } }).catch(() => [])
+        : Promise.resolve([] as CourseItem[]),
     ])
     courses.value = Array.isArray(courseRes) ? courseRes : []
     summary.value = summaryRes
+    openBoardCount.value = Array.isArray(boardRes) ? boardRes.length : 0
   } catch {
     courses.value = []
+    openBoardCount.value = 0
     summary.value = null
   } finally {
     loading.value = false
@@ -121,26 +128,26 @@ const kpis = computed(() => {
         mono: true,
       },
       {
+        label: t('nav.board'),
+        value: openBoardCount.value,
+        sub: locale.value === 'en' ? 'Open tenders' : 'Offene Ausschreibungen',
+        icon: 'i-lucide-briefcase',
+        tone: 'sky' as const,
+        mono: true,
+      },
+      {
         label: t('dashboard.totalEarnings'),
         value: formatEuroCents(s?.totalEarnedCents ?? 0, locale.value),
-        sub: allYearsLabel,
+        sub: `${(s?.utilizationPercent ?? 0).toFixed(1)}% · ${allYearsLabel}`,
         icon: 'i-lucide-wallet',
         tone: 'mint' as const,
         mono: true,
       },
       {
-        label: t('dashboard.utilization', { year: allYearsLabel }),
-        value: `${(s?.utilizationPercent ?? 0).toFixed(1)}%`,
-        sub: `${s?.taughtDays ?? 0} / 220 ${t('finance.daysCount')}`,
-        icon: 'i-lucide-trending-up',
-        tone: 'sky' as const,
-        mono: true,
-      },
-      {
-        label: t('dashboard.avgRating'),
-        value: avgLabel,
-        sub: t('directory.ratingsHeading'),
-        icon: 'i-lucide-star',
+        label: t('dashboard.openInvoices'),
+        value: s?.openInvoicesCount ?? 0,
+        sub: `${t('dashboard.avgRating')}: ${avgLabel}`,
+        icon: 'i-lucide-file-text',
         tone: 'yellow' as const,
         mono: true,
       },

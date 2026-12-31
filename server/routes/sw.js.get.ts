@@ -8,7 +8,13 @@ const STATIC_ASSETS = [
   '/apple-touch-icon.png',
 ];
 
-const OFFLINE_HTML = '<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Luminovia — Offline</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;font-family:system-ui,-apple-system,sans-serif;background:#0c2047;color:#f8fafc;padding:24px;text-align:center}.card{max-width:420px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.16);border-radius:20px;padding:32px}h1{margin:0 0 10px;font-size:22px}p{margin:0;color:#cbd5e1;line-height:1.5;font-size:14px}button{margin-top:20px;background:#0758ff;color:#fff;border:0;border-radius:12px;padding:10px 18px;font-weight:600;cursor:pointer}</style></head><body><div class="card"><h1>Offline</h1><p>Keine Verbindung zu Luminovia. Bitte Internetverbindung prüfen und erneut laden.</p><button onclick="location.reload()">Neu laden</button></div></body></html>';
+const OFFLINE_HTML = '<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Luminovia CMS — Offline</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;font-family:system-ui,-apple-system,sans-serif;background:#0b1222;color:#f8fafc;padding:24px;text-align:center}.card{max-width:420px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.16);border-radius:20px;padding:32px}h1{margin:0 0 10px;font-size:22px}p{margin:0;color:#cbd5e1;line-height:1.5;font-size:14px}button{margin-top:20px;background:#1d4ed8;color:#fff;border:0;border-radius:12px;padding:10px 18px;font-weight:600;cursor:pointer}</style></head><body><div class="card"><h1>Offline</h1><p>Keine Verbindung zu Luminovia CMS. Bitte Internetverbindung prüfen und erneut laden.</p><button onclick="location.reload()">Neu laden</button></div></body></html>';
+
+self.addEventListener('message', (event) => {
+  if (event.data === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
+});
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

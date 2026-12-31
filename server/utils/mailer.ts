@@ -93,11 +93,11 @@ export async function verifyAndSendTestEmail(
     const info = await transport.sendMail({
       from: cfg.from,
       to: toEmail,
-      subject: 'Luminovia Portal – SMTP-Testnachricht / SMTP Test Message',
+      subject: 'Luminovia CMS – SMTP-Testnachricht / SMTP Test Message',
       text: [
         'Hallo,',
         '',
-        'dies ist eine Test-E-Mail aus dem Luminovia Portal 2027.',
+        'dies ist eine Test-E-Mail aus dem Luminovia CMS.',
         'Ihre SMTP-Konfiguration funktioniert einwandfrei.',
         '',
         `Server: ${cfg.host}:${cfg.port} (SSL/TLS: ${cfg.secure ? 'aktiv' : 'STARTTLS/aus'})`,
@@ -105,11 +105,11 @@ export async function verifyAndSendTestEmail(
         '',
         '---',
         'Hello,',
-        'this is a test email from Luminovia Portal 2027. Your SMTP configuration is working properly.',
+        'this is a test email from Luminovia CMS. Your SMTP configuration is working properly.',
       ].join('\n'),
       html: `
         <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: #18181b; line-height: 1.5; max-width: 560px;">
-          <h2 style="margin: 0 0 12px; color: #0758ff;">Luminovia Portal – SMTP-Test erfolgreich</h2>
+          <h2 style="margin: 0 0 12px; color: #0758ff;">Luminovia CMS – SMTP-Test erfolgreich</h2>
           <p>Diese Testnachricht bestätigt, dass Ihre SMTP-Einstellungen korrekt konfiguriert sind.</p>
           <p style="font-size: 13px; color: #52525b;">
             <strong>Server:</strong> ${cfg.host}:${cfg.port}<br>
@@ -118,7 +118,7 @@ export async function verifyAndSendTestEmail(
           </p>
           <hr style="border: none; border-top: 1px solid #e4e4e7; margin: 16px 0;">
           <p style="font-size: 13px; color: #71717a;">
-            <em>English:</em> This test message confirms that your SMTP configuration in Luminovia Portal 2027 is working properly.
+            <em>English:</em> This test message confirms that your SMTP configuration in Luminovia CMS is working properly.
           </p>
         </div>
       `,

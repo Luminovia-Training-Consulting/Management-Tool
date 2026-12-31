@@ -4,15 +4,23 @@ import type { FilterChipItem } from '~/components/molecules/GlassFilterBar.vue'
 import type { CourseItem } from '~/components/organisms/CourseCardGrid.vue'
 import type { WizardLabelOption } from '~/components/organisms/CourseWizardModal.vue'
 
+const route = useRoute()
 const { locale, t } = useLocale()
 const { isCompany, isLecturer, isDualLecturer, canBookCourses } = useAuthSession()
 
 const courses = ref<CourseItem[]>([])
 const labels = ref<WizardLabelOption[]>([])
 const loading = ref(true)
-const search = ref('')
+const search = ref(typeof route.query.search === 'string' ? route.query.search : '')
 const selectedCompanyId = ref<string>('all')
 const selectedLabel = ref<string>('all')
+
+watch(
+  () => route.query.search,
+  (val) => {
+    if (typeof val === 'string') search.value = val
+  },
+)
 
 const selectedCourse = ref<CourseItem | null>(null)
 const detailOpen = ref(false)

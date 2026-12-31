@@ -17,6 +17,7 @@ test('PWA manifest and Service Worker are served with valid headers', async ({ r
   const manifestRes = await request.get('/manifest.webmanifest')
   expect(manifestRes.ok()).toBeTruthy()
   const manifest = await manifestRes.json()
+  expect(manifest.name).toBe('Luminovia CMS')
   expect(manifest.display).toBe('standalone')
   expect(Array.isArray(manifest.icons)).toBe(true)
   expect(manifest.icons.length).toBeGreaterThanOrEqual(3)
@@ -51,7 +52,7 @@ test('unauthenticated users redirect to login without demo quick-login cards and
 
   // 2027 Design System branding and login form
   await expect(page.getByText('Luminovia', { exact: true })).toBeVisible()
-  await expect(page.getByText('Luminovia Portal 2027')).toBeVisible()
+  await expect(page.getByText('Luminovia CMS')).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Willkommen zurück' })).toBeVisible()
 
   await expect(page.getByLabel(/E-Mail-Adresse/)).toBeVisible()
@@ -244,7 +245,7 @@ test('admin settings save, dataset reset confirmation guard, and RAM invite onbo
           smtpUser: '',
           smtpFrom: 'noreply@luminovia.org',
           defaultLocale: 'de',
-          defaultColorMode: 'light',
+          defaultColorMode: 'system',
           defaultOnboardingPassword: '',
         },
       })

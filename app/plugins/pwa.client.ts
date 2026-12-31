@@ -75,4 +75,73 @@ export default defineNuxtPlugin(() => {
         // Service worker registration failure should not interrupt app usage.
       })
   }
+
+  // Automatically upgrade stale browser tabs & installed PWAs when a new commit is live
+  const clientVersion = String(useRuntimeConfig().public.commitHash || 'dev000').slice(0, 6)
+  const AUTO_UPDATE_KEY = 'lum_auto_updated_version'
+  let checkingUpdate = false
+
+  function isUserActivelyEditing(): boolean {
+    if (document.querySelector('[role="dialog"]')) return true
+    const active = document.activeElement as HTMLElement | null
+    if (!active) return false
+    const tag = active.tagName
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || active.isContentEditable
+  }
+
+  async function checkLiveVersionAndAutoUpdate(): Promise<void> {
+    if (checkingUpdate || !clientVersion || clientVersion === 'dev000') return
+    if (document.visibilityState === 'hidden') return
+    checkingUpdate = true
+    try {
+      const res = await $fetch<{ version?: string }>('/api/health', {
+        headers: { 'cache-control': 'no-cache' },
+      })
+      const liveVersion = String(res?.version || '').slice(0, 6)
+      if (!liveVersion || liveVersion === clientVersion) return
+      try {
+        if (sessionStorage.getItem(AUTO_UPDATE_KEY) === liveVersion) return
+      } catch {
+        // Ignore sessionStorage errors in restricted contexts.
+      }
+      if ('caches' in window) {
+        const keys = await caches.keys().catch(() => [] as string[])
+        await Promise.all(
+          keys
+            .filter((k) => k.startsWith('luminovia-pwa-') && k !== `luminovia-pwa-${liveVersion}`)
+            .map((k) => caches.delete(k).catch(() => false)),
+        )
+      }
+      if ('serviceWorker' in navigator) {
+        const reg = await navigator.serviceWorker.getRegistration().catch(() => undefined)
+        if (reg?.waiting) reg.waiting.postMessage('SKIP_WAITING')
+        await reg?.update().catch(() => undefined)
+      }
+      if (isUserActivelyEditing()) return
+      try {
+        sessionStorage.setItem(AUTO_UPDATE_KEY, liveVersion)
+      } catch {
+        // Ignore sessionStorage errors.
+      }
+      window.location.reload()
+    } catch {
+      // Ignore transient network errors during background version checks.
+    } finally {
+      checkingUpdate = false
+    }
+  }
+
+  window.setTimeout(() => {
+    void checkLiveVersionAndAutoUpdate()
+  }, 2500)
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      void checkLiveVersionAndAutoUpdate()
+    }
+  })
+  window.setInterval(() => {
+    if (document.visibilityState === 'visible') {
+      void checkLiveVersionAndAutoUpdate()
+    }
+  }, 60_000)
 })

@@ -383,7 +383,7 @@ const fileActions = (file: UserFile) => [
       :eyebrow="t('profile.eyebrow')"
       :title="t('profile.title')"
       :subtitle="t('profile.subtitle')"
-      tone="slate"
+      :tone="identityTone"
     >
       <template #actions>
         <UButton

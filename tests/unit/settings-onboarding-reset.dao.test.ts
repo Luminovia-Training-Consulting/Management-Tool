@@ -72,7 +72,7 @@ describe('settings.dao.ts', () => {
       }
 
       const pub = getPublicPlatformDefaults(client.db)
-      expect(pub).toEqual({ defaultLocale: 'de', defaultColorMode: 'light' })
+      expect(pub).toEqual({ defaultLocale: 'de', defaultColorMode: 'system' })
 
       const initial = getSystemSettings(adminActor, client.db)
       expect(initial.smtpPassSet).toBe(false)

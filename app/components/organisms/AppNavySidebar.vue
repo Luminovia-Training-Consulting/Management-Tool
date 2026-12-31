@@ -155,6 +155,7 @@ onBeforeUnmount(() => {
               :aria-current="isActive(item.to) ? 'page' : undefined"
               class="group relative flex items-center rounded-lg text-[13px] font-medium transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-white/75 focus-visible:outline-none"
               :class="[
+                `tone-${item.tone}`,
                 collapsed ? 'justify-center p-1.5' : 'gap-2.5 px-2 py-1',
                 isActive(item.to)
                   ? 'lum-glass-nav-active text-white'
@@ -162,11 +163,16 @@ onBeforeUnmount(() => {
               ]"
             >
               <span
-                class="grid size-6 shrink-0 place-items-center rounded-md transition-colors duration-150"
-                :class="
+                v-if="isActive(item.to) && !collapsed"
+                class="absolute top-1.5 bottom-1.5 left-0 w-[3px] rounded-full bg-[var(--tone)]"
+                aria-hidden="true"
+              />
+              <span
+                class="grid size-6 shrink-0 place-items-center rounded-md transition-all duration-150"
+                :style="
                   isActive(item.to)
-                    ? 'bg-blue-500/25 text-white ring-1 ring-blue-300/30'
-                    : 'bg-white/[0.06] text-slate-300 ring-1 ring-white/10 group-hover:text-white'
+                    ? 'color: #ffffff; background: color-mix(in oklab, var(--tone) 32%, rgba(255,255,255,0.08)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--tone) 52%, rgba(255,255,255,0.16));'
+                    : 'color: color-mix(in oklab, var(--tone) 78%, white); background: color-mix(in oklab, var(--tone) 18%, rgba(255,255,255,0.05)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--tone) 32%, rgba(255,255,255,0.08));'
                 "
                 aria-hidden="true"
               >
@@ -208,15 +214,15 @@ onBeforeUnmount(() => {
       <div
         v-if="!collapsed"
         data-testid="sidebar-version"
-        class="mt-1.5 flex items-center justify-between px-1.5 text-[10px] text-white/45"
+        class="mt-1.5 flex items-center justify-between rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1 text-[10px] text-white/55"
       >
         <span>{{ t('brand.version') }}</span>
-        <code class="font-mono-num tracking-wider text-white/75">{{ commitHash }}</code>
+        <code class="font-mono-num tracking-wider text-white/85">{{ commitHash }}</code>
       </div>
       <div
         v-else
         data-testid="sidebar-version"
-        class="font-mono-num mt-1.5 text-center text-[9px] tracking-tight text-white/60"
+        class="font-mono-num mt-1.5 rounded-lg border border-white/10 bg-white/[0.04] py-1 text-center text-[9px] tracking-tight text-white/70"
         :title="`${t('brand.version')} ${commitHash}`"
       >
         {{ commitHash }}
@@ -274,19 +280,20 @@ onBeforeUnmount(() => {
                   :to="item.to"
                   :aria-current="isActive(item.to) ? 'page' : undefined"
                   class="relative flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm font-medium transition-colors"
-                  :class="
+                  :class="[
+                    `tone-${item.tone}`,
                     isActive(item.to)
                       ? 'lum-glass-nav-active text-white'
-                      : 'border border-transparent text-slate-300 hover:bg-white/[0.07] hover:text-white'
-                  "
+                      : 'border border-transparent text-slate-300 hover:bg-white/[0.07] hover:text-white',
+                  ]"
                   @click="close"
                 >
                   <span
                     class="grid size-6 shrink-0 place-items-center rounded-md"
-                    :class="
+                    :style="
                       isActive(item.to)
-                        ? 'bg-blue-500/25 text-white ring-1 ring-blue-300/30'
-                        : 'bg-white/[0.06] text-slate-300 ring-1 ring-white/10'
+                        ? 'color: #ffffff; background: color-mix(in oklab, var(--tone) 32%, rgba(255,255,255,0.08)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--tone) 52%, rgba(255,255,255,0.16));'
+                        : 'color: color-mix(in oklab, var(--tone) 78%, white); background: color-mix(in oklab, var(--tone) 18%, rgba(255,255,255,0.05)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--tone) 32%, rgba(255,255,255,0.08));'
                     "
                     aria-hidden="true"
                   >
@@ -326,10 +333,10 @@ onBeforeUnmount(() => {
 
           <div
             data-testid="sidebar-version-mobile"
-            class="mt-1.5 flex items-center justify-between px-1.5 text-[10px] text-white/45"
+            class="mt-1.5 flex items-center justify-between rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1 text-[10px] text-white/55"
           >
             <span>{{ t('brand.version') }}</span>
-            <code class="font-mono-num tracking-wider text-white/75">{{ commitHash }}</code>
+            <code class="font-mono-num tracking-wider text-white/85">{{ commitHash }}</code>
           </div>
         </div>
       </div>
@@ -347,15 +354,20 @@ onBeforeUnmount(() => {
       :to="item.to"
       :aria-current="isActive(item.to) ? 'page' : undefined"
       class="flex min-h-11 min-w-0 flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 text-[10px] font-semibold transition-colors"
-      :class="
+      :class="[
+        `tone-${item.tone}`,
         isActive(item.to)
-          ? 'text-[var(--lum-primary)]'
-          : 'text-[var(--lum-muted)] hover:text-[var(--lum-fg)]'
-      "
+          ? 'text-[var(--tone)]'
+          : 'text-[var(--lum-muted)] hover:text-[var(--lum-fg)]',
+      ]"
     >
       <span
         class="grid h-7 w-10 place-items-center rounded-full transition-colors"
-        :class="isActive(item.to) ? 'bg-[var(--lum-accent)]' : ''"
+        :style="
+          isActive(item.to)
+            ? 'background: color-mix(in oklab, var(--tone) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--tone) 28%, transparent);'
+            : ''
+        "
         aria-hidden="true"
       >
         <UIcon :name="item.icon" class="size-4" />

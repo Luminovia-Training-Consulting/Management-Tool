@@ -1,13 +1,13 @@
 {
-  "name": "Luminovia Management Portal 2027",
-  "short_name": "Luminovia",
-  "description": "Course, lecturer, materials, finance, and support portal for Luminovia Training & Consulting.",
+  "name": "Luminovia CMS",
+  "short_name": "Luminovia CMS",
+  "description": "Luminovia CMS — Kurs-, Dozenten-, Unternehmens-, Finanz- und Support-Plattform.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#0c2047",
-  "theme_color": "#0758ff",
+  "background_color": "#0b1222",
+  "theme_color": "#1d4ed8",
   "lang": "de",
   "categories": ["business", "education", "productivity"],
   "icons": [

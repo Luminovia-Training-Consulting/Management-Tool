@@ -4,7 +4,7 @@ export const messages = {
   de: {
     brand: {
       name: 'Luminovia',
-      subtitle: 'Management Portal 2027',
+      subtitle: 'Luminovia CMS',
       version: 'Version',
     },
     nav: {
@@ -469,7 +469,7 @@ export const messages = {
   en: {
     brand: {
       name: 'Luminovia',
-      subtitle: 'Management Portal 2027',
+      subtitle: 'Luminovia CMS',
       version: 'Version',
     },
     nav: {

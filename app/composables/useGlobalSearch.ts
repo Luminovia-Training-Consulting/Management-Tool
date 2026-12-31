@@ -1,0 +1,298 @@
+import type { LuminoviaTone, UserRole } from '#shared/schemas/common'
+import { APP_ROUTES } from '~/utils/navigation'
+
+export type GlobalSearchKind =
+  | 'route'
+  | 'course'
+  | 'board'
+  | 'lecturer'
+  | 'company'
+  | 'invoice'
+  | 'wiki'
+  | 'ticket'
+
+export interface GlobalSearchItem {
+  id: string
+  kind: GlobalSearchKind
+  title: string
+  subtitle: string
+  code?: string
+  icon: string
+  tone: LuminoviaTone
+  to: string
+  searchText: string
+}
+
+interface CourseLite {
+  id: string
+  courseCode: string
+  title: string
+  companyName?: string
+  className?: string | null
+  labels?: string[]
+  status?: string
+}
+
+interface LecturerLite {
+  id: string
+  name: string
+  email: string
+  headline?: string
+  city?: string
+}
+
+interface CompanyLite {
+  id: string
+  code: string
+  name: string
+  contactPerson?: string
+  contactEmail?: string
+  labelTone?: LuminoviaTone
+}
+
+interface InvoiceLite {
+  id: string
+  invoiceNumber: string
+  courseCode?: string | null
+  courseTitle?: string | null
+  lecturerName?: string | null
+  status?: string
+}
+
+interface WikiLite {
+  id: string
+  slug?: string
+  category?: string
+  titleDe?: string
+  titleEn?: string
+  summaryDe?: string
+  summaryEn?: string
+  tone?: LuminoviaTone
+}
+
+interface TicketLite {
+  id: string
+  subject: string
+  category?: string
+  status?: string
+}
+
+const INDEX_TTL_MS = 20_000
+
+const cachedItems = ref<GlobalSearchItem[]>([])
+const cachedForKey = ref('')
+const cachedAt = ref(0)
+const isLoading = ref(false)
+
+export function useGlobalSearch() {
+  const { user, isManagement, isLecturer } = useAuthSession()
+  const { locale, t } = useLocale()
+
+  const allowedRoutes = computed(() => {
+    const role = user.value?.role as UserRole | undefined
+    return APP_ROUTES.filter((item) => {
+      if (!item.roles) return true
+      return role ? item.roles.includes(role) : false
+    })
+  })
+
+  const routeItems = computed<GlobalSearchItem[]>(() =>
+    allowedRoutes.value.map((item) => {
+      const title = t(item.labelKey)
+      const subtitle = t(item.groupKey)
+      return {
+        id: `route:${item.to}`,
+        kind: 'route',
+        title,
+        subtitle,
+        code: item.to,
+        icon: item.icon,
+        tone: item.tone,
+        to: item.to,
+        searchText: `${title} ${subtitle} ${item.to}`.toLowerCase(),
+      }
+    }),
+  )
+
+  async function ensureIndex(force = false) {
+    const currentUser = user.value
+    if (!currentUser) {
+      cachedItems.value = []
+      cachedForKey.value = ''
+      return
+    }
+    const key = `${currentUser.id}:${currentUser.role}:${locale.value}`
+    const now = Date.now()
+    if (!force && cachedForKey.value === key && now - cachedAt.value < INDEX_TTL_MS) {
+      return
+    }
+    isLoading.value = true
+    try {
+      const isMgmt = isManagement.value
+      const isLec = isLecturer.value
+      const isCompany = currentUser.role === 'company'
+
+      const [coursesRes, boardRes, lecturersRes, companiesRes, invoicesRes, wikiRes, ticketsRes] =
+        await Promise.all([
+          $fetch<CourseLite[]>('/api/courses').catch(() => []),
+          isLec || isMgmt
+            ? $fetch<CourseLite[]>('/api/courses', {
+                query: { scope: 'job_board', status: 'published' },
+              }).catch(() => [])
+            : Promise.resolve([]),
+          isMgmt || isCompany
+            ? $fetch<LecturerLite[]>('/api/lecturers').catch(() => [])
+            : Promise.resolve([]),
+          isMgmt || isCompany
+            ? $fetch<CompanyLite[]>('/api/companies').catch(() => [])
+            : Promise.resolve([]),
+          $fetch<InvoiceLite[]>('/api/invoices').catch(() => []),
+          $fetch<WikiLite[]>('/api/wiki').catch(() => []),
+          $fetch<TicketLite[]>('/api/support/tickets').catch(() => []),
+        ])
+
+      const next: GlobalSearchItem[] = []
+      const seenCourseIds = new Set<string>()
+
+      for (const c of Array.isArray(coursesRes) ? coursesRes : []) {
+        seenCourseIds.add(c.id)
+        const subtitle = [c.companyName, c.className, ...(c.labels ?? [])]
+          .filter(Boolean)
+          .join(' · ')
+        next.push({
+          id: `course:${c.id}`,
+          kind: 'course',
+          title: c.title,
+          subtitle: subtitle || c.status || '',
+          code: c.courseCode,
+          icon: 'i-lucide-book-open',
+          tone: 'blue',
+          to: `/courses?search=${encodeURIComponent(c.courseCode || c.title)}`,
+          searchText:
+            `${c.title} ${c.courseCode} ${c.companyName ?? ''} ${c.className ?? ''} ${(c.labels ?? []).join(' ')} ${c.status ?? ''}`.toLowerCase(),
+        })
+      }
+
+      for (const b of Array.isArray(boardRes) ? boardRes : []) {
+        if (seenCourseIds.has(b.id) && !isLec) continue
+        const subtitle = [b.companyName, ...(b.labels ?? [])].filter(Boolean).join(' · ')
+        next.push({
+          id: `board:${b.id}`,
+          kind: 'board',
+          title: b.title,
+          subtitle,
+          code: b.courseCode,
+          icon: 'i-lucide-briefcase-business',
+          tone: 'sky',
+          to: `/board?search=${encodeURIComponent(b.courseCode || b.title)}`,
+          searchText:
+            `${b.title} ${b.courseCode} ${b.companyName ?? ''} ${(b.labels ?? []).join(' ')} stellenbörse board`.toLowerCase(),
+        })
+      }
+
+      for (const lec of Array.isArray(lecturersRes) ? lecturersRes : []) {
+        next.push({
+          id: `lecturer:${lec.id}`,
+          kind: 'lecturer',
+          title: lec.name,
+          subtitle: [lec.headline, lec.city, lec.email].filter(Boolean).join(' · '),
+          icon: 'i-lucide-graduation-cap',
+          tone: 'mint',
+          to: `/directory?tab=lecturers&search=${encodeURIComponent(lec.name)}`,
+          searchText:
+            `${lec.name} ${lec.email} ${lec.headline ?? ''} ${lec.city ?? ''}`.toLowerCase(),
+        })
+      }
+
+      for (const comp of Array.isArray(companiesRes) ? companiesRes : []) {
+        next.push({
+          id: `company:${comp.id}`,
+          kind: 'company',
+          title: comp.name,
+          subtitle: [comp.contactPerson, comp.contactEmail].filter(Boolean).join(' · '),
+          code: comp.code,
+          icon: 'i-lucide-building-2',
+          tone: comp.labelTone ?? 'lilac',
+          to: `/directory?tab=companies&search=${encodeURIComponent(comp.code || comp.name)}`,
+          searchText:
+            `${comp.name} ${comp.code} ${comp.contactPerson ?? ''} ${comp.contactEmail ?? ''}`.toLowerCase(),
+        })
+      }
+
+      for (const inv of Array.isArray(invoicesRes) ? invoicesRes : []) {
+        next.push({
+          id: `invoice:${inv.id}`,
+          kind: 'invoice',
+          title: inv.invoiceNumber,
+          subtitle: [inv.courseTitle, inv.lecturerName, inv.status].filter(Boolean).join(' · '),
+          code: inv.courseCode ?? undefined,
+          icon: 'i-lucide-receipt-euro',
+          tone: 'yellow',
+          to: `/finance?search=${encodeURIComponent(inv.invoiceNumber)}`,
+          searchText:
+            `${inv.invoiceNumber} ${inv.courseCode ?? ''} ${inv.courseTitle ?? ''} ${inv.lecturerName ?? ''} ${inv.status ?? ''}`.toLowerCase(),
+        })
+      }
+
+      for (const w of Array.isArray(wikiRes) ? wikiRes : []) {
+        const title =
+          (locale.value === 'en' ? w.titleEn || w.titleDe : w.titleDe || w.titleEn) ?? ''
+        const summary =
+          (locale.value === 'en' ? w.summaryEn || w.summaryDe : w.summaryDe || w.summaryEn) ?? ''
+        if (!title) continue
+        next.push({
+          id: `wiki:${w.id}`,
+          kind: 'wiki',
+          title,
+          subtitle: summary,
+          code: w.category,
+          icon: 'i-lucide-book-marked',
+          tone: w.tone ?? 'lilac',
+          to: `/support?tab=wiki&search=${encodeURIComponent(title)}`,
+          searchText: `${title} ${summary} ${w.category ?? ''} ${w.slug ?? ''}`.toLowerCase(),
+        })
+      }
+
+      for (const tk of Array.isArray(ticketsRes) ? ticketsRes : []) {
+        next.push({
+          id: `ticket:${tk.id}`,
+          kind: 'ticket',
+          title: tk.subject,
+          subtitle: [tk.category, tk.status].filter(Boolean).join(' · '),
+          icon: 'i-lucide-life-buoy',
+          tone: 'peach',
+          to: `/support?tab=tickets&search=${encodeURIComponent(tk.subject)}`,
+          searchText: `${tk.subject} ${tk.category ?? ''} ${tk.status ?? ''}`.toLowerCase(),
+        })
+      }
+
+      cachedItems.value = next
+      cachedForKey.value = key
+      cachedAt.value = now
+    } finally {
+      isLoading.value = false
+    }
+  }
+
+  function search(rawQuery: string, limit = 24): GlobalSearchItem[] {
+    const tokens = rawQuery.trim().toLowerCase().split(/\s+/).filter(Boolean)
+
+    if (tokens.length === 0) {
+      return routeItems.value.slice(0, limit)
+    }
+
+    const matchesTokens = (item: GlobalSearchItem) =>
+      tokens.every((tok) => item.searchText.includes(tok))
+
+    // Matching routes MUST always rank first so keyboard navigation & E2E jump tests stay deterministic.
+    const matchedRoutes = routeItems.value.filter(matchesTokens)
+    const matchedEntities = cachedItems.value.filter(matchesTokens)
+    return [...matchedRoutes, ...matchedEntities].slice(0, limit)
+  }
+
+  return {
+    isLoading,
+    ensureIndex,
+    search,
+  }
+}

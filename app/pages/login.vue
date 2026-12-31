@@ -66,7 +66,7 @@ async function submitLogin() {
           {{ t('brand.name') }}
         </div>
         <div class="text-xs font-medium tracking-wide text-[var(--lum-muted)]">
-          Luminovia Portal 2027
+          {{ t('brand.subtitle') }}
         </div>
       </div>
     </div>
@@ -113,7 +113,7 @@ async function submitLogin() {
             enterkeyhint="next"
             size="lg"
             icon="i-lucide-mail"
-            placeholder="info@luminovia.org"
+            :placeholder="locale === 'en' ? 'name@company.com' : 'name@unternehmen.de'"
             required
             class="w-full"
           />

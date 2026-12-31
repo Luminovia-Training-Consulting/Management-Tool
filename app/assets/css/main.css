@@ -6,7 +6,7 @@
    Opaque High-Contrast Surfaces · Soft Corner Shimmer · Deep Obsidian-Navy Rail
    ========================================================================== */
 :root {
-  color-scheme: light;
+  color-scheme: light dark;
   --lum-canvas: #f3f5f9;
   --lum-surface: #ffffff;
   --lum-surface-glass: rgba(255, 255, 255, 0.94);
@@ -17,9 +17,9 @@
   --lum-glass-border: #e2e8f0;
   --lum-glass-edge: rgba(15, 23, 42, 0.05);
   --lum-glass-highlight: rgba(255, 255, 255, 0.88);
-  --tone-shimmer: 9%;
-  --tone-wash: 2.8%;
-  --tone-border: 22%;
+  --tone-shimmer: 13%;
+  --tone-wash: 4.2%;
+  --tone-border: 26%;
 
   --lum-fg: #0f172a;
   --lum-muted: #475569;
@@ -65,6 +65,10 @@
   --ui-text-muted: var(--lum-muted);
 }
 
+html:not(.dark) {
+  color-scheme: light;
+}
+
 .dark {
   color-scheme: dark;
   --lum-canvas: #090d16;
@@ -77,9 +81,9 @@
   --lum-glass-border: #243044;
   --lum-glass-edge: rgba(0, 0, 0, 0.35);
   --lum-glass-highlight: rgba(255, 255, 255, 0.05);
-  --tone-shimmer: 12%;
-  --tone-wash: 3.5%;
-  --tone-border: 24%;
+  --tone-shimmer: 16%;
+  --tone-wash: 5%;
+  --tone-border: 28%;
 
   --lum-fg: #f8fafc;
   --lum-muted: #94a3b8;
@@ -412,14 +416,19 @@ h3,
   background-color: var(--lum-surface);
   background-image:
     radial-gradient(
-      26rem 14rem at 98% 0%,
+      28rem 16rem at 98% 0%,
       color-mix(in oklab, var(--tone, var(--lum-primary)) var(--tone-shimmer), transparent),
       transparent 72%
+    ),
+    radial-gradient(
+      18rem 12rem at 0% 100%,
+      color-mix(in oklab, var(--tone, var(--lum-primary)) var(--tone-wash), transparent),
+      transparent 70%
     ),
     linear-gradient(
       135deg,
       color-mix(in oklab, var(--tone, var(--lum-primary)) var(--tone-wash), transparent) 0%,
-      transparent 62%
+      transparent 65%
     );
   border: 1px solid
     color-mix(in oklab, var(--tone, var(--lum-primary)) var(--tone-border), var(--lum-hairline));

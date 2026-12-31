@@ -260,7 +260,7 @@ async function deleteJob(job: JobRow) {
           class="inline-flex items-center gap-1.5 rounded-full border border-[var(--lum-hairline)] bg-[var(--lum-surface)]/75 px-3 py-1 font-mono text-[11px] font-semibold text-[var(--lum-muted)]"
         >
           <UIcon name="i-lucide-file-json-2" class="size-3.5 text-[var(--lum-primary)]" />
-          /data/logs/audit.jsonl
+          /data/logs/audit.jsonl · 30d Auto-Cleanup · SQLite WAL
         </span>
       </div>
 

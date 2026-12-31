@@ -35,6 +35,7 @@ interface AuditFileStore {
   clear: () => void
   readEntries: (limit?: number) => AuditLogRecord[]
   upsertEntries: (entries: AuditLogRecord[]) => number
+  pruneOlderThan: (cutoffIso: string) => number
 }
 
 const storesByKey = new WeakMap<object, AuditFileStore>()
@@ -204,6 +205,16 @@ function createStore(filePath: string | null): AuditFileStore {
       if (filePath === null) memoryEntries = merged
       else writeJsonlAtomic(filePath, merged)
       return added
+    },
+    pruneOlderThan: (cutoffIso) => {
+      if (txDepth > 0) return 0
+      const all = filePath === null ? [...memoryEntries] : readJsonlFile(filePath)
+      const kept = all.filter((entry) => entry.createdAt >= cutoffIso)
+      const removed = all.length - kept.length
+      if (removed === 0) return 0
+      if (filePath === null) memoryEntries = kept
+      else writeJsonlAtomic(filePath, kept)
+      return removed
     },
   }
 }

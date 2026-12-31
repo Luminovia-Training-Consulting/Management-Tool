@@ -132,6 +132,16 @@ export function clearAuditLogsInTx(tx: DbOrTx): void {
   getAuditStore(tx).clear()
 }
 
+export function pruneOldAuditLogs(
+  nowIso = nowUtcIso(),
+  retentionDays = 30,
+  db: AppDatabase = getDb().db,
+): number {
+  const safeDays = Math.max(1, Math.floor(retentionDays))
+  const cutoffIso = new Date(new Date(nowIso).getTime() - safeDays * 86_400_000).toISOString()
+  return getAuditStore(db).pruneOlderThan(cutoffIso)
+}
+
 function inferNotificationMeta(
   subject: string,
   explicitCategory?: NotificationCategory,

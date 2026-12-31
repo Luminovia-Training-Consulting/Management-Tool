@@ -289,7 +289,12 @@ export function pruneOldJobsAndNotifications(
     (tx) => {
       const prunedJobs = tx
         .delete(jobs)
-        .where(and(eq(jobs.status, 'completed'), lt(jobs.updatedAt, jobsCutoffIso)))
+        .where(
+          or(
+            and(eq(jobs.status, 'completed'), lt(jobs.updatedAt, jobsCutoffIso)),
+            and(eq(jobs.status, 'failed'), lt(jobs.updatedAt, notificationsCutoffIso)),
+          ),
+        )
         .returning({ id: jobs.id })
         .all().length
       const prunedNotifications = tx

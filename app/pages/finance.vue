@@ -80,11 +80,19 @@ function buildSuggestedInvoiceNumber(course: CourseItem): string {
   return `RE-${yearPart}-${suffix}`
 }
 
-const displayedInvoices = computed(() =>
-  isManagement.value && isDualLecturer.value && financeScope.value === 'personal'
-    ? invoices.value.filter((inv) => inv.lecturerId === user.value?.id)
-    : invoices.value,
-)
+const displayedInvoices = computed(() => {
+  const scoped =
+    isManagement.value && isDualLecturer.value && financeScope.value === 'personal'
+      ? invoices.value.filter((inv) => inv.lecturerId === user.value?.id)
+      : invoices.value
+  const q = typeof route.query.search === 'string' ? route.query.search.trim().toLowerCase() : ''
+  if (!q) return scoped
+  return scoped.filter((inv) =>
+    `${inv.invoiceNumber} ${inv.courseCode ?? ''} ${inv.courseTitle ?? ''} ${inv.lecturerName ?? ''}`
+      .toLowerCase()
+      .includes(q),
+  )
+})
 
 const invoicedCourseIds = computed(
   () =>
@@ -531,7 +539,7 @@ const profitSharePercent = (row: FinanceChartAdminPerCompany): number =>
         <article
           v-for="row in adminPerLecturer"
           :key="row.lecturerId"
-          class="tone-slate surface-bento surface-bento-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
+          class="tone-blue surface-bento surface-bento-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
         >
           <div class="relative space-y-3">
             <div class="flex items-start gap-3">
@@ -635,7 +643,8 @@ const profitSharePercent = (row: FinanceChartAdminPerCompany): number =>
         <article
           v-for="row in summary?.perCompany ?? []"
           :key="row.companyId"
-          class="tone-slate surface-tile surface-tile-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
+          :class="`tone-${row.labelTone}`"
+          class="surface-tile surface-tile-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
         >
           <div class="relative flex items-start justify-between gap-3">
             <div class="flex min-w-0 items-center gap-3">
@@ -720,7 +729,7 @@ const profitSharePercent = (row: FinanceChartAdminPerCompany): number =>
         <article
           v-for="row in companyPerLecturer"
           :key="row.lecturerId"
-          class="tone-slate surface-bento surface-bento-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
+          class="tone-mint surface-bento surface-bento-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
         >
           <div class="relative flex items-start gap-3">
             <ToneAvatarOrb

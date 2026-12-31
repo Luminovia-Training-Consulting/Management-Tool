@@ -84,6 +84,9 @@ const companyForm = reactive({
   website: '',
   address: '',
   defaultHasCredentials: false,
+  createAccount: true,
+  accountRole: 'company' as UserRole,
+  accountPassword: '',
 })
 
 // Invite Link Copy Modal
@@ -257,7 +260,19 @@ function openCreateCompany() {
   companyForm.website = ''
   companyForm.address = ''
   companyForm.defaultHasCredentials = false
+  companyForm.createAccount = true
+  companyForm.accountRole = 'company'
+  companyForm.accountPassword = ''
   companyModalOpen.value = true
+}
+
+function openCreateUserForCompany(comp: ModalCompanyOption) {
+  openCreateUser()
+  userForm.role = 'company'
+  userForm.companyId = comp.id
+  userForm.name = comp.contactPerson
+  userForm.email = comp.contactEmail
+  userForm.sendInvite = true
 }
 
 function openEditCompany(comp: ModalCompanyOption) {
@@ -272,6 +287,9 @@ function openEditCompany(comp: ModalCompanyOption) {
   companyForm.website = comp.website ?? ''
   companyForm.address = comp.address ?? ''
   companyForm.defaultHasCredentials = comp.defaultHasCredentials
+  companyForm.createAccount = false
+  companyForm.accountRole = 'company'
+  companyForm.accountPassword = ''
   companyModalOpen.value = true
 }
 
@@ -426,6 +444,7 @@ async function submitCompany() {
       address: companyForm.address.trim() || null,
       defaultHasCredentials: companyForm.defaultHasCredentials,
     }
+    let createdInvite: { email: string; inviteUrl: string } | null = null
     if (editingCompanyId.value) {
       await $fetch(`/api/companies/${editingCompanyId.value}`, { method: 'PUT', body: payload })
       toast.add({
@@ -433,14 +452,59 @@ async function submitCompany() {
         title: locale.value === 'en' ? 'Company updated.' : 'Unternehmen aktualisiert.',
       })
     } else {
-      await $fetch('/api/companies', { method: 'POST', body: payload })
-      toast.add({
-        color: 'success',
-        title: locale.value === 'en' ? 'Company created.' : 'Unternehmen angelegt.',
+      const createdCompany = await $fetch<{ id: string }>('/api/companies', {
+        method: 'POST',
+        body: payload,
       })
+      if (companyForm.createAccount && payload.contactEmail) {
+        const trimmedPw = companyForm.accountPassword.trim()
+        try {
+          const createdUser = await $fetch<{ email: string; inviteUrl?: string }>('/api/users', {
+            method: 'POST',
+            body: {
+              name: payload.contactPerson || payload.name,
+              email: payload.contactEmail,
+              role: companyForm.accountRole,
+              companyId: companyForm.accountRole === 'company' ? createdCompany.id : null,
+              sendInvite: true,
+              ...(trimmedPw ? { password: companyForm.accountPassword } : {}),
+            },
+          })
+          toast.add({
+            color: 'success',
+            title:
+              locale.value === 'en'
+                ? 'Company & account created — invite email queued.'
+                : 'Unternehmen & Account angelegt — Einladungs-E-Mail eingereiht.',
+          })
+          if (createdUser?.inviteUrl && !trimmedPw) {
+            createdInvite = {
+              email: createdUser.email || payload.contactEmail,
+              inviteUrl: createdUser.inviteUrl,
+            }
+          }
+        } catch (userErr) {
+          toast.add({
+            color: 'warning',
+            title:
+              locale.value === 'en'
+                ? 'Company created, but account could not be created.'
+                : 'Unternehmen angelegt, aber Account konnte nicht erstellt werden.',
+            description: formatApiError(userErr, locale.value),
+          })
+        }
+      } else {
+        toast.add({
+          color: 'success',
+          title: locale.value === 'en' ? 'Company created.' : 'Unternehmen angelegt.',
+        })
+      }
     }
     companyModalOpen.value = false
     emit('saved')
+    if (createdInvite) {
+      openInviteLink(createdInvite.inviteUrl, createdInvite.email)
+    }
   } catch (err) {
     toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   } finally {
@@ -477,6 +541,7 @@ defineExpose({
   openCreateUser,
   openEditUser,
   openCreateCompany,
+  openCreateUserForCompany,
   openEditCompany,
   openInviteLink,
   openEditFile,
@@ -690,6 +755,41 @@ defineExpose({
           v-model="companyForm.defaultHasCredentials"
           :label="t('directory.defaultCredentials')"
         />
+
+        <div
+          v-if="!editingCompanyId"
+          class="tone-blue surface-tile space-y-3 rounded-2xl p-3.5 text-xs"
+        >
+          <UCheckbox
+            v-model="companyForm.createAccount"
+            :label="
+              locale === 'en'
+                ? 'Directly create user account & send activation email'
+                : 'Direkt Benutzer-Account anlegen & Aktivierungs-E-Mail senden'
+            "
+          />
+          <div v-if="companyForm.createAccount" class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <UFormField :label="locale === 'en' ? 'Account role' : 'Account-Rolle'">
+              <USelect
+                v-model="companyForm.accountRole"
+                :items="roleOptions"
+                value-key="value"
+                class="w-full"
+              />
+            </UFormField>
+            <UFormField :label="`${t('auth.passwordLabel')} (${t('common.optional')})`">
+              <UInput
+                v-model="companyForm.accountPassword"
+                type="password"
+                :minlength="!companyForm.accountPassword ? undefined : 8"
+                :placeholder="
+                  locale === 'en' ? 'Leave blank for invite link' : 'Leer lassen für Einladungslink'
+                "
+                class="w-full"
+              />
+            </UFormField>
+          </div>
+        </div>
       </div>
     </template>
     <template #footer>

@@ -18,7 +18,13 @@ const toast = useToast()
 
 const activeTab = ref<'current' | 'upcoming' | 'past' | 'draft' | 'all' | 'templates'>('all')
 const managementScope = ref<'all' | 'mine'>('all')
-const search = ref('')
+const search = ref(typeof route.query.search === 'string' ? route.query.search : '')
+watch(
+  () => route.query.search,
+  (val) => {
+    if (typeof val === 'string') search.value = val
+  },
+)
 const selectedCompanyId = ref<string>('all')
 const selectedLabel = ref<string>('all')
 const selectedClassName = ref<string>('all')

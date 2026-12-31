@@ -13,18 +13,16 @@ const { user, isAdmin, roleLabel, logout } = useAuthSession()
 const { isInstalled, canInstall, promptInstall, triggerInstallOrGuide } = usePwaInstall()
 const colorMode = useColorMode()
 
+const {
+  isLoading: searchLoading,
+  ensureIndex: ensureSearchIndex,
+  search: runGlobalSearch,
+} = useGlobalSearch()
+
 const paletteOpen = ref(false)
 const profileMenuOpen = ref(false)
 const query = ref('')
 const activeIndex = ref(0)
-
-const allowedRoutes = computed(() => {
-  const role = user.value?.role as UserRole | undefined
-  return APP_ROUTES.filter((item) => {
-    if (!item.roles) return true
-    return role ? item.roles.includes(role) : false
-  })
-})
 
 const currentRouteEntry = computed(
   () =>
@@ -37,23 +35,25 @@ const currentRouteTitle = computed(() =>
   currentRouteEntry.value ? t(currentRouteEntry.value.labelKey) : t('brand.name'),
 )
 
-const filteredRoutes = computed(() => {
-  const q = query.value.trim().toLowerCase()
-  if (!q) return allowedRoutes.value
-  return allowedRoutes.value.filter(
-    (item) =>
-      t(item.labelKey).toLowerCase().includes(q) ||
-      t(item.groupKey).toLowerCase().includes(q) ||
-      item.to.toLowerCase().includes(q),
-  )
-})
+const filteredResults = computed(() => runGlobalSearch(query.value, 24))
 
-const themePreference = computed(() => colorMode.preference || 'light')
+const searchKindLabels = computed<Record<string, string>>(() => ({
+  route: locale.value === 'en' ? 'Page' : 'Seite',
+  course: locale.value === 'en' ? 'Course' : 'Kurs',
+  board: locale.value === 'en' ? 'Job Board' : 'Stellenbörse',
+  lecturer: locale.value === 'en' ? 'Lecturer' : 'Dozent',
+  company: locale.value === 'en' ? 'Company' : 'Unternehmen',
+  invoice: locale.value === 'en' ? 'Invoice' : 'Rechnung',
+  wiki: 'Wiki',
+  ticket: 'Ticket',
+}))
+
+const themePreference = computed(() => colorMode.preference || 'system')
 
 const themeOptions = computed(() => [
+  { value: 'system', icon: 'i-lucide-monitor', label: t('accountPrefs.themeSystem') },
   { value: 'light', icon: 'i-lucide-sun', label: t('accountPrefs.themeLight') },
   { value: 'dark', icon: 'i-lucide-moon', label: t('accountPrefs.themeDark') },
-  { value: 'system', icon: 'i-lucide-monitor', label: t('accountPrefs.themeSystem') },
 ])
 
 const localeOptions: { value: AppLocale; label: string; aria: string }[] = [
@@ -81,7 +81,9 @@ watch(query, () => {
 })
 
 watch(paletteOpen, (isOpen) => {
-  if (!isOpen) {
+  if (isOpen) {
+    void ensureSearchIndex()
+  } else {
     query.value = ''
     activeIndex.value = 0
   }
@@ -109,7 +111,7 @@ async function selectRoute(to: string) {
 
 function onSearchKeydown(event: KeyboardEvent) {
   if (event.isComposing) return
-  const list = filteredRoutes.value
+  const list = filteredResults.value
   if (event.key === 'ArrowDown') {
     event.preventDefault()
     if (list.length > 0) {
@@ -439,39 +441,63 @@ onBeforeUnmount(() => {
         />
 
         <ul
-          v-if="filteredRoutes.length > 0"
+          v-if="filteredResults.length > 0"
           :aria-label="t('common.search')"
-          class="lum-scrollbar max-h-72 space-y-1 overflow-y-auto"
+          class="lum-scrollbar max-h-80 space-y-1 overflow-y-auto pr-0.5"
         >
-          <li v-for="(item, index) in filteredRoutes" :key="item.to">
+          <li v-for="(item, index) in filteredResults" :key="item.id">
             <button
               type="button"
-              class="flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left text-sm transition-colors"
+              class="flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-sm transition-colors"
               :class="
                 index === activeIndex
                   ? 'bg-[var(--lum-accent)] text-[var(--lum-fg)]'
                   : 'text-[var(--lum-fg)] hover:bg-[var(--lum-surface-muted)]/80'
               "
-              :aria-current="route.path === item.to ? 'page' : undefined"
+              :aria-current="item.kind === 'route' && route.path === item.to ? 'page' : undefined"
               @mouseenter="activeIndex = index"
               @click="selectRoute(item.to)"
             >
               <span class="flex min-w-0 items-center gap-2.5">
-                <UIcon
-                  :name="item.icon"
-                  class="size-4 shrink-0 text-[var(--lum-primary)]"
+                <span
+                  :class="`tone-${item.tone}`"
+                  class="lum-orb grid size-7 shrink-0 place-items-center rounded-lg"
                   aria-hidden="true"
-                />
-                <span class="truncate font-medium">{{ t(item.labelKey) }}</span>
+                >
+                  <UIcon :name="item.icon" class="size-3.5" />
+                </span>
+                <span class="min-w-0">
+                  <span class="block truncate font-medium">{{ item.title }}</span>
+                  <span
+                    v-if="item.subtitle"
+                    class="block truncate text-[11px] text-[var(--lum-muted)]"
+                  >
+                    {{ item.subtitle }}
+                  </span>
+                </span>
               </span>
-              <span class="flex shrink-0 items-center gap-2 text-xs text-[var(--lum-muted)]">
-                <span class="hidden sm:inline">{{ t(item.groupKey) }}</span>
-                <span class="font-mono-num opacity-75">{{ item.to }}</span>
+              <span class="flex shrink-0 items-center gap-1.5 text-[11px] text-[var(--lum-muted)]">
+                <span
+                  :class="`tone-${item.tone}`"
+                  class="lum-pill-tone hidden rounded-full px-2 py-0.5 font-semibold sm:inline-flex"
+                >
+                  {{ searchKindLabels[item.kind] ?? item.kind }}
+                </span>
+                <span
+                  v-if="item.code"
+                  class="font-mono-num hidden max-w-28 truncate opacity-75 md:inline"
+                >
+                  {{ item.code }}
+                </span>
                 <UIcon name="i-lucide-chevron-right" class="size-3.5" aria-hidden="true" />
               </span>
             </button>
           </li>
         </ul>
+
+        <p v-else-if="searchLoading" class="py-6 text-center text-sm text-[var(--lum-muted)]">
+          {{ locale === 'en' ? 'Indexing results…' : 'Suche wird aktualisiert…' }}
+        </p>
 
         <p v-else class="py-6 text-center text-sm text-[var(--lum-muted)]">
           {{ t('common.noResults') }}

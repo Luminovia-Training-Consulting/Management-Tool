@@ -100,6 +100,7 @@ const form = reactive({
   contactPerson: '',
   contactEmail: '',
   labelTone: 'blue' as LuminoviaTone,
+  createAccount: true,
 })
 
 // Labels Picker state
@@ -214,6 +215,7 @@ function resetFields() {
     contactPerson: '',
     contactEmail: '',
     labelTone: 'blue' as LuminoviaTone,
+    createAccount: true,
   })
   localError.value = null
 }
@@ -246,9 +248,28 @@ async function handleQuickCreate() {
       method: 'POST',
       body: { code, name, contactPerson, contactEmail, labelTone: form.labelTone },
     })
+    let accountCreated = false
+    if (form.createAccount && contactEmail) {
+      const userRes = await $fetch('/api/users', {
+        method: 'POST',
+        body: {
+          name: contactPerson,
+          email: contactEmail,
+          role: 'company',
+          companyId: created.id,
+          sendInvite: true,
+        },
+      }).catch(() => null)
+      accountCreated = Boolean(userRes)
+    }
     toast.add({
       color: 'success',
-      title: tr('Unternehmen angelegt & ausgewählt.', 'Company created & selected.'),
+      title: accountCreated
+        ? tr(
+            'Unternehmen & Account angelegt — Einladungs-E-Mail gesendet.',
+            'Company & account created — invite email queued.',
+          )
+        : tr('Unternehmen angelegt & ausgewählt.', 'Company created & selected.'),
     })
     resetFields()
     expanded.value = false
@@ -463,6 +484,16 @@ async function handleQuickCreate() {
           />
         </UFormField>
       </div>
+
+      <UCheckbox
+        v-model="form.createAccount"
+        :label="
+          tr(
+            'Direkt Unternehmens-Account erstellen & Einladungs-E-Mail senden',
+            'Directly create company account & send invite email',
+          )
+        "
+      />
 
       <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
         <div class="flex flex-wrap items-center gap-1.5">

@@ -60,7 +60,7 @@ const DEFAULTS: StoredPlatformSettings = {
   smtpPass: '',
   smtpFrom: DEFAULT_FROM,
   defaultLocale: 'de',
-  defaultColorMode: 'light',
+  defaultColorMode: 'system',
   defaultOnboardingPassword: '',
   defaultPlatformShareBps: 5000,
 }
@@ -78,9 +78,9 @@ function normalize(raw: Partial<StoredPlatformSettings>): StoredPlatformSettings
       typeof raw.smtpFrom === 'string' && raw.smtpFrom.trim() ? raw.smtpFrom.trim() : DEFAULT_FROM,
     defaultLocale: raw.defaultLocale === 'en' ? 'en' : 'de',
     defaultColorMode:
-      raw.defaultColorMode === 'dark' || raw.defaultColorMode === 'system'
+      raw.defaultColorMode === 'light' || raw.defaultColorMode === 'dark'
         ? raw.defaultColorMode
-        : 'light',
+        : 'system',
     defaultOnboardingPassword:
       typeof raw.defaultOnboardingPassword === 'string' ? raw.defaultOnboardingPassword : '',
     defaultPlatformShareBps:

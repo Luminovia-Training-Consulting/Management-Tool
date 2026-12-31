@@ -268,7 +268,7 @@ const inspectedCompany = computed(() => {
     <!-- ==================== 1. MANAGEMENT / ADMIN PLATFORM ANALYTICS ==================== -->
     <template v-if="summary.role === 'admin'">
       <div class="grid grid-cols-1 gap-5 @5xl:grid-cols-12">
-        <div class="lum-glass-panel tone-blue rounded-3xl p-5 sm:p-6 @5xl:col-span-8">
+        <div class="surface-bento tone-blue rounded-3xl p-5 sm:p-6 @5xl:col-span-8">
           <div class="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h2 class="font-display text-base font-bold text-[var(--lum-fg)] sm:text-lg">
@@ -539,7 +539,7 @@ const inspectedCompany = computed(() => {
       >
         <div
           v-if="topCompanies.length > 0"
-          class="lum-glass-panel tone-lilac space-y-3.5 rounded-3xl p-5"
+          class="surface-bento tone-lilac space-y-3.5 rounded-3xl p-5"
         >
           <div class="flex items-center justify-between gap-2">
             <h3 class="font-display text-sm font-bold text-[var(--lum-fg)]">
@@ -590,7 +590,7 @@ const inspectedCompany = computed(() => {
 
         <div
           v-if="topLecturers.length > 0"
-          class="lum-glass-panel tone-sky space-y-3.5 rounded-3xl p-5"
+          class="surface-bento tone-sky space-y-3.5 rounded-3xl p-5"
         >
           <div class="flex items-center justify-between gap-2">
             <h3 class="font-display text-sm font-bold text-[var(--lum-fg)]">
@@ -639,7 +639,7 @@ const inspectedCompany = computed(() => {
         :class="summary.role === 'lecturer' ? '@5xl:grid-cols-12' : ''"
       >
         <div
-          class="lum-glass-panel rounded-3xl p-5 sm:p-6"
+          class="surface-bento rounded-3xl p-5 sm:p-6"
           :class="summary.role === 'lecturer' ? 'tone-mint @5xl:col-span-8' : 'tone-blue'"
         >
           <div class="flex flex-wrap items-start justify-between gap-3">

@@ -102,7 +102,8 @@ function fileCategoryLabel(category: FileCategory): string {
     <article
       v-for="file in props.files"
       :key="file.id"
-      class="tone-slate surface-bento surface-bento-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
+      :class="`tone-${fileCategoryTone(file.category)}`"
+      class="surface-bento surface-bento-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
     >
       <div class="relative flex items-start justify-between gap-3">
         <div class="flex min-w-0 items-start gap-3">

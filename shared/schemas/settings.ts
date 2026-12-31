@@ -9,7 +9,7 @@ export const updateSystemSettingsSchema = z.object({
   clearSmtpPass: z.boolean().optional(),
   smtpFrom: z.string().trim().max(255).default('noreply@luminovia.org'),
   defaultLocale: z.enum(['de', 'en']).default('de'),
-  defaultColorMode: z.enum(['light', 'dark', 'system']).default('light'),
+  defaultColorMode: z.enum(['light', 'dark', 'system']).default('system'),
   defaultOnboardingPassword: z.string().max(200).default(''),
   defaultPlatformShareBps: z.coerce.number().int().min(0).max(10000).default(5000),
 })

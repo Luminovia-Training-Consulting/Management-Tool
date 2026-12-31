@@ -1,11 +1,11 @@
-# Luminovia Management Tool 2027
+# Luminovia CMS
 
 > **Lizenzhinweis / License Notice:** Dieses Repository ist **Source-Available („Open Code“)** ausschließlich zur Ansicht/Prüfung und ausdrücklich **keine Open-Source-Software**. Es werden **keine Nutzungs-, Ausführungs-, Kopier-, Änderungs-, Verbreitungs- oder Deployment-Rechte** ohne vorherige schriftliche Genehmigung von **Luminovia Training & Consulting** eingeräumt. Details siehe [LICENSE](./LICENSE).
 
 Zentrale Full-Stack-Plattform auf einem einzelnen VPS zur Steuerung von Weiterbildungskursen, Dozenten, Partnerunternehmen, Abrechnungen, Dokumenten und Support – entwickelt für **Luminovia Training & Consulting**.
 
 - **Sprache / Locale:** Deutsch & Englisch (`DE`/`EN`) mit `Europe/Berlin`-Zeitzone
-- **Design:** Neutral Business-Elegant 2027 Verwaltungs-CMS (solide Porcelain `#ffffff` / Slate-Obsidian `#111827`-Flächen, Executive `#1d4ed8`-Akzent, saubere Obsidian-Navy-Sidebar ohne Pastelltropfen & 6-stellige Commit-Version im Footer) in Hell, Dunkel & System (`Light`/`Dark`/`System`)
+- **Design:** Balanced Tonal Shimmer 2027 Verwaltungs-CMS (`Luminovia CMS`, solide `#ffffff` / `#111827`-Flächen mit feinem Eck-Schimmer, Executive `#1d4ed8`-Akzent, farblich akzentuierte Obsidian-Navy-Sidebar & 6-stellige Commit-Version im Footer) standardmäßig in **System (`System`/`Light`/`Dark`)**
 - **Architektur:** Siehe [AGENTS.md](./AGENTS.md) und [`docs/`](./docs/architecture.md)
 
 ---
@@ -22,11 +22,11 @@ Zentrale Full-Stack-Plattform auf einem einzelnen VPS zur Steuerung von Weiterbi
 - **1-Rechnung-pro-Kurs & 8-stufige Fälligkeits-Dringlichkeit:** Dozenten reichen pro Kurs genau eine aktive Rechnungs-PDF (`open`) mit optionalem `dueDate` ein; 8 automatische Dringlichkeitsstufen (`overdue`, `immediate`, `very_important`, `due_soon`, `important`, `normal`, `paid`, `rejected`) unterstützen die Prüfung.
 - **Individuelle Vergütungsmodelle & Plattformanteil:** Pro Dozent konfigurierbar als `percent` (Basispunkte, Standard aus `defaultPlatformShareBps`), `fixed` (Festbetrag in Cent) oder `daily` (Tagessatz in Cent × Tage), pro Kurs optional überschreibbar (`auto` als Standard).
 - **Unternehmens-Dozenten-Sperren:** Unternehmen/Management können Dozenten für einzelne Firmen sperren (`company_lecturer_blocks`); gesperrte Kurse erscheinen nicht in der Stellenbörse.
-- **Moderner JSON- & ZIP-Import/Export (`luminovia.v1`):** Vorschau, Validierung, Zielmodus-Überschreibung (`draft`, `published`, `assigned`, `template`), Einzel-JSON, Multi-JSON-ZIP sowie verschachtelte ZIP-in-ZIP-Archive inkl. Auto-Anlage fehlender Labels und Firmen.
+- **Moderner JSON- & ZIP-Import/Export (`luminovia.v1`) + Auto-Ingest:** Vorschau, Validierung, Zielmodus-Überschreibung (`draft`, `published`, `assigned`, `template`), Einzel-JSON, Multi-JSON-ZIP sowie verschachtelte ZIP-in-ZIP-Archive inkl. Auto-Anlage fehlender Labels und Firmen sowie automatischem Drop-in-Ordner (`/data/imports/*.json` → `/data/imports/processed/`).
 - **7-Tage-Vorab-Erinnerungen:** Automatische E-Mail-Erinnerung an Dozenten 7 Tage vor Kursstart über die persistente Job-Queue (`reminderSentAt`).
 - **Support-Tickets mit Zuweisung & 9 zweisprachige Wiki-Artikel:** Internes Ticketsystem (`open`, `in_progress`, `resolved`, `closed`) mit Bearbeiter-Zuweisung (`assignedToUserId`) plus 9 DE/EN-Wissensartikel.
-- **Datei-Audit-Logs, Änderungsanträge & In-App-Glocke:** Transaktionssicheres, dateibasiertes Protokoll (`/data/logs/audit.jsonl`), flüchtige Firmen-Änderungsanträge unter 7 Tagen (`/data/logs/change-requests.json`, nach Entscheidung entfernt), strukturierte Dozenten-Ordner (`/data/files/lecturers/<id>/<kategorie>/`), vererbbare Vorlagen-Materialien und gespiegelte In-App-Benachrichtigungen (`notifications`).
-- **Light/Dark/System & DE/EN:** Schnell umschaltbar über das Profile Glass Pill Popover in der Topbar.
+- **Datei-Audit-Logs (30d Auto-Cleanup), Änderungsanträge, globale Suche & PWA-Auto-Update:** Transaktionssicheres, dateibasiertes Protokoll (`/data/logs/audit.jsonl`, 30-Tage-Bereinigung), flüchtige Firmen-Änderungsanträge unter 7 Tagen (`/data/logs/change-requests.json`, nach Entscheidung entfernt), strukturierte Dozenten-Ordner (`/data/files/lecturers/<id>/<kategorie>/`), schnelle `⌘K`-Suche über alle Entitäten und automatisches PWA-Versions-Update (`/api/health` + `SKIP_WAITING`).
+- **System/Light/Dark & DE/EN:** Schnell umschaltbar über das Profile Glass Pill Popover in der Topbar.
 
 ---
 

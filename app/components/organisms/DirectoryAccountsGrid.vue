@@ -65,7 +65,7 @@ function canModifyTarget(acc: AccountUserRow): boolean {
 </script>
 
 <template>
-  <div v-if="loading" class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+  <div v-if="loading" class="grid grid-cols-1 gap-4 @2xl:grid-cols-2 @5xl:grid-cols-3">
     <div v-for="n in 6" :key="n" class="tone-slate surface-bento space-y-4 rounded-3xl p-5">
       <div class="flex items-center gap-3">
         <div class="shimmer-bar size-12 shrink-0 rounded-full" />
@@ -89,12 +89,13 @@ function canModifyTarget(acc: AccountUserRow): boolean {
     v-else
     role="region"
     :aria-label="locale === 'en' ? 'Accounts' : 'Konten'"
-    class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3"
+    class="grid grid-cols-1 gap-4 @2xl:grid-cols-2 @5xl:grid-cols-3"
   >
     <article
       v-for="acc in props.users"
       :key="acc.id"
-      class="tone-slate surface-tile surface-tile-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
+      :class="`tone-${roleTone(acc.role)}`"
+      class="surface-tile surface-tile-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
     >
       <div class="relative space-y-3">
         <div class="flex items-start justify-between gap-3">

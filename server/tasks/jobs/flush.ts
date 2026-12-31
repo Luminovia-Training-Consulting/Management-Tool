@@ -1,6 +1,8 @@
 import { existsSync } from 'node:fs'
 import { eq } from 'drizzle-orm'
+import { pruneOldAuditLogs } from '../../dao/audit.dao'
 import type { EmailAttachmentRef } from '../../dao/audit.dao'
+import { processAutoImportDirectory } from '../../dao/auto-import.dao'
 import { enqueueDueCourseReminders } from '../../dao/courses.dao'
 import {
   claimDueJobs,
@@ -81,9 +83,11 @@ export default defineTask({
     const now = new Date()
     const nowIso = now.toISOString()
 
-    // Enqueue 7-day lecturer reminders and keep SQLite lean.
+    // Enqueue 7-day lecturer reminders, enforce 30-day retention, and ingest drop-in JSON files.
     const reminders = enqueueDueCourseReminders(nowIso, db)
     pruneOldJobsAndNotifications(db, nowIso)
+    const prunedAuditLogs = pruneOldAuditLogs(nowIso, 30, db)
+    const autoImport = processAutoImportDirectory(nowIso, 30, db)
 
     const lockUntilIso = new Date(now.getTime() + LOCK_DURATION_MS).toISOString()
     // Claim batch synchronously inside an IMMEDIATE transaction.
@@ -92,6 +96,8 @@ export default defineTask({
       return {
         result: {
           remindersEnqueued: reminders.enqueued,
+          prunedAuditLogs,
+          autoImported: autoImport.processed,
           claimed: 0,
           completed: 0,
           failed: 0,
@@ -152,6 +158,8 @@ export default defineTask({
     return {
       result: {
         remindersEnqueued: reminders.enqueued,
+        prunedAuditLogs,
+        autoImported: autoImport.processed,
         claimed: dueJobs.length,
         completed,
         failed,

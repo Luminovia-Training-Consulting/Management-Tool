@@ -166,8 +166,17 @@ const exportCards = computed(() => {
       :eyebrow="t('importExport.eyebrow')"
       :title="t('importExport.title')"
       :subtitle="t('importExport.subtitle')"
-      tone="slate"
-    />
+      tone="lilac"
+    >
+      <template #actions>
+        <span
+          class="lum-glass-pill font-mono-num inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-semibold text-[var(--lum-muted)]"
+        >
+          <UIcon name="i-lucide-folder-sync" class="size-3.5 text-[var(--lum-primary)]" />
+          /data/imports/*.json · Auto-Ingest (30d)
+        </span>
+      </template>
+    </PageHeroBanner>
 
     <div
       class="inline-flex flex-wrap items-center gap-1 rounded-full border border-[var(--lum-hairline)] bg-[var(--lum-surface)] p-1.5 shadow-xs"

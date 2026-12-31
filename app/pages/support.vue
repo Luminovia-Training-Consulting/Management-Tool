@@ -53,13 +53,22 @@ type WikiBlock =
   | { kind: 'callout'; spans: InlineSpan[] }
   | { kind: 'paragraph'; spans: InlineSpan[] }
 
+const route = useRoute()
 const { locale, t } = useLocale()
 const tr = (de: string, en: string) => (locale.value === 'en' ? en : de)
 const { isAdmin, isManagement } = useAuthSession()
 const toast = useToast()
 
-const activeTab = ref<'wiki' | 'tickets'>('wiki')
-const wikiSearch = ref('')
+const activeTab = ref<'wiki' | 'tickets'>(route.query.tab === 'tickets' ? 'tickets' : 'wiki')
+const wikiSearch = ref(typeof route.query.search === 'string' ? route.query.search : '')
+
+watch(
+  () => [route.query.tab, route.query.search],
+  ([tabVal, searchVal]) => {
+    if (tabVal === 'wiki' || tabVal === 'tickets') activeTab.value = tabVal
+    if (typeof searchVal === 'string' && activeTab.value === 'wiki') wikiSearch.value = searchVal
+  },
+)
 const wikiCategory = ref<string>('all')
 const articles = ref<WikiArticle[]>([])
 const tickets = ref<TicketRow[]>([])

@@ -320,9 +320,9 @@ const steps = computed(() => [
 </script>
 
 <template>
-  <div class="lum-card space-y-6 rounded-3xl p-5 sm:p-6">
+  <div class="tone-blue surface-bento space-y-6 rounded-3xl p-5 sm:p-6">
     <!-- 4-step stepper -->
-    <ol class="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+    <ol class="grid grid-cols-1 gap-2.5 @xl:grid-cols-2 @4xl:grid-cols-4">
       <li v-for="s in steps" :key="s.num">
         <button
           type="button"

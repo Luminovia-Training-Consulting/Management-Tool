@@ -56,13 +56,32 @@ interface CourseOptionRow {
 }
 type DirectoryTabKey = 'lecturers' | 'companies' | 'users' | 'files'
 
+const route = useRoute()
 const { locale, t } = useLocale()
 const { user, isAdmin, isManagement } = useAuthSession()
 const toast = useToast()
 const tr = (de: string, en: string) => (locale.value === 'en' ? en : de)
 
-const activeTab = ref<DirectoryTabKey>('lecturers')
-const search = ref('')
+const validDirectoryTabs: DirectoryTabKey[] = ['lecturers', 'companies', 'users', 'files']
+const initialTab =
+  typeof route.query.tab === 'string' &&
+  validDirectoryTabs.includes(route.query.tab as DirectoryTabKey)
+    ? (route.query.tab as DirectoryTabKey)
+    : 'lecturers'
+const activeTab = ref<DirectoryTabKey>(initialTab)
+const search = ref(typeof route.query.search === 'string' ? route.query.search : '')
+
+watch(
+  () => [route.query.tab, route.query.search],
+  ([tabVal, searchVal]) => {
+    if (typeof tabVal === 'string' && validDirectoryTabs.includes(tabVal as DirectoryTabKey)) {
+      if (tabVal === 'lecturers' || tabVal === 'companies' || isManagement.value) {
+        activeTab.value = tabVal as DirectoryTabKey
+      }
+    }
+    if (typeof searchVal === 'string') search.value = searchVal
+  },
+)
 const statusFilter = ref<'all' | 'active' | 'locked'>('all')
 const bookingFilter = ref<'all' | 'approved' | 'pending'>('all')
 const roleFilter = ref<'all' | UserRole>('all')
@@ -391,7 +410,15 @@ const safeTone = (tone: LuminoviaTone | undefined): LuminoviaTone =>
       :eyebrow="t('directory.eyebrow')"
       :title="t('directory.title')"
       :subtitle="t('directory.subtitle')"
-      tone="blue"
+      :tone="
+        activeTab === 'companies'
+          ? 'blue'
+          : activeTab === 'users'
+            ? 'lilac'
+            : activeTab === 'files'
+              ? 'yellow'
+              : 'mint'
+      "
     >
       <template v-if="isManagement" #actions>
         <UButton
@@ -495,7 +522,14 @@ const safeTone = (tone: LuminoviaTone | undefined): LuminoviaTone =>
           v-for="lec in filteredLecturers"
           :key="lec.id"
           type="button"
-          class="tone-slate surface-tile surface-tile-interactive group relative flex h-full w-full cursor-pointer flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5 text-left"
+          :class="
+            lec.role && lec.role !== 'lecturer'
+              ? 'tone-blue'
+              : lec.canBookCourses
+                ? 'tone-mint'
+                : 'tone-yellow'
+          "
+          class="surface-tile surface-tile-interactive group relative flex h-full w-full cursor-pointer flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5 text-left"
           @click="openLecturer(lec.id)"
         >
           <div class="relative space-y-3">
@@ -656,7 +690,8 @@ const safeTone = (tone: LuminoviaTone | undefined): LuminoviaTone =>
         <article
           v-for="comp in filteredCompanies"
           :key="comp.id"
-          class="tone-slate surface-tile surface-tile-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
+          :class="`tone-${safeTone(comp.labelTone)}`"
+          class="surface-tile surface-tile-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
         >
           <div class="relative flex items-start justify-between gap-3">
             <div class="flex min-w-0 items-center gap-3">
@@ -768,6 +803,26 @@ const safeTone = (tone: LuminoviaTone | undefined): LuminoviaTone =>
             }}</UBadge>
 
             <div v-if="isManagement" class="flex items-center gap-1.5">
+              <UButton
+                color="primary"
+                variant="soft"
+                size="xs"
+                icon="i-lucide-user-plus"
+                class="rounded-full"
+                :aria-label="
+                  tr(
+                    'Account für Unternehmen anlegen & E-Mail senden',
+                    'Create company account & send email',
+                  )
+                "
+                :title="
+                  tr(
+                    'Account für Unternehmen anlegen & E-Mail senden',
+                    'Create company account & send email',
+                  )
+                "
+                @click="modalsRef?.openCreateUserForCompany(comp)"
+              />
               <UButton
                 :color="comp.isActive === false ? 'success' : 'warning'"
                 variant="soft"
