@@ -43,6 +43,8 @@ const selected = ref<InvoiceItem | null>(null)
 const inspectorOpen = ref(false)
 const actionNotes = ref('')
 const busy = ref(false)
+const deleteConfirmOpen = ref(false)
+const deleting = ref(false)
 
 function openInvoice(inv: InvoiceItem) {
   selected.value = inv
@@ -90,6 +92,27 @@ async function markRejected() {
     busy.value = false
   }
 }
+
+async function confirmDeleteInvoice() {
+  if (!selected.value || !isAdmin.value) return
+  deleting.value = true
+  try {
+    await $fetch(`/api/invoices/${selected.value.id}`, { method: 'DELETE' })
+    toast.add({
+      color: 'success',
+      title: locale.value === 'en' ? 'Invoice deleted.' : 'Rechnung gelöscht.',
+    })
+    deleteConfirmOpen.value = false
+    inspectorOpen.value = false
+    emit('updated')
+  } catch (err) {
+    const e = err as { data?: { message?: string }; message?: string }
+    toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Delete failed' })
+  } finally {
+    deleting.value = false
+  }
+}
+
 function statusTone(status: InvoiceStatus): 'yellow' | 'mint' | 'pink' | 'slate' {
   switch (status) {
     case 'open':
@@ -314,12 +337,35 @@ function statusTone(status: InvoiceStatus): 'yellow' | 'mint' | 'pink' | 'slate'
       </template>
 
       <template #footer>
-        <div class="flex w-full justify-end">
+        <div class="flex w-full items-center justify-between gap-2">
+          <UButton
+            v-if="isAdmin && selected"
+            color="error"
+            variant="ghost"
+            icon="i-lucide-trash-2"
+            @click="deleteConfirmOpen = true"
+          >
+            {{ t('common.delete') }}
+          </UButton>
+          <span v-else />
           <UButton color="neutral" variant="outline" @click="inspectorOpen = false">
             {{ t('common.close') }}
           </UButton>
         </div>
       </template>
     </USlideover>
+
+    <ConfirmActionModal
+      v-model:open="deleteConfirmOpen"
+      :title="locale === 'en' ? 'Delete invoice?' : 'Rechnung löschen?'"
+      :description="
+        locale === 'en'
+          ? 'The invoice and its unreferenced PDF file will be permanently deleted.'
+          : 'Die Rechnung und eine nicht anderweitig referenzierte PDF-Datei werden dauerhaft gelöscht.'
+      "
+      danger
+      :loading="deleting"
+      @confirm="confirmDeleteInvoice"
+    />
   </div>
 </template>

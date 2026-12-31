@@ -21,6 +21,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
+  editUser: [user: AccountUserRow]
   toggleStatus: [user: AccountUserRow]
   deleteUser: [user: AccountUserRow]
 }>()
@@ -149,6 +150,15 @@ function roleColor(role: UserRole): 'primary' | 'success' | 'info' {
         </span>
 
         <div class="flex items-center gap-1.5">
+          <UButton
+            color="neutral"
+            variant="soft"
+            size="xs"
+            icon="i-lucide-pencil"
+            class="rounded-full"
+            :aria-label="t('common.edit')"
+            @click="emit('editUser', acc)"
+          />
           <UButton
             :disabled="acc.id === currentUserId"
             :color="acc.isActive ? 'warning' : 'success'"

@@ -903,6 +903,7 @@ describe('deadlines: 14-day lecturer cancel & 7-day company delete', () => {
       expect(deleteCourse(w.companyActorA, draftSoon.id, w.db)).toEqual({
         deleted: true,
         id: draftSoon.id,
+        storedFileNames: [],
       })
 
       // Published exactly 7 days away: company can delete
@@ -932,7 +933,11 @@ describe('deadlines: 14-day lecturer cancel & 7-day company delete', () => {
         },
         w.db,
       )
-      expect(deleteCourse(w.companyActorA, pub7.id, w.db)).toEqual({ deleted: true, id: pub7.id })
+      expect(deleteCourse(w.companyActorA, pub7.id, w.db)).toEqual({
+        deleted: true,
+        id: pub7.id,
+        storedFileNames: [],
+      })
 
       // Published 6 days away: company rejected with DELETE_DEADLINE_PASSED
       const pub6 = createCourse(
@@ -968,7 +973,11 @@ describe('deadlines: 14-day lecturer cancel & 7-day company delete', () => {
       )
 
       // Admin can delete anytime (even 6 days away)
-      expect(deleteCourse(w.admin, pub6.id, w.db)).toEqual({ deleted: true, id: pub6.id })
+      expect(deleteCourse(w.admin, pub6.id, w.db)).toEqual({
+        deleted: true,
+        id: pub6.id,
+        storedFileNames: [],
+      })
     } finally {
       w.client.close()
     }

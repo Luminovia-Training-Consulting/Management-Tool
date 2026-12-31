@@ -48,6 +48,8 @@ const replyBody = ref('')
 const sending = ref(false)
 const statusValue = ref<TicketStatus>('open')
 const updatingStatus = ref(false)
+const deleteConfirmOpen = ref(false)
+const deleting = ref(false)
 
 const statusOptions = computed(() =>
   isAdmin.value
@@ -134,6 +136,26 @@ async function changeStatus(nextStatus: TicketStatus) {
     toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Update failed' })
   } finally {
     updatingStatus.value = false
+  }
+}
+
+async function confirmDeleteTicket() {
+  if (!ticket.value || !isAdmin.value) return
+  deleting.value = true
+  try {
+    await $fetch(`/api/support/tickets/${ticket.value.id}`, { method: 'DELETE' })
+    toast.add({
+      color: 'success',
+      title: locale.value === 'en' ? 'Ticket deleted.' : 'Ticket gelöscht.',
+    })
+    deleteConfirmOpen.value = false
+    open.value = false
+    emit('updated')
+  } catch (err) {
+    const e = err as { data?: { message?: string }; message?: string }
+    toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Delete failed' })
+  } finally {
+    deleting.value = false
   }
 }
 </script>
@@ -270,11 +292,34 @@ async function changeStatus(nextStatus: TicketStatus) {
     </template>
 
     <template #footer>
-      <div class="flex w-full justify-end">
+      <div class="flex w-full items-center justify-between gap-2">
+        <UButton
+          v-if="isAdmin && ticket"
+          color="error"
+          variant="ghost"
+          icon="i-lucide-trash-2"
+          @click="deleteConfirmOpen = true"
+        >
+          {{ t('common.delete') }}
+        </UButton>
+        <span v-else />
         <UButton color="neutral" variant="outline" @click="open = false">
           {{ t('common.close') }}
         </UButton>
       </div>
     </template>
   </USlideover>
+
+  <ConfirmActionModal
+    v-model:open="deleteConfirmOpen"
+    :title="locale === 'en' ? 'Delete support ticket?' : 'Support-Ticket löschen?'"
+    :description="
+      locale === 'en'
+        ? 'This ticket and all messages inside the thread will be permanently deleted.'
+        : 'Dieses Ticket und alle zugehörigen Nachrichten werden dauerhaft gelöscht.'
+    "
+    danger
+    :loading="deleting"
+    @confirm="confirmDeleteTicket"
+  />
 </template>

@@ -443,6 +443,63 @@ export function updateInvoiceStatus(
   )
 }
 
+export function deleteInvoice(
+  actor: SessionActor,
+  invoiceId: string,
+  db: AppDatabase = getDb().db,
+): { deleted: true; id: string; storedFileName: string | null } {
+  requireAdmin(actor)
+
+  return db.transaction(
+    (tx) => {
+      const existing = tx.select().from(invoices).where(eq(invoices.id, invoiceId)).get()
+      if (!existing) {
+        throw new DaoError(404, 'INVOICE_NOT_FOUND', 'Invoice not found')
+      }
+
+      tx.delete(invoices).where(eq(invoices.id, invoiceId)).run()
+
+      let storedFileName: string | null = null
+      if (existing.fileId) {
+        const stillReferenced = tx
+          .select({ id: invoices.id })
+          .from(invoices)
+          .where(eq(invoices.fileId, existing.fileId))
+          .get()
+        if (!stillReferenced) {
+          const invFile = tx
+            .select({ id: files.id, storedName: files.storedName })
+            .from(files)
+            .where(and(eq(files.id, existing.fileId), eq(files.category, 'invoice')))
+            .get()
+          if (invFile) {
+            tx.delete(files).where(eq(files.id, invFile.id)).run()
+            storedFileName = invFile.storedName
+          }
+        }
+      }
+
+      insertAuditLogInTx(tx, {
+        actor,
+        action: 'invoice.deleted',
+        entityType: 'invoice',
+        entityId: invoiceId,
+        summary: `Deleted invoice ${existing.invoiceNumber}`,
+        details: {
+          invoiceNumber: existing.invoiceNumber,
+          lecturerId: existing.lecturerId,
+          amountCents: existing.amountCents,
+          deletedFile: storedFileName !== null,
+        },
+        nowIso: nowUtcIso(),
+      })
+
+      return { deleted: true as const, id: invoiceId, storedFileName }
+    },
+    { behavior: 'immediate' },
+  )
+}
+
 export function listRatings(
   actor: SessionActor,
   lecturerId?: string,

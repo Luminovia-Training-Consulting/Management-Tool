@@ -18,7 +18,11 @@ import {
   users,
 } from '../db/schema'
 import type { CourseSessionRow, JobRow } from '../db/schema'
-import type { CreateUserInput, UpdateBasicProfileInput } from '../../shared/schemas/auth'
+import type {
+  CreateUserInput,
+  UpdateAdminUserInput,
+  UpdateBasicProfileInput,
+} from '../../shared/schemas/auth'
 import type { CourseStatus, PayoutModeType, UserRole } from '../../shared/schemas/common'
 import { nowUtcIso } from '../../shared/utils/dates'
 import {
@@ -505,6 +509,169 @@ export function createUser(
           payoutValue,
           createdAt: inserted.createdAt,
           updatedAt: inserted.updatedAt,
+        }
+      },
+      { behavior: 'immediate' },
+    )
+  } catch (error) {
+    if (error instanceof DaoError) throw error
+    if (isSqliteUniqueError(error)) {
+      throw new DaoError(409, 'EMAIL_EXISTS', 'A user with this email already exists')
+    }
+    throw error
+  }
+}
+
+export function updateUserByAdmin(
+  actor: SessionActor,
+  userId: string,
+  input: UpdateAdminUserInput,
+  passwordHash?: string,
+  db: AppDatabase = getDb().db,
+): SafeUserDto {
+  requireAdmin(actor)
+
+  try {
+    return db.transaction(
+      (tx) => {
+        const existing = tx.select().from(users).where(eq(users.id, userId)).get()
+        if (!existing) {
+          throw new DaoError(404, 'USER_NOT_FOUND', 'User not found')
+        }
+
+        const nextRole = input.role ?? existing.role
+        if (actor.id === userId && nextRole !== 'admin') {
+          throw new DaoError(409, 'CANNOT_DEMOTE_SELF', 'You cannot remove your own admin role')
+        }
+
+        const nextEmail =
+          input.email !== undefined ? input.email.trim().toLowerCase() : existing.email
+        if (nextEmail !== existing.email) {
+          const conflict = tx
+            .select({ id: users.id })
+            .from(users)
+            .where(eq(users.email, nextEmail))
+            .get()
+          if (conflict && conflict.id !== userId) {
+            throw new DaoError(409, 'EMAIL_EXISTS', 'A user with this email already exists')
+          }
+        }
+
+        let nextCompanyId: string | null = null
+        let companyName: string | null = null
+        if (nextRole === 'company') {
+          nextCompanyId = input.companyId !== undefined ? input.companyId : existing.companyId
+          if (!nextCompanyId) {
+            throw new DaoError(400, 'COMPANY_REQUIRED', 'Company users must be linked to a company')
+          }
+          const comp = tx.select().from(companies).where(eq(companies.id, nextCompanyId)).get()
+          if (!comp) {
+            throw new DaoError(404, 'COMPANY_NOT_FOUND', 'Selected company does not exist')
+          }
+          companyName = comp.name
+        }
+
+        const nextName = input.name !== undefined ? input.name.trim() : existing.name
+        const nextBio = input.bio !== undefined ? input.bio.trim() : existing.bio
+        const shouldBumpSession =
+          Boolean(passwordHash) ||
+          nextRole !== existing.role ||
+          nextCompanyId !== existing.companyId
+        const nextSessionVersion = shouldBumpSession
+          ? existing.sessionVersion + 1
+          : existing.sessionVersion
+        const nowIso = nowUtcIso()
+
+        const updated = tx
+          .update(users)
+          .set({
+            email: nextEmail,
+            name: nextName,
+            role: nextRole,
+            companyId: nextCompanyId,
+            bio: nextBio,
+            ...(passwordHash ? { passwordHash } : {}),
+            sessionVersion: nextSessionVersion,
+            updatedAt: nowIso,
+          })
+          .where(eq(users.id, userId))
+          .returning()
+          .get()
+
+        if (!updated) {
+          throw new DaoError(500, 'USER_UPDATE_FAILED', 'Failed to update user')
+        }
+
+        let payoutMode: PayoutModeType | undefined
+        let payoutValue: number | undefined
+        if (nextRole === 'lecturer') {
+          const existingProfile = tx
+            .select()
+            .from(lecturerProfiles)
+            .where(eq(lecturerProfiles.userId, userId))
+            .get()
+          if (!existingProfile) {
+            payoutMode = 'percent'
+            payoutValue = 5000
+            tx.insert(lecturerProfiles)
+              .values({
+                userId,
+                headline: '',
+                bio: nextBio,
+                qualificationsText: '',
+                skillsJson: '[]',
+                phone: '',
+                city: '',
+                website: '',
+                payoutMode,
+                payoutValue,
+                createdAt: nowIso,
+                updatedAt: nowIso,
+              })
+              .run()
+          } else {
+            if (input.bio !== undefined) {
+              tx.update(lecturerProfiles)
+                .set({ bio: nextBio, updatedAt: nowIso })
+                .where(eq(lecturerProfiles.userId, userId))
+                .run()
+            }
+            payoutMode = existingProfile.payoutMode
+            payoutValue = existingProfile.payoutValue
+          }
+        }
+
+        insertAuditLogInTx(tx, {
+          actor,
+          action: 'user.updated',
+          entityType: 'user',
+          entityId: userId,
+          summary: `Updated user ${updated.email} (${updated.role})`,
+          details: {
+            email: updated.email,
+            role: updated.role,
+            companyId: updated.companyId,
+            passwordReset: Boolean(passwordHash),
+            sessionBumped: shouldBumpSession,
+          },
+          nowIso,
+        })
+
+        return {
+          id: updated.id,
+          email: updated.email,
+          name: updated.name,
+          role: updated.role,
+          companyId: updated.companyId,
+          companyName,
+          bio: updated.bio,
+          avatarFileId: updated.avatarFileId,
+          isActive: updated.isActive,
+          sessionVersion: updated.sessionVersion,
+          payoutMode,
+          payoutValue,
+          createdAt: updated.createdAt,
+          updatedAt: updated.updatedAt,
         }
       },
       { behavior: 'immediate' },

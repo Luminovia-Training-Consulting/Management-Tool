@@ -272,6 +272,22 @@ watch(selectedTemplateId, (nextId) => {
   if (tpl) applyTemplate(tpl)
 })
 
+watch(lecturerId, (nextLecturerId) => {
+  if (!open.value || isTemplateMode.value) return
+  if (nextLecturerId !== SENTINEL_NONE && targetStatus.value === 'published') {
+    targetStatus.value = 'assigned'
+  } else if (nextLecturerId === SENTINEL_NONE && targetStatus.value === 'assigned') {
+    targetStatus.value = 'published'
+  }
+})
+
+watch(targetStatus, (nextStatus) => {
+  if (!open.value || isTemplateMode.value) return
+  if (nextStatus === 'published' && lecturerId.value !== SENTINEL_NONE) {
+    lecturerId.value = SENTINEL_NONE
+  }
+})
+
 const templateItems = computed(() => [
   { label: locale.value === 'en' ? '— No template —' : '— Keine Vorlage —', value: SENTINEL_NONE },
   ...props.templates.map((tpl) => ({
@@ -310,11 +326,20 @@ const payoutModeItems = computed(() => [
   { label: t('courses.payoutDaily'), value: 'daily' },
 ])
 
-const statusOptions = computed(() => [
-  { label: t('courses.saveDraft'), value: 'draft' },
-  { label: t('courses.publishNow'), value: 'published' },
-  { label: t('courses.assignDirect'), value: 'assigned' },
-])
+const statusOptions = computed(() => {
+  const base = [
+    { label: t('courses.saveDraft'), value: 'draft' },
+    { label: t('courses.publishNow'), value: 'published' },
+    { label: t('courses.assignDirect'), value: 'assigned' },
+  ]
+  if (isEditing.value || isAdmin.value) {
+    base.push(
+      { label: t('statuses.completed'), value: 'completed' },
+      { label: t('statuses.cancelled'), value: 'cancelled' },
+    )
+  }
+  return base
+})
 
 const totalDaysPreview = computed(() => {
   const unique = new Set<string>()
@@ -892,10 +917,7 @@ const wizardSteps = computed(() => [
             />
           </UFormField>
 
-          <UFormField
-            v-if="!isTemplateMode && (targetStatus === 'assigned' || targetStatus === 'draft')"
-            :label="t('courses.forceAssignLecturer')"
-          >
+          <UFormField v-if="!isTemplateMode" :label="t('courses.forceAssignLecturer')">
             <USelect v-model="lecturerId" :items="lecturerItems" value-key="value" class="w-full" />
           </UFormField>
 

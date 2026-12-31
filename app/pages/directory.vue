@@ -91,8 +91,9 @@ const deletingCompany = ref(false)
 const selectedLecturerId = ref<string | null>(null)
 const slideoverOpen = ref(false)
 
-// Account modal
+// Account modal (create / edit)
 const userModalOpen = ref(false)
+const editingUserId = ref<string | null>(null)
 const savingUser = ref(false)
 const newUser = reactive({
   name: '',
@@ -100,6 +101,7 @@ const newUser = reactive({
   role: 'lecturer' as UserRole,
   password: '',
   companyId: SENTINEL_NONE,
+  bio: '',
   headline: '',
   phone: '',
   payoutMode: 'percent' as PayoutModeType,
@@ -418,11 +420,28 @@ function openLecturer(id: string) {
 }
 
 function openCreateUser() {
+  editingUserId.value = null
   newUser.name = ''
   newUser.email = ''
   newUser.role = 'lecturer'
   newUser.password = ''
   newUser.companyId = companies.value[0]?.id ?? SENTINEL_NONE
+  newUser.bio = ''
+  newUser.headline = ''
+  newUser.phone = ''
+  newUser.payoutMode = 'percent'
+  newUser.payoutRaw = '50'
+  userModalOpen.value = true
+}
+
+function openEditUser(acc: AccountUserRow) {
+  editingUserId.value = acc.id
+  newUser.name = acc.name
+  newUser.email = acc.email
+  newUser.role = acc.role
+  newUser.password = ''
+  newUser.companyId = acc.companyId ?? companies.value[0]?.id ?? SENTINEL_NONE
+  newUser.bio = acc.bio ?? ''
   newUser.headline = ''
   newUser.phone = ''
   newUser.payoutMode = 'percent'
@@ -431,6 +450,38 @@ function openCreateUser() {
 }
 
 async function submitCreateUser() {
+  const companyIdValue =
+    newUser.role === 'company' && newUser.companyId !== SENTINEL_NONE ? newUser.companyId : null
+
+  if (editingUserId.value) {
+    savingUser.value = true
+    try {
+      await $fetch(`/api/users/${editingUserId.value}`, {
+        method: 'PUT',
+        body: {
+          name: newUser.name.trim(),
+          email: newUser.email.trim(),
+          role: newUser.role,
+          companyId: companyIdValue,
+          bio: newUser.bio.trim(),
+          ...(newUser.password.trim() ? { password: newUser.password } : {}),
+        },
+      })
+      toast.add({
+        color: 'success',
+        title: locale.value === 'en' ? 'Account updated.' : 'Account aktualisiert.',
+      })
+      userModalOpen.value = false
+      await loadDirectory()
+    } catch (err) {
+      const e = err as { data?: { message?: string }; message?: string }
+      toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Update failed' })
+    } finally {
+      savingUser.value = false
+    }
+    return
+  }
+
   let payoutValue: number | undefined
   if (newUser.role === 'lecturer') {
     if (newUser.payoutMode === 'percent') {
@@ -465,10 +516,8 @@ async function submitCreateUser() {
         email: newUser.email.trim(),
         role: newUser.role,
         password: newUser.password,
-        companyId:
-          newUser.role === 'company' && newUser.companyId !== SENTINEL_NONE
-            ? newUser.companyId
-            : null,
+        companyId: companyIdValue,
+        bio: newUser.bio.trim() || undefined,
         headline: newUser.headline.trim() || undefined,
         phone: newUser.phone.trim() || undefined,
         payoutMode: newUser.role === 'lecturer' ? newUser.payoutMode : undefined,
@@ -1007,6 +1056,7 @@ async function submitCompany() {
         :users="filteredUsers"
         :loading="loading"
         :current-user-id="user?.id ?? ''"
+        @edit-user="openEditUser"
         @toggle-status="toggleUserStatus"
         @delete-user="promptDeleteUser"
       />
@@ -1199,8 +1249,17 @@ async function submitCompany() {
       @updated="loadDirectory"
     />
 
-    <!-- Create User Modal -->
-    <UModal v-model:open="userModalOpen" :title="t('directory.newUser')">
+    <!-- Create / Edit User Modal -->
+    <UModal
+      v-model:open="userModalOpen"
+      :title="
+        editingUserId
+          ? locale === 'en'
+            ? 'Edit account'
+            : 'Account bearbeiten'
+          : t('directory.newUser')
+      "
+    >
       <template #body>
         <form class="space-y-4" @submit.prevent="submitCreateUser">
           <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1217,16 +1276,33 @@ async function submitCompany() {
                 v-model="newUser.role"
                 :items="roleOptions"
                 value-key="value"
+                :disabled="editingUserId === user?.id"
                 class="w-full"
               />
             </UFormField>
-            <UFormField :label="t('auth.passwordLabel')" required>
+            <UFormField
+              :label="
+                editingUserId
+                  ? locale === 'en'
+                    ? 'New password (optional)'
+                    : 'Neues Passwort (optional)'
+                  : t('auth.passwordLabel')
+              "
+              :required="!editingUserId"
+            >
               <UInput
                 v-model="newUser.password"
                 type="password"
-                minlength="8"
+                :minlength="editingUserId && !newUser.password ? undefined : 8"
+                :placeholder="
+                  editingUserId
+                    ? locale === 'en'
+                      ? 'Leave blank to keep'
+                      : 'Leer lassen zum Behalten'
+                    : ''
+                "
                 class="w-full"
-                required
+                :required="!editingUserId"
               />
             </UFormField>
           </div>
@@ -1240,7 +1316,11 @@ async function submitCompany() {
             />
           </UFormField>
 
-          <template v-if="newUser.role === 'lecturer'">
+          <UFormField :label="locale === 'en' ? 'Short bio' : 'Kurzbeschreibung'">
+            <UTextarea v-model="newUser.bio" :rows="2" class="w-full" />
+          </UFormField>
+
+          <template v-if="newUser.role === 'lecturer' && !editingUserId">
             <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <UFormField :label="t('directory.headline')">
                 <UInput v-model="newUser.headline" class="w-full" />
@@ -1279,7 +1359,7 @@ async function submitCompany() {
             {{ t('common.cancel') }}
           </UButton>
           <UButton color="primary" :loading="savingUser" @click="submitCreateUser">
-            {{ t('common.create') }}
+            {{ editingUserId ? t('common.save') : t('common.create') }}
           </UButton>
         </div>
       </template>

@@ -436,6 +436,43 @@ export function updateTicketStatus(
   )
 }
 
+export function deleteTicket(
+  actor: SessionActor,
+  ticketId: string,
+  db: AppDatabase = getDb().db,
+): { deleted: true; id: string } {
+  requireAdmin(actor)
+
+  return db.transaction(
+    (tx) => {
+      const existing = tx.select().from(supportTickets).where(eq(supportTickets.id, ticketId)).get()
+      if (!existing) {
+        throw new DaoError(404, 'TICKET_NOT_FOUND', 'Support ticket not found')
+      }
+
+      const deletedMessages = tx
+        .delete(supportMessages)
+        .where(eq(supportMessages.ticketId, ticketId))
+        .returning({ id: supportMessages.id })
+        .all()
+      tx.delete(supportTickets).where(eq(supportTickets.id, ticketId)).run()
+
+      insertAuditLogInTx(tx, {
+        actor,
+        action: 'ticket.deleted',
+        entityType: 'support_ticket',
+        entityId: ticketId,
+        summary: `Deleted support ticket ${existing.ticketCode}: ${existing.subject}`,
+        details: { ticketCode: existing.ticketCode, deletedMessages: deletedMessages.length },
+        nowIso: nowUtcIso(),
+      })
+
+      return { deleted: true as const, id: ticketId }
+    },
+    { behavior: 'immediate' },
+  )
+}
+
 export function listWikiArticles(
   category?: string,
   db: AppDatabase = getDb().db,

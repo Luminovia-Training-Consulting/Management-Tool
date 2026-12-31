@@ -9,6 +9,7 @@ import {
   courses,
   courseSessions,
   courseTemplates,
+  files,
   lecturerProfiles,
   users,
 } from '../db/schema'
@@ -1517,7 +1518,7 @@ export function deleteCourse(
   actor: SessionActor,
   courseId: string,
   db: AppDatabase = getDb().db,
-): { deleted: true; id: string } {
+): { deleted: true; id: string; storedFileNames: string[] } {
   if (actor.role === 'lecturer') {
     throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot delete courses')
   }
@@ -1571,6 +1572,22 @@ export function deleteCourse(
         }
       }
 
+      const mats = tx
+        .select({ id: files.id, storedName: files.storedName })
+        .from(files)
+        .where(and(eq(files.courseId, courseId), eq(files.category, 'material')))
+        .all()
+      const storedFileNames = mats.map((f) => f.storedName)
+      if (mats.length > 0) {
+        tx.delete(files)
+          .where(
+            inArray(
+              files.id,
+              mats.map((f) => f.id),
+            ),
+          )
+          .run()
+      }
       tx.delete(courses).where(eq(courses.id, courseId)).run()
 
       insertAuditLogInTx(tx, {
@@ -1579,11 +1596,15 @@ export function deleteCourse(
         entityType: 'course',
         entityId: courseId,
         summary: `Deleted course ${course.courseCode}: ${course.title}`,
-        details: { status: course.status, companyId: course.companyId },
+        details: {
+          status: course.status,
+          companyId: course.companyId,
+          deletedMaterials: mats.length,
+        },
         nowIso,
       })
 
-      return { deleted: true as const, id: courseId }
+      return { deleted: true as const, id: courseId, storedFileNames }
     },
     { behavior: 'immediate' },
   )

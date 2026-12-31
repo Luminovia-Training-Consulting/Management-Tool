@@ -21,6 +21,16 @@ export const createUserSchema = z.object({
 })
 export type CreateUserInput = z.infer<typeof createUserSchema>
 
+export const updateAdminUserSchema = z.object({
+  email: z.string().trim().email('Please enter a valid email address').optional(),
+  name: z.string().trim().min(2).max(120).optional(),
+  role: userRoleSchema.optional(),
+  companyId: z.string().trim().min(1).nullable().optional(),
+  bio: z.string().trim().max(1000).optional(),
+  password: z.string().min(8, 'Password must be at least 8 characters').max(200).optional(),
+})
+export type UpdateAdminUserInput = z.infer<typeof updateAdminUserSchema>
+
 export const updateAccountStatusSchema = z.object({
   isActive: z.boolean(),
 })

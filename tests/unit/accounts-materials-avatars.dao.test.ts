@@ -10,7 +10,12 @@ import {
   updateCompany,
   updateCompanyStatus,
 } from '../../server/dao/companies.dao'
-import { createCourse, getCourseById, listCourses } from '../../server/dao/courses.dao'
+import {
+  createCourse,
+  deleteCourse,
+  getCourseById,
+  listCourses,
+} from '../../server/dao/courses.dao'
 import {
   areCoursesEquivalent,
   createFileRecord,
@@ -18,9 +23,15 @@ import {
   getFileRecordById,
   listFiles,
 } from '../../server/dao/files.dao'
-import { createInvoice, createRating } from '../../server/dao/finance.dao'
+import { createInvoice, createRating, deleteInvoice } from '../../server/dao/finance.dao'
 import { getLecturerDetail, updateLecturerProfile } from '../../server/dao/lecturers.dao'
 import { syncDatabaseSchema } from '../../server/dao/schema-sync.dao'
+import {
+  createTicket,
+  deleteTicket,
+  listTickets,
+  replyToTicket,
+} from '../../server/dao/support.dao'
 import { createTemplate } from '../../server/dao/templates.dao'
 import {
   createUser,
@@ -31,11 +42,12 @@ import {
   listUsers,
   rotateIcsToken,
   updateOwnBasicProfile,
+  updateUserByAdmin,
   updateUserStatus,
   verifySessionUser,
 } from '../../server/dao/users.dao'
 import { createDbClient, getDbSchemaSyncAdapter } from '../../server/db/client'
-import { companies, users } from '../../server/db/schema'
+import { companies, files, supportMessages, users } from '../../server/db/schema'
 
 const DUMMY_HASH = '$argon2id$v=19$m=65536,t=2,p=1$dummy$dummyhashvalue'
 
@@ -639,6 +651,211 @@ describe('Same-course script & material sharing', () => {
       expect(listFiles(w.lec1, { category: 'material' }, w.db)[0]?.canDelete).toBe(true)
       deleteFileRecord(w.lec1, script.id, w.db)
       expect(listFiles(w.admin, { category: 'material' }, w.db)).toHaveLength(0)
+    } finally {
+      w.client.close()
+    }
+  })
+})
+
+describe('Admin user editing and cascading entity deletes', () => {
+  test('updates user metadata, role, company assignment, password session bump, and guards self-demotion', async () => {
+    const w = await setupWorld()
+    try {
+      expectDaoError(
+        () => updateUserByAdmin(w.admin, w.admin.id, { role: 'lecturer' }, undefined, w.db),
+        409,
+        'CANNOT_DEMOTE_SELF',
+      )
+
+      // Edit name and bio without bumping sessionVersion
+      const renamed = updateUserByAdmin(
+        w.admin,
+        w.lec1.id,
+        { name: 'Dr. Lena Renamed', bio: 'Updated via Admin' },
+        undefined,
+        w.db,
+      )
+      expect(renamed.name).toBe('Dr. Lena Renamed')
+      expect(renamed.bio).toBe('Updated via Admin')
+      expect(renamed.sessionVersion).toBe(1)
+
+      // Reassign lecturer to company role -> bumps sessionVersion and links company
+      const moved = updateUserByAdmin(
+        w.admin,
+        w.lec2.id,
+        { role: 'company', companyId: w.compB.id },
+        undefined,
+        w.db,
+      )
+      expect(moved.role).toBe('company')
+      expect(moved.companyId).toBe(w.compB.id)
+      expect(moved.companyName).toBe(w.compB.name)
+      expect(moved.sessionVersion).toBe(2)
+
+      // Password reset bumps sessionVersion again; company -> lecturer ensures lecturer profile exists
+      const backToLecturer = updateUserByAdmin(
+        w.admin,
+        w.lec2.id,
+        { role: 'lecturer', bio: 'Back to teaching' },
+        '$argon2id$new$hash',
+        w.db,
+      )
+      expect(backToLecturer.role).toBe('lecturer')
+      expect(backToLecturer.companyId).toBeNull()
+      expect(backToLecturer.sessionVersion).toBe(3)
+      expect(backToLecturer.payoutMode).toBeDefined()
+    } finally {
+      w.client.close()
+    }
+  })
+
+  test('cascades course material files on deleteCourse while keeping invoice files intact', async () => {
+    const w = await setupWorld()
+    try {
+      const course = createCourse(
+        w.admin,
+        {
+          companyId: w.compA.id,
+          lecturerId: w.lec1.id,
+          title: 'Cascade Material Course',
+          description: 'Testing material cascade',
+          status: 'assigned',
+          requiresExam: false,
+          requiresCertification: false,
+          accessType: 'company_credentials',
+          credentialsProvided: true,
+          companyPriceCents: 200000,
+          lecturerPayoutMode: 'auto',
+          internalNotes: '',
+          saveAsTemplate: false,
+          sessions: [
+            {
+              startDate: '2027-10-01',
+              endDate: '2027-10-02',
+              startTime: '09:00',
+              endTime: '17:00',
+              label: '',
+            },
+          ],
+        },
+        w.db,
+      )
+      const matFile = createFileRecord(
+        w.lec1,
+        {
+          courseId: course.id,
+          category: 'material',
+          label: 'Course Slides',
+          originalName: 'deck.pdf',
+          storedName: 'stored-deck.pdf',
+          mimeType: 'application/pdf',
+          sizeBytes: 1024,
+        },
+        w.db,
+      )
+      const invFile = createFileRecord(
+        w.lec1,
+        {
+          courseId: course.id,
+          category: 'invoice',
+          label: 'Invoice PDF',
+          originalName: 'inv.pdf',
+          storedName: 'stored-inv.pdf',
+          mimeType: 'application/pdf',
+          sizeBytes: 2048,
+        },
+        w.db,
+      )
+
+      const res = deleteCourse(w.admin, course.id, w.db)
+      expect(res.deleted).toBe(true)
+      expect(res.storedFileNames).toEqual(['stored-deck.pdf'])
+      expect(w.db.select().from(files).where(eq(files.id, matFile.id)).get()).toBeUndefined()
+      const keptInv = w.db.select().from(files).where(eq(files.id, invFile.id)).get()
+      expect(keptInv).toBeDefined()
+      expect(keptInv?.courseId).toBeNull()
+    } finally {
+      w.client.close()
+    }
+  })
+
+  test('cascades unreferenced invoice files on deleteInvoice and preserves shared files', async () => {
+    const w = await setupWorld()
+    try {
+      const sharedFile = createFileRecord(
+        w.lec1,
+        {
+          category: 'invoice',
+          label: 'Shared PDF',
+          originalName: 'shared.pdf',
+          storedName: 'stored-shared.pdf',
+          mimeType: 'application/pdf',
+          sizeBytes: 512,
+        },
+        w.db,
+      )
+      const inv1 = createInvoice(
+        w.lec1,
+        {
+          invoiceNumber: 'INV-CASC-1',
+          fileId: sharedFile.id,
+          amountCents: 100000,
+          notes: '',
+        },
+        undefined,
+        w.db,
+      )
+      const inv2 = createInvoice(
+        w.lec1,
+        {
+          invoiceNumber: 'INV-CASC-2',
+          fileId: sharedFile.id,
+          amountCents: 150000,
+          notes: '',
+        },
+        undefined,
+        w.db,
+      )
+
+      // Deleting first invoice keeps shared file
+      const res1 = deleteInvoice(w.admin, inv1.id, w.db)
+      expect(res1.storedFileName).toBeNull()
+      expect(w.db.select().from(files).where(eq(files.id, sharedFile.id)).get()).toBeDefined()
+
+      // Deleting second invoice removes unreferenced invoice file
+      const res2 = deleteInvoice(w.admin, inv2.id, w.db)
+      expect(res2.storedFileName).toBe('stored-shared.pdf')
+      expect(w.db.select().from(files).where(eq(files.id, sharedFile.id)).get()).toBeUndefined()
+    } finally {
+      w.client.close()
+    }
+  })
+
+  test('cascades support messages on deleteTicket and blocks non-admins', async () => {
+    const w = await setupWorld()
+    try {
+      const ticket = createTicket(
+        w.lec1,
+        {
+          subject: 'Need help',
+          category: 'technical',
+          priority: 'normal',
+          body: 'Initial message',
+        },
+        w.db,
+      )
+      replyToTicket(w.admin, ticket.id, { body: 'Admin reply' }, w.db)
+      expect(
+        w.db.select().from(supportMessages).where(eq(supportMessages.ticketId, ticket.id)).all(),
+      ).toHaveLength(2)
+
+      expectDaoError(() => deleteTicket(w.lec1, ticket.id, w.db), 403)
+      const res = deleteTicket(w.admin, ticket.id, w.db)
+      expect(res.deleted).toBe(true)
+      expect(
+        w.db.select().from(supportMessages).where(eq(supportMessages.ticketId, ticket.id)).all(),
+      ).toHaveLength(0)
+      expect(listTickets(w.admin, w.db).some((t) => t.id === ticket.id)).toBe(false)
     } finally {
       w.client.close()
     }

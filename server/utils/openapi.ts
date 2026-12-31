@@ -446,6 +446,23 @@ export function buildOpenApiSpec(): JsonObj {
         }),
       },
       '/api/users/{id}': {
+        put: op(
+          'Users',
+          'Update user profile, role, company assignment, or password (admin only)',
+          {
+            params: [ID_PARAM],
+            req: body({
+              email: { type: 'string', format: 'email' },
+              name: { type: 'string' },
+              role: { type: 'string', enum: ['admin', 'company', 'lecturer'] },
+              companyId: { type: ['string', 'null'] },
+              bio: { type: 'string' },
+              password: { type: 'string', minLength: 8 },
+            }),
+            ok: ['200', 'Updated user DTO', ref('SafeUserDto')],
+            errs: [400, 401, 403, 404, 409],
+          },
+        ),
         delete: op('Users', 'Cascadingly delete a user account and owned files (admin only)', {
           params: [ID_PARAM],
           ok: ['200', 'Deletion confirmation'],
@@ -804,6 +821,13 @@ export function buildOpenApiSpec(): JsonObj {
           errs: [400, 401, 403],
         }),
       },
+      '/api/invoices/{id}': {
+        delete: op('Invoices', 'Delete an invoice and clean up its unreferenced PDF (admin only)', {
+          params: [ID_PARAM],
+          ok: ['200', 'Deletion confirmation'],
+          errs: [401, 403, 404],
+        }),
+      },
       '/api/invoices/{id}/pay': {
         post: op('Invoices', 'Mark an invoice as paid (admin only)', {
           params: [ID_PARAM],
@@ -883,6 +907,11 @@ export function buildOpenApiSpec(): JsonObj {
           ),
           ok: ['200', 'Updated ticket', ref('SupportTicketDto')],
           errs: [400, 401, 403, 404],
+        }),
+        delete: op('Support', 'Cascadingly delete a support ticket and messages (admin only)', {
+          params: [ID_PARAM],
+          ok: ['200', 'Deletion confirmation'],
+          errs: [401, 403, 404],
         }),
       },
       '/api/support/tickets/{id}/messages': {
