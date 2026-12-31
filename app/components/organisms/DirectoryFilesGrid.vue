@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { formatBytes as formatSize } from '#shared/utils/format'
-import type { FileCategory, LuminoviaTone } from '#shared/schemas/common'
+import { formatBytes as formatSize } from '#shared/utils/money'
+import { fileCategoryTone, type FileCategory } from '#shared/schemas/common'
 
 export interface DirectoryFileRow {
   id: string
@@ -29,21 +29,6 @@ const emit = defineEmits<{
 }>()
 
 const { locale, t } = useLocale()
-
-function fileCategoryTone(category: FileCategory): LuminoviaTone {
-  switch (category) {
-    case 'cv':
-      return 'blue'
-    case 'qualification':
-      return 'sky'
-    case 'invoice':
-      return 'yellow'
-    case 'material':
-      return 'mint'
-    default:
-      return 'slate'
-  }
-}
 
 function fileCategoryColor(
   category: FileCategory,

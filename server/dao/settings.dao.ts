@@ -14,7 +14,7 @@ import {
 } from './audit.dao'
 import type { SessionActor } from './audit.dao'
 import { ensureDefaultWikiArticlesInTx } from './seed.dao'
-import { clearChangeRequests } from './change-requests.dao'
+import { clearChangeRequestsStore } from '../utils/audit-file'
 
 const SETTINGS_KEY = 'platform'
 const DEFAULT_FROM = 'noreply@luminovia.org'
@@ -332,7 +332,7 @@ export function resetPlatformDataset(
     { behavior: 'immediate' },
   )
 
-  clearChangeRequests(db)
+  clearChangeRequestsStore(db)
   getDbSchemaSyncAdapter(db)?.compactDatabase()
   return result
 }

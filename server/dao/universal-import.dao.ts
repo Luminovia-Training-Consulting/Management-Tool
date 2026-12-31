@@ -16,7 +16,13 @@ import {
   wikiArticles,
 } from '../db/schema'
 import { createCompanySchema } from '../../shared/schemas/auth'
-import { isManagementRole, isoDateSchema, payoutModeSchema } from '../../shared/schemas/common'
+import {
+  formatZodIssue as sharedFormatZodIssue,
+  isManagementRole,
+  isPlainObject,
+  isoDateSchema,
+  payoutModeSchema,
+} from '../../shared/schemas/common'
 import { courseTemplateSchema } from '../../shared/schemas/courses'
 import { invoiceStatusSchema } from '../../shared/schemas/finance'
 import {
@@ -30,38 +36,36 @@ import {
   wikiArticleSchema,
 } from '../../shared/schemas/support'
 import { nowUtcIso } from '../../shared/utils/dates'
-import { DaoError, importAuditLogRecords, insertAuditLogInTx } from './audit.dao'
+import {
+  DaoError,
+  importAuditLogRecords,
+  insertAuditLogInTx,
+  nextSequentialCode,
+} from './audit.dao'
 import type { DbOrTx, SessionActor } from './audit.dao'
 import {
   computeCourseSchedule,
-  createCourseInTx,
   hasLecturerOverlapInTx,
   isLecturerBlockedInTx,
-} from './courses.dao'
+} from './course-rules.dao'
+import { createCourseInTx } from './courses.dao'
 import { resolveOrCreateImportCompanyInTx } from './import-export.dao'
 import { createTemplateInTx } from './templates.dao'
 
-export interface UniversalImportResult {
+interface UniversalImportResult {
   entity: string
   importedCount: number
   details: Record<string, number>
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
-}
-
-function formatZodIssue(error: z.ZodError): string {
-  const first = error.issues[0]
-  if (!first) return 'Invalid payload'
-  const path = first.path.join('.')
-  return path ? `${path}: ${first.message}` : first.message
-}
-
 function parseItem<T>(schema: z.ZodType<T>, raw: unknown, code: string, label: string): T {
   const parsed = schema.safeParse(raw)
   if (!parsed.success) {
-    throw new DaoError(400, code, `${label}: ${formatZodIssue(parsed.error)}`)
+    throw new DaoError(
+      400,
+      code,
+      `${label}: ${sharedFormatZodIssue(parsed.error, 'Invalid payload').message}`,
+    )
   }
   return parsed.data
 }
@@ -126,12 +130,7 @@ function generateImportTicketCodeInTx(tx: DbOrTx, year = 2027): string {
     .where(like(supportTickets.ticketCode, `${prefix}%`))
     .all()
     .map((r) => r.ticketCode)
-  let maxNum = 0
-  for (const code of codes) {
-    const n = Number.parseInt(code.slice(prefix.length), 10)
-    if (Number.isFinite(n) && n > maxNum) maxNum = n
-  }
-  return `${prefix}${String(maxNum + 1).padStart(4, '0')}`
+  return nextSequentialCode(codes, prefix)
 }
 
 const optionalEmailSchema = z.union([z.string().trim().email(), z.literal('')]).optional()

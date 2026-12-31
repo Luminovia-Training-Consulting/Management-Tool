@@ -1,6 +1,7 @@
 import { changeOwnPasswordSchema } from '../../../shared/schemas/settings'
 import { DaoError } from '../../dao/audit.dao'
-import { changeOwnPassword, findUserForLogin } from '../../dao/users.dao'
+import { changeOwnPassword } from '../../dao/user-onboarding.dao'
+import { findUserForLogin } from '../../dao/users.dao'
 import {
   buildSessionUserPayload,
   handleApiError,

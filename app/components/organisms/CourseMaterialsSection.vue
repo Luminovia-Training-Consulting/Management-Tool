@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { formatBytes } from '#shared/utils/format'
+import { formatBytes } from '#shared/utils/money'
 import type { PreviewableFile } from '~/components/molecules/FilePreviewModal.vue'
 import { formatApiError } from '~/utils/error'
 

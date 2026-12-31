@@ -22,7 +22,9 @@ import {
   enqueueEmailInTx,
   enqueueEmailsInTx,
   getActiveManagementEmailsInTx,
+  getUserAvatarMap,
   insertAuditLogInTx,
+  nextSequentialCode,
   requireAdmin,
   requireManagement,
 } from './audit.dao'
@@ -83,30 +85,7 @@ function generateTicketCodeInTx(tx: DbOrTx, year = Number(formatBerlinDate().sli
     .where(like(supportTickets.ticketCode, `${prefix}%`))
     .all()
     .map((r) => r.ticketCode)
-
-  let maxNum = 0
-  const taken = new Set(codes)
-  for (const code of codes) {
-    const n = Number.parseInt(code.slice(prefix.length), 10)
-    if (Number.isFinite(n) && n > maxNum) maxNum = n
-  }
-  let next = maxNum + 1
-  let candidate = `${prefix}${String(next).padStart(4, '0')}`
-  while (taken.has(candidate)) {
-    next += 1
-    candidate = `${prefix}${String(next).padStart(4, '0')}`
-  }
-  return candidate
-}
-
-function getAvatarMap(db: DbOrTx): Map<string, string | null> {
-  return new Map(
-    db
-      .select({ id: users.id, avatarFileId: users.avatarFileId })
-      .from(users)
-      .all()
-      .map((u) => [u.id, u.avatarFileId ?? null]),
-  )
+  return nextSequentialCode(codes, prefix)
 }
 
 function mapMessageDto(
@@ -256,7 +235,7 @@ export function getTicketById(
     row.author ?? undefined,
     row.messages.length,
     row.messages,
-    getAvatarMap(db),
+    getUserAvatarMap(db, [row.authorUserId, ...row.messages.map((m) => m.authorUserId)]),
     row.assignedTo ?? null,
   )
 }
@@ -450,7 +429,7 @@ export function replyToTicket(
         author,
         messages.length,
         messages,
-        getAvatarMap(tx),
+        getUserAvatarMap(tx, [finalRow.authorUserId, ...messages.map((m) => m.authorUserId)]),
         loadAssigneeInTx(tx, finalRow.assignedToUserId),
       )
     },
@@ -642,7 +621,7 @@ export function updateTicketStatus(
         author,
         messages.length,
         messages,
-        getAvatarMap(tx),
+        getUserAvatarMap(tx, [finalRow.authorUserId, ...messages.map((m) => m.authorUserId)]),
         assigneeUser ?? loadAssigneeInTx(tx, finalRow.assignedToUserId),
       )
     },
@@ -716,7 +695,7 @@ export function deleteTicketMessage(
         author,
         messages.length,
         messages,
-        getAvatarMap(tx),
+        getUserAvatarMap(tx, [finalRow.authorUserId, ...messages.map((m) => m.authorUserId)]),
         loadAssigneeInTx(tx, finalRow.assignedToUserId),
       )
     },
@@ -781,12 +760,14 @@ export function listWikiArticles(
   category?: string,
   db: AppDatabase = getDb().db,
 ): WikiArticleDto[] {
-  const rows = db
-    .select()
-    .from(wikiArticles)
+  const validCategory = category as WikiCategory | undefined
+  const baseQuery = db.select().from(wikiArticles)
+  const rows = (
+    validCategory ? baseQuery.where(eq(wikiArticles.category, validCategory)) : baseQuery
+  )
     .orderBy(asc(wikiArticles.sortOrder), asc(wikiArticles.titleEn))
     .all()
-  return rows.filter((row) => !category || row.category === category).map(mapWikiDto)
+  return rows.map(mapWikiDto)
 }
 
 export function getWikiArticleBySlug(slug: string, db: AppDatabase = getDb().db): WikiArticleDto {

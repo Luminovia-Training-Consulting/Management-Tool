@@ -8,7 +8,7 @@ import { aliasAuditStore, registerAuditStore } from '../utils/audit-file'
 
 export type AppDatabase = BunSQLiteDatabase<typeof schema>
 
-export interface DbSchemaSyncAdapter {
+interface DbSchemaSyncAdapter {
   listUserTableNames: () => string[]
   dropObsoleteTables: (allowedTableNames: ReadonlySet<string>) => string[]
   applyStatements: (statements: string[]) => void
@@ -63,7 +63,18 @@ export function createDbClient(dbPath: string): DbClient {
   sqlite.exec(`
     PRAGMA foreign_keys = ON;
     PRAGMA synchronous = NORMAL;
+    PRAGMA temp_store = MEMORY;
   `)
+  if (dbPath !== ':memory:') {
+    sqlite.exec(`
+      PRAGMA cache_size = -32000;
+      PRAGMA mmap_size = 134217728;
+    `)
+  }
+  const sqliteVersionRow = sqlite.query('SELECT sqlite_version() AS version').get() as {
+    version?: string
+  } | null
+  const sqliteVersion = String(sqliteVersionRow?.version ?? 'unknown')
 
   const db = drizzle(sqlite, { schema })
   const auditStore = registerAuditStore(db, dbPath)
@@ -262,6 +273,7 @@ export function createDbClient(dbPath: string): DbClient {
       }
     },
     compactDatabase: () => {
+      sqlite.exec('PRAGMA optimize;')
       sqlite.exec('PRAGMA wal_checkpoint(TRUNCATE);')
       sqlite.exec('VACUUM;')
     },
@@ -277,17 +289,21 @@ export function createDbClient(dbPath: string): DbClient {
       const fkRow = sqlite.query('PRAGMA foreign_keys').get() as {
         foreign_keys?: number
       } | null
-      const versionRow = sqlite.query('SELECT sqlite_version() AS version').get() as {
-        version?: string
-      } | null
 
       return {
         journalMode: String(journalRow?.journal_mode ?? 'unknown').toLowerCase(),
         foreignKeys: Number(fkRow?.foreign_keys ?? 0),
-        sqliteVersion: String(versionRow?.version ?? 'unknown'),
+        sqliteVersion,
       }
     },
-    close: () => sqlite.close(),
+    close: () => {
+      try {
+        sqlite.exec('PRAGMA optimize;')
+      } catch {
+        // Ignore if connection already closed
+      }
+      sqlite.close()
+    },
   }
 }
 

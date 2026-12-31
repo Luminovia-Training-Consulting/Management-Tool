@@ -5,7 +5,7 @@ import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import { users, wikiArticles } from '../db/schema'
 import { nowUtcIso } from '../../shared/utils/dates'
-import { insertAuditLogInTx } from './audit.dao'
+import { generateIcsToken, insertAuditLogInTx } from './audit.dao'
 import type { DbOrTx } from './audit.dao'
 
 interface EnsureDefaultAdminInput {
@@ -18,10 +18,6 @@ interface EnsureDefaultAdminInput {
 export function isDatabaseEmpty(db: AppDatabase = getDb().db): boolean {
   const row = db.select({ count: count() }).from(users).get()
   return Number(row?.count ?? 0) === 0
-}
-
-function makeIcsToken(): string {
-  return randomUUID().replaceAll('-', '') + randomUUID().replaceAll('-', '').slice(0, 8)
 }
 
 const DEFAULT_WIKI_ARTICLES = defaultWikiBundle.data as ReadonlyArray<{
@@ -98,7 +94,7 @@ export function ensureDefaultAdminUser(
             passwordHash: input.passwordHash,
             isActive: true,
             sessionVersion: 1,
-            icsToken: makeIcsToken(),
+            icsToken: generateIcsToken(),
             createdAt: nowIso,
             updatedAt: nowIso,
           })

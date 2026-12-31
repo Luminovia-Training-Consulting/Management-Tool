@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import type { H3Event } from 'h3'
 import type { ZodType } from 'zod'
-import { isManagementRole } from '../../shared/schemas/common'
+import { formatZodIssue, isManagementRole } from '../../shared/schemas/common'
 import { DaoError } from '../dao/audit.dao'
 import type { SessionActor } from '../dao/audit.dao'
 import { verifySessionUser } from '../dao/users.dao'
@@ -12,9 +12,9 @@ import {
   ensureFilesDir as getStorageSafeFilesDir,
 } from './file-storage'
 
-export const SLIDING_SESSION_REFRESH_MS = 60 * 60 * 1000
-export const PERSISTENT_SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30
-export const SHORT_SESSION_MAX_AGE_SECONDS = 60 * 60 * 12
+const SLIDING_SESSION_REFRESH_MS = 60 * 60 * 1000
+const PERSISTENT_SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30
+const SHORT_SESSION_MAX_AGE_SECONDS = 60 * 60 * 12
 
 export interface SessionStateLike {
   user?: {
@@ -110,6 +110,30 @@ export function toHttpStatusMessage(raw: string, fallback = 'Request Error'): st
   return ascii || fallback
 }
 
+export async function resealSessionIfNeeded(
+  event: Parameters<typeof setUserSession>[0],
+  sessionState: SessionStateLike,
+  verified: VerifiedSessionUser,
+): Promise<boolean> {
+  const needsReseal = shouldResealSession(sessionState, verified)
+  if (!needsReseal) return false
+  const nowIso = new Date().toISOString()
+  const rememberMe = sessionState.rememberMe !== false
+  const freshUser = buildSessionUserPayload(verified)
+  // refreshedAt/rememberMe extend UserSession beyond the base #auth-utils declaration.
+  await setUserSession(
+    event,
+    {
+      user: freshUser,
+      loggedInAt: sessionState.loggedInAt || nowIso,
+      refreshedAt: nowIso,
+      rememberMe,
+    } as Parameters<typeof setUserSession>[1],
+    sessionConfigFor(rememberMe),
+  )
+  return true
+}
+
 export async function requireActor(event: H3Event): Promise<SessionActor> {
   const session = await requireUserSession(event)
   const user = session.user
@@ -121,8 +145,14 @@ export async function requireActor(event: H3Event): Promise<SessionActor> {
     })
   }
 
-  const verified = verifySessionUser(user.id, user.sessionVersion)
+  const ctx = event.context as { _verifiedSessionUser?: VerifiedSessionUser }
+  const cached = ctx._verifiedSessionUser
+  const verified =
+    cached && cached.id === user.id && cached.sessionVersion === user.sessionVersion
+      ? cached
+      : verifySessionUser(user.id, user.sessionVersion)
   if (!verified) {
+    delete ctx._verifiedSessionUser
     await clearUserSession(event)
     throw createError({
       statusCode: 401,
@@ -130,25 +160,9 @@ export async function requireActor(event: H3Event): Promise<SessionActor> {
       message: 'Authentication required',
     })
   }
+  ctx._verifiedSessionUser = verified
 
-  const sessionState = session as SessionStateLike
-  const rememberMe = sessionState.rememberMe !== false
-  const freshUser = buildSessionUserPayload(verified)
-
-  if (shouldResealSession(sessionState, verified)) {
-    const nowIso = new Date().toISOString()
-    // refreshedAt/rememberMe extend UserSession beyond the base #auth-utils declaration.
-    await setUserSession(
-      event,
-      {
-        user: freshUser,
-        loggedInAt: sessionState.loggedInAt || nowIso,
-        refreshedAt: nowIso,
-        rememberMe,
-      } as Parameters<typeof setUserSession>[1],
-      sessionConfigFor(rememberMe),
-    )
-  }
+  await resealSessionIfNeeded(event, session as SessionStateLike, verified)
 
   return {
     id: verified.id,
@@ -228,13 +242,7 @@ export function handleApiError(error: unknown): never {
 export function parseWithSchema<T>(schema: ZodType<T>, raw: unknown): T {
   const parsed = schema.safeParse(raw)
   if (!parsed.success) {
-    const first = parsed.error.issues[0]
-    const field = first?.path.join('.') ?? ''
-    const message = first
-      ? field
-        ? `${field}: ${first.message}`
-        : first.message
-      : 'Validation failed'
+    const { field, message } = formatZodIssue(parsed.error)
     throw createError({
       statusCode: 400,
       statusMessage: toHttpStatusMessage(message, 'Validation failed'),
@@ -247,6 +255,12 @@ export function parseWithSchema<T>(schema: ZodType<T>, raw: unknown): T {
     })
   }
   return parsed.data
+}
+
+export function queryStringParam(raw: unknown): string | undefined {
+  if (typeof raw === 'string' && raw.trim()) return raw.trim()
+  if (Array.isArray(raw) && typeof raw[0] === 'string' && raw[0].trim()) return raw[0].trim()
+  return undefined
 }
 
 export function requireRouteParam(event: H3Event, name: string): string {

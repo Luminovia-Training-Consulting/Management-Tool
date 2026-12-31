@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
 import { and, eq, gte } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
-import { companies, companyLecturerBlocks, courseSessions, courses, users } from '../db/schema'
-import { getRegisteredDbPath } from '../utils/audit-file'
+import { companies, companyLecturerBlocks, courses, users } from '../db/schema'
+import {
+  clearChangeRequestsStore,
+  readChangeRequestsFile,
+  writeChangeRequestsFile,
+} from '../utils/audit-file'
 import { isManagementRole } from '../../shared/schemas/common'
 import type {
   ChangeRequestDto,
@@ -22,48 +24,14 @@ import {
   requireManagement,
 } from './audit.dao'
 import type { SessionActor } from './audit.dao'
-import { notifyAvailableLecturersInTx } from './course-workflow.dao'
+import { reopenAssignedCourseInTx } from './course-rules.dao'
 
-const memoryStores = new WeakMap<object, ChangeRequestDto[]>()
-
-function resolveStoreFilePath(db: AppDatabase): string | null {
-  if (process.env.CHANGE_REQUESTS_PATH) return resolve(process.env.CHANGE_REQUESTS_PATH)
-  const dbPath = getRegisteredDbPath(db)
-  if (dbPath === ':memory:') return null
-  return resolve(join(dirname(dbPath), 'logs', 'change-requests.json'))
-}
-
-function readAll(db: AppDatabase): ChangeRequestDto[] {
-  const filePath = resolveStoreFilePath(db)
-  if (filePath === null) return [...(memoryStores.get(db) ?? [])]
-  if (!existsSync(filePath)) return []
-  try {
-    const parsed = JSON.parse(readFileSync(filePath, 'utf8'))
-    return Array.isArray(parsed) ? (parsed as ChangeRequestDto[]) : []
-  } catch {
-    return []
-  }
-}
-
-function writeAll(db: AppDatabase, items: ChangeRequestDto[]): void {
-  const filePath = resolveStoreFilePath(db)
-  if (filePath === null) {
-    if (items.length === 0) memoryStores.delete(db)
-    else memoryStores.set(db, [...items])
-    return
-  }
-  if (items.length === 0) {
-    rmSync(filePath, { force: true })
-    return
-  }
-  mkdirSync(dirname(filePath), { recursive: true })
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`
-  writeFileSync(tmpPath, JSON.stringify(items, null, 2), 'utf8')
-  renameSync(tmpPath, filePath)
-}
+const readAll = (db: AppDatabase) => readChangeRequestsFile<ChangeRequestDto>(db)
+const writeAll = (db: AppDatabase, items: ChangeRequestDto[]) =>
+  writeChangeRequestsFile<ChangeRequestDto>(db, items)
 
 export function clearChangeRequests(db: AppDatabase = getDb().db): void {
-  writeAll(db, [])
+  clearChangeRequestsStore(db)
 }
 
 export function purgeChangeRequestsForScope(
@@ -272,17 +240,7 @@ export function resolveChangeRequest(
               .from(users)
               .where(eq(users.id, prevLecturerId))
               .get()
-            tx.update(courses)
-              .set({
-                lecturerId: null,
-                status: 'published',
-                termsConfirmedAt: null,
-                reminderSentAt: null,
-                startNotificationSentAt: null,
-                updatedAt: nowIso,
-              })
-              .where(eq(courses.id, course.id))
-              .run()
+            reopenAssignedCourseInTx(tx, course, company, nowIso, prevLecturerId)
             if (prevLecturer) {
               enqueueEmailInTx(tx, {
                 to: prevLecturer.email,
@@ -290,26 +248,6 @@ export function resolveChangeRequest(
                 text: `Ihre Zuweisung für den Kurs "${course.title}" (${course.courseCode}) wurde nach Prüfung durch das Management aufgehoben.\nGrund: ${req.reason}`,
                 nowIso,
               })
-            }
-            if (company) {
-              const sessionRows = tx
-                .select({
-                  startDate: courseSessions.startDate,
-                  endDate: courseSessions.endDate,
-                  startTime: courseSessions.startTime,
-                  endTime: courseSessions.endTime,
-                })
-                .from(courseSessions)
-                .where(eq(courseSessions.courseId, course.id))
-                .all()
-              notifyAvailableLecturersInTx(
-                tx,
-                { ...course, status: 'published', lecturerId: null },
-                company,
-                sessionRows,
-                nowIso,
-                prevLecturerId,
-              )
             }
           }
         } else if (req.requestType === 'block_lecturer' && req.lecturerId) {
@@ -343,17 +281,7 @@ export function resolveChangeRequest(
             .where(eq(users.id, req.lecturerId))
             .get()
           for (const course of affected) {
-            tx.update(courses)
-              .set({
-                lecturerId: null,
-                status: 'published',
-                termsConfirmedAt: null,
-                reminderSentAt: null,
-                startNotificationSentAt: null,
-                updatedAt: nowIso,
-              })
-              .where(eq(courses.id, course.id))
-              .run()
+            reopenAssignedCourseInTx(tx, course, company, nowIso, req.lecturerId)
             if (lec) {
               enqueueEmailInTx(tx, {
                 to: lec.email,
@@ -361,26 +289,6 @@ export function resolveChangeRequest(
                 text: `Ihre Zuweisung für den Kurs "${course.title}" (${course.courseCode}) wurde im Rahmen einer Sperre durch das Management aufgehoben.`,
                 nowIso,
               })
-            }
-            if (company) {
-              const sessionRows = tx
-                .select({
-                  startDate: courseSessions.startDate,
-                  endDate: courseSessions.endDate,
-                  startTime: courseSessions.startTime,
-                  endTime: courseSessions.endTime,
-                })
-                .from(courseSessions)
-                .where(eq(courseSessions.courseId, course.id))
-                .all()
-              notifyAvailableLecturersInTx(
-                tx,
-                { ...course, status: 'published', lecturerId: null },
-                company,
-                sessionRows,
-                nowIso,
-                req.lecturerId,
-              )
             }
           }
         } else if (req.requestType === 'cancel_course' && req.courseId) {

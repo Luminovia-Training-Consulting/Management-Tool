@@ -1,4 +1,4 @@
-import { createLabelSchema } from '../../../shared/schemas/labels'
+import { createLabelSchema } from '../../../shared/schemas/courses'
 import { createLabel } from '../../dao/labels.dao'
 import { handleApiError, parseWithSchema, requireActor } from '../../utils/api'
 

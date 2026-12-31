@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { LUMINOVIA_TONES, type LuminoviaTone } from '#shared/schemas/common'
+import { safeTone, type LuminoviaTone } from '#shared/schemas/common'
 
 const props = withDefaults(
   defineProps<{
@@ -30,12 +30,7 @@ watch(
 
 const showImage = computed(() => Boolean(props.avatarFileId && !imgFailed.value))
 
-const resolvedTone = computed<LuminoviaTone>(() => {
-  if (props.tone && LUMINOVIA_TONES.includes(props.tone)) {
-    return props.tone
-  }
-  return 'slate'
-})
+const resolvedTone = computed<LuminoviaTone>(() => safeTone(props.tone, 'slate'))
 
 const initials = computed(() => {
   if (props.code) {

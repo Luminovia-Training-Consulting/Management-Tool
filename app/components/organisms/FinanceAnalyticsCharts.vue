@@ -63,8 +63,7 @@ export interface FinanceChartSummary {
 
 const props = defineProps<{ summary: FinanceChartSummary | null }>()
 
-const { locale, t } = useLocale()
-const tr = (de: string, en: string) => (locale.value === 'en' ? en : de)
+const { locale, t, tr } = useLocale()
 const uid = useId()
 
 const MONTH_KEYS = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'] as const

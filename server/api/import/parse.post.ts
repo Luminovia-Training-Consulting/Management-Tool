@@ -1,4 +1,4 @@
-import { isManagementRole } from '../../../shared/schemas/common'
+import { isManagementRole, isPlainObject } from '../../../shared/schemas/common'
 import {
   IMPORT_EXPORT_SCHEMA_VERSION,
   importCourseItemSchema,
@@ -18,10 +18,6 @@ interface ParseErrorEntry {
 interface ParsedImportCandidate extends ImportCourseItem {
   clientKey: string
   sourceFile: string
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
 function badRequest(message: string, statusCode = 400): never {

@@ -20,12 +20,8 @@ import {
   updateSystemSettings,
 } from '../../server/dao/settings.dao'
 import { createTicket, deleteTicketMessage, replyToTicket } from '../../server/dao/support.dao'
-import {
-  activateUserWithPassword,
-  changeOwnPassword,
-  createUser,
-  findUserForLogin,
-} from '../../server/dao/users.dao'
+import { activateUserWithPassword, changeOwnPassword } from '../../server/dao/user-onboarding.dao'
+import { createUser, findUserForLogin } from '../../server/dao/users.dao'
 import { createDbClient } from '../../server/db/client'
 import * as s from '../../server/db/schema'
 import {

@@ -18,6 +18,7 @@ import {
   rejectLecturerFromCourse,
   updateCourse,
 } from '../../server/dao/courses.dao'
+import { getFinanceSummary } from '../../server/dao/finance.dao'
 import { createRating } from '../../server/dao/ratings.dao'
 import {
   getLecturerDetail,
@@ -31,7 +32,8 @@ import {
   publishTemplate,
   updateTemplate,
 } from '../../server/dao/templates.dao'
-import { createUser, listJobs } from '../../server/dao/users.dao'
+import { listJobs } from '../../server/dao/jobs.dao'
+import { createUser } from '../../server/dao/users.dao'
 import { createDbClient } from '../../server/db/client'
 import { addBerlinDays, formatBerlinDate } from '../../shared/utils/dates'
 
@@ -1544,6 +1546,59 @@ describe('company-lecturer blocking, reminders & ordering', () => {
         409,
         'DELETE_DEADLINE_PASSED',
       )
+
+      // Management can force-reassign company & lecturer on a completed course and unassign without change request
+      const completedCourse = updateCourse(
+        w.admin,
+        nearCourse.id,
+        { status: 'completed', lecturerId: w.lecPercent.id },
+        w.db,
+      )
+      expect(completedCourse.status).toBe('completed')
+      expect(completedCourse.lecturerId).toBe(w.lecPercent.id)
+      expect((completedCourse.lecturerFeeCents ?? 0) > 0).toBe(true)
+
+      const reassigned = updateCourse(
+        w.admin,
+        completedCourse.id,
+        { companyId: w.companyB.id, lecturerId: w.lecFixed.id },
+        w.db,
+      )
+      expect(reassigned.companyId).toBe(w.companyB.id)
+      expect(reassigned.lecturerId).toBe(w.lecFixed.id)
+      expect(
+        emailRecipients(w.db, 'Kurszuordnung geändert').some(
+          (e) => e.to === w.companyA.contactEmail,
+        ),
+      ).toBe(true)
+      expect(
+        emailRecipients(w.db, 'Kurszuweisung aufgehoben').some((e) => e.to === w.lecPercent.email),
+      ).toBe(true)
+
+      const finBefore = getFinanceSummary(w.lecFixed, undefined, w.db)
+      expect(finBefore.totalEarnedCents).toBe(reassigned.lecturerFeeCents)
+
+      const unassigned = updateCourse(w.admin, reassigned.id, { lecturerId: null }, w.db)
+      expect(unassigned.lecturerId).toBeNull()
+      expect(unassigned.lecturerFeeCents).toBe(0)
+      expect(
+        emailRecipients(w.db, 'Kurszuweisung aufgehoben').some((e) => e.to === w.lecFixed.email),
+      ).toBe(true)
+
+      const finAfter = getFinanceSummary(w.lecFixed, undefined, w.db)
+      expect(finAfter.totalEarnedCents).toBe(0)
+
+      // Unassigning an assigned course automatically normalizes status back to published
+      const assignedAgain = updateCourse(
+        w.admin,
+        unassigned.id,
+        { status: 'assigned', lecturerId: w.lecFixed.id },
+        w.db,
+      )
+      const reopened = updateCourse(w.admin, assignedAgain.id, { lecturerId: null }, w.db)
+      expect(reopened.status).toBe('published')
+      expect(reopened.lecturerId).toBeNull()
+      expect(reopened.lecturerFeeCents).toBe(0)
     } finally {
       w.client.close()
     }

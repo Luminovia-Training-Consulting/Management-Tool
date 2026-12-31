@@ -273,7 +273,7 @@ erDiagram
 
 ### 1. Strikte DAO-Grenze & 4-Rollen-Datenschutz (inkl. Dual-Role)
 
-- **Regel:** Nur Dateien in `server/dao/*.dao.ts` und `server/tasks/*` dürfen `server/db/client.ts` oder `server/db/schema.ts` importieren (automatisch geprüft via `tests/unit/architecture.test.ts`).
+- **Regel:** Nur Dateien in `server/dao/*.dao.ts` und `server/tasks/*` dürfen `server/db/client.ts` oder `server/db/schema.ts` importieren (automatisch geprüft via `tests/unit/architecture.test.ts`). Der DAO-Modulgraph ist strikt **azyklisch** (gemeinsame Kurs-/Verfügbarkeits-/Benachrichtigungsregeln liegen in `server/dao/course-rules.dao.ts`, Datei-Audit/Änderungsanträge in `server/utils/audit-file.ts`).
 - **Drizzle ORM:** Alle Anwendungsabfragen laufen typsicher über Drizzle (`0 Raw SQL` in `server/dao/*.dao.ts`). Einzige direkte SQLite-Engine-Befehle sind die Initialisierungs-`PRAGMA`s, der `schema-sync`-Adapter und `readHealth()` in `server/db/client.ts`.
 - **Rollen-Stripping im DAO-Mapper:**
   - `admin` & `manager`: sehen alle Kurse, `companyPriceCents`, `lecturerFeeCents`, `marginCents`, `platformSharePercent` und `internalNotes`. Dual-Role-Konten (`isLecturer: true`) können zusätzlich Kurse übernehmen (Standardhonorar `0 €` / `100 %` Plattformanteil). Systemweite Plattform-Einstellungen (`system_settings`), Datensatz-Resets und kaskadierende Löschungen (Benutzer, Firmen, Rechnungen, Tickets, Wiki, Jobs) bleiben strikt `admin` vorbehalten.
@@ -288,6 +288,12 @@ In [`server/db/client.ts`](../server/db/client.ts) wird `bun:sqlite` wie folgt i
 - `PRAGMA journal_mode = WAL;`
 - `PRAGMA foreign_keys = ON;`
 - `PRAGMA synchronous = NORMAL;`
+- `PRAGMA temp_store = MEMORY;`
+- `PRAGMA cache_size = -32000;` (ca. 32 MB Page-Cache, dateibasierte DB)
+- `PRAGMA mmap_size = 134217728;` (128 MB Memory-Mapped I/O, dateibasierte DB)
+- `PRAGMA optimize;` bei Wartung (`compactDatabase()`) und geordnetem `close()`
+
+Ergänzend sind gezielte Indizes für häufige Filter- und Join-Pfade in [`server/db/schema.ts`](../server/db/schema.ts) hinterlegt (`companies_contact_email_idx`, `company_lecturer_blocks_lecturer_idx`, `courses_template_idx`, `files_company_idx`, `jobs_status_updated_idx`).
 
 Der Zero-Migration-Schema-Sync (`syncDatabaseSchema` in [`server/dao/schema-sync.dao.ts`](../server/dao/schema-sync.dao.ts)) arbeitet **atomar im Copy-Sort-Drop-Verfahren**:
 

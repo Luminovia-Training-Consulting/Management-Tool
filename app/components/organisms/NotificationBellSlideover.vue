@@ -32,6 +32,8 @@ const items = ref<NotificationItem[]>([])
 const unreadCount = ref(0)
 
 let pollTimer: ReturnType<typeof setInterval> | null = null
+let lastFetchedAt = 0
+const SILENT_FETCH_COOLDOWN_MS = 5_000
 
 const hasReadItems = computed(() => items.value.some((n) => n.isRead))
 const filteredItems = computed(() =>
@@ -89,6 +91,7 @@ function formatTimestamp(iso: string): string {
 }
 
 async function loadNotifications(silent = true) {
+  if (silent && Date.now() - lastFetchedAt < SILENT_FETCH_COOLDOWN_MS) return
   if (!silent) loading.value = true
   try {
     const res = await $fetch<NotificationResponse>('/api/notifications', {
@@ -96,6 +99,7 @@ async function loadNotifications(silent = true) {
     })
     items.value = Array.isArray(res?.items) ? res.items : []
     unreadCount.value = Number(res?.unreadCount ?? 0)
+    lastFetchedAt = Date.now()
   } catch {
     if (!silent) items.value = []
   } finally {
@@ -184,7 +188,7 @@ watch(open, (isOpen) => {
 })
 
 watch(
-  () => route.fullPath,
+  () => route.path,
   () => {
     void loadNotifications(true)
   },
@@ -193,7 +197,9 @@ watch(
 onMounted(() => {
   void loadNotifications(true)
   pollTimer = setInterval(() => {
-    void loadNotifications(true)
+    if (document.visibilityState === 'visible') {
+      void loadNotifications(true)
+    }
   }, 30_000)
   window.addEventListener('focus', handleWindowFocus)
 })

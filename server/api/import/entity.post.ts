@@ -1,11 +1,8 @@
-import { importEntityEnvelope } from '../../dao/import-export.dao'
+import { isPlainObject } from '../../../shared/schemas/common'
+import { importEntityEnvelope } from '../../dao/universal-import.dao'
 import { handleApiError, requireActor, safeFilename } from '../../utils/api'
 
 const MAX_IMPORT_BYTES = 20 * 1024 * 1024
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
-}
 
 export default defineEventHandler(async (event) => {
   try {

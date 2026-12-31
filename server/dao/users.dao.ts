@@ -3,18 +3,12 @@ import { and, asc, count, eq, inArray } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import {
-  calendarEvents,
   companies,
   companyLecturerBlocks,
   courses,
-  courseTemplates,
   files,
   invoices,
   lecturerProfiles,
-  notifications,
-  ratings,
-  supportMessages,
-  supportTickets,
   users,
 } from '../db/schema'
 import type { UserRow } from '../db/schema'
@@ -32,6 +26,7 @@ import {
   enqueueEmailsInTx,
   getActiveManagementEmailsInTx,
   insertAuditLogInTx,
+  generateIcsToken,
   isSqliteUniqueError,
   requireAdmin,
   requireManagement,
@@ -41,11 +36,7 @@ import type { DbOrTx, SessionActor } from './audit.dao'
 import { mapCompanyDto } from './companies.dao'
 import type { CompanyDto } from './companies.dao'
 
-export { findUserByIcsToken } from './calendar.dao'
-export type { JobCountsDto, JobDto } from './jobs.dao'
-export { getJobCounts, listJobs } from './jobs.dao'
-
-export interface AuthUserRecord {
+interface AuthUserRecord {
   id: string
   email: string
   name: string
@@ -763,37 +754,6 @@ export function deleteUserCascading(
         .set({ lecturerId: null, updatedAt: nowIso })
         .where(eq(courses.lecturerId, userId))
         .run()
-      const authoredTicketIds = tx
-        .select({ id: supportTickets.id })
-        .from(supportTickets)
-        .where(eq(supportTickets.authorUserId, userId))
-        .all()
-        .map((t) => t.id)
-      if (authoredTicketIds.length > 0) {
-        tx.delete(supportMessages).where(inArray(supportMessages.ticketId, authoredTicketIds)).run()
-        tx.delete(supportTickets).where(inArray(supportTickets.id, authoredTicketIds)).run()
-      }
-      tx.update(supportMessages)
-        .set({ authorUserId: null })
-        .where(eq(supportMessages.authorUserId, userId))
-        .run()
-      tx.delete(invoices).where(eq(invoices.lecturerId, userId)).run()
-      tx.update(invoices).set({ paidByUserId: null }).where(eq(invoices.paidByUserId, userId)).run()
-      tx.delete(ratings).where(eq(ratings.lecturerId, userId)).run()
-      tx.update(ratings).set({ authorUserId: null }).where(eq(ratings.authorUserId, userId)).run()
-      tx.delete(companyLecturerBlocks).where(eq(companyLecturerBlocks.lecturerId, userId)).run()
-      tx.update(companyLecturerBlocks)
-        .set({ createdByUserId: null })
-        .where(eq(companyLecturerBlocks.createdByUserId, userId))
-        .run()
-      tx.update(courseTemplates)
-        .set({ createdByUserId: null })
-        .where(eq(courseTemplates.createdByUserId, userId))
-        .run()
-      tx.delete(files).where(eq(files.ownerUserId, userId)).run()
-      tx.delete(notifications).where(eq(notifications.userId, userId)).run()
-      tx.delete(calendarEvents).where(eq(calendarEvents.userId, userId)).run()
-      tx.delete(lecturerProfiles).where(eq(lecturerProfiles.userId, userId)).run()
       tx.delete(users).where(eq(users.id, userId)).run()
       insertAuditLogInTx(tx, {
         actor,
@@ -817,10 +777,6 @@ export function deleteUserCascading(
     },
     { behavior: 'immediate' },
   )
-}
-
-export function generateIcsToken(): string {
-  return randomUUID().replaceAll('-', '') + randomUUID().replaceAll('-', '').slice(0, 8)
 }
 
 export function rotateIcsToken(
@@ -853,11 +809,3 @@ export function rotateIcsToken(
     { behavior: 'immediate' },
   )
 }
-
-export {
-  activateUserWithPassword,
-  changeOwnPassword,
-  enqueueInviteEmail,
-  getInviteTargetUser,
-  getPublicInviteUser,
-} from './user-onboarding.dao'

@@ -2,16 +2,10 @@ import { z } from 'zod'
 import { courseStatusSchema, isoDateSchema } from '../../../shared/schemas/common'
 import { listCourses } from '../../dao/courses.dao'
 import type { CourseFilters } from '../../dao/courses.dao'
-import { handleApiError, parseWithSchema, requireActor } from '../../utils/api'
+import { handleApiError, parseWithSchema, queryStringParam, requireActor } from '../../utils/api'
 
 const timelineSchema = z.enum(['current', 'upcoming', 'past'])
 const scopeSchema = z.enum(['all', 'job_board', 'mine', 'board'])
-
-function queryStringParam(raw: unknown): string | undefined {
-  if (typeof raw !== 'string') return undefined
-  const trimmed = raw.trim()
-  return trimmed ? trimmed : undefined
-}
 
 export default defineEventHandler(async (event) => {
   try {

@@ -13,10 +13,9 @@ import type { SessionActor } from '../server/dao/audit.dao'
 import { listCompanies } from '../server/dao/companies.dao'
 import { listCourses } from '../server/dao/courses.dao'
 import { listInvoices } from '../server/dao/finance.dao'
-import { getDatabaseHealth } from '../server/dao/health.dao'
 import { exportEntityData } from '../server/dao/import-export.dao'
 import { getJobCounts } from '../server/dao/jobs.dao'
-import { syncDatabaseSchema } from '../server/dao/schema-sync.dao'
+import { getDatabaseHealth, syncDatabaseSchema } from '../server/dao/schema-sync.dao'
 import { ensureDefaultAdminUser } from '../server/dao/seed.dao'
 import {
   getEffectiveSmtpConfig,
@@ -27,13 +26,8 @@ import {
 } from '../server/dao/settings.dao'
 import { listTickets } from '../server/dao/support.dao'
 import { importEntityEnvelope } from '../server/dao/universal-import.dao'
-import {
-  createUser,
-  enqueueInviteEmail,
-  findUserForLogin,
-  getInviteTargetUser,
-  listUsers,
-} from '../server/dao/users.dao'
+import { enqueueInviteEmail, getInviteTargetUser } from '../server/dao/user-onboarding.dao'
+import { createUser, findUserForLogin, listUsers } from '../server/dao/users.dao'
 import { assertPathInsideDir, getSafeFilesDir } from '../server/utils/api'
 import { issueInviteToken } from '../server/utils/invite-tokens'
 import { verifyAndSendTestEmail } from '../server/utils/mailer'

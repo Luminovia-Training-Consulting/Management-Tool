@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { AppLocale } from '#shared/i18n/messages'
-import type { UserRole } from '#shared/schemas/common'
+import { roleBadgeColor as getRoleBadgeColor } from '#shared/schemas/common'
 import { APP_ROUTES } from '~/utils/navigation'
 
 const emit = defineEmits<{
@@ -61,20 +61,7 @@ const localeOptions: { value: AppLocale; label: string; aria: string }[] = [
   { value: 'en', label: 'EN', aria: 'English' },
 ]
 
-const roleBadgeColor = computed<'primary' | 'secondary' | 'success' | 'info' | 'neutral'>(() => {
-  switch (user.value?.role as UserRole | undefined) {
-    case 'admin':
-      return 'primary'
-    case 'manager':
-      return 'secondary'
-    case 'lecturer':
-      return 'success'
-    case 'company':
-      return 'info'
-    default:
-      return 'neutral'
-  }
-})
+const roleBadgeColor = computed(() => getRoleBadgeColor(user.value?.role))
 
 watch(query, () => {
   activeIndex.value = 0

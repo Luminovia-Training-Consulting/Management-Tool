@@ -2,6 +2,7 @@
 import { euroToCentsSchema } from '#shared/schemas/common'
 import type { InvoiceStatus } from '#shared/schemas/finance'
 import { daysBetweenBerlinDates, formatBerlinDate } from '#shared/utils/dates'
+import { centsToEuroInput } from '#shared/utils/money'
 import { formatApiError } from '~/utils/error'
 
 export type InvoiceUrgency =
@@ -173,9 +174,7 @@ function urgencyMeta(inv: InvoiceItem): {
   }
 }
 
-function formatEuroInput(cents: number): string {
-  return (cents / 100).toFixed(2).replace('.', locale.value === 'de' ? ',' : '.')
-}
+const formatEuroInput = (cents: number): string => centsToEuroInput(cents, locale.value)
 
 function openInvoice(inv: InvoiceItem) {
   selected.value = inv

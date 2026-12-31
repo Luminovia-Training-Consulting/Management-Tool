@@ -6,9 +6,10 @@
       "name": "luminovia-management-tool",
       "dependencies": {
         "@date-fns/tz": "^1.5.0",
-        "@iconify-json/lucide": "^1.2.170",
+        "@iconify-json/lucide": "^1.2.171",
         "@nuxt/ui": "^4.13.3",
         "date-fns": "^4.4.0",
+        "drizzle-kit": "^0.31.11",
         "drizzle-orm": "^0.45.4",
         "ical-generator": "^11.1.5",
         "nodemailer": "^11.4.1",
@@ -21,7 +22,6 @@
         "@playwright/test": "^1.66.1",
         "@types/bun": "^1.5.0",
         "@types/nodemailer": "^8.0.2",
-        "drizzle-kit": "^0.31.11",
         "oxfmt": "^0.85.0",
         "oxlint": "^1.100.0",
         "typescript": "^6.0.3",
@@ -174,7 +174,7 @@
 
     "@floating-ui/vue": ["@floating-ui/vue@2.0.2", "", { "dependencies": { "@floating-ui/dom": "^1.8.1", "@floating-ui/utils": "^0.2.13" }, "peerDependencies": { "vue": ">=3.3.0" } }, "sha512-M/rz+q5wlYp4F/lb7fb6Z+BdHu8A7NDOU6EBX+JZx62VlvQkYs2l3kCM/AyyNd1pu8BEwWMgTfwC6K78FmTJGw=="],
 
-    "@iconify-json/lucide": ["@iconify-json/lucide@1.2.170", "", { "dependencies": { "@iconify/types": "*" } }, "sha512-IgddReMgIS5/i16aP+ZEgSMHIbP4Vdzl3QBLuCygEykxo5fgz4xW/t/0Rf/Ny76vOSkkSM3DG3Un+tSXw+EVgQ=="],
+    "@iconify-json/lucide": ["@iconify-json/lucide@1.2.171", "", { "dependencies": { "@iconify/types": "*" } }, "sha512-hhin9Rc2LWdKHHnaTrmIgfOhiiwvD5k8TLVVEXxL/srH2vdt5Yu7BRULlJTxd8cpNnOnj0SLgw8JezTs3LZAZw=="],
 
     "@iconify/collections": ["@iconify/collections@1.0.782", "", { "dependencies": { "@iconify/types": "*" } }, "sha512-jfohJLVDUtkMBnzN2Et+PrMZz9YzxBvQeBG8HC96Yf02toIpgBKM2XVGWo7ByN7kaguC3kZqWfFgk/Xfi5lk0A=="],
 

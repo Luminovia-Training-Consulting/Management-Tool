@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { formatBytes as formatSize } from '#shared/utils/format'
 import {
-  LUMINOVIA_TONES,
+  TONE_SELECT_ITEMS,
+  fileCategoryTone,
   type FileCategory,
   type LuminoviaTone,
   type PayoutModeType,
 } from '#shared/schemas/common'
-import { formatPayoutRule } from '#shared/utils/money'
+import { formatBytes as formatSize, formatPayoutRule } from '#shared/utils/money'
 import { formatApiError } from '~/utils/error'
 
 interface ProfileResponse {
@@ -75,8 +75,7 @@ interface ReceivedRating {
   createdAt: string
 }
 
-const { locale, t } = useLocale()
-const tr = (de: string, en: string) => (locale.value === 'en' ? en : de)
+const { locale, t, tr } = useLocale()
 const { isManagement, isLecturer, isCompany, isDualLecturer, roleLabel, refreshSession } =
   useAuthSession()
 const toast = useToast()
@@ -124,9 +123,7 @@ const uploadCategory = ref<FileCategory>(isCompany.value ? 'material' : 'cv')
 const uploadLabel = ref('')
 const uploadFileObj = ref<File | null>(null)
 const uploadingFile = ref(false)
-const toneItems = computed(() =>
-  LUMINOVIA_TONES.map((v) => ({ label: v.charAt(0).toUpperCase() + v.slice(1), value: v })),
-)
+const toneItems = TONE_SELECT_ITEMS
 const fileCategoryItems = computed(() =>
   isCompany.value
     ? [{ label: t('profile.catMaterial'), value: 'material' }]
@@ -182,20 +179,23 @@ async function loadProfile() {
     }
     myFiles.value = Array.isArray(res.files) ? res.files.filter((f) => f.category !== 'avatar') : []
     if (isLecturer.value || isDualLecturer.value || res.user.isLecturer) {
-      const [ratingsRes, coursesRes] = await Promise.all([
-        $fetch<ReceivedRating[]>('/api/ratings', { query: { lecturerId: res.user.id } }).catch(
-          () => [],
-        ),
-        $fetch<Array<{ id: string; title: string }>>('/api/courses', {
-          query: !isManagement.value && isLecturer.value ? { scope: 'mine' } : undefined,
-        }).catch(() => []),
-      ])
+      const ratingsRes = await $fetch<ReceivedRating[]>('/api/ratings', {
+        query: { lecturerId: res.user.id },
+      }).catch(() => [])
       myRatings.value = Array.isArray(ratingsRes) ? ratingsRes : []
-      courseTitleById.value = Object.fromEntries(
-        (Array.isArray(coursesRes) ? coursesRes : []).map((c) => [c.id, c.title]),
-      )
+      if (myRatings.value.some((r) => r.courseId && !r.courseTitle)) {
+        const coursesRes = await $fetch<Array<{ id: string; title: string }>>('/api/courses', {
+          query: !isManagement.value && isLecturer.value ? { scope: 'mine' } : undefined,
+        }).catch(() => [])
+        courseTitleById.value = Object.fromEntries(
+          (Array.isArray(coursesRes) ? coursesRes : []).map((c) => [c.id, c.title]),
+        )
+      } else {
+        courseTitleById.value = {}
+      }
     } else {
       myRatings.value = []
+      courseTitleById.value = {}
     }
   } finally {
     loading.value = false
@@ -345,13 +345,6 @@ const parsedSkills = computed(() =>
     .map((s) => s.trim())
     .filter(Boolean),
 )
-const FILE_TONES: Partial<Record<FileCategory, LuminoviaTone>> = {
-  cv: 'blue',
-  qualification: 'sky',
-  invoice: 'yellow',
-  material: 'mint',
-}
-const fileCategoryTone = (cat: FileCategory): LuminoviaTone => FILE_TONES[cat] ?? 'slate'
 const fileActions = (file: UserFile) => [
   {
     color: 'primary' as const,

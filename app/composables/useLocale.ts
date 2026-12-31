@@ -34,12 +34,6 @@ export function useLocale() {
 
   const locale = computed<AppLocale>(() => (cookie.value === 'en' ? 'en' : 'de'))
 
-  useHead(() => ({
-    htmlAttrs: {
-      lang: locale.value,
-    },
-  }))
-
   function setLocale(next: AppLocale) {
     cookie.value = next === 'en' ? 'en' : 'de'
   }
@@ -57,10 +51,15 @@ export function useLocale() {
     return path
   }
 
+  function tr<T = string>(de: T, en: T): T {
+    return locale.value === 'en' ? en : de
+  }
+
   return {
     locale,
     setLocale,
     toggleLocale,
     t,
+    tr,
   }
 }

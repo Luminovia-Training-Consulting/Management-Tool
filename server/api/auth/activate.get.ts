@@ -1,5 +1,5 @@
 import { DaoError } from '../../dao/audit.dao'
-import { getPublicInviteUser } from '../../dao/users.dao'
+import { getPublicInviteUser } from '../../dao/user-onboarding.dao'
 import { handleApiError } from '../../utils/api'
 import { peekInviteToken } from '../../utils/invite-tokens'
 

@@ -18,6 +18,7 @@ import type {
 import { isManagementRole } from '../../shared/schemas/common'
 import type { PayoutModeType, UserRole } from '../../shared/schemas/common'
 import { nowUtcIso } from '../../shared/utils/dates'
+import { computeAvgRating, defaultPayoutForRole } from '../../shared/utils/money'
 import { DaoError, insertAuditLogInTx, requireManagement, safeJsonParse } from './audit.dao'
 import type { SessionActor } from './audit.dao'
 import type { CompanyBlockDto } from './companies.dao'
@@ -82,13 +83,7 @@ function defaultPayoutForUser(user: typeof users.$inferSelect): {
   mode: PayoutModeType
   value: number
 } {
-  return user.role !== 'lecturer' ? { mode: 'fixed', value: 0 } : { mode: 'percent', value: 5000 }
-}
-
-function computeAvgRating(starsList: number[]): number | null {
-  if (starsList.length === 0) return null
-  const sum = starsList.reduce((acc, s) => acc + s, 0)
-  return Math.round((sum / starsList.length) * 10) / 10
+  return defaultPayoutForRole(user.role)
 }
 
 function mapLecturerItem(
@@ -162,11 +157,13 @@ export function listLecturers(
         : db.select().from(users).where(isLecturerPredicate()).orderBy(asc(users.name)).all()
 
   if (lecturerRows.length === 0) return []
+  const lecturerIds = lecturerRows.map((u) => u.id)
 
   const profileMap = new Map(
     db
       .select()
       .from(lecturerProfiles)
+      .where(inArray(lecturerProfiles.userId, lecturerIds))
       .all()
       .map((p) => [p.userId, p]),
   )
@@ -175,6 +172,7 @@ export function listLecturers(
   for (const r of db
     .select({ lecturerId: ratings.lecturerId, stars: ratings.stars })
     .from(ratings)
+    .where(inArray(ratings.lecturerId, lecturerIds))
     .all()) {
     const arr = ratingsByLecturer.get(r.lecturerId) ?? []
     arr.push(r.stars)
@@ -183,17 +181,27 @@ export function listLecturers(
 
   const assignedCounts = new Map<string, number>()
   for (const c of db
-    .select({ lecturerId: courses.lecturerId })
+    .select({ lecturerId: courses.lecturerId, cnt: count() })
     .from(courses)
-    .where(inArray(courses.status, ['assigned', 'completed']))
+    .where(
+      and(
+        inArray(courses.lecturerId, lecturerIds),
+        inArray(courses.status, ['assigned', 'completed']),
+      ),
+    )
+    .groupBy(courses.lecturerId)
     .all()) {
     if (!c.lecturerId) continue
-    assignedCounts.set(c.lecturerId, (assignedCounts.get(c.lecturerId) ?? 0) + 1)
+    assignedCounts.set(c.lecturerId, Number(c.cnt))
   }
 
   const blockedCompanyIdsByLecturer = new Map<string, string[]>()
   const companyBlockByLecturer = new Map<string, { reason: string }>()
-  for (const b of db.select().from(companyLecturerBlocks).all()) {
+  for (const b of db
+    .select()
+    .from(companyLecturerBlocks)
+    .where(inArray(companyLecturerBlocks.lecturerId, lecturerIds))
+    .all()) {
     const list = blockedCompanyIdsByLecturer.get(b.lecturerId) ?? []
     list.push(b.companyId)
     blockedCompanyIdsByLecturer.set(b.lecturerId, list)
@@ -323,12 +331,16 @@ export function getLecturerDetail(
   }
 
   if (isManagementRole(actor.role)) {
+    const blockCompanyIds = [...new Set(blockRows.map((b) => b.companyId))]
     const compMap = new Map(
-      db
-        .select({ id: companies.id, name: companies.name })
-        .from(companies)
-        .all()
-        .map((c) => [c.id, c.name]),
+      blockCompanyIds.length > 0
+        ? db
+            .select({ id: companies.id, name: companies.name })
+            .from(companies)
+            .where(inArray(companies.id, blockCompanyIds))
+            .all()
+            .map((c) => [c.id, c.name])
+        : [],
     )
     detail.blocks = blockRows.map((b) => ({
       id: b.id,

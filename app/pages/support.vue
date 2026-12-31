@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { LUMINOVIA_TONES, type LuminoviaTone } from '#shared/schemas/common'
+import { TONE_SELECT_ITEMS, type LuminoviaTone } from '#shared/schemas/common'
 import type {
   TicketCategory,
   TicketPriority,
@@ -54,8 +54,7 @@ type WikiBlock =
   | { kind: 'paragraph'; spans: InlineSpan[] }
 
 const route = useRoute()
-const { locale, t } = useLocale()
-const tr = (de: string, en: string) => (locale.value === 'en' ? en : de)
+const { locale, t, tr } = useLocale()
 const { isAdmin, isManagement } = useAuthSession()
 const toast = useToast()
 
@@ -113,9 +112,7 @@ const wikiCategoryItems = computed(() => [
 ])
 const categoryCount = (cat: WikiCategory): number =>
   articles.value.filter((a) => a.category === cat).length
-const toneItems = computed(() =>
-  LUMINOVIA_TONES.map((v) => ({ label: v.charAt(0).toUpperCase() + v.slice(1), value: v })),
-)
+const toneItems = TONE_SELECT_ITEMS
 const ticketCategoryItems = computed(() => [
   { label: tr('Kurs', 'Course'), value: 'course' },
   { label: tr('Abrechnung', 'Billing'), value: 'billing' },

@@ -1,13 +1,7 @@
 import { fileCategorySchema } from '../../../shared/schemas/common'
 import { listFiles } from '../../dao/files.dao'
 import type { FileFilters } from '../../dao/files.dao'
-import { handleApiError, parseWithSchema, requireActor } from '../../utils/api'
-
-function queryStringParam(raw: unknown): string | undefined {
-  if (typeof raw !== 'string') return undefined
-  const trimmed = raw.trim()
-  return trimmed ? trimmed : undefined
-}
+import { handleApiError, parseWithSchema, queryStringParam, requireActor } from '../../utils/api'
 
 export default defineEventHandler(async (event) => {
   try {

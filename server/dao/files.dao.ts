@@ -320,7 +320,23 @@ export function listFiles(
   filters?: FileFilters,
   db: AppDatabase = getDb().db,
 ): FileDto[] {
-  const allRows = db.select().from(files).orderBy(desc(files.createdAt)).all()
+  const conditions = []
+  if (filters?.category) conditions.push(eq(files.category, filters.category))
+  if (filters?.ownerUserId) conditions.push(eq(files.ownerUserId, filters.ownerUserId))
+  if (filters?.templateId) conditions.push(eq(files.templateId, filters.templateId))
+
+  const allRows =
+    conditions.length > 0
+      ? db
+          .select()
+          .from(files)
+          .where(and(...conditions))
+          .orderBy(desc(files.createdAt))
+          .all()
+      : db.select().from(files).orderBy(desc(files.createdAt)).all()
+  if (allRows.length === 0) return []
+
+  const ownerIds = [...new Set(allRows.map((r) => r.ownerUserId))]
   const userMap = new Map(
     db
       .select({
@@ -331,32 +347,76 @@ export function listFiles(
         avatarFileId: users.avatarFileId,
       })
       .from(users)
+      .where(inArray(users.id, ownerIds))
       .all()
       .map((u) => [u.id, u]),
   )
-  const companyMap = new Map(
-    db
-      .select({ id: companies.id, name: companies.name })
-      .from(companies)
-      .all()
-      .map((c) => [c.id, c.name]),
-  )
-  const allCourses = db.select(COURSE_REF_COLUMNS).from(courses).all()
-  const courseMap = new Map(allCourses.map((c) => [c.id, c]))
+
+  const courseIdsNeeded = [
+    ...new Set(
+      [
+        ...allRows.map((r) => r.courseId),
+        filters?.courseId ?? null,
+        filters?.sameCourseForId ?? null,
+      ].filter((id): id is string => Boolean(id)),
+    ),
+  ]
+  const needAllCoursesForLecturer = actor.role === 'lecturer'
+  const loadedCourses = needAllCoursesForLecturer
+    ? db.select(COURSE_REF_COLUMNS).from(courses).all()
+    : courseIdsNeeded.length > 0
+      ? db
+          .select(COURSE_REF_COLUMNS)
+          .from(courses)
+          .where(inArray(courses.id, courseIdsNeeded))
+          .all()
+      : []
+  const courseMap = new Map(loadedCourses.map((c) => [c.id, c]))
+
+  const templateIdsNeeded = [
+    ...new Set(
+      [...allRows.map((r) => r.templateId), ...loadedCourses.map((c) => c.templateId)].filter(
+        (id): id is string => Boolean(id),
+      ),
+    ),
+  ]
   const templateMap = new Map(
-    db
-      .select({
-        id: courseTemplates.id,
-        title: courseTemplates.title,
-        companyId: courseTemplates.companyId,
-      })
-      .from(courseTemplates)
-      .all()
-      .map((t) => [t.id, t]),
+    templateIdsNeeded.length > 0
+      ? db
+          .select({
+            id: courseTemplates.id,
+            title: courseTemplates.title,
+            companyId: courseTemplates.companyId,
+          })
+          .from(courseTemplates)
+          .where(inArray(courseTemplates.id, templateIdsNeeded))
+          .all()
+          .map((t) => [t.id, t])
+      : [],
+  )
+
+  const companyIdsNeeded = [
+    ...new Set(
+      [
+        ...allRows.map((r) => r.companyId),
+        ...loadedCourses.map((c) => c.companyId),
+        ...[...templateMap.values()].map((t) => t.companyId),
+      ].filter((id): id is string => Boolean(id)),
+    ),
+  ]
+  const companyMap = new Map(
+    companyIdsNeeded.length > 0
+      ? db
+          .select({ id: companies.id, name: companies.name })
+          .from(companies)
+          .where(inArray(companies.id, companyIdsNeeded))
+          .all()
+          .map((c) => [c.id, c.name])
+      : [],
   )
 
   const lecturerContext =
-    actor.role === 'lecturer' ? loadLecturerFileContext(db, actor.id, allCourses) : undefined
+    actor.role === 'lecturer' ? loadLecturerFileContext(db, actor.id, loadedCourses) : undefined
 
   const referenceCourse = filters?.sameCourseForId
     ? courseMap.get(filters.sameCourseForId)
@@ -365,9 +425,6 @@ export function listFiles(
 
   return allRows
     .filter((row) => {
-      if (filters?.category && row.category !== filters.category) return false
-      if (filters?.ownerUserId && row.ownerUserId !== filters.ownerUserId) return false
-      if (filters?.templateId && row.templateId !== filters.templateId) return false
       if (filters?.courseId) {
         const directMatch = row.courseId === filters.courseId
         const inheritedTemplateMatch =

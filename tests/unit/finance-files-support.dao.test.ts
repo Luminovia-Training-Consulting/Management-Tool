@@ -34,7 +34,8 @@ import {
   updateTicketStatus,
   upsertWikiArticle,
 } from '../../server/dao/support.dao'
-import { createUser, listJobs } from '../../server/dao/users.dao'
+import { listJobs } from '../../server/dao/jobs.dao'
+import { createUser } from '../../server/dao/users.dao'
 import { createDbClient } from '../../server/db/client'
 import { formatBerlinDate } from '../../shared/utils/dates'
 

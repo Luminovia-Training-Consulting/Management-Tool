@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, desc, eq, or } from 'drizzle-orm'
+import { and, desc, eq, inArray, or } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import { companies, courses, ratings, users } from '../db/schema'
@@ -76,34 +76,67 @@ export function listRatings(
   lecturerId?: string,
   db: AppDatabase = getDb().db,
 ): RatingDto[] {
-  let rows: RatingRow[] = db.select().from(ratings).orderBy(desc(ratings.createdAt)).all()
+  const conditions = []
   if (actor.role === 'lecturer') {
-    rows = rows.filter((r) => r.lecturerId === actor.id)
+    conditions.push(eq(ratings.lecturerId, actor.id))
   } else if (actor.role === 'company' && !lecturerId) {
-    rows = rows.filter((r) => actor.companyId && r.companyId === actor.companyId)
+    if (!actor.companyId) return []
+    conditions.push(eq(ratings.companyId, actor.companyId))
   }
-  if (lecturerId) rows = rows.filter((r) => r.lecturerId === lecturerId)
+  if (lecturerId) conditions.push(eq(ratings.lecturerId, lecturerId))
+
+  const rows: RatingRow[] =
+    conditions.length > 0
+      ? db
+          .select()
+          .from(ratings)
+          .where(and(...conditions))
+          .orderBy(desc(ratings.createdAt))
+          .all()
+      : db.select().from(ratings).orderBy(desc(ratings.createdAt)).all()
+  if (rows.length === 0) return []
+
+  const userIds = [
+    ...new Set(
+      rows.flatMap((r) => [r.lecturerId, r.authorUserId]).filter((id): id is string => Boolean(id)),
+    ),
+  ]
+  const companyIds = [
+    ...new Set(rows.map((r) => r.companyId).filter((id): id is string => Boolean(id))),
+  ]
+  const courseIds = [
+    ...new Set(rows.map((r) => r.courseId).filter((id): id is string => Boolean(id))),
+  ]
 
   const userMap = new Map(
-    db
-      .select({ id: users.id, name: users.name, avatarFileId: users.avatarFileId })
-      .from(users)
-      .all()
-      .map((u) => [u.id, u]),
+    userIds.length > 0
+      ? db
+          .select({ id: users.id, name: users.name, avatarFileId: users.avatarFileId })
+          .from(users)
+          .where(inArray(users.id, userIds))
+          .all()
+          .map((u) => [u.id, u])
+      : [],
   )
   const companyMap = new Map(
-    db
-      .select({ id: companies.id, name: companies.name })
-      .from(companies)
-      .all()
-      .map((c) => [c.id, c.name]),
+    companyIds.length > 0
+      ? db
+          .select({ id: companies.id, name: companies.name })
+          .from(companies)
+          .where(inArray(companies.id, companyIds))
+          .all()
+          .map((c) => [c.id, c.name])
+      : [],
   )
   const courseMap = new Map(
-    db
-      .select({ id: courses.id, courseCode: courses.courseCode })
-      .from(courses)
-      .all()
-      .map((c) => [c.id, c.courseCode]),
+    courseIds.length > 0
+      ? db
+          .select({ id: courses.id, courseCode: courses.courseCode })
+          .from(courses)
+          .where(inArray(courses.id, courseIds))
+          .all()
+          .map((c) => [c.id, c.courseCode])
+      : [],
   )
 
   return rows.map((r) => {

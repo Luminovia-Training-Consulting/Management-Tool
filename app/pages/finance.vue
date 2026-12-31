@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { euroToCentsSchema } from '#shared/schemas/common'
-import { formatEuroCents } from '#shared/utils/money'
+import { centsToEuroInput, formatEuroCents } from '#shared/utils/money'
 import type { CourseItem } from '~/components/organisms/CourseCardGrid.vue'
 import type {
   FinanceChartAdminPerCompany,
@@ -26,8 +26,7 @@ interface LecturerOption {
   email: string
 }
 
-const { locale, t } = useLocale()
-const tr = (de: string, en: string) => (locale.value === 'en' ? en : de)
+const { locale, t, tr } = useLocale()
 const { user, isManagement, isLecturer, isCompany, isDualLecturer } = useAuthSession()
 const route = useRoute()
 const toast = useToast()
@@ -69,9 +68,7 @@ const invoiceFile = ref<File | null>(null)
 const lastAutoAmount = ref('')
 const lastAutoNumber = ref('')
 
-function formatFeeEuroInput(cents: number): string {
-  return (cents / 100).toFixed(2).replace('.', locale.value === 'de' ? ',' : '.')
-}
+const formatFeeEuroInput = (cents: number): string => centsToEuroInput(cents, locale.value)
 
 function buildSuggestedInvoiceNumber(course: CourseItem): string {
   const yearPart = course.firstStartDate?.slice(0, 4) || String(new Date().getFullYear())

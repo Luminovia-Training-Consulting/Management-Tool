@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import type { LuminoviaTone } from '#shared/schemas/common'
-import { addBerlinDays, countInclusiveDays, formatBerlinDate } from '#shared/utils/dates'
+import {
+  addBerlinDays,
+  countInclusiveDays,
+  formatBerlinDate,
+  formatDateBadge as sharedFormatDateBadge,
+} from '#shared/utils/dates'
 import type { CourseItem } from '~/components/organisms/CourseCardGrid.vue'
 
 export interface PersonalCalendarEvent {
@@ -68,19 +73,8 @@ function formatYmd(date: Date): string {
   return `${y}-${m}-${d}`
 }
 
-function formatDateBadge(ymd: string): { day: string; month: string } {
-  const parts = ymd.split('-')
-  const monthIdx = Number(parts[1] || '1') - 1
-  const dt = new Date(Date.UTC(Number(parts[0] || '2027'), monthIdx, Number(parts[2] || '1')))
-  const month = new Intl.DateTimeFormat(locale.value === 'en' ? 'en-US' : 'de-DE', {
-    month: 'short',
-    timeZone: 'UTC',
-  })
-    .format(dt)
-    .replace('.', '')
-    .toUpperCase()
-  return { day: parts[2] || '01', month }
-}
+const formatDateBadge = (ymd: string): { day: string; month: string } =>
+  sharedFormatDateBadge(ymd, locale.value)
 
 function startOfIsoWeek(ymd: string): string {
   const d = parseYmd(ymd)

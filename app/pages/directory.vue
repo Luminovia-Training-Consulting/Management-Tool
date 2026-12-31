@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {
-  LUMINOVIA_TONES,
+  safeTone as sharedSafeTone,
   type LuminoviaTone,
   type PayoutModeType,
   type UserRole,
@@ -57,10 +57,9 @@ interface CourseOptionRow {
 type DirectoryTabKey = 'lecturers' | 'companies' | 'users' | 'files'
 
 const route = useRoute()
-const { locale, t } = useLocale()
+const { locale, t, tr } = useLocale()
 const { user, isAdmin, isManagement } = useAuthSession()
 const toast = useToast()
-const tr = (de: string, en: string) => (locale.value === 'en' ? en : de)
 
 const validDirectoryTabs: DirectoryTabKey[] = ['lecturers', 'companies', 'users', 'files']
 const initialTab =
@@ -400,8 +399,7 @@ function openLecturer(id: string) {
   slideoverOpen.value = true
 }
 
-const safeTone = (tone: LuminoviaTone | undefined): LuminoviaTone =>
-  tone && LUMINOVIA_TONES.includes(tone) ? tone : 'blue'
+const safeTone = (tone: LuminoviaTone | undefined): LuminoviaTone => sharedSafeTone(tone, 'blue')
 </script>
 
 <template>

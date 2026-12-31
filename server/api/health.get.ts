@@ -1,6 +1,6 @@
 import { healthResponseSchema } from '../../shared/schemas/common'
 import { BERLIN_TIMEZONE, nowUtcIso } from '../../shared/utils/dates'
-import { getDatabaseHealth } from '../dao/health.dao'
+import { getDatabaseHealth } from '../dao/schema-sync.dao'
 
 export default defineEventHandler(() => {
   const database = getDatabaseHealth()

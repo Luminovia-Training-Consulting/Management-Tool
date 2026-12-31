@@ -1,5 +1,5 @@
-import { randomUUID } from 'node:crypto'
-import { and, eq, inArray } from 'drizzle-orm'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { and, eq, inArray, or } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import { companies, jobs, notifications, users } from '../db/schema'
@@ -346,6 +346,44 @@ export function importAuditLogRecords(
   return getAuditStore(dbOrTx).upsertEntries(records)
 }
 
+export const isLecturerUserSql = () => or(eq(users.role, 'lecturer'), eq(users.isLecturer, true))
+
+export function generateIcsToken(): string {
+  return randomBytes(24).toString('hex')
+}
+
+export function nextSequentialCode(existingCodes: readonly string[], prefix: string): string {
+  const taken = new Set(existingCodes)
+  let maxNum = 0
+  for (const code of existingCodes) {
+    const num = Number.parseInt(code.slice(prefix.length), 10)
+    if (Number.isFinite(num) && num > maxNum) maxNum = num
+  }
+  let next = maxNum + 1
+  let candidate = `${prefix}${String(next).padStart(4, '0')}`
+  while (taken.has(candidate)) {
+    next += 1
+    candidate = `${prefix}${String(next).padStart(4, '0')}`
+  }
+  return candidate
+}
+
+export function getUserAvatarMap(
+  dbOrTx: DbOrTx,
+  userIds: ReadonlyArray<string | null | undefined>,
+): Map<string, string | null> {
+  const uniqueIds = [...new Set(userIds.filter((id): id is string => Boolean(id)))]
+  if (uniqueIds.length === 0) return new Map()
+  return new Map(
+    dbOrTx
+      .select({ id: users.id, avatarFileId: users.avatarFileId })
+      .from(users)
+      .where(inArray(users.id, uniqueIds))
+      .all()
+      .map((u) => [u.id, u.avatarFileId ?? null]),
+  )
+}
+
 export function listAuditLogs(
   actor: SessionActor,
   limit = 100,
@@ -354,13 +392,9 @@ export function listAuditLogs(
   requireManagement(actor)
   const boundedLimit = Math.max(1, Math.min(1000, Math.floor(limit)))
   const rows = getAuditStore(db).readEntries(boundedLimit)
-
-  const avatarMap = new Map(
-    db
-      .select({ id: users.id, avatarFileId: users.avatarFileId })
-      .from(users)
-      .all()
-      .map((u) => [u.id, u.avatarFileId ?? null]),
+  const avatarMap = getUserAvatarMap(
+    db,
+    rows.map((row) => row.actorUserId),
   )
 
   return rows.map((row) => ({

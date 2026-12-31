@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, asc, desc, eq, gte, inArray, isNotNull, or } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, or } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import {
@@ -11,18 +11,11 @@ import {
   lecturerProfiles,
   users,
 } from '../db/schema'
-import type { CompanyRow, CourseRow } from '../db/schema'
 import { isManagementRole } from '../../shared/schemas/common'
-import type {
-  ClaimCourseInput,
-  CourseSessionInput,
-  RejectLecturerInput,
-} from '../../shared/schemas/courses'
-import type { SessionDateRange } from '../../shared/utils/dates'
+import type { ClaimCourseInput, RejectLecturerInput } from '../../shared/schemas/courses'
 import {
   addBerlinDays,
   COMPANY_DELETE_MIN_DAYS_BEFORE,
-  countInclusiveDays,
   daysBetweenBerlinDates,
   formatBerlinDate,
   LECTURER_CANCEL_MIN_DAYS_BEFORE,
@@ -36,150 +29,14 @@ import {
   insertAuditLogInTx,
 } from './audit.dao'
 import type { DbOrTx, SessionActor } from './audit.dao'
-import { resolveCourseLecturerFeeInTx } from './course-rules.dao'
-import { hasLecturerOverlapInTx, isLecturerBlockedInTx, loadCourseDtoInTx } from './courses.dao'
-import type { CourseDto } from './courses.dao'
-
-export interface ComputedSchedule {
-  firstStartDate: string
-  lastEndDate: string
-  totalDays: number
-  sortedSessions: Array<{
-    startDate: string
-    endDate: string
-    startTime: string
-    endTime: string
-    label: string
-    sortOrder: number
-  }>
-}
-
-export function computeCourseSchedule(sessions: CourseSessionInput[]): ComputedSchedule {
-  if (sessions.length === 0) {
-    throw new DaoError(400, 'SESSIONS_REQUIRED', 'At least one course session is required')
-  }
-  const sorted = [...sessions].sort(
-    (a, b) =>
-      a.startDate.localeCompare(b.startDate) ||
-      a.startTime.localeCompare(b.startTime) ||
-      a.endDate.localeCompare(b.endDate),
-  )
-  let firstStartDate = sorted[0]!.startDate
-  let lastEndDate = sorted[0]!.endDate
-  const uniqueDates = new Set<string>()
-  let fallbackTotal = 0
-  let useFallback = false
-
-  for (const s of sorted) {
-    if (s.endDate < s.startDate) {
-      throw new DaoError(400, 'INVALID_SESSION_RANGE', 'Session endDate must be >= startDate')
-    }
-    if (s.startDate < firstStartDate) firstStartDate = s.startDate
-    if (s.endDate > lastEndDate) lastEndDate = s.endDate
-    const days = countInclusiveDays(s.startDate, s.endDate)
-    if (days > 366 || useFallback) {
-      useFallback = true
-      fallbackTotal += days
-    } else {
-      for (let i = 0; i < days; i++) uniqueDates.add(addBerlinDays(s.startDate, i))
-    }
-  }
-  return {
-    firstStartDate,
-    lastEndDate,
-    totalDays: Math.max(1, useFallback ? fallbackTotal : uniqueDates.size),
-    sortedSessions: sorted.map((s, idx) => ({
-      startDate: s.startDate,
-      endDate: s.endDate,
-      startTime: s.startTime || '09:00',
-      endTime: s.endTime || '17:00',
-      label: s.label?.trim() ?? '',
-      sortOrder: idx,
-    })),
-  }
-}
-
-const isLecturerUser = () => or(eq(users.role, 'lecturer'), eq(users.isLecturer, true))
-
-export function validateAssignedLecturerInTx(
-  tx: DbOrTx,
-  opts: {
-    companyId: string
-    lecturerId: string
-    checkBlock: boolean
-    checkOverlap: boolean
-    sessions: SessionDateRange[]
-    excludeCourseId?: string
-    notFoundMessage: string
-    blockMessage: string
-  },
-): void {
-  const lec = tx
-    .select({ id: users.id })
-    .from(users)
-    .where(and(eq(users.id, opts.lecturerId), isLecturerUser(), eq(users.isActive, true)))
-    .get()
-  if (!lec) throw new DaoError(404, 'LECTURER_NOT_FOUND', opts.notFoundMessage)
-  if (opts.checkBlock && isLecturerBlockedInTx(tx, opts.companyId, opts.lecturerId)) {
-    throw new DaoError(409, 'LECTURER_BLOCKED', opts.blockMessage)
-  }
-  if (opts.checkOverlap) {
-    const conflict = hasLecturerOverlapInTx(
-      tx,
-      opts.lecturerId,
-      opts.sessions,
-      opts.excludeCourseId,
-    )
-    if (conflict.overlap) {
-      throw new DaoError(
-        409,
-        'CALENDAR_OVERLAP',
-        `Lecturer already has an overlapping course (${conflict.conflictingCourseCode ?? ''})`,
-      )
-    }
-  }
-}
-
-export function notifyAvailableLecturersInTx(
-  tx: DbOrTx,
-  course: CourseRow,
-  company: CompanyRow,
-  sessions: SessionDateRange[],
-  nowIso: string,
-  excludeLecturerId?: string,
-): void {
-  const activeLecturers = tx
-    .select({ id: users.id, email: users.email })
-    .from(users)
-    .where(and(eq(users.isActive, true), eq(users.canBookCourses, true), isLecturerUser()))
-    .all()
-  const blockedIds = new Set(
-    tx
-      .select({ lecturerId: companyLecturerBlocks.lecturerId })
-      .from(companyLecturerBlocks)
-      .where(eq(companyLecturerBlocks.companyId, course.companyId))
-      .all()
-      .map((b) => b.lecturerId),
-  )
-  const eligibleEmails = activeLecturers
-    .filter(
-      (lec) =>
-        lec.id !== excludeLecturerId &&
-        !blockedIds.has(lec.id) &&
-        !hasLecturerOverlapInTx(tx, lec.id, sessions, course.id).overlap,
-    )
-    .map((lec) => lec.email)
-  if (eligibleEmails.length === 0) return
-  enqueueEmailsInTx(
-    tx,
-    eligibleEmails,
-    `[Luminovia] Neuer Kurs verfügbar: ${course.title} (${course.courseCode})`,
-    `Ein neuer Kurs wurde im Job Board veröffentlicht:\n\nKurs: ${course.title} (${course.courseCode})\nUnternehmen: ${company.name}\nZeitraum: ${course.firstStartDate} bis ${course.lastEndDate} (${course.totalDays} Tage)\n\nSie können diesen Kurs direkt im Portal übernehmen, da aktuell keine Terminüberschneidung vorliegt.`,
-    undefined,
-    nowIso,
-    { category: 'tender', link: '/board' },
-  )
-}
+import {
+  hasLecturerOverlapInTx,
+  isLecturerBlockedInTx,
+  loadCourseDtoInTx,
+  reopenAssignedCourseInTx,
+  resolveCourseLecturerFeeInTx,
+} from './course-rules.dao'
+import type { CourseDto } from './course-rules.dao'
 
 function notifyCompanyAndAdminsInTx(
   tx: DbOrTx,
@@ -416,17 +273,8 @@ export function cancelCourseByLecturer(
       }
 
       const nowIso = nowUtcIso()
-      tx.update(courses)
-        .set({
-          lecturerId: null,
-          status: 'published',
-          termsConfirmedAt: null,
-          reminderSentAt: null,
-          startNotificationSentAt: null,
-          updatedAt: nowIso,
-        })
-        .where(eq(courses.id, course.id))
-        .run()
+      const companyRow = tx.select().from(companies).where(eq(companies.id, course.companyId)).get()
+      reopenAssignedCourseInTx(tx, course, companyRow, nowIso, actor.id)
 
       notifyCompanyAndAdminsInTx(
         tx,
@@ -435,27 +283,6 @@ export function cancelCourseByLecturer(
         `Dozent ${actor.name} (${actor.email}) hat den Kurs "${course.title}" (${course.courseCode}) abgesagt.\nGrund: ${reason.trim() || 'Nicht angegeben'}\nDer Kurs wurde automatisch wieder im Job Board veröffentlicht.`,
         nowIso,
       )
-      const companyRow = tx.select().from(companies).where(eq(companies.id, course.companyId)).get()
-      if (companyRow) {
-        const sessionRows = tx
-          .select({
-            startDate: courseSessions.startDate,
-            endDate: courseSessions.endDate,
-            startTime: courseSessions.startTime,
-            endTime: courseSessions.endTime,
-          })
-          .from(courseSessions)
-          .where(eq(courseSessions.courseId, course.id))
-          .all()
-        notifyAvailableLecturersInTx(
-          tx,
-          { ...course, status: 'published', lecturerId: null },
-          companyRow,
-          sessionRows,
-          nowIso,
-          actor.id,
-        )
-      }
       insertAuditLogInTx(tx, {
         actor,
         action: 'course.cancelled_by_lecturer',
@@ -575,17 +402,6 @@ export function rejectLecturerFromCourse(
       const company = tx.select().from(companies).where(eq(companies.id, course.companyId)).get()
       const nowIso = nowUtcIso()
       const reason = input.reason.trim()
-      tx.update(courses)
-        .set({
-          lecturerId: null,
-          status: 'published',
-          termsConfirmedAt: null,
-          reminderSentAt: null,
-          startNotificationSentAt: null,
-          updatedAt: nowIso,
-        })
-        .where(eq(courses.id, course.id))
-        .run()
       let newlyBlocked = false
       if (input.blockLecturer && !isLecturerBlockedInTx(tx, course.companyId, rejectedLecturerId)) {
         tx.insert(companyLecturerBlocks)
@@ -601,6 +417,7 @@ export function rejectLecturerFromCourse(
           .run()
         newlyBlocked = true
       }
+      reopenAssignedCourseInTx(tx, course, company, nowIso, rejectedLecturerId)
       enqueueEmailsInTx(
         tx,
         getActiveManagementEmailsInTx(tx),
@@ -618,27 +435,6 @@ export function rejectLecturerFromCourse(
           text: `Ihre Zuweisung für den Kurs "${course.title}" (${course.courseCode}) wurde aufgehoben.${reason ? `\nBegründung: ${reason}` : ''}`,
           nowIso,
         })
-      }
-
-      if (company) {
-        const sessionRows = tx
-          .select({
-            startDate: courseSessions.startDate,
-            endDate: courseSessions.endDate,
-            startTime: courseSessions.startTime,
-            endTime: courseSessions.endTime,
-          })
-          .from(courseSessions)
-          .where(eq(courseSessions.courseId, course.id))
-          .all()
-        notifyAvailableLecturersInTx(
-          tx,
-          { ...course, status: 'published', lecturerId: null },
-          company,
-          sessionRows,
-          nowIso,
-          rejectedLecturerId,
-        )
       }
 
       insertAuditLogInTx(tx, {
@@ -761,40 +557,12 @@ export function deleteCourse(
   )
 }
 
-export function notifyCourseChangeInTx(
-  tx: DbOrTx,
-  course: CourseRow,
-  companyEmail: string | undefined,
-  actorName: string,
-  nowIso: string,
-): void {
-  const recipients = [...getActiveManagementEmailsInTx(tx)]
-  if (companyEmail) recipients.push(companyEmail)
-  if (course.lecturerId) {
-    const lec = tx
-      .select({ email: users.email, isActive: users.isActive })
-      .from(users)
-      .where(eq(users.id, course.lecturerId))
-      .get()
-    if (lec?.isActive) recipients.push(lec.email)
-  }
-  const cancelled = course.status === 'cancelled'
-  enqueueEmailsInTx(
-    tx,
-    recipients,
-    `[Luminovia] Kurs ${cancelled ? 'storniert' : 'aktualisiert'}: ${course.title} (${course.courseCode})`,
-    `Der Kurs "${course.title}" (${course.courseCode}) wurde von ${actorName} ${cancelled ? 'storniert' : 'aktualisiert'}. Zeitraum: ${course.firstStartDate} bis ${course.lastEndDate}.`,
-    undefined,
-    nowIso,
-    { category: 'course', link: '/courses' },
-  )
-}
-
 export function enqueueDueCourseReminders(
   nowIso = nowUtcIso(),
   db: AppDatabase = getDb().db,
 ): { enqueued: number; courseIds: string[] } {
   const todayBerlin = formatBerlinDate(new Date(nowIso))
+  const windowEndBerlin = addBerlinDays(todayBerlin, 7)
 
   return db.transaction(
     (tx) => {
@@ -806,20 +574,33 @@ export function enqueueDueCourseReminders(
             eq(courses.status, 'assigned'),
             isNotNull(courses.lecturerId),
             gte(courses.firstStartDate, todayBerlin),
+            lte(courses.firstStartDate, windowEndBerlin),
+            or(
+              isNull(courses.reminderSentAt),
+              and(eq(courses.firstStartDate, todayBerlin), isNull(courses.startNotificationSentAt)),
+            ),
           ),
         )
         .all()
+      if (candidates.length === 0) return { enqueued: 0, courseIds: [] }
+
+      const lecturerIds = [
+        ...new Set(candidates.map((c) => c.lecturerId).filter((id): id is string => Boolean(id))),
+      ]
+      const lecturersById = new Map(
+        tx
+          .select({ id: users.id, email: users.email, name: users.name, isActive: users.isActive })
+          .from(users)
+          .where(inArray(users.id, lecturerIds))
+          .all()
+          .map((u) => [u.id, u]),
+      )
 
       const enqueuedCourseIds: string[] = []
       for (const course of candidates) {
         const daysUntil = daysBetweenBerlinDates(todayBerlin, course.firstStartDate)
         if (daysUntil < 0 || daysUntil > 7 || !course.lecturerId) continue
-
-        const lecturer = tx
-          .select({ id: users.id, email: users.email, name: users.name, isActive: users.isActive })
-          .from(users)
-          .where(eq(users.id, course.lecturerId))
-          .get()
+        const lecturer = lecturersById.get(course.lecturerId)
         if (!lecturer || !lecturer.isActive) continue
 
         const accessInfo =

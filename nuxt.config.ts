@@ -26,6 +26,9 @@ const COMMIT_HASH = resolveCommitHash()
 
 export default defineNuxtConfig({
   compatibilityDate: '2026-12-01',
+  future: {
+    compatibilityVersion: 5,
+  },
   devtools: { enabled: !process.env.PLAYWRIGHT },
   ssr: false,
   modules: ['@nuxt/ui', 'nuxt-auth-utils'],
@@ -168,11 +171,16 @@ export default defineNuxtConfig({
         'lucide:git-pull-request',
         'lucide:server',
         'lucide:link-2-off',
+        'lucide:book-marked',
+        'lucide:briefcase-business',
+        'lucide:folder-sync',
+        'lucide:receipt-euro',
+        'lucide:user-plus',
       ],
     },
   },
   experimental: {
-    typedPages: true,
+    nitroAutoImports: true,
     viewTransition: true,
   },
   routeRules: {

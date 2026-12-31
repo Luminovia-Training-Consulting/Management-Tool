@@ -1,7 +1,11 @@
 <script setup lang="ts">
-import { formatBytes as formatSize } from '#shared/utils/format'
-import { euroToCentsSchema, type PayoutModeType, type UserRole } from '#shared/schemas/common'
-import { formatPayoutRule } from '#shared/utils/money'
+import type { PayoutModeType, UserRole } from '#shared/schemas/common'
+import {
+  centsToEuroInput,
+  formatBytes as formatSize,
+  formatPayoutRule,
+  parsePayoutInput,
+} from '#shared/utils/money'
 import type { LecturerRatingItem } from '~/components/organisms/LecturerRatingsSection.vue'
 import { extractApiErrorCode, formatApiError } from '~/utils/error'
 
@@ -57,10 +61,9 @@ const open = defineModel<boolean>('open', { default: false })
 const props = defineProps<{ lecturerId: string | null; companies: DirectoryCompanyOption[] }>()
 const emit = defineEmits<{ updated: [] }>()
 
-const { locale, t } = useLocale()
+const { locale, t, tr } = useLocale()
 const { user, isAdmin, isManagement, isCompany } = useAuthSession()
 const toast = useToast()
-const tr = (de: string, en: string) => (locale.value === 'en' ? en : de)
 
 const detail = ref<LecturerDetail | null>(null)
 const ui = reactive({
@@ -176,7 +179,7 @@ function syncPayoutFromDetail(data: LecturerDetail) {
   ui.payoutRaw =
     ui.payoutMode === 'percent'
       ? String((data.payoutValue ?? 5000) / 100)
-      : ((data.payoutValue ?? 0) / 100).toFixed(2).replace('.', locale.value === 'de' ? ',' : '.')
+      : centsToEuroInput(data.payoutValue ?? 0, locale.value)
 }
 
 function syncProfileFromDetail(data: LecturerDetail) {
@@ -335,18 +338,12 @@ async function saveLecturerProfile() {
 
 async function savePayoutRule() {
   if (!detail.value || !isManagement.value) return
-  let valueInt: number | null = null
-  if (ui.payoutMode === 'percent') {
-    const num = Number(ui.payoutRaw.replace(',', '.').trim())
-    if (Number.isFinite(num) && num >= 0 && num <= 100) valueInt = Math.round(num * 100)
-  } else {
-    const parsed = euroToCentsSchema.safeParse(ui.payoutRaw)
-    if (parsed.success) valueInt = parsed.data
-  }
-  if (valueInt === null) {
+  const parsed = parsePayoutInput(ui.payoutMode, ui.payoutRaw)
+  if (!parsed.ok) {
     toast.add({ color: 'error', title: tr('Ungültiger Vergütungswert', 'Invalid payout value') })
     return
   }
+  const valueInt = parsed.value
   ui.savingPayout = true
   try {
     await applyPayoutUpdate(

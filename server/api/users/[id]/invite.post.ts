@@ -1,4 +1,4 @@
-import { enqueueInviteEmail, getInviteTargetUser } from '../../../dao/users.dao'
+import { enqueueInviteEmail, getInviteTargetUser } from '../../../dao/user-onboarding.dao'
 import { handleApiError, requireManagementActor, requireRouteParam } from '../../../utils/api'
 import { issueInviteToken } from '../../../utils/invite-tokens'
 

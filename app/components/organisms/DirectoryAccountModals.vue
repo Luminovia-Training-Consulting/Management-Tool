@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import {
-  LUMINOVIA_TONES,
-  euroToCentsSchema,
+  TONE_SELECT_ITEMS,
   type LuminoviaTone,
   type PayoutModeType,
   type UserRole,
 } from '#shared/schemas/common'
+import { parsePayoutInput } from '#shared/utils/money'
 import type { EditableFileCategory } from '#shared/schemas/files'
 import type { AccountUserRow } from '~/components/organisms/DirectoryAccountsGrid.vue'
 import { formatApiError } from '~/utils/error'
@@ -174,12 +174,7 @@ const payoutOptions = computed(() => [
   { label: t('courses.payoutDaily'), value: 'daily' },
 ])
 
-const toneOptions = computed(() =>
-  LUMINOVIA_TONES.map((tone) => ({
-    label: tone.charAt(0).toUpperCase() + tone.slice(1),
-    value: tone,
-  })),
-)
+const toneOptions = TONE_SELECT_ITEMS
 
 const companySelectItems = computed(() => [
   {
@@ -366,27 +361,22 @@ async function submitUser() {
 
   let payoutValue: number | undefined
   if (actsAsLecturerInForm.value) {
-    if (userForm.payoutMode === 'percent') {
-      const n = Number(userForm.payoutRaw.replace(',', '.'))
-      if (!Number.isFinite(n) || n < 0 || n > 100) {
-        toast.add({
-          color: 'error',
-          title: locale.value === 'en' ? 'Invalid percentage' : 'Ungültiger Prozentsatz',
-        })
-        return
-      }
-      payoutValue = Math.round(n * 100)
-    } else {
-      const res = euroToCentsSchema.safeParse(userForm.payoutRaw)
-      if (!res.success) {
-        toast.add({
-          color: 'error',
-          title: locale.value === 'en' ? 'Invalid euro amount' : 'Ungültiger Euro-Betrag',
-        })
-        return
-      }
-      payoutValue = res.data
+    const parsed = parsePayoutInput(userForm.payoutMode, userForm.payoutRaw)
+    if (!parsed.ok) {
+      toast.add({
+        color: 'error',
+        title:
+          parsed.kind === 'percent'
+            ? locale.value === 'en'
+              ? 'Invalid percentage'
+              : 'Ungültiger Prozentsatz'
+            : locale.value === 'en'
+              ? 'Invalid euro amount'
+              : 'Ungültiger Euro-Betrag',
+      })
+      return
     }
+    payoutValue = parsed.value
   }
 
   const trimmedPw = userForm.password.trim()

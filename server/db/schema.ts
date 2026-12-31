@@ -1,36 +1,32 @@
 import { relations } from 'drizzle-orm'
 import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import { LUMINOVIA_TONES } from '../../shared/schemas/common'
 
-export const LABEL_TONES = [
-  'blue',
-  'sky',
-  'mint',
-  'yellow',
-  'peach',
-  'lilac',
-  'pink',
-  'slate',
-] as const
+export const LABEL_TONES = LUMINOVIA_TONES
 
-export const companies = sqliteTable('companies', {
-  id: text('id').primaryKey(),
-  code: text('code').notNull().unique(),
-  name: text('name').notNull(),
-  labelTone: text('label_tone', { enum: LABEL_TONES }).notNull().default('blue'),
-  contactPerson: text('contact_person').notNull(),
-  contactEmail: text('contact_email').notNull(),
-  phone: text('phone').notNull().default(''),
-  website: text('website'),
-  address: text('address'),
-  description: text('description').notNull().default(''),
-  logoFileId: text('logo_file_id'),
-  isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),
-  defaultHasCredentials: integer('default_has_credentials', { mode: 'boolean' })
-    .notNull()
-    .default(false),
-  createdAt: text('created_at').notNull(),
-  updatedAt: text('updated_at').notNull(),
-})
+export const companies = sqliteTable(
+  'companies',
+  {
+    id: text('id').primaryKey(),
+    code: text('code').notNull().unique(),
+    name: text('name').notNull(),
+    labelTone: text('label_tone', { enum: LABEL_TONES }).notNull().default('blue'),
+    contactPerson: text('contact_person').notNull(),
+    contactEmail: text('contact_email').notNull(),
+    phone: text('phone').notNull().default(''),
+    website: text('website'),
+    address: text('address'),
+    description: text('description').notNull().default(''),
+    logoFileId: text('logo_file_id'),
+    isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),
+    defaultHasCredentials: integer('default_has_credentials', { mode: 'boolean' })
+      .notNull()
+      .default(false),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [index('companies_contact_email_idx').on(table.contactEmail)],
+)
 
 export const users = sqliteTable(
   'users',
@@ -94,6 +90,7 @@ export const companyLecturerBlocks = sqliteTable(
   },
   (table) => [
     uniqueIndex('company_lecturer_blocks_unique_idx').on(table.companyId, table.lecturerId),
+    index('company_lecturer_blocks_lecturer_idx').on(table.lecturerId),
   ],
 )
 
@@ -189,6 +186,7 @@ export const courses = sqliteTable(
     index('courses_company_start_idx').on(table.companyId, table.firstStartDate),
     index('courses_lecturer_start_idx').on(table.lecturerId, table.firstStartDate),
     index('courses_status_start_idx').on(table.status, table.firstStartDate),
+    index('courses_template_idx').on(table.templateId),
   ],
 )
 
@@ -231,6 +229,7 @@ export const files = sqliteTable(
   },
   (table) => [
     index('files_owner_cat_idx').on(table.ownerUserId, table.category),
+    index('files_company_idx').on(table.companyId),
     index('files_course_idx').on(table.courseId),
     index('files_template_idx').on(table.templateId),
   ],
@@ -365,7 +364,10 @@ export const jobs = sqliteTable(
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },
-  (table) => [index('jobs_due_idx').on(table.status, table.runAfter, table.lockedUntil)],
+  (table) => [
+    index('jobs_due_idx').on(table.status, table.runAfter, table.lockedUntil),
+    index('jobs_status_updated_idx').on(table.status, table.updatedAt),
+  ],
 )
 
 export const systemSettings = sqliteTable('system_settings', {

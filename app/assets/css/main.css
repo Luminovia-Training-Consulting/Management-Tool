@@ -17,8 +17,8 @@
   --lum-glass-border: #e2e8f0;
   --lum-glass-edge: rgba(15, 23, 42, 0.05);
   --lum-glass-highlight: rgba(255, 255, 255, 0.88);
-  --tone-shimmer: 13%;
-  --tone-wash: 4.2%;
+  --tone-shimmer: 15.5%;
+  --tone-wash: 5.2%;
   --tone-border: 26%;
 
   --lum-fg: #0f172a;
@@ -81,8 +81,8 @@ html:not(.dark) {
   --lum-glass-border: #243044;
   --lum-glass-edge: rgba(0, 0, 0, 0.35);
   --lum-glass-highlight: rgba(255, 255, 255, 0.05);
-  --tone-shimmer: 16%;
-  --tone-wash: 5%;
+  --tone-shimmer: 18.5%;
+  --tone-wash: 6.2%;
   --tone-border: 28%;
 
   --lum-fg: #f8fafc;

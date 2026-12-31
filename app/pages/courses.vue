@@ -1,5 +1,10 @@
 <script setup lang="ts">
-import { LUMINOVIA_TONES, type LuminoviaTone } from '#shared/schemas/common'
+import {
+  LUMINOVIA_TONES,
+  buildLabelToneMap,
+  resolveLabelTone as sharedResolveLabelTone,
+  type LuminoviaTone,
+} from '#shared/schemas/common'
 import type { ChangeRequestType } from '#shared/schemas/change-requests'
 import type { FilterChipItem } from '~/components/molecules/GlassFilterBar.vue'
 import type { CourseItem } from '~/components/organisms/CourseCardGrid.vue'
@@ -139,32 +144,38 @@ watch(managementScope, () => {
   loadAll()
 })
 
+async function applyRouteActions() {
+  if (!canManage.value) return
+  if (route.query.new === '1') {
+    openCreateWizard()
+    return
+  }
+  const editId = typeof route.query.edit === 'string' ? route.query.edit : null
+  if (!editId) return
+  if (isManagement.value && isDualLecturer.value && managementScope.value === 'mine') {
+    managementScope.value = 'all'
+    await loadAll()
+  }
+  activeTab.value = 'all'
+  const target = courses.value.find((c) => c.id === editId)
+  if (target) openEditWizard(target)
+}
+
+watch(
+  () => route.query.edit,
+  () => {
+    void applyRouteActions()
+  },
+)
+
 onMounted(async () => {
   await loadAll()
-  if (route.query.new === '1' && canManage.value) {
-    openCreateWizard()
-  } else if (typeof route.query.edit === 'string' && canManage.value) {
-    const target = courses.value.find((c) => c.id === route.query.edit)
-    if (target) openEditWizard(target)
-  }
+  await applyRouteActions()
 })
 
-const labelToneMap = computed<Record<string, LuminoviaTone>>(() => {
-  const map: Record<string, LuminoviaTone> = {}
-  for (const l of labels.value) {
-    map[l.name] = l.tone
-    map[l.name.toLowerCase()] = l.tone
-  }
-  return map
-})
-
-function resolveLabelTone(name: string): LuminoviaTone {
-  const mapped = labelToneMap.value[name] ?? labelToneMap.value[name.toLowerCase()]
-  if (mapped && LUMINOVIA_TONES.includes(mapped)) return mapped
-  let hash = 0
-  for (let i = 0; i < name.length; i += 1) hash = (hash * 31 + name.charCodeAt(i)) >>> 0
-  return LUMINOVIA_TONES[hash % LUMINOVIA_TONES.length] ?? 'blue'
-}
+const labelToneMap = computed<Record<string, LuminoviaTone>>(() => buildLabelToneMap(labels.value))
+const resolveLabelTone = (name: string): LuminoviaTone =>
+  sharedResolveLabelTone(name, labelToneMap.value)
 
 const companyFilters = computed(() => {
   const seen = new Map<string, { id: string; code: string; name: string; tone: LuminoviaTone }>()

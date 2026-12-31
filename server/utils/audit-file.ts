@@ -4,6 +4,7 @@ import {
   mkdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -252,4 +253,47 @@ export function getRegisteredDbPath(dbOrTxKey: object): string {
     if (fallback !== undefined) return fallback
   }
   return ':memory:'
+}
+
+const changeRequestMemoryStores = new WeakMap<object, unknown[]>()
+
+function resolveChangeRequestsFilePath(dbKey: object): string | null {
+  if (process.env.CHANGE_REQUESTS_PATH) return resolve(process.env.CHANGE_REQUESTS_PATH)
+  const dbPath = getRegisteredDbPath(dbKey)
+  if (dbPath === ':memory:') return null
+  return resolve(join(dirname(dbPath), 'logs', 'change-requests.json'))
+}
+
+export function readChangeRequestsFile<T>(dbKey: object): T[] {
+  const filePath = resolveChangeRequestsFilePath(dbKey)
+  if (filePath === null)
+    return [...((changeRequestMemoryStores.get(dbKey) as T[] | undefined) ?? [])]
+  if (!existsSync(filePath)) return []
+  try {
+    const parsed = JSON.parse(readFileSync(filePath, 'utf8'))
+    return Array.isArray(parsed) ? (parsed as T[]) : []
+  } catch {
+    return []
+  }
+}
+
+export function writeChangeRequestsFile<T>(dbKey: object, items: T[]): void {
+  const filePath = resolveChangeRequestsFilePath(dbKey)
+  if (filePath === null) {
+    if (items.length === 0) changeRequestMemoryStores.delete(dbKey)
+    else changeRequestMemoryStores.set(dbKey, [...items])
+    return
+  }
+  if (items.length === 0) {
+    rmSync(filePath, { force: true })
+    return
+  }
+  mkdirSync(dirname(filePath), { recursive: true })
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`
+  writeFileSync(tmpPath, JSON.stringify(items, null, 2), 'utf8')
+  renameSync(tmpPath, filePath)
+}
+
+export function clearChangeRequestsStore(dbKey: object): void {
+  writeChangeRequestsFile(dbKey, [])
 }

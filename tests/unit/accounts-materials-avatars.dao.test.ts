@@ -34,10 +34,10 @@ import {
   replyToTicket,
 } from '../../server/dao/support.dao'
 import { createTemplate } from '../../server/dao/templates.dao'
+import { findUserByIcsToken } from '../../server/dao/calendar.dao'
 import {
   createUser,
   deleteUserCascading,
-  findUserByIcsToken,
   findUserForLogin,
   getUserProfile,
   listUsers,

@@ -30,11 +30,9 @@ import { createTemplateInTx, listTemplates } from './templates.dao'
 import type { CourseTemplateDto } from './templates.dao'
 import { listCompanies } from './companies.dao'
 import { listLecturers } from './lecturers.dao'
-import { listJobs } from './users.dao'
+import { listJobs } from './jobs.dao'
 
-export { importEntityEnvelope } from './universal-import.dao'
-
-export interface ExportEnvelope<T = unknown> {
+interface ExportEnvelope<T = unknown> {
   schemaVersion: typeof IMPORT_EXPORT_SCHEMA_VERSION
   entity: ExportEntity
   exportedAt: string
@@ -42,7 +40,7 @@ export interface ExportEnvelope<T = unknown> {
   data?: T
 }
 
-export interface ExecuteImportResult {
+interface ExecuteImportResult {
   importedCount: number
   courses: CourseDto[]
   templates: CourseTemplateDto[]

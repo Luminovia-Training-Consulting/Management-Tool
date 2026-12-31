@@ -1,12 +1,18 @@
 <script setup lang="ts">
-import { LUMINOVIA_TONES, type LuminoviaTone } from '#shared/schemas/common'
+import {
+  resolveLabelTone as sharedResolveLabelTone,
+  type LuminoviaTone,
+} from '#shared/schemas/common'
 import {
   COMPANY_DELETE_MIN_DAYS_BEFORE,
   LECTURER_CANCEL_MIN_DAYS_BEFORE,
   daysBetweenBerlinDates,
   formatBerlinDate,
 } from '#shared/utils/dates'
-import { formatPayoutRule } from '#shared/utils/money'
+import {
+  formatPayoutRule,
+  resolvePlatformSharePercent as sharedResolvePlatformSharePercent,
+} from '#shared/utils/money'
 import type { CourseItem } from '~/components/organisms/CourseCardGrid.vue'
 import type { PreviewableFile } from '~/components/molecules/FilePreviewModal.vue'
 import { extractApiErrorCode, formatApiError } from '~/utils/error'
@@ -30,7 +36,7 @@ const emit = defineEmits<{
   ]
 }>()
 
-const { locale, t } = useLocale()
+const { locale, t, tr } = useLocale()
 const {
   user,
   isAdmin,
@@ -42,7 +48,6 @@ const {
   canBookCourses,
 } = useAuthSession()
 const toast = useToast()
-const tr = (de: string, en: string) => (locale.value === 'en' ? en : de)
 
 const ui = reactive({
   confirmTerms: false,
@@ -171,28 +176,13 @@ const safeMeetingUrl = computed<string | null>(() => {
   }
 })
 
-function resolveLabelTone(label: string): LuminoviaTone {
-  const mapped = props.labelTones[label] ?? props.labelTones[label.toLowerCase()]
-  if (mapped && LUMINOVIA_TONES.includes(mapped)) return mapped
-  let h = 0
-  for (let i = 0; i < label.length; i += 1) h = (h * 31 + label.charCodeAt(i)) >>> 0
-  return LUMINOVIA_TONES[h % LUMINOVIA_TONES.length] ?? 'blue'
-}
+const resolveLabelTone = (label: string): LuminoviaTone =>
+  sharedResolveLabelTone(label, props.labelTones)
 
 const resolvedPlatformSharePercent = computed<number | null>(() => {
-  const c = props.course
-  if (!c) return null
-  if (typeof c.platformSharePercent === 'number' && Number.isFinite(c.platformSharePercent)) {
-    return Math.round(c.platformSharePercent)
-  }
-  if (
-    typeof c.companyPriceCents === 'number' &&
-    c.companyPriceCents > 0 &&
-    typeof c.marginCents === 'number'
-  ) {
-    return Math.round((c.marginCents / c.companyPriceCents) * 100)
-  }
-  return null
+  if (!props.course) return null
+  const pct = sharedResolvePlatformSharePercent(props.course)
+  return pct === null ? null : Math.round(pct)
 })
 
 function reportError(err: unknown) {
@@ -456,6 +446,47 @@ async function handleSubmitCourseRating() {
           </span>
         </div>
 
+        <!-- 1. Individual Sessions (Einzelne Termine) -->
+        <div class="space-y-2">
+          <div class="flex items-center justify-between">
+            <h3 class="font-display text-sm font-bold text-[var(--lum-fg)]">
+              {{ t('courses.sessions') }}
+            </h3>
+            <span class="font-mono-num text-xs font-semibold text-[var(--lum-muted)]">{{
+              t('courses.daysCount', { count: course.totalDays })
+            }}</span>
+          </div>
+          <div
+            class="divide-y divide-[var(--lum-hairline)] overflow-hidden rounded-2xl border border-[var(--lum-hairline)]"
+          >
+            <div
+              v-for="session in course.sessions"
+              :key="session.id"
+              class="flex flex-wrap items-center justify-between gap-2 bg-[var(--lum-surface)] px-4 py-3 text-sm"
+            >
+              <div class="flex items-center gap-2.5">
+                <UIcon name="i-lucide-calendar" class="size-4 text-[var(--lum-primary)]" />
+                <span class="font-mono-num font-semibold text-[var(--lum-fg)]">
+                  {{
+                    session.startDate === session.endDate
+                      ? session.startDate
+                      : `${session.startDate} – ${session.endDate}`
+                  }}
+                </span>
+                <span
+                  v-if="session.label"
+                  class="rounded-full bg-[var(--lum-surface-muted)] px-2.5 py-0.5 text-xs font-medium text-[var(--lum-muted)]"
+                  >{{ session.label }}</span
+                >
+              </div>
+              <span class="font-mono-num text-xs text-[var(--lum-muted)]"
+                >{{ session.startTime }} – {{ session.endTime }}</span
+              >
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. Content Description (Inhaltsbeschreibung) -->
         <div
           class="rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)] p-4"
         >
@@ -464,6 +495,74 @@ async function handleSubmitCourseRating() {
           </p>
         </div>
 
+        <!-- 3. Role-safe financial cards & internal notes -->
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div
+            v-if="(isManagement || isCompany) && typeof course.companyPriceCents === 'number'"
+            class="surface-tile tone-blue rounded-2xl p-4"
+          >
+            <div class="text-xs font-semibold text-[var(--lum-muted)]">
+              {{ t('courses.companyPrice') }}
+            </div>
+            <div class="mt-1"><MoneyText :cents="course.companyPriceCents" class="text-xl" /></div>
+          </div>
+
+          <div
+            v-if="(isManagement || isLecturer) && typeof course.lecturerFeeCents === 'number'"
+            class="surface-tile tone-mint rounded-2xl p-4"
+          >
+            <div class="text-xs font-semibold text-[var(--lum-muted)]">
+              {{ t('courses.lecturerFee') }}
+            </div>
+            <div class="mt-1"><MoneyText :cents="course.lecturerFeeCents" class="text-xl" /></div>
+            <div
+              v-if="
+                isManagement &&
+                course.lecturerPayoutMode &&
+                course.lecturerPayoutMode !== 'auto' &&
+                typeof course.lecturerPayoutValue === 'number'
+              "
+              class="mt-1 text-[11px] text-[var(--lum-muted)]"
+            >
+              {{ formatPayoutRule(course.lecturerPayoutMode, course.lecturerPayoutValue, locale) }}
+            </div>
+          </div>
+
+          <div
+            v-if="isManagement && typeof course.marginCents === 'number'"
+            class="surface-tile tone-lilac rounded-2xl p-4"
+          >
+            <div
+              class="flex items-center justify-between gap-2 text-xs font-semibold text-[var(--lum-muted)]"
+            >
+              <span>{{ t('courses.platformShare') }}</span>
+              <span
+                v-if="resolvedPlatformSharePercent !== null"
+                class="font-mono-num rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold text-[var(--lum-success)]"
+              >
+                {{ resolvedPlatformSharePercent }}%
+              </span>
+            </div>
+            <div class="mt-1"><MoneyText :cents="course.marginCents" class="text-xl" /></div>
+          </div>
+        </div>
+
+        <div
+          v-if="
+            isManagement && typeof course.internalNotes === 'string' && course.internalNotes.trim()
+          "
+          class="rounded-2xl border border-amber-500/25 bg-amber-500/8 p-4 text-sm"
+        >
+          <div
+            class="mb-1 flex items-center gap-1.5 text-xs font-semibold text-[var(--lum-warning)]"
+          >
+            <UIcon name="i-lucide-lock" class="size-3.5" />
+            {{ t('common.internalNotes') }}
+          </div>
+          <p class="whitespace-pre-line text-[var(--lum-fg)]">{{ course.internalNotes }}</p>
+        </div>
+
+        <!-- 4. Lecturer & Access -->
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div class="rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface)] p-4">
             <div class="text-xs font-semibold text-[var(--lum-muted)]">
@@ -532,45 +631,7 @@ async function handleSubmitCourseRating() {
           </div>
         </div>
 
-        <div class="space-y-2">
-          <div class="flex items-center justify-between">
-            <h3 class="font-display text-sm font-bold text-[var(--lum-fg)]">
-              {{ t('courses.sessions') }}
-            </h3>
-            <span class="font-mono-num text-xs font-semibold text-[var(--lum-muted)]">{{
-              t('courses.daysCount', { count: course.totalDays })
-            }}</span>
-          </div>
-          <div
-            class="divide-y divide-[var(--lum-hairline)] overflow-hidden rounded-2xl border border-[var(--lum-hairline)]"
-          >
-            <div
-              v-for="session in course.sessions"
-              :key="session.id"
-              class="flex flex-wrap items-center justify-between gap-2 bg-[var(--lum-surface)] px-4 py-3 text-sm"
-            >
-              <div class="flex items-center gap-2.5">
-                <UIcon name="i-lucide-calendar" class="size-4 text-[var(--lum-primary)]" />
-                <span class="font-mono-num font-semibold text-[var(--lum-fg)]">
-                  {{
-                    session.startDate === session.endDate
-                      ? session.startDate
-                      : `${session.startDate} – ${session.endDate}`
-                  }}
-                </span>
-                <span
-                  v-if="session.label"
-                  class="rounded-full bg-[var(--lum-surface-muted)] px-2.5 py-0.5 text-xs font-medium text-[var(--lum-muted)]"
-                  >{{ session.label }}</span
-                >
-              </div>
-              <span class="font-mono-num text-xs text-[var(--lum-muted)]"
-                >{{ session.startTime }} – {{ session.endTime }}</span
-              >
-            </div>
-          </div>
-        </div>
-
+        <!-- 5. Course Materials -->
         <CourseMaterialsSection
           :course-id="course.id"
           :active="open"
@@ -578,73 +639,6 @@ async function handleSubmitCourseRating() {
           @preview="openMaterialPreview"
           @navigate-overview="open = false"
         />
-
-        <!-- Role-safe financial cards -->
-        <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <div
-            v-if="(isManagement || isCompany) && typeof course.companyPriceCents === 'number'"
-            class="surface-tile tone-blue rounded-2xl p-4"
-          >
-            <div class="text-xs font-semibold text-[var(--lum-muted)]">
-              {{ t('courses.companyPrice') }}
-            </div>
-            <div class="mt-1"><MoneyText :cents="course.companyPriceCents" class="text-xl" /></div>
-          </div>
-
-          <div
-            v-if="(isManagement || isLecturer) && typeof course.lecturerFeeCents === 'number'"
-            class="surface-tile tone-mint rounded-2xl p-4"
-          >
-            <div class="text-xs font-semibold text-[var(--lum-muted)]">
-              {{ t('courses.lecturerFee') }}
-            </div>
-            <div class="mt-1"><MoneyText :cents="course.lecturerFeeCents" class="text-xl" /></div>
-            <div
-              v-if="
-                isManagement &&
-                course.lecturerPayoutMode &&
-                course.lecturerPayoutMode !== 'auto' &&
-                typeof course.lecturerPayoutValue === 'number'
-              "
-              class="mt-1 text-[11px] text-[var(--lum-muted)]"
-            >
-              {{ formatPayoutRule(course.lecturerPayoutMode, course.lecturerPayoutValue, locale) }}
-            </div>
-          </div>
-
-          <div
-            v-if="isManagement && typeof course.marginCents === 'number'"
-            class="surface-tile tone-lilac rounded-2xl p-4"
-          >
-            <div
-              class="flex items-center justify-between gap-2 text-xs font-semibold text-[var(--lum-muted)]"
-            >
-              <span>{{ t('courses.platformShare') }}</span>
-              <span
-                v-if="resolvedPlatformSharePercent !== null"
-                class="font-mono-num rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold text-[var(--lum-success)]"
-              >
-                {{ resolvedPlatformSharePercent }}%
-              </span>
-            </div>
-            <div class="mt-1"><MoneyText :cents="course.marginCents" class="text-xl" /></div>
-          </div>
-        </div>
-
-        <div
-          v-if="
-            isManagement && typeof course.internalNotes === 'string' && course.internalNotes.trim()
-          "
-          class="rounded-2xl border border-amber-500/25 bg-amber-500/8 p-4 text-sm"
-        >
-          <div
-            class="mb-1 flex items-center gap-1.5 text-xs font-semibold text-[var(--lum-warning)]"
-          >
-            <UIcon name="i-lucide-lock" class="size-3.5" />
-            {{ t('common.internalNotes') }}
-          </div>
-          <p class="whitespace-pre-line text-[var(--lum-fg)]">{{ course.internalNotes }}</p>
-        </div>
 
         <!-- Lecturer Open Job Claim Box -->
         <div

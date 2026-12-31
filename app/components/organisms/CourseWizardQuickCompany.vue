@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import {
   LUMINOVIA_TONES,
+  buildLabelToneMap,
+  resolveLabelTone,
   type AccessType,
   type CoursePayoutMode,
   type LuminoviaTone,
@@ -86,9 +88,8 @@ const emit = defineEmits<{
   created: [company: WizardCompanyOption]
 }>()
 
-const { locale, t } = useLocale()
+const { locale, t, tr } = useLocale()
 const toast = useToast()
-const tr = (de: string, en: string) => (locale.value === 'en' ? en : de)
 
 // Quick-Create Company state
 const expanded = ref(props.autoExpand)
@@ -171,13 +172,8 @@ const financialPreviewCards = computed(() => {
   ]
 })
 
-function toneForLabel(name: string): LuminoviaTone {
-  const found = effectiveLabels.value.find((l) => l.name.toLowerCase() === name.toLowerCase())
-  if (found && LUMINOVIA_TONES.includes(found.tone)) return found.tone
-  let h = 0
-  for (let i = 0; i < name.length; i += 1) h = (h * 31 + name.charCodeAt(i)) >>> 0
-  return LUMINOVIA_TONES[h % LUMINOVIA_TONES.length] ?? 'blue'
-}
+const labelToneMap = computed(() => buildLabelToneMap(effectiveLabels.value))
+const toneForLabel = (name: string): LuminoviaTone => resolveLabelTone(name, labelToneMap.value)
 
 function addLabelChip(raw?: string) {
   const candidate = (raw ?? labelDraft.value).trim().slice(0, 60)

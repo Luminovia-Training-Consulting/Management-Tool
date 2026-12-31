@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import {
-  LUMINOVIA_TONES,
+  resolveLabelTone as sharedResolveLabelTone,
   type AccessType,
   type CoursePayoutMode,
   type CourseStatus,
   type LuminoviaTone,
 } from '#shared/schemas/common'
+import { resolvePlatformSharePercent as sharedResolvePlatformSharePercent } from '#shared/utils/money'
 
 export interface CourseSessionItem {
   id: string
@@ -90,31 +91,29 @@ function formatDateRange(start: string, end: string): string {
   return start === end ? start : `${start} – ${end}`
 }
 
-function resolveLabelTone(label: string): LuminoviaTone {
-  const mapped = props.labelTones[label] ?? props.labelTones[label.toLowerCase()]
-  if (mapped && LUMINOVIA_TONES.includes(mapped)) return mapped
-  let hash = 0
-  for (let i = 0; i < label.length; i += 1) {
-    hash = (hash * 31 + label.charCodeAt(i)) >>> 0
-  }
-  return LUMINOVIA_TONES[hash % LUMINOVIA_TONES.length] ?? 'blue'
+const resolveLabelTone = (label: string): LuminoviaTone =>
+  sharedResolveLabelTone(label, props.labelTones)
+
+const cardTone = (course: CourseItem): LuminoviaTone =>
+  course.companyTone && course.companyTone !== 'slate'
+    ? course.companyTone
+    : resolveLabelTone(course.labels?.[0] || course.courseCode)
+
+const formatSessionDates = (start: string, end: string): string =>
+  start === end ? start : `${start}–${end}`
+
+const sessionTooltip = (course: CourseItem): string => {
+  if (!course.sessions.length) return course.title
+  const lines = course.sessions.map((s) => {
+    const label = s.label?.trim() ? ` · ${s.label.trim()}` : ''
+    return `${formatSessionDates(s.startDate, s.endDate)} ${s.startTime}–${s.endTime}${label}`
+  })
+  return `${course.title}\n${lines.join('\n')}`
 }
 
-function resolvePlatformSharePercent(course: CourseItem): number | null {
-  if (
-    typeof course.platformSharePercent === 'number' &&
-    Number.isFinite(course.platformSharePercent)
-  ) {
-    return Math.round(course.platformSharePercent)
-  }
-  if (
-    typeof course.companyPriceCents === 'number' &&
-    course.companyPriceCents > 0 &&
-    typeof course.marginCents === 'number'
-  ) {
-    return Math.round((course.marginCents / course.companyPriceCents) * 100)
-  }
-  return null
+const resolvePlatformSharePercent = (course: CourseItem): number | null => {
+  const pct = sharedResolvePlatformSharePercent(course)
+  return pct === null ? null : Math.round(pct)
 }
 </script>
 
@@ -158,7 +157,8 @@ function resolvePlatformSharePercent(course: CourseItem): number | null {
       v-for="course in props.courses"
       :key="course.id"
       type="button"
-      :class="`tone-${course.companyTone}`"
+      :title="sessionTooltip(course)"
+      :class="`tone-${cardTone(course)}`"
       class="surface-bento surface-bento-interactive group relative flex h-full w-full cursor-pointer flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5 text-left focus-visible:ring-3 focus-visible:ring-[var(--lum-primary)]/35 focus-visible:outline-none"
       @click="emit('select', course)"
     >
@@ -294,6 +294,31 @@ function resolvePlatformSharePercent(course: CourseItem): number | null {
               </span>
             </div>
           </div>
+        </div>
+
+        <!-- Compact inline session chips (dates, times, module label) -->
+        <div v-if="course.sessions.length > 0" class="flex flex-wrap items-center gap-1.5">
+          <span
+            v-for="s in course.sessions.slice(0, 2)"
+            :key="s.id"
+            class="lum-subtile font-mono-num inline-flex max-w-full items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10px] font-medium text-[var(--lum-fg)]"
+          >
+            <UIcon
+              name="i-lucide-clock"
+              class="size-2.5 shrink-0 text-[var(--tone)]"
+              aria-hidden="true"
+            />
+            <span class="truncate">
+              {{ formatSessionDates(s.startDate, s.endDate) }} · {{ s.startTime }}–{{ s.endTime
+              }}{{ s.label?.trim() ? ` · ${s.label.trim()}` : '' }}
+            </span>
+          </span>
+          <span
+            v-if="course.sessions.length > 2"
+            class="lum-pill-tone font-mono-num inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold"
+          >
+            +{{ course.sessions.length - 2 }}
+          </span>
         </div>
 
         <!-- Exam / Certification / Access tags -->

@@ -1,13 +1,7 @@
 import { isoDateSchema } from '../../../../shared/schemas/common'
 import { listCalendarEvents } from '../../../dao/calendar.dao'
 import type { CalendarEventFilters } from '../../../dao/calendar.dao'
-import { handleApiError, parseWithSchema, requireActor } from '../../../utils/api'
-
-function queryStringParam(raw: unknown): string | undefined {
-  if (typeof raw !== 'string') return undefined
-  const trimmed = raw.trim()
-  return trimmed ? trimmed : undefined
-}
+import { handleApiError, parseWithSchema, queryStringParam, requireActor } from '../../../utils/api'
 
 export default defineEventHandler(async (event) => {
   try {

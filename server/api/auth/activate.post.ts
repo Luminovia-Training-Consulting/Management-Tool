@@ -1,6 +1,6 @@
 import { activateAccountSchema } from '../../../shared/schemas/settings'
 import { DaoError } from '../../dao/audit.dao'
-import { activateUserWithPassword, getPublicInviteUser } from '../../dao/users.dao'
+import { activateUserWithPassword, getPublicInviteUser } from '../../dao/user-onboarding.dao'
 import {
   buildSessionUserPayload,
   handleApiError,

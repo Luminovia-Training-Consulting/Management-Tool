@@ -13,12 +13,13 @@ import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import { users } from '../db/schema'
 import { getRegisteredDbPath } from '../utils/audit-file'
+import { isPlainObject } from '../../shared/schemas/common'
 import { nowUtcIso } from '../../shared/utils/dates'
 import { insertAuditLogInTx } from './audit.dao'
 import type { SessionActor } from './audit.dao'
 import { importEntityEnvelope } from './universal-import.dao'
 
-export interface AutoImportTickResult {
+interface AutoImportTickResult {
   importsDir: string | null
   processed: number
   failed: number
@@ -34,10 +35,6 @@ function resolveImportsDir(db: AppDatabase): string | null {
   const dbPath = getRegisteredDbPath(db)
   if (dbPath === ':memory:') return null
   return resolve(join(dirname(dbPath), 'imports'))
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
 function normalizeAutoImportPayload(raw: unknown): unknown {

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { eq } from 'drizzle-orm'
 import ical from 'ical-generator'
-import { getDatabaseHealth } from '../../server/dao/health.dao'
+import { getDatabaseHealth } from '../../server/dao/schema-sync.dao'
 import {
   claimDueJobs,
   enqueueJob,

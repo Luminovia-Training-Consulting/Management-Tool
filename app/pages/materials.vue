@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { formatBytes as formatSize } from '#shared/utils/format'
+import { formatBytes as formatSize } from '#shared/utils/money'
 import type { PreviewableFile } from '~/components/molecules/FilePreviewModal.vue'
 import type { FilterChipItem } from '~/components/molecules/GlassFilterBar.vue'
 import type { LuminoviaTone } from '#shared/schemas/common'

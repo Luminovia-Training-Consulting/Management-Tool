@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { LUMINOVIA_TONES, type LuminoviaTone } from '#shared/schemas/common'
+import { safeTone as normalizeTone, type LuminoviaTone } from '#shared/schemas/common'
 
 const props = withDefaults(
   defineProps<{
@@ -14,9 +14,7 @@ const props = withDefaults(
   },
 )
 
-const safeTone = computed<LuminoviaTone>(() =>
-  LUMINOVIA_TONES.includes(props.tone) ? props.tone : 'slate',
-)
+const safeTone = computed<LuminoviaTone>(() => normalizeTone(props.tone, 'slate'))
 </script>
 
 <template>

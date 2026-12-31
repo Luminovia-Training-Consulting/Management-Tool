@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, desc, eq, ne, or } from 'drizzle-orm'
+import { and, desc, eq, inArray, like, ne } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import { companies, courses, files, invoices, ratings, users } from '../db/schema'
@@ -18,12 +18,14 @@ import {
   nowUtcIso,
   STANDARD_WORKING_DAYS_PER_YEAR,
 } from '../../shared/utils/dates'
+import { computeAvgRating } from '../../shared/utils/money'
 import {
   DaoError,
   enqueueEmailInTx,
   enqueueEmailsInTx,
   getActiveManagementEmailsInTx,
   insertAuditLogInTx,
+  isLecturerUserSql,
   requireAdmin,
   requireManagement,
 } from './audit.dao'
@@ -171,10 +173,7 @@ export function computeInvoiceUrgency(
   return 'normal'
 }
 
-function avgStars(list: number[]): number | null {
-  if (list.length === 0) return null
-  return Math.round((list.reduce((a, b) => a + b, 0) / list.length) * 10) / 10
-}
+const avgStars = computeAvgRating
 
 function utilizationPct(taughtDays: number, yearSpan = 1): number {
   const denom = STANDARD_WORKING_DAYS_PER_YEAR * Math.max(1, yearSpan)
@@ -261,6 +260,13 @@ export function listInvoices(
           .orderBy(desc(invoices.createdAt))
           .all()
 
+  if (rows.length === 0) return []
+  const lecturerIds = [...new Set(rows.map((r) => r.lecturerId))]
+  const courseIds = [
+    ...new Set(rows.map((r) => r.courseId).filter((id): id is string => Boolean(id))),
+  ]
+  const fileIds = [...new Set(rows.map((r) => r.fileId).filter((id): id is string => Boolean(id)))]
+
   const userMap = new Map(
     db
       .select({
@@ -270,23 +276,32 @@ export function listInvoices(
         avatarFileId: users.avatarFileId,
       })
       .from(users)
+      .where(inArray(users.id, lecturerIds))
       .all()
       .map((u) => [u.id, { name: u.name, email: u.email, avatarFileId: u.avatarFileId ?? null }]),
   )
-  const courseMap = new Map(
-    db
-      .select({ id: courses.id, courseCode: courses.courseCode, title: courses.title })
-      .from(courses)
-      .all()
-      .map((c) => [c.id, { courseCode: c.courseCode, title: c.title }]),
-  )
-  const fileMap = new Map(
-    db
-      .select({ id: files.id, originalName: files.originalName })
-      .from(files)
-      .all()
-      .map((f) => [f.id, f.originalName]),
-  )
+  const courseMap =
+    courseIds.length > 0
+      ? new Map(
+          db
+            .select({ id: courses.id, courseCode: courses.courseCode, title: courses.title })
+            .from(courses)
+            .where(inArray(courses.id, courseIds))
+            .all()
+            .map((c) => [c.id, { courseCode: c.courseCode, title: c.title }]),
+        )
+      : new Map<string, { courseCode: string; title: string }>()
+  const fileMap =
+    fileIds.length > 0
+      ? new Map(
+          db
+            .select({ id: files.id, originalName: files.originalName })
+            .from(files)
+            .where(inArray(files.id, fileIds))
+            .all()
+            .map((f) => [f.id, f.originalName]),
+        )
+      : new Map<string, string>()
 
   const todayBerlin = formatBerlinDate()
   return rows.map((row) =>
@@ -323,9 +338,7 @@ export function createInvoice(
       const lecturer = tx
         .select({ id: users.id })
         .from(users)
-        .where(
-          and(eq(users.id, lecturerId), or(eq(users.role, 'lecturer'), eq(users.isLecturer, true))),
-        )
+        .where(and(eq(users.id, lecturerId), isLecturerUserSql()))
         .get()
       if (!lecturer) {
         throw new DaoError(404, 'LECTURER_NOT_FOUND', 'Lecturer not found')
@@ -689,24 +702,21 @@ export function getFinanceSummary(
   db: AppDatabase = getDb().db,
   scope?: 'platform' | 'personal',
 ): FinanceSummaryDto {
-  const yearPrefix = year ? `${year}-` : null
-  const allCourses = db
-    .select()
-    .from(courses)
-    .all()
-    .filter((c) => !yearPrefix || c.firstStartDate.startsWith(yearPrefix))
-  const allInvoices = db
-    .select()
-    .from(invoices)
-    .all()
-    .filter((inv) => !yearPrefix || inv.createdAt.startsWith(yearPrefix))
-  const allRatings = db
-    .select()
-    .from(ratings)
-    .all()
-    .filter((r) => !yearPrefix || r.createdAt.startsWith(yearPrefix))
+  const yearPattern = year ? `${year}-%` : null
+  const whereAll = (
+    ...conds: Array<ReturnType<typeof eq> | ReturnType<typeof like> | undefined>
+  ) => {
+    const active = conds.filter((c): c is NonNullable<typeof c> => Boolean(c))
+    return active.length > 0 ? and(...active) : undefined
+  }
+  const courseYear = yearPattern ? like(courses.firstStartDate, yearPattern) : undefined
+  const invYear = yearPattern ? like(invoices.createdAt, yearPattern) : undefined
+  const ratingYear = yearPattern ? like(ratings.createdAt, yearPattern) : undefined
 
   if (isManagementRole(actor.role) && scope !== 'personal') {
+    const allCourses = db.select().from(courses).where(courseYear).all()
+    const allInvoices = db.select().from(invoices).where(invYear).all()
+    const allRatings = db.select().from(ratings).where(ratingYear).all()
     const billable = allCourses.filter((c) => c.status === 'assigned' || c.status === 'completed')
     const nonCancelled = allCourses.filter((c) => c.status !== 'cancelled')
     const totalRevenueCents = billable.reduce((s, c) => s + c.companyPriceCents, 0)
@@ -714,24 +724,12 @@ export function getFinanceSummary(
     const openInvs = allInvoices.filter((i) => i.status === 'open')
     const paidInvs = allInvoices.filter((i) => i.status === 'paid')
 
-    const lecturers = db
-      .select()
-      .from(users)
-      .where(or(eq(users.role, 'lecturer'), eq(users.isLecturer, true)))
-      .all()
+    const lecturers = db.select().from(users).where(isLecturerUserSql()).all()
     const perLecturer = lecturers.map((lec) => {
       const lecCourses = billable.filter((c) => c.lecturerId === lec.id)
       const taughtDays = lecCourses.reduce((s, c) => s + c.totalDays, 0)
-      const totalFeeCents = lecCourses.reduce((s, c) => s + c.lecturerFeeCents, 0)
       const lecInvs = allInvoices.filter((i) => i.lecturerId === lec.id)
-      const paidCents = lecInvs
-        .filter((i) => i.status === 'paid')
-        .reduce((s, i) => s + i.amountCents, 0)
-      const openInvoicesCents = lecInvs
-        .filter((i) => i.status === 'open')
-        .reduce((s, i) => s + i.amountCents, 0)
       const stars = allRatings.filter((r) => r.lecturerId === lec.id).map((r) => r.stars)
-
       return {
         lecturerId: lec.id,
         lecturerName: lec.name,
@@ -739,9 +737,13 @@ export function getFinanceSummary(
         lecturerAvatarFileId: lec.avatarFileId ?? null,
         coursesCount: lecCourses.length,
         taughtDays,
-        totalFeeCents,
-        paidCents,
-        openInvoicesCents,
+        totalFeeCents: lecCourses.reduce((s, c) => s + c.lecturerFeeCents, 0),
+        paidCents: lecInvs
+          .filter((i) => i.status === 'paid')
+          .reduce((s, i) => s + i.amountCents, 0),
+        openInvoicesCents: lecInvs
+          .filter((i) => i.status === 'open')
+          .reduce((s, i) => s + i.amountCents, 0),
         utilizationPercent: utilizationPct(
           taughtDays,
           year === undefined
@@ -753,22 +755,25 @@ export function getFinanceSummary(
       }
     })
 
-    const allCompanies = db.select().from(companies).all()
-    const perCompany = allCompanies.map((comp) => {
-      const compCourses = billable.filter((c) => c.companyId === comp.id)
-      const totalSpendCents = compCourses.reduce((s, c) => s + c.companyPriceCents, 0)
-      const totalFees = compCourses.reduce((s, c) => s + c.lecturerFeeCents, 0)
-      return {
-        companyId: comp.id,
-        companyName: comp.name,
-        companyCode: comp.code,
-        logoFileId: comp.logoFileId ?? null,
-        labelTone: comp.labelTone,
-        coursesCount: compCourses.length,
-        totalSpendCents,
-        totalProfitCents: totalSpendCents - totalFees,
-      }
-    })
+    const perCompany = db
+      .select()
+      .from(companies)
+      .all()
+      .map((comp) => {
+        const compCourses = billable.filter((c) => c.companyId === comp.id)
+        const totalSpendCents = compCourses.reduce((s, c) => s + c.companyPriceCents, 0)
+        const totalFees = compCourses.reduce((s, c) => s + c.lecturerFeeCents, 0)
+        return {
+          companyId: comp.id,
+          companyName: comp.name,
+          companyCode: comp.code,
+          logoFileId: comp.logoFileId ?? null,
+          labelTone: comp.labelTone,
+          coursesCount: compCourses.length,
+          totalSpendCents,
+          totalProfitCents: totalSpendCents - totalFees,
+        }
+      })
 
     const monthlySeries = emptyMonths().map((month) => {
       const mCourses = billable.filter((c) => c.firstStartDate.slice(5, 7) === month)
@@ -801,24 +806,29 @@ export function getFinanceSummary(
   }
 
   if (actor.role === 'lecturer' || (isManagementRole(actor.role) && scope === 'personal')) {
-    const ownCourses = allCourses.filter((c) => c.lecturerId === actor.id)
+    const ownCourses = db
+      .select()
+      .from(courses)
+      .where(whereAll(eq(courses.lecturerId, actor.id), courseYear))
+      .all()
+    const ownInvs = db
+      .select()
+      .from(invoices)
+      .where(whereAll(eq(invoices.lecturerId, actor.id), invYear))
+      .all()
+    const ownStars = db
+      .select({ stars: ratings.stars })
+      .from(ratings)
+      .where(whereAll(eq(ratings.lecturerId, actor.id), ratingYear))
+      .all()
+      .map((r) => r.stars)
     const billable = ownCourses.filter((c) => c.status === 'assigned' || c.status === 'completed')
-    const ownInvs = allInvoices.filter((i) => i.lecturerId === actor.id)
     const openInvs = ownInvs.filter((i) => i.status === 'open')
     const paidInvs = ownInvs.filter((i) => i.status === 'paid')
     const taughtDays = billable.reduce((s, c) => s + c.totalDays, 0)
-    const ownStars = allRatings.filter((r) => r.lecturerId === actor.id).map((r) => r.stars)
 
-    const coursesByStatus = {
-      draft: 0,
-      published: 0,
-      assigned: 0,
-      completed: 0,
-      cancelled: 0,
-    }
-    for (const c of ownCourses) {
-      coursesByStatus[c.status] += 1
-    }
+    const coursesByStatus = { draft: 0, published: 0, assigned: 0, completed: 0, cancelled: 0 }
+    for (const c of ownCourses) coursesByStatus[c.status] += 1
 
     const monthlyEarnings = emptyMonths().map((month) => {
       const mCourses = billable.filter((c) => c.firstStartDate.slice(5, 7) === month)
@@ -851,20 +861,45 @@ export function getFinanceSummary(
     }
   }
 
-  // Company role: NEVER return lecturer fees or profit margins!
+  // Company role: NEVER return lecturer fees, invoices, or profit margins!
+  if (!actor.companyId) {
+    return {
+      role: 'company',
+      year: year ?? null,
+      totalSpendCents: 0,
+      totalCourses: 0,
+      upcomingCourses: 0,
+      avgRating: null,
+      perLecturer: [],
+      monthlySpend: emptyMonths().map((month) => ({ month, spendCents: 0, coursesCount: 0 })),
+    }
+  }
   const todayBerlin = formatBerlinDate()
-  const compCourses = allCourses.filter((c) => actor.companyId && c.companyId === actor.companyId)
+  const compCourses = db
+    .select()
+    .from(courses)
+    .where(whereAll(eq(courses.companyId, actor.companyId), courseYear))
+    .all()
+  const compRatings = db
+    .select({ lecturerId: ratings.lecturerId, stars: ratings.stars })
+    .from(ratings)
+    .where(whereAll(eq(ratings.companyId, actor.companyId), ratingYear))
+    .all()
   const nonCancelled = compCourses.filter((c) => c.status !== 'cancelled')
   const billable = compCourses.filter((c) => c.status === 'assigned' || c.status === 'completed')
   const upcomingCourses = nonCancelled.filter((c) => c.firstStartDate > todayBerlin).length
-  const compRatings = allRatings.filter((r) => actor.companyId && r.companyId === actor.companyId)
-
+  const assignedIds = [
+    ...new Set(billable.map((c) => c.lecturerId).filter((id): id is string => Boolean(id))),
+  ]
   const lecturerUsers = new Map(
-    db
-      .select({ id: users.id, name: users.name, avatarFileId: users.avatarFileId })
-      .from(users)
-      .all()
-      .map((u) => [u.id, { name: u.name, avatarFileId: u.avatarFileId ?? null }]),
+    assignedIds.length > 0
+      ? db
+          .select({ id: users.id, name: users.name, avatarFileId: users.avatarFileId })
+          .from(users)
+          .where(inArray(users.id, assignedIds))
+          .all()
+          .map((u) => [u.id, { name: u.name, avatarFileId: u.avatarFileId ?? null }])
+      : [],
   )
 
   const perLecturerMap = new Map<
@@ -892,24 +927,6 @@ export function getFinanceSummary(
     perLecturerMap.set(c.lecturerId, existing)
   }
 
-  const perLecturer = Array.from(perLecturerMap.values()).map((item) => {
-    const stars = compRatings.filter((r) => r.lecturerId === item.lecturerId).map((r) => r.stars)
-    return {
-      ...item,
-      avgRating: avgStars(stars),
-      ratingCount: stars.length,
-    }
-  })
-
-  const monthlySpend = emptyMonths().map((month) => {
-    const mCourses = billable.filter((c) => c.firstStartDate.slice(5, 7) === month)
-    return {
-      month,
-      spendCents: mCourses.reduce((s, c) => s + c.companyPriceCents, 0),
-      coursesCount: mCourses.length,
-    }
-  })
-
   return {
     role: 'company',
     year: year ?? null,
@@ -917,7 +934,17 @@ export function getFinanceSummary(
     totalCourses: nonCancelled.length,
     upcomingCourses,
     avgRating: avgStars(compRatings.map((r) => r.stars)),
-    perLecturer,
-    monthlySpend,
+    perLecturer: Array.from(perLecturerMap.values()).map((item) => {
+      const stars = compRatings.filter((r) => r.lecturerId === item.lecturerId).map((r) => r.stars)
+      return { ...item, avgRating: avgStars(stars), ratingCount: stars.length }
+    }),
+    monthlySpend: emptyMonths().map((month) => {
+      const mCourses = billable.filter((c) => c.firstStartDate.slice(5, 7) === month)
+      return {
+        month,
+        spendCents: mCourses.reduce((s, c) => s + c.companyPriceCents, 0),
+        coursesCount: mCourses.length,
+      }
+    }),
   }
 }

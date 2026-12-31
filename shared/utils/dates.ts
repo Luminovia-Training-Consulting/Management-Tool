@@ -89,3 +89,22 @@ export function classifyCourseTimeline(
   if (firstStartDate > todayBerlin) return 'upcoming'
   return 'current'
 }
+
+export function formatDateBadge(
+  ymd: string,
+  locale: 'de' | 'en' = 'de',
+): { day: string; month: string } {
+  const [y, m, d] = ymd.split('-').map(Number)
+  if (!y || !m || !d) return { day: '--', month: '' }
+  const date = new Date(Date.UTC(y, m - 1, d))
+  return {
+    day: String(d).padStart(2, '0'),
+    month: new Intl.DateTimeFormat(locale === 'en' ? 'en-US' : 'de-DE', {
+      month: 'short',
+      timeZone: 'UTC',
+    })
+      .format(date)
+      .replace('.', '')
+      .toUpperCase(),
+  }
+}

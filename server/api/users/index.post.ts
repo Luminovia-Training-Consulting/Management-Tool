@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto'
 import { createUserSchema } from '../../../shared/schemas/auth'
 import { getDefaultOnboardingPassword } from '../../dao/settings.dao'
-import { createUser, enqueueInviteEmail } from '../../dao/users.dao'
+import { enqueueInviteEmail } from '../../dao/user-onboarding.dao'
+import { createUser } from '../../dao/users.dao'
 import { handleApiError, parseWithSchema, requireManagementActor } from '../../utils/api'
 import { issueInviteToken } from '../../utils/invite-tokens'
 

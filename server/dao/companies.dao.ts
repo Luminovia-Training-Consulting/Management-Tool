@@ -6,14 +6,9 @@ import {
   companies,
   companyLecturerBlocks,
   courses,
-  courseSessions,
-  courseTemplates,
   files,
   invoices,
-  notifications,
   ratings,
-  supportMessages,
-  supportTickets,
   users,
 } from '../db/schema'
 import type { CompanyRow } from '../db/schema'
@@ -135,14 +130,28 @@ export function listCompanies(actor: SessionActor, db: AppDatabase = getDb().db)
             .all()
   }
 
-  const courseCounts = new Map<string, number>()
-  for (const c of db.select({ companyId: courses.companyId }).from(courses).all()) {
-    courseCounts.set(c.companyId, (courseCounts.get(c.companyId) ?? 0) + 1)
-  }
+  if (rows.length === 0) return []
+  const companyIds = rows.map((r) => r.id)
+  const courseCounts = new Map(
+    db
+      .select({ companyId: courses.companyId, cnt: count() })
+      .from(courses)
+      .where(inArray(courses.companyId, companyIds))
+      .groupBy(courses.companyId)
+      .all()
+      .map((r) => [r.companyId, Number(r.cnt)]),
+  )
 
   const blocksByCompany = new Map<string, string[]>()
   if (isManagementRole(actor.role) || actor.role === 'company') {
-    for (const b of db.select().from(companyLecturerBlocks).all()) {
+    for (const b of db
+      .select({
+        companyId: companyLecturerBlocks.companyId,
+        lecturerId: companyLecturerBlocks.lecturerId,
+      })
+      .from(companyLecturerBlocks)
+      .where(inArray(companyLecturerBlocks.companyId, companyIds))
+      .all()) {
       const list = blocksByCompany.get(b.companyId) ?? []
       list.push(b.lecturerId)
       blocksByCompany.set(b.companyId, list)
@@ -488,7 +497,6 @@ export function deleteCompanyCascading(
         .where(eq(users.companyId, companyId))
         .all()
         .map((u) => u.id)
-      const companyUserSet = new Set(companyUserIds)
 
       const companyCourseIds = tx
         .select({ id: courses.id })
@@ -496,15 +504,16 @@ export function deleteCompanyCascading(
         .where(eq(courses.companyId, companyId))
         .all()
         .map((c) => c.id)
-      const companyCourseSet = new Set(companyCourseIds)
 
-      const allFiles = tx.select().from(files).all()
-      const filesToDelete = allFiles.filter(
-        (f) =>
-          f.companyId === companyId ||
-          (f.courseId !== null && companyCourseSet.has(f.courseId)) ||
-          companyUserSet.has(f.ownerUserId),
-      )
+      const fileConditions = [eq(files.companyId, companyId)]
+      if (companyCourseIds.length > 0)
+        fileConditions.push(inArray(files.courseId, companyCourseIds))
+      if (companyUserIds.length > 0) fileConditions.push(inArray(files.ownerUserId, companyUserIds))
+      const filesToDelete = tx
+        .select({ id: files.id, storedName: files.storedName })
+        .from(files)
+        .where(or(...fileConditions))
+        .all()
       const fileIds = filesToDelete.map((f) => f.id)
       const storedFileNames = [...new Set(filesToDelete.map((f) => f.storedName))]
 
@@ -515,56 +524,17 @@ export function deleteCompanyCascading(
           .run()
         tx.update(invoices).set({ fileId: null }).where(inArray(invoices.fileId, fileIds)).run()
       }
-
       if (companyCourseIds.length > 0) {
         tx.delete(invoices).where(inArray(invoices.courseId, companyCourseIds)).run()
         tx.delete(ratings).where(inArray(ratings.courseId, companyCourseIds)).run()
-        tx.delete(courseSessions).where(inArray(courseSessions.courseId, companyCourseIds)).run()
       }
-
       tx.delete(ratings).where(eq(ratings.companyId, companyId)).run()
       if (fileIds.length > 0) {
         tx.delete(files).where(inArray(files.id, fileIds)).run()
       }
-      tx.delete(courses).where(eq(courses.companyId, companyId)).run()
-      tx.delete(courseTemplates).where(eq(courseTemplates.companyId, companyId)).run()
-      tx.delete(companyLecturerBlocks).where(eq(companyLecturerBlocks.companyId, companyId)).run()
-
       if (companyUserIds.length > 0) {
-        const ticketIds = tx
-          .select({ id: supportTickets.id })
-          .from(supportTickets)
-          .where(inArray(supportTickets.authorUserId, companyUserIds))
-          .all()
-          .map((t) => t.id)
-        if (ticketIds.length > 0) {
-          tx.delete(supportMessages).where(inArray(supportMessages.ticketId, ticketIds)).run()
-          tx.delete(supportTickets).where(inArray(supportTickets.id, ticketIds)).run()
-        }
-        tx.update(supportMessages)
-          .set({ authorUserId: null })
-          .where(inArray(supportMessages.authorUserId, companyUserIds))
-          .run()
-        tx.update(ratings)
-          .set({ authorUserId: null })
-          .where(inArray(ratings.authorUserId, companyUserIds))
-          .run()
-        tx.update(invoices)
-          .set({ paidByUserId: null })
-          .where(inArray(invoices.paidByUserId, companyUserIds))
-          .run()
-        tx.update(companyLecturerBlocks)
-          .set({ createdByUserId: null })
-          .where(inArray(companyLecturerBlocks.createdByUserId, companyUserIds))
-          .run()
-        tx.update(courseTemplates)
-          .set({ createdByUserId: null })
-          .where(inArray(courseTemplates.createdByUserId, companyUserIds))
-          .run()
-        tx.delete(notifications).where(inArray(notifications.userId, companyUserIds)).run()
         tx.delete(users).where(inArray(users.id, companyUserIds)).run()
       }
-
       tx.delete(companies).where(eq(companies.id, companyId)).run()
 
       const nowIso = nowUtcIso()

@@ -6,7 +6,7 @@ import {
   type CourseStatus,
 } from '#shared/schemas/common'
 import { addBerlinDays, countInclusiveDays, formatBerlinDate } from '#shared/utils/dates'
-import { computeLecturerFeeCents } from '#shared/utils/money'
+import { centsToEuroInput, computeLecturerFeeCents, parsePayoutInput } from '#shared/utils/money'
 import type { CourseItem } from '~/components/organisms/CourseCardGrid.vue'
 import type CourseWizardQuickCompany from '~/components/organisms/CourseWizardQuickCompany.vue'
 import type {
@@ -43,10 +43,9 @@ const emit = defineEmits<{
   companyCreated: [company: WizardCompanyOption]
 }>()
 
-const { locale, t } = useLocale()
+const { locale, t, tr } = useLocale()
 const { user, isManagement, isCompany } = useAuthSession()
 const toast = useToast()
-const tr = (de: string, en: string) => (locale.value === 'en' ? en : de)
 const NONE = '__none__'
 
 const step = ref<1 | 2 | 3>(1)
@@ -117,8 +116,7 @@ function makeDefaultSession(): DraftSession {
   }
 }
 
-const centsToEuro = (cents: number) =>
-  (cents / 100).toFixed(2).replace('.', locale.value === 'de' ? ',' : '.')
+const centsToEuro = (cents: number) => centsToEuroInput(cents, locale.value)
 function formatPayoutInput(mode?: CoursePayoutMode, val?: number | null): string {
   if (mode === 'percent' && typeof val === 'number') return String(val / 100)
   return typeof val === 'number' ? centsToEuro(val) : '50'
@@ -324,12 +322,8 @@ const parsedPriceCents = computed<number | null>(() => {
 })
 const parsedPayoutValue = computed<number | null>(() => {
   if (f.lecturerPayoutMode === 'auto') return null
-  if (f.lecturerPayoutMode === 'percent') {
-    const num = Number(f.lecturerPayoutRaw.replace(',', '.').trim())
-    return Number.isFinite(num) && num >= 0 && num <= 100 ? Math.round(num * 100) : null
-  }
-  const res = euroToCentsSchema.safeParse(f.lecturerPayoutRaw)
-  return res.success ? res.data : null
+  const res = parsePayoutInput(f.lecturerPayoutMode, f.lecturerPayoutRaw)
+  return res.ok ? res.value : null
 })
 const feePreviewCents = computed<number | null>(() => {
   if (!isManagement.value || parsedPriceCents.value === null) return null

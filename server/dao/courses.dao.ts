@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { and, asc, desc, eq, inArray } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, lte } from 'drizzle-orm'
+import type { SQL } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import {
@@ -11,22 +12,16 @@ import {
   lecturerProfiles,
   users,
 } from '../db/schema'
-import type { CompanyRow, CourseRow, CourseSessionRow, LecturerProfileRow } from '../db/schema'
+import type { CourseSessionRow, LecturerProfileRow } from '../db/schema'
 import type { CreateCourseInput, UpdateCourseInput } from '../../shared/schemas/courses'
 import { isManagementRole } from '../../shared/schemas/common'
-import type {
-  AccessType,
-  CoursePayoutMode,
-  CourseStatus,
-  LuminoviaTone,
-} from '../../shared/schemas/common'
+import type { CoursePayoutMode, CourseStatus } from '../../shared/schemas/common'
 import {
   classifyCourseTimeline,
   COMPANY_DELETE_MIN_DAYS_BEFORE,
   daysBetweenBerlinDates,
   formatBerlinDate,
   nowUtcIso,
-  sessionsOverlap,
 } from '../../shared/utils/dates'
 import {
   DaoError,
@@ -34,85 +29,37 @@ import {
   enqueueEmailsInTx,
   getActiveManagementEmailsInTx,
   insertAuditLogInTx,
-  safeJsonParse,
 } from './audit.dao'
 import type { DbOrTx, SessionActor } from './audit.dao'
-import { generateCourseCodeInTx, resolveCourseLecturerFeeInTx } from './course-rules.dao'
 import {
   computeCourseSchedule,
+  generateCourseCodeInTx,
+  loadCourseDtoInTx,
+  mapCourseDto,
   notifyAvailableLecturersInTx,
   notifyCourseChangeInTx,
+  resolveCourseLecturerFeeInTx,
   validateAssignedLecturerInTx,
-} from './course-workflow.dao'
-import type { ComputedSchedule } from './course-workflow.dao'
+} from './course-rules.dao'
+import type { ComputedSchedule, CourseDto } from './course-rules.dao'
 import { ensureLabelsExistInTx } from './labels.dao'
+import { getDefaultPlatformShareBps } from './settings.dao'
 
-export { hasLecturerOverlapInTx, isLecturerBlockedInTx } from './course-rules.dao'
-export type { ComputedSchedule } from './course-workflow.dao'
+export {
+  computeCourseSchedule,
+  hasLecturerOverlapInTx,
+  isLecturerBlockedInTx,
+  loadCourseDtoInTx,
+} from './course-rules.dao'
+export type { CourseDto } from './course-rules.dao'
 export {
   cancelCourseByLecturer,
   claimCourse,
   completeCourse,
-  computeCourseSchedule,
   deleteCourse,
   enqueueDueCourseReminders,
   rejectLecturerFromCourse,
 } from './course-workflow.dao'
-
-export interface CourseSessionDto {
-  id: string
-  courseId: string
-  startDate: string
-  endDate: string
-  startTime: string
-  endTime: string
-  label: string
-  sortOrder: number
-}
-
-export interface CourseDto {
-  id: string
-  courseCode: string
-  companyId: string
-  companyName: string
-  companyCode: string
-  companyTone: LuminoviaTone
-  companyLogoFileId: string | null
-  lecturerId: string | null
-  lecturerName: string | null
-  lecturerAvatarFileId: string | null
-  templateId: string | null
-  title: string
-  description: string
-  className: string
-  labels: string[]
-  status: CourseStatus
-  requiresExam: boolean
-  requiresCertification: boolean
-  accessType: AccessType
-  credentialsProvided: boolean
-  meetingLink: string | null
-  firstStartDate: string
-  lastEndDate: string
-  totalDays: number
-  termsConfirmedAt: string | null
-  reminderSentAt: string | null
-  timeline: 'current' | 'upcoming' | 'past'
-  sessions: CourseSessionDto[]
-  createdAt: string
-  updatedAt: string
-  // Management-only fields (strictly stripped for company/lecturer per 3-role privacy matrix)
-  companyPriceCents?: number
-  lecturerPayoutMode?: CoursePayoutMode
-  lecturerPayoutValue?: number | null
-  lecturerFeeCents?: number
-  marginCents?: number
-  platformSharePercent?: number
-  internalNotes?: string
-  // Lecturer helper flags
-  isOpenJob?: boolean
-  hasConflict?: boolean
-}
 
 export interface CourseFilters {
   status?: CourseStatus
@@ -150,172 +97,27 @@ function getBlockedCompanyIdsForLecturer(db: DbOrTx, lecturerId: string): Set<st
   )
 }
 
-interface LecturerPreviewContext {
-  db: DbOrTx
-  profile: LecturerProfileRow | undefined
-  assignedSessions: CourseSessionRow[]
-}
-
-function mapCourseDto(
-  actor: SessionActor,
-  course: CourseRow,
-  company: CompanyRow | undefined,
-  lecturer: { name: string; avatarFileId?: string | null } | null,
-  sessions: CourseSessionRow[],
-  todayBerlin: string,
-  lecturerContext?: LecturerPreviewContext,
-): CourseDto {
-  const base: CourseDto = {
-    id: course.id,
-    courseCode: course.courseCode,
-    companyId: course.companyId,
-    companyName: company?.name ?? 'Unknown',
-    companyCode: company?.code ?? 'UNK',
-    companyTone: company?.labelTone ?? 'slate',
-    companyLogoFileId: company?.logoFileId ?? null,
-    lecturerId: course.lecturerId,
-    lecturerName: lecturer?.name ?? null,
-    lecturerAvatarFileId: lecturer?.avatarFileId ?? null,
-    templateId: course.templateId,
-    title: course.title,
-    description: course.description,
-    className: course.className,
-    labels: safeJsonParse<string[]>(course.labelsJson, []),
-    status: course.status,
-    requiresExam: course.requiresExam,
-    requiresCertification: course.requiresCertification,
-    accessType: course.accessType,
-    credentialsProvided: course.credentialsProvided,
-    meetingLink: course.meetingLink,
-    firstStartDate: course.firstStartDate,
-    lastEndDate: course.lastEndDate,
-    totalDays: course.totalDays,
-    termsConfirmedAt: course.termsConfirmedAt,
-    reminderSentAt: course.reminderSentAt,
-    timeline: classifyCourseTimeline(course.firstStartDate, course.lastEndDate, todayBerlin),
-    sessions: sessions.map((s) => ({
-      id: s.id,
-      courseId: s.courseId,
-      startDate: s.startDate,
-      endDate: s.endDate,
-      startTime: s.startTime,
-      endTime: s.endTime,
-      label: s.label,
-      sortOrder: s.sortOrder,
-    })),
-    createdAt: course.createdAt,
-    updatedAt: course.updatedAt,
-  }
-
-  if (isManagementRole(actor.role)) {
-    const marginCents = course.companyPriceCents - course.lecturerFeeCents
-    base.companyPriceCents = course.companyPriceCents
-    base.lecturerPayoutMode = course.lecturerPayoutMode
-    base.lecturerPayoutValue = course.lecturerPayoutValue
-    base.lecturerFeeCents = course.lecturerFeeCents
-    base.marginCents = marginCents
-    base.platformSharePercent =
-      course.companyPriceCents > 0
-        ? Math.round((marginCents / course.companyPriceCents) * 1000) / 10
-        : 100
-    base.internalNotes = course.internalNotes
-    if (actor.isLecturer) {
-      const isOpenJob = course.status === 'published' && course.lecturerId === null
-      base.isOpenJob = isOpenJob
-      base.hasConflict = isOpenJob
-        ? (lecturerContext?.assignedSessions ?? []).some((ex) =>
-            sessions.some((cand) => sessionsOverlap(ex, cand)),
-          )
-        : false
-    }
-    return base
-  }
-  if (actor.role === 'company') {
-    base.companyPriceCents = course.companyPriceCents
-    return base
-  }
-
-  const isOpenJob = course.status === 'published' && course.lecturerId === null
-  base.isOpenJob = isOpenJob
-  if (isOpenJob && lecturerContext) {
-    base.lecturerFeeCents = resolveCourseLecturerFeeInTx(lecturerContext.db, {
-      companyPriceCents: course.companyPriceCents,
-      totalDays: course.totalDays,
-      lecturerPayoutMode: course.lecturerPayoutMode,
-      lecturerPayoutValue: course.lecturerPayoutValue,
-      lecturerId: actor.id,
-      previewProfile: lecturerContext.profile ?? null,
-    })
-    base.hasConflict = lecturerContext.assignedSessions.some((existing) =>
-      sessions.some((cand) => sessionsOverlap(existing, cand)),
-    )
-  } else {
-    base.lecturerFeeCents = course.lecturerFeeCents
-    base.hasConflict = false
-  }
-  return base
-}
-
-export function loadCourseDtoInTx(tx: DbOrTx, actor: SessionActor, courseId: string): CourseDto {
-  const course = tx.select().from(courses).where(eq(courses.id, courseId)).get()
-  if (!course) throw new DaoError(404, 'COURSE_NOT_FOUND', 'Course not found')
-  const company = tx.select().from(companies).where(eq(companies.id, course.companyId)).get()
-  const lecturer = course.lecturerId
-    ? (tx
-        .select({ name: users.name, avatarFileId: users.avatarFileId })
-        .from(users)
-        .where(eq(users.id, course.lecturerId))
-        .get() ?? null)
-    : null
-  const sessions = tx
-    .select()
-    .from(courseSessions)
-    .where(eq(courseSessions.courseId, course.id))
-    .orderBy(asc(courseSessions.sortOrder), asc(courseSessions.startDate))
-    .all()
-
-  let lecturerContext: LecturerPreviewContext | undefined
-  if (actor.role === 'lecturer' || actor.isLecturer) {
-    const profile = tx
-      .select()
-      .from(lecturerProfiles)
-      .where(eq(lecturerProfiles.userId, actor.id))
-      .get()
-    const assignedIds = tx
-      .select({ id: courses.id })
-      .from(courses)
-      .where(and(eq(courses.lecturerId, actor.id), eq(courses.status, 'assigned')))
-      .all()
-      .filter((c) => c.id !== course.id)
-      .map((c) => c.id)
-    const assignedSessions =
-      assignedIds.length > 0
-        ? tx
-            .select()
-            .from(courseSessions)
-            .where(inArray(courseSessions.courseId, assignedIds))
-            .all()
-        : []
-    lecturerContext = { db: tx, profile, assignedSessions }
-  }
-  return mapCourseDto(
-    actor,
-    course,
-    company,
-    lecturer,
-    sessions,
-    formatBerlinDate(),
-    lecturerContext,
-  )
-}
-
 export function listCourses(
   actor: SessionActor,
   filters?: CourseFilters,
   db: AppDatabase = getDb().db,
 ): CourseDto[] {
+  const needsLecturerCtx = actor.role === 'lecturer' || Boolean(actor.isLecturer)
+  const conditions: SQL[] = []
+  if (actor.role === 'company') {
+    if (!actor.companyId) return []
+    conditions.push(eq(courses.companyId, actor.companyId))
+  } else if (filters?.companyId) {
+    conditions.push(eq(courses.companyId, filters.companyId))
+  }
+  if (filters?.status) conditions.push(eq(courses.status, filters.status))
+  if (filters?.lecturerId) conditions.push(eq(courses.lecturerId, filters.lecturerId))
+  if (filters?.fromDate) conditions.push(gte(courses.lastEndDate, filters.fromDate))
+  if (filters?.toDate) conditions.push(lte(courses.firstStartDate, filters.toDate))
+
   const allRows = db.query.courses
     .findMany({
+      where: conditions.length > 0 ? and(...conditions) : undefined,
       orderBy: [desc(courses.firstStartDate), desc(courses.createdAt)],
       with: {
         company: true,
@@ -326,19 +128,29 @@ export function listCourses(
     .sync()
   if (allRows.length === 0) return []
 
-  const needsLecturerCtx = actor.role === 'lecturer' || Boolean(actor.isLecturer)
   let blockedCompanyIds = new Set<string>()
   let lecturerProfile: LecturerProfileRow | undefined
+  let defaultPlatformShareBps: number | undefined
   const lecturerAssignedSessions: CourseSessionRow[] = []
   if (needsLecturerCtx) {
     blockedCompanyIds = getBlockedCompanyIdsForLecturer(db, actor.id)
     lecturerProfile = db.query.lecturerProfiles
       .findFirst({ where: eq(lecturerProfiles.userId, actor.id) })
       .sync()
-    for (const c of allRows) {
-      if (c.lecturerId === actor.id && c.status === 'assigned') {
-        lecturerAssignedSessions.push(...c.sessions)
-      }
+    if (actor.role === 'lecturer') {
+      defaultPlatformShareBps = getDefaultPlatformShareBps(db)
+    }
+    const assignedCourses =
+      conditions.length > 0
+        ? db.query.courses
+            .findMany({
+              where: and(eq(courses.lecturerId, actor.id), eq(courses.status, 'assigned')),
+              with: { sessions: true },
+            })
+            .sync()
+        : allRows.filter((c) => c.lecturerId === actor.id && c.status === 'assigned')
+    for (const c of assignedCourses) {
+      lecturerAssignedSessions.push(...c.sessions)
     }
   }
 
@@ -346,9 +158,7 @@ export function listCourses(
   const searchLower = filters?.search?.trim().toLowerCase() ?? ''
   return allRows
     .filter((c) => {
-      if (actor.role === 'company') {
-        if (!actor.companyId || c.companyId !== actor.companyId) return false
-      } else if (actor.role === 'lecturer') {
+      if (actor.role === 'lecturer') {
         const isMine = c.lecturerId === actor.id
         const isOpenVisible =
           c.status === 'published' && c.lecturerId === null && !blockedCompanyIds.has(c.companyId)
@@ -365,11 +175,6 @@ export function listCourses(
           if (!openJob) return false
         }
       }
-      if (filters?.status && c.status !== filters.status) return false
-      if (filters?.companyId && c.companyId !== filters.companyId) return false
-      if (filters?.lecturerId && c.lecturerId !== filters.lecturerId) return false
-      if (filters?.fromDate && c.lastEndDate < filters.fromDate) return false
-      if (filters?.toDate && c.firstStartDate > filters.toDate) return false
       if (
         filters?.timeline &&
         classifyCourseTimeline(c.firstStartDate, c.lastEndDate, todayBerlin) !== filters.timeline
@@ -398,7 +203,12 @@ export function listCourses(
         c.sessions,
         todayBerlin,
         needsLecturerCtx
-          ? { db, profile: lecturerProfile, assignedSessions: lecturerAssignedSessions }
+          ? {
+              db,
+              profile: lecturerProfile,
+              assignedSessions: lecturerAssignedSessions,
+              defaultPlatformShareBps,
+            }
           : undefined,
       ),
     )
@@ -643,10 +453,21 @@ export function updateCourse(
 
       const nextLecturerId =
         input.lecturerId !== undefined ? input.lecturerId?.trim() || null : existing.lecturerId
-      const nextStatus: CourseStatus =
+      const companyChanged = nextCompanyId !== existing.companyId
+      const previousCompany = companyChanged
+        ? tx
+            .select({ contactEmail: companies.contactEmail, name: companies.name })
+            .from(companies)
+            .where(eq(companies.id, existing.companyId))
+            .get()
+        : undefined
+      const lecturerChanged = nextLecturerId !== existing.lecturerId
+      const rawStatus: CourseStatus =
         nextLecturerId && input.status === 'published'
           ? 'assigned'
           : (input.status ?? existing.status)
+      const nextStatus: CourseStatus =
+        !nextLecturerId && rawStatus === 'assigned' ? 'published' : rawStatus
 
       if (actor.role === 'company' && existing.status !== 'draft') {
         const daysUntilStart = daysBetweenBerlinDates(formatBerlinDate(), existing.firstStartDate)
@@ -666,9 +487,13 @@ export function updateCourse(
         }
       }
 
-      const companyChanged = nextCompanyId !== existing.companyId
-      const lecturerChanged = nextLecturerId !== existing.lecturerId
-      if (nextLecturerId && (lecturerChanged || companyChanged || nextStatus === 'assigned')) {
+      if (
+        nextLecturerId &&
+        (lecturerChanged ||
+          companyChanged ||
+          nextStatus === 'assigned' ||
+          nextStatus === 'completed')
+      ) {
         validateAssignedLecturerInTx(tx, {
           companyId: nextCompanyId,
           lecturerId: nextLecturerId,
@@ -695,13 +520,15 @@ export function updateCourse(
         isMgmt && input.internalNotes !== undefined
           ? input.internalNotes.trim()
           : existing.internalNotes
-      const nextFee = resolveCourseLecturerFeeInTx(tx, {
-        companyPriceCents: nextPrice,
-        totalDays: schedule.totalDays,
-        lecturerPayoutMode: nextPayoutMode,
-        lecturerPayoutValue: nextPayoutValue,
-        lecturerId: nextLecturerId,
-      })
+      const nextFee = !nextLecturerId
+        ? 0
+        : resolveCourseLecturerFeeInTx(tx, {
+            companyPriceCents: nextPrice,
+            totalDays: schedule.totalDays,
+            lecturerPayoutMode: nextPayoutMode,
+            lecturerPayoutValue: nextPayoutValue,
+            lecturerId: nextLecturerId,
+          })
 
       const nowIso = nowUtcIso()
       const nextLabelsJson =
@@ -767,6 +594,17 @@ export function updateCourse(
         nowIso,
       })
 
+      if (companyChanged && previousCompany?.contactEmail && existing.status !== 'draft') {
+        enqueueEmailInTx(tx, {
+          to: previousCompany.contactEmail,
+          subject: `[Luminovia] Kurszuordnung geändert: ${updated.title} (${updated.courseCode})`,
+          text: `Die Unternehmenszuordnung für den Kurs "${updated.title}" (${updated.courseCode}) wurde von ${actor.name} geändert (${previousCompany.name} → ${company.name}).`,
+          nowIso,
+          category: 'course',
+          link: '/courses',
+        })
+      }
+
       let notified = false
       if (existing.status === 'draft' && updated.status === 'published' && !updated.lecturerId) {
         enqueueEmailsInTx(
@@ -779,12 +617,11 @@ export function updateCourse(
         )
         notifyAvailableLecturersInTx(tx, updated, company, schedule.sortedSessions, nowIso)
         notified = true
-      }
-
-      if (
-        updated.status === 'assigned' &&
+      } else if (
+        (updated.status === 'assigned' || updated.status === 'completed') &&
         updated.lecturerId &&
-        (existing.lecturerId !== updated.lecturerId || existing.status !== 'assigned')
+        (existing.lecturerId !== updated.lecturerId ||
+          (existing.status !== 'assigned' && existing.status !== 'completed'))
       ) {
         const assignedLecturer = tx
           .select({ email: users.email, name: users.name })
@@ -823,6 +660,32 @@ export function updateCourse(
               nowIso,
             })
           }
+        }
+        notified = true
+      } else if (existing.lecturerId && !updated.lecturerId) {
+        const prev = tx
+          .select({ email: users.email })
+          .from(users)
+          .where(eq(users.id, existing.lecturerId))
+          .get()
+        if (prev) {
+          enqueueEmailInTx(tx, {
+            to: prev.email,
+            subject: `[Luminovia] Kurszuweisung aufgehoben: ${updated.title} (${updated.courseCode})`,
+            text: `Ihre Zuweisung für den Kurs "${updated.title}" (${updated.courseCode}) wurde aufgehoben.`,
+            nowIso,
+          })
+        }
+        notifyCourseChangeInTx(tx, updated, company.contactEmail, actor.name, nowIso)
+        if (updated.status === 'published') {
+          notifyAvailableLecturersInTx(
+            tx,
+            updated,
+            company,
+            schedule.sortedSessions,
+            nowIso,
+            existing.lecturerId,
+          )
         }
         notified = true
       }

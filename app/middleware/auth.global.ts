@@ -1,7 +1,7 @@
 export default defineNuxtRouteMiddleware(async (to) => {
-  const { user, loggedIn, fetch } = useUserSession()
+  const { user, loggedIn, ready, fetch } = useUserSession()
 
-  if (!loggedIn.value) {
+  if (!ready.value) {
     await fetch()
   }
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { LuminoviaTone, UserRole } from '#shared/schemas/common'
+import { roleTone, type UserRole } from '#shared/schemas/common'
 
 export interface AccountUserRow {
   id: string
@@ -31,19 +31,6 @@ const emit = defineEmits<{
 
 const { locale, t } = useLocale()
 const { isAdmin } = useAuthSession()
-
-function roleTone(role: UserRole): LuminoviaTone {
-  switch (role) {
-    case 'admin':
-      return 'blue'
-    case 'manager':
-      return 'sky'
-    case 'lecturer':
-      return 'mint'
-    case 'company':
-      return 'lilac'
-  }
-}
 
 function roleColor(role: UserRole): 'primary' | 'info' | 'success' | 'warning' {
   switch (role) {

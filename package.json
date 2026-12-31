@@ -21,7 +21,7 @@
   },
   "dependencies": {
     "@date-fns/tz": "^1.5.0",
-    "@iconify-json/lucide": "^1.2.170",
+    "@iconify-json/lucide": "^1.2.171",
     "@nuxt/ui": "^4.13.3",
     "date-fns": "^4.4.0",
     "drizzle-kit": "^0.31.11",

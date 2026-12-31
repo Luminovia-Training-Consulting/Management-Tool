@@ -133,3 +133,101 @@ export const healthResponseSchema = z.object({
   timezone: z.literal('Europe/Berlin'),
   timestamp: utcTimestampSchema,
 })
+
+export function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+export function formatZodIssue(
+  error: z.ZodError,
+  fallback = 'Validation failed',
+): { field: string; message: string } {
+  const first = error.issues[0]
+  if (!first) return { field: '', message: fallback }
+  const field = first.path.join('.')
+  return { field, message: field ? `${field}: ${first.message}` : first.message }
+}
+
+export function safeTone(
+  tone: string | null | undefined,
+  fallback: LuminoviaTone = 'slate',
+): LuminoviaTone {
+  return tone && (LUMINOVIA_TONES as readonly string[]).includes(tone)
+    ? (tone as LuminoviaTone)
+    : fallback
+}
+
+export const TONE_SELECT_ITEMS: Array<{ label: string; value: LuminoviaTone }> =
+  LUMINOVIA_TONES.map((tone) => ({
+    label: tone.charAt(0).toUpperCase() + tone.slice(1),
+    value: tone,
+  }))
+
+export function buildLabelToneMap(
+  labels: ReadonlyArray<{ name: string; tone: LuminoviaTone }>,
+): Record<string, LuminoviaTone> {
+  const map: Record<string, LuminoviaTone> = {}
+  for (const label of labels) {
+    map[label.name] = label.tone
+    map[label.name.toLowerCase()] = label.tone
+  }
+  return map
+}
+
+export function resolveLabelTone(
+  name: string,
+  toneMap?: Record<string, LuminoviaTone>,
+): LuminoviaTone {
+  const mapped = toneMap?.[name] ?? toneMap?.[name.toLowerCase()]
+  if (mapped && (LUMINOVIA_TONES as readonly string[]).includes(mapped)) return mapped
+  let hash = 0
+  for (let i = 0; i < name.length; i += 1) hash = (hash * 31 + name.charCodeAt(i)) >>> 0
+  return LUMINOVIA_TONES[hash % LUMINOVIA_TONES.length] ?? 'blue'
+}
+
+export function roleTone(role?: UserRole | string | null): LuminoviaTone {
+  switch (role) {
+    case 'admin':
+      return 'blue'
+    case 'manager':
+      return 'lilac'
+    case 'lecturer':
+      return 'mint'
+    case 'company':
+      return 'sky'
+    default:
+      return 'slate'
+  }
+}
+
+export function roleBadgeColor(
+  role?: UserRole | string | null,
+): 'primary' | 'secondary' | 'success' | 'info' | 'neutral' {
+  switch (role) {
+    case 'admin':
+      return 'primary'
+    case 'manager':
+      return 'secondary'
+    case 'lecturer':
+      return 'success'
+    case 'company':
+      return 'info'
+    default:
+      return 'neutral'
+  }
+}
+
+export function fileCategoryTone(category?: string | null): LuminoviaTone {
+  switch (category) {
+    case 'cv':
+      return 'blue'
+    case 'qualification':
+      return 'mint'
+    case 'invoice':
+      return 'yellow'
+    case 'material':
+      return 'lilac'
+    default:
+      return 'slate'
+  }
+}

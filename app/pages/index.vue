@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDateBadge as sharedFormatDateBadge } from '#shared/utils/dates'
 import { formatEuroCents } from '#shared/utils/money'
 import type { CourseItem } from '~/components/organisms/CourseCardGrid.vue'
 
@@ -248,19 +249,8 @@ const quickLinks = computed(() => {
   ]
 })
 
-function formatDateBadge(ymd: string): { day: string; month: string } {
-  const [y, m, d] = ymd.split('-').map(Number)
-  if (!y || !m || !d) return { day: '–', month: '' }
-  const dt = new Date(Date.UTC(y, m - 1, d))
-  const intlLocale = locale.value === 'en' ? 'en-US' : 'de-DE'
-  const month = new Intl.DateTimeFormat(intlLocale, { month: 'short', timeZone: 'UTC' })
-    .format(dt)
-    .replace('.', '')
-  return {
-    day: String(d).padStart(2, '0'),
-    month: month.toUpperCase(),
-  }
-}
+const formatDateBadge = (ymd: string): { day: string; month: string } =>
+  sharedFormatDateBadge(ymd, locale.value)
 
 function openCourse(course: CourseItem) {
   selectedCourse.value = course

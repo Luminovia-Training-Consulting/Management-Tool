@@ -1,6 +1,12 @@
 <script setup lang="ts">
-const { setLocale } = useLocale()
+const { locale, setLocale } = useLocale()
 const colorMode = useColorMode()
+
+useHead(() => ({
+  htmlAttrs: {
+    lang: locale.value,
+  },
+}))
 
 onMounted(async () => {
   try {
@@ -11,8 +17,8 @@ onMounted(async () => {
       defaultLocale?: 'de' | 'en'
       defaultColorMode?: 'light' | 'dark' | 'system'
     }>('/api/settings/defaults')
-    if (!hasLocaleCookie && defaults?.defaultLocale === 'en') {
-      setLocale('en')
+    if (!hasLocaleCookie) {
+      setLocale(defaults?.defaultLocale === 'en' ? 'en' : 'de')
     }
     if (
       !hasColorPref &&

@@ -2,7 +2,7 @@ import { getTableName, is } from 'drizzle-orm'
 import { SQLiteTable } from 'drizzle-orm/sqlite-core'
 import { pushSQLiteSchema } from 'drizzle-kit/api'
 import { getDb, getDbSchemaSyncAdapter } from '../db/client'
-import type { AppDatabase } from '../db/client'
+import type { AppDatabase, DatabaseHealth } from '../db/client'
 import * as schema from '../db/schema'
 
 const ACTIVE_TABLE_NAMES = new Set<string>(
@@ -12,6 +12,10 @@ const ACTIVE_TABLE_NAMES = new Set<string>(
 )
 
 let cachedFreshStatements: string[] | null = null
+
+export function getDatabaseHealth(): DatabaseHealth {
+  return getDb().readHealth()
+}
 
 export async function syncDatabaseSchema(
   dbInstance: AppDatabase = getDb().db,
