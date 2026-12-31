@@ -591,6 +591,21 @@ export function updateInvoiceByAdmin(
         },
         nowIso,
       })
+      const lec = tx
+        .select({ email: users.email, name: users.name })
+        .from(users)
+        .where(eq(users.id, updated.lecturerId))
+        .get()
+      if (lec) {
+        enqueueEmailInTx(tx, {
+          to: lec.email,
+          subject: `[Luminovia] Rechnung aktualisiert: ${updated.invoiceNumber}`,
+          text: `Ihre Rechnung ${updated.invoiceNumber} wurde aktualisiert (Status: ${updated.status}${updated.dueDate ? `, Fällig: ${updated.dueDate}` : ''}).`,
+          nowIso,
+          category: 'finance',
+          link: '/finance',
+        })
+      }
 
       return loadInvoiceDtoInTx(tx, updated)
     },
@@ -634,6 +649,7 @@ export function deleteInvoice(
         }
       }
 
+      const nowIso = nowUtcIso()
       insertAuditLogInTx(tx, {
         actor,
         action: 'invoice.deleted',
@@ -646,8 +662,23 @@ export function deleteInvoice(
           amountCents: existing.amountCents,
           deletedFile: storedFileName !== null,
         },
-        nowIso: nowUtcIso(),
+        nowIso,
       })
+      const lec = tx
+        .select({ email: users.email })
+        .from(users)
+        .where(eq(users.id, existing.lecturerId))
+        .get()
+      if (lec) {
+        enqueueEmailInTx(tx, {
+          to: lec.email,
+          subject: `[Luminovia] Rechnung gelöscht: ${existing.invoiceNumber}`,
+          text: `Ihre Rechnung ${existing.invoiceNumber} wurde entfernt. Sie können bei Bedarf eine neue Rechnung für den Kurs einreichen.`,
+          nowIso,
+          category: 'finance',
+          link: '/finance',
+        })
+      }
 
       return { deleted: true as const, id: invoiceId, storedFileName }
     },

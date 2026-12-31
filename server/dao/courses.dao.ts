@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, asc, desc, eq, inArray, like } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import {
@@ -28,7 +28,6 @@ import {
   nowUtcIso,
   sessionsOverlap,
 } from '../../shared/utils/dates'
-import type { SessionDateRange } from '../../shared/utils/dates'
 import { computeLecturerFeeCents } from '../../shared/utils/money'
 import {
   DaoError,
@@ -39,15 +38,23 @@ import {
   safeJsonParse,
 } from './audit.dao'
 import type { DbOrTx, SessionActor } from './audit.dao'
+import { generateCourseCodeInTx, resolveCourseLecturerFeeInTx } from './course-rules.dao'
 import {
   computeCourseSchedule,
   notifyAvailableLecturersInTx,
+  notifyCourseChangeInTx,
   validateAssignedLecturerInTx,
 } from './course-workflow.dao'
 import type { ComputedSchedule } from './course-workflow.dao'
 import { ensureLabelsExistInTx } from './labels.dao'
 import { getDefaultPlatformShareBps } from './settings.dao'
 
+export {
+  generateCourseCodeInTx,
+  hasLecturerOverlapInTx,
+  isLecturerBlockedInTx,
+  resolveCourseLecturerFeeInTx,
+} from './course-rules.dao'
 export type { ComputedSchedule } from './course-workflow.dao'
 export {
   cancelCourseByLecturer,
@@ -123,125 +130,6 @@ export interface CourseFilters {
   search?: string
   fromDate?: string
   toDate?: string
-}
-
-export function generateCourseCodeInTx(tx: DbOrTx, year = 2027): string {
-  const prefix = `KRS-${year}-`
-  const codes = tx
-    .select({ courseCode: courses.courseCode })
-    .from(courses)
-    .where(like(courses.courseCode, `${prefix}%`))
-    .all()
-    .map((r) => r.courseCode)
-  const taken = new Set(codes)
-  let maxNum = 0
-  for (const code of codes) {
-    const num = Number.parseInt(code.slice(prefix.length), 10)
-    if (Number.isFinite(num) && num > maxNum) maxNum = num
-  }
-  let next = maxNum + 1
-  let candidate = `${prefix}${String(next).padStart(4, '0')}`
-  while (taken.has(candidate)) {
-    next += 1
-    candidate = `${prefix}${String(next).padStart(4, '0')}`
-  }
-  return candidate
-}
-
-export function resolveCourseLecturerFeeInTx(
-  tx: DbOrTx,
-  params: {
-    companyPriceCents: number
-    totalDays: number
-    lecturerPayoutMode: CoursePayoutMode
-    lecturerPayoutValue: number | null | undefined
-    lecturerId: string | null
-    previewProfile?: LecturerProfileRow | null
-  },
-): number {
-  if (
-    params.lecturerPayoutMode !== 'auto' &&
-    params.lecturerPayoutValue !== null &&
-    params.lecturerPayoutValue !== undefined
-  ) {
-    return computeLecturerFeeCents({
-      companyPriceCents: params.companyPriceCents,
-      mode: params.lecturerPayoutMode,
-      value: params.lecturerPayoutValue,
-      totalDays: params.totalDays,
-    })
-  }
-  let profile: LecturerProfileRow | undefined | null = params.previewProfile
-  if (profile === undefined && params.lecturerId) {
-    profile = tx
-      .select()
-      .from(lecturerProfiles)
-      .where(eq(lecturerProfiles.userId, params.lecturerId))
-      .get()
-  }
-  const fallbackBps = Math.max(0, 10000 - getDefaultPlatformShareBps(tx as AppDatabase))
-  return computeLecturerFeeCents({
-    companyPriceCents: params.companyPriceCents,
-    mode: profile?.payoutMode ?? 'percent',
-    value: profile?.payoutValue ?? fallbackBps,
-    totalDays: params.totalDays,
-  })
-}
-
-export function hasLecturerOverlapInTx(
-  tx: DbOrTx,
-  lecturerId: string,
-  candidateSessions: SessionDateRange[],
-  excludeCourseId?: string,
-): { overlap: boolean; conflictingCourseCode?: string; conflictingTitle?: string } {
-  const assignedCourses = tx
-    .select({ id: courses.id, courseCode: courses.courseCode, title: courses.title })
-    .from(courses)
-    .where(and(eq(courses.lecturerId, lecturerId), eq(courses.status, 'assigned')))
-    .all()
-    .filter((c) => c.id !== excludeCourseId)
-  if (assignedCourses.length === 0) return { overlap: false }
-
-  const courseById = new Map(assignedCourses.map((c) => [c.id, c]))
-  const existingSessions = tx
-    .select()
-    .from(courseSessions)
-    .where(
-      inArray(
-        courseSessions.courseId,
-        assignedCourses.map((c) => c.id),
-      ),
-    )
-    .all()
-
-  for (const existing of existingSessions) {
-    for (const candidate of candidateSessions) {
-      if (sessionsOverlap(existing, candidate)) {
-        const conflict = courseById.get(existing.courseId)
-        return {
-          overlap: true,
-          conflictingCourseCode: conflict?.courseCode,
-          conflictingTitle: conflict?.title,
-        }
-      }
-    }
-  }
-  return { overlap: false }
-}
-
-export function isLecturerBlockedInTx(tx: DbOrTx, companyId: string, lecturerId: string): boolean {
-  return Boolean(
-    tx
-      .select({ id: companyLecturerBlocks.id })
-      .from(companyLecturerBlocks)
-      .where(
-        and(
-          eq(companyLecturerBlocks.companyId, companyId),
-          eq(companyLecturerBlocks.lecturerId, lecturerId),
-        ),
-      )
-      .get(),
-  )
 }
 
 function replaceSessionsInTx(
@@ -869,6 +757,10 @@ export function updateCourse(
             lecturerChanged || (input.sessions && nextStatus === 'assigned')
               ? null
               : existing.reminderSentAt,
+          startNotificationSentAt:
+            lecturerChanged || (input.sessions && nextStatus === 'assigned')
+              ? null
+              : existing.startNotificationSentAt,
           updatedAt: nowIso,
         })
         .where(eq(courses.id, courseId))
@@ -888,6 +780,7 @@ export function updateCourse(
         nowIso,
       })
 
+      let notified = false
       if (existing.status === 'draft' && updated.status === 'published' && !updated.lecturerId) {
         enqueueEmailsInTx(
           tx,
@@ -898,6 +791,7 @@ export function updateCourse(
           nowIso,
         )
         notifyAvailableLecturersInTx(tx, updated, company, schedule.sortedSessions, nowIso)
+        notified = true
       }
 
       if (
@@ -943,6 +837,11 @@ export function updateCourse(
             })
           }
         }
+        notified = true
+      }
+
+      if (!notified && existing.status !== 'draft') {
+        notifyCourseChangeInTx(tx, updated, company.contactEmail, actor.name, nowIso)
       }
       return loadCourseDtoInTx(tx, actor, courseId)
     },

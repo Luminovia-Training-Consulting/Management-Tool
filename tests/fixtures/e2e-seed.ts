@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { count } from 'drizzle-orm'
+import { insertAuditLogInTx } from '../../server/dao/audit.dao'
 import {
   ensureDefaultAdminUser,
   ensureDefaultWikiArticles,
@@ -9,7 +10,6 @@ import { syncDatabaseSchema } from '../../server/dao/schema-sync.dao'
 import { getDb } from '../../server/db/client'
 import type { AppDatabase } from '../../server/db/client'
 import {
-  auditLogs,
   companies,
   courses,
   courseSessions,
@@ -657,29 +657,21 @@ export function seedInitialDatabase(
       ensureDefaultWikiArticlesInTx(tx, nowIso)
 
       // 10. Initial Audit Logs
-      tx.insert(auditLogs)
-        .values([
-          {
-            id: randomUUID(),
-            actorUserId: adminId,
-            actorEmail: 'admin@luminovia.de',
-            actorRole: 'admin',
-            action: 'system.seeded',
-            entityType: 'system',
-            entityId: 'bootstrap',
-            summary:
-              'Initialized Luminovia Portal 2027 demo dataset (3 companies, 5 users, 7 courses)',
-            detailsJson: JSON.stringify({
-              companies: 3,
-              users: 5,
-              templates: 2,
-              courses: 7,
-              wikiArticles: 4,
-            }),
-            createdAt: nowIso,
-          },
-        ])
-        .run()
+      insertAuditLogInTx(tx, {
+        actor: { id: adminId, email: 'admin@luminovia.de', role: 'admin' },
+        action: 'system.seeded',
+        entityType: 'system',
+        entityId: 'bootstrap',
+        summary: 'Initialized Luminovia Portal 2027 demo dataset (3 companies, 5 users, 7 courses)',
+        details: {
+          companies: 3,
+          users: 5,
+          templates: 2,
+          courses: 7,
+          wikiArticles: 9,
+        },
+        nowIso,
+      })
 
       return { seeded: true }
     },

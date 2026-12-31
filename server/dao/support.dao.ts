@@ -738,6 +738,7 @@ export function deleteTicket(
         .all()
       tx.delete(supportTickets).where(eq(supportTickets.id, ticketId)).run()
 
+      const nowIso = nowUtcIso()
       insertAuditLogInTx(tx, {
         actor,
         action: 'ticket.deleted',
@@ -745,8 +746,23 @@ export function deleteTicket(
         entityId: ticketId,
         summary: `Deleted support ticket ${existing.ticketCode}: ${existing.subject}`,
         details: { ticketCode: existing.ticketCode, deletedMessages: deletedMessages.length },
-        nowIso: nowUtcIso(),
+        nowIso,
       })
+      const author = tx
+        .select({ email: users.email })
+        .from(users)
+        .where(eq(users.id, existing.authorUserId))
+        .get()
+      if (author) {
+        enqueueEmailInTx(tx, {
+          to: author.email,
+          subject: `[Luminovia] Support-Ticket gelöscht: ${existing.ticketCode}`,
+          text: `Ihr Support-Ticket "${existing.subject}" (${existing.ticketCode}) wurde durch das Management geschlossen und entfernt.`,
+          nowIso,
+          category: 'support',
+          link: '/support',
+        })
+      }
 
       return { deleted: true as const, id: ticketId }
     },

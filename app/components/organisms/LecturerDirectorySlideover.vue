@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatBytes as formatSize } from '#shared/utils/format'
 import {
   euroToCentsSchema,
   type LuminoviaTone,
@@ -7,7 +8,7 @@ import {
 } from '#shared/schemas/common'
 import { formatPayoutRule } from '#shared/utils/money'
 import type { LecturerRatingItem } from '~/components/organisms/LecturerRatingsSection.vue'
-import { formatApiError } from '~/utils/error'
+import { extractApiErrorCode, formatApiError } from '~/utils/error'
 
 export interface DirectoryCompanyOption {
   id: string
@@ -400,7 +401,44 @@ async function setCompanyBlock(companyId: string, blocked: boolean) {
     await fetchDetail()
     emit('updated')
   } catch (err) {
-    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
+    if (extractApiErrorCode(err) === 'BLOCK_DEADLINE_PASSED' && detail.value) {
+      const lecturerId = detail.value.id
+      const reason =
+        ui.blockReason.trim() ||
+        tr(
+          'Sperrantrag wegen kurzfristigem Kursstart (< 7 Tage).',
+          'Block request within 7 days of start.',
+        )
+      toast.add({
+        color: 'warning',
+        title: formatApiError(err, locale.value),
+        actions: [
+          {
+            label: tr('Änderungsantrag senden', 'Send change request'),
+            onClick: async () => {
+              try {
+                await $fetch('/api/change-requests', {
+                  method: 'POST',
+                  body: { lecturerId, requestType: 'block_lecturer', reason },
+                })
+                ui.blockReason = ''
+                toast.add({
+                  color: 'success',
+                  title: tr(
+                    'Änderungsantrag an das Management gesendet.',
+                    'Change request sent to management.',
+                  ),
+                })
+              } catch (reqErr) {
+                toast.add({ color: 'error', title: formatApiError(reqErr, locale.value) })
+              }
+            },
+          },
+        ],
+      })
+    } else {
+      toast.add({ color: 'error', title: formatApiError(err, locale.value) })
+    }
   } finally {
     ui.savingBlock = false
   }
@@ -410,12 +448,7 @@ function openFilePreview(file: LecturerFile) {
   ui.previewFile = file
   ui.previewOpen = true
 }
-const formatSize = (b: number) =>
-  b < 1024
-    ? `${b} B`
-    : b < 1048576
-      ? `${(b / 1024).toFixed(1)} KB`
-      : `${(b / 1048576).toFixed(1)} MB`
+
 async function onRatingsUpdated() {
   await fetchDetail()
   emit('updated')

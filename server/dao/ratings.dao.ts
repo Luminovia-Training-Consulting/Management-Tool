@@ -240,6 +240,7 @@ export function updateRating(
         .get()
       if (!updated) throw new DaoError(500, 'RATING_UPDATE_FAILED', 'Failed to update rating')
 
+      const nowIso = nowUtcIso()
       insertAuditLogInTx(tx, {
         actor,
         action: 'rating.updated',
@@ -251,8 +252,23 @@ export function updateRating(
           previousStars: existing.stars,
           stars: updated.stars,
         },
-        nowIso: nowUtcIso(),
+        nowIso,
       })
+      const lec = tx
+        .select({ email: users.email })
+        .from(users)
+        .where(eq(users.id, updated.lecturerId))
+        .get()
+      if (lec) {
+        enqueueEmailInTx(tx, {
+          to: lec.email,
+          subject: `[Luminovia] Bewertung aktualisiert (${updated.stars}/5 Sterne)`,
+          text: `Eine Bewertung in Ihrem Dozentenprofil wurde auf ${updated.stars}/5 Sterne aktualisiert.`,
+          nowIso,
+          category: 'rating',
+          link: '/profile',
+        })
+      }
       return loadRatingDtoInTx(tx, updated)
     },
     { behavior: 'immediate' },
@@ -274,6 +290,7 @@ export function deleteRating(
       if (actor.role === 'company' && existing.companyId !== actor.companyId) {
         throw new DaoError(403, 'FORBIDDEN', 'You can only delete your own company ratings')
       }
+      const nowIso = nowUtcIso()
       tx.delete(ratings).where(eq(ratings.id, ratingId)).run()
       insertAuditLogInTx(tx, {
         actor,
@@ -282,7 +299,23 @@ export function deleteRating(
         entityId: ratingId,
         summary: `Deleted rating ${ratingId}`,
         details: { lecturerId: existing.lecturerId },
+        nowIso,
       })
+      const lec = tx
+        .select({ email: users.email })
+        .from(users)
+        .where(eq(users.id, existing.lecturerId))
+        .get()
+      if (lec) {
+        enqueueEmailInTx(tx, {
+          to: lec.email,
+          subject: '[Luminovia] Bewertung entfernt',
+          text: 'Eine Bewertung wurde aus Ihrem Dozentenprofil entfernt.',
+          nowIso,
+          category: 'rating',
+          link: '/profile',
+        })
+      }
       return { deleted: true as const, id: ratingId }
     },
     { behavior: 'immediate' },

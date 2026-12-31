@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { desc, eq } from 'drizzle-orm'
+import { and, desc, eq, isNull } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
-import { companies, courseTemplates } from '../db/schema'
+import { companies, courseTemplates, files } from '../db/schema'
 import type { CompanyRow, CourseTemplateRow } from '../db/schema'
 import type {
   CourseSessionInput,
@@ -12,7 +12,13 @@ import type {
 import { isManagementRole } from '../../shared/schemas/common'
 import type { AccessType, CoursePayoutMode, LuminoviaTone } from '../../shared/schemas/common'
 import { nowUtcIso } from '../../shared/utils/dates'
-import { DaoError, insertAuditLogInTx, safeJsonParse } from './audit.dao'
+import {
+  DaoError,
+  enqueueEmailsInTx,
+  getActiveManagementEmailsInTx,
+  insertAuditLogInTx,
+  safeJsonParse,
+} from './audit.dao'
 import type { DbOrTx, SessionActor } from './audit.dao'
 import { createCourseInTx } from './courses.dao'
 import type { CourseDto } from './courses.dao'
@@ -196,6 +202,15 @@ export function createTemplateInTx(
     details: { companyId },
     nowIso,
   })
+  enqueueEmailsInTx(
+    tx,
+    [...getActiveManagementEmailsInTx(tx), company.contactEmail],
+    `[Luminovia] Kursvorlage angelegt: ${created.title}`,
+    `Die Kursvorlage "${created.title}" wurde für ${company.name} angelegt.`,
+    undefined,
+    nowIso,
+    { category: 'course', link: '/courses' },
+  )
 
   return mapTemplateDto(actor, created, company)
 }
@@ -307,6 +322,15 @@ export function updateTemplate(
         details: { fields: Object.keys(input) },
         nowIso,
       })
+      enqueueEmailsInTx(
+        tx,
+        [...getActiveManagementEmailsInTx(tx), company.contactEmail],
+        `[Luminovia] Kursvorlage aktualisiert: ${updated.title}`,
+        `Die Kursvorlage "${updated.title}" (${company.name}) wurde aktualisiert.`,
+        undefined,
+        nowIso,
+        { category: 'course', link: '/courses' },
+      )
 
       return mapTemplateDto(actor, updated, company)
     },
@@ -318,7 +342,7 @@ export function deleteTemplate(
   actor: SessionActor,
   templateId: string,
   db: AppDatabase = getDb().db,
-): { deleted: true; id: string } {
+): { deleted: true; id: string; storedFileNames?: string[] } {
   if (actor.role === 'lecturer') {
     throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot delete course templates')
   }
@@ -337,6 +361,20 @@ export function deleteTemplate(
         throw new DaoError(403, 'FORBIDDEN', 'You can only delete your own company templates')
       }
 
+      const exclusiveMats = tx
+        .select({ id: files.id, storedName: files.storedName })
+        .from(files)
+        .where(and(eq(files.templateId, templateId), isNull(files.courseId)))
+        .all()
+      const storedFileNames = exclusiveMats.map((m) => m.storedName)
+      if (exclusiveMats.length > 0) {
+        tx.delete(files)
+          .where(and(eq(files.templateId, templateId), isNull(files.courseId)))
+          .run()
+      }
+
+      const company = tx.select().from(companies).where(eq(companies.id, existing.companyId)).get()
+      const nowIso = nowUtcIso()
       tx.delete(courseTemplates).where(eq(courseTemplates.id, templateId)).run()
       insertAuditLogInTx(tx, {
         actor,
@@ -344,9 +382,24 @@ export function deleteTemplate(
         entityType: 'course_template',
         entityId: templateId,
         summary: `Deleted course template "${existing.title}"`,
+        details: { deletedMaterials: storedFileNames.length },
+        nowIso,
       })
+      enqueueEmailsInTx(
+        tx,
+        [...getActiveManagementEmailsInTx(tx), ...(company ? [company.contactEmail] : [])],
+        `[Luminovia] Kursvorlage gelöscht: ${existing.title}`,
+        `Die Kursvorlage "${existing.title}" wurde gelöscht.`,
+        undefined,
+        nowIso,
+        { category: 'course', link: '/courses' },
+      )
 
-      return { deleted: true as const, id: templateId }
+      return {
+        deleted: true as const,
+        id: templateId,
+        ...(storedFileNames.length > 0 ? { storedFileNames } : {}),
+      }
     },
     { behavior: 'immediate' },
   )

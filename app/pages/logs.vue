@@ -34,7 +34,7 @@ interface JobCounts {
 }
 
 const { locale, t } = useLocale()
-const { isAdmin } = useAuthSession()
+const { isAdmin, isManagement } = useAuthSession()
 const toast = useToast()
 
 const activeTab = ref<'audit' | 'jobs'>('audit')
@@ -74,7 +74,7 @@ function auditEntityIcon(entityType: string): string {
 }
 
 async function loadLogs() {
-  if (!isAdmin.value) {
+  if (!isManagement.value) {
     loading.value = false
     return
   }
@@ -166,7 +166,7 @@ async function deleteJob(job: JobRow) {
       :subtitle="t('logs.subtitle')"
       tone="pink"
     >
-      <template v-if="isAdmin" #actions>
+      <template v-if="isManagement" #actions>
         <UButton
           to="/api/export/logs"
           external
@@ -189,12 +189,14 @@ async function deleteJob(job: JobRow) {
     </PageHeroBanner>
 
     <UAlert
-      v-if="!isAdmin"
+      v-if="!isManagement"
       color="error"
       variant="subtle"
       icon="i-lucide-shield-alert"
       class="rounded-2xl"
-      :title="locale === 'en' ? 'Admin access required' : 'Nur für Management (Admin) sichtbar'"
+      :title="
+        locale === 'en' ? 'Management access required' : 'Nur für Admin & Management sichtbar'
+      "
     />
 
     <template v-else>
@@ -229,33 +231,41 @@ async function deleteJob(job: JobRow) {
         />
       </div>
 
-      <div
-        class="inline-flex flex-wrap items-center gap-1 rounded-full border border-[var(--lum-hairline)] bg-[var(--lum-surface)] p-1.5 shadow-xs"
-      >
-        <button
-          type="button"
-          class="cursor-pointer rounded-full px-4 py-2 text-xs font-semibold transition-all"
-          :class="
-            activeTab === 'audit'
-              ? 'bg-[var(--lum-accent)] text-[var(--lum-primary)] shadow-xs'
-              : 'text-[var(--lum-muted)] hover:bg-[var(--lum-surface-muted)] hover:text-[var(--lum-fg)]'
-          "
-          @click="activeTab = 'audit'"
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div
+          class="inline-flex flex-wrap items-center gap-1 rounded-full border border-[var(--lum-hairline)] bg-[var(--lum-surface)] p-1.5 shadow-xs"
         >
-          {{ t('logs.tabAudit') }} ({{ auditLogs.length }})
-        </button>
-        <button
-          type="button"
-          class="cursor-pointer rounded-full px-4 py-2 text-xs font-semibold transition-all"
-          :class="
-            activeTab === 'jobs'
-              ? 'bg-[var(--lum-accent)] text-[var(--lum-primary)] shadow-xs'
-              : 'text-[var(--lum-muted)] hover:bg-[var(--lum-surface-muted)] hover:text-[var(--lum-fg)]'
-          "
-          @click="activeTab = 'jobs'"
+          <button
+            type="button"
+            class="cursor-pointer rounded-full px-4 py-2 text-xs font-semibold transition-all"
+            :class="
+              activeTab === 'audit'
+                ? 'bg-[var(--lum-accent)] text-[var(--lum-primary)] shadow-xs'
+                : 'text-[var(--lum-muted)] hover:bg-[var(--lum-surface-muted)] hover:text-[var(--lum-fg)]'
+            "
+            @click="activeTab = 'audit'"
+          >
+            {{ t('logs.tabAudit') }} ({{ auditLogs.length }})
+          </button>
+          <button
+            type="button"
+            class="cursor-pointer rounded-full px-4 py-2 text-xs font-semibold transition-all"
+            :class="
+              activeTab === 'jobs'
+                ? 'bg-[var(--lum-accent)] text-[var(--lum-primary)] shadow-xs'
+                : 'text-[var(--lum-muted)] hover:bg-[var(--lum-surface-muted)] hover:text-[var(--lum-fg)]'
+            "
+            @click="activeTab = 'jobs'"
+          >
+            {{ t('logs.tabJobs') }} ({{ counts.total }})
+          </button>
+        </div>
+        <span
+          class="inline-flex items-center gap-1.5 rounded-full border border-[var(--lum-hairline)] bg-[var(--lum-surface)]/75 px-3 py-1 font-mono text-[11px] font-semibold text-[var(--lum-muted)]"
         >
-          {{ t('logs.tabJobs') }} ({{ counts.total }})
-        </button>
+          <UIcon name="i-lucide-file-json-2" class="size-3.5 text-[var(--lum-primary)]" />
+          /data/logs/audit.jsonl
+        </span>
       </div>
 
       <!-- Audit Log Activity Tile Grid -->

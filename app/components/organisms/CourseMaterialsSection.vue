@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatBytes } from '#shared/utils/format'
 import type { PreviewableFile } from '~/components/molecules/FilePreviewModal.vue'
 import { formatApiError } from '~/utils/error'
 
@@ -10,6 +11,7 @@ interface CourseMaterialFile {
   courseId: string | null
   courseCode: string | null
   courseTitle: string | null
+  templateId?: string | null
   category: string
   label: string
   originalName: string
@@ -20,7 +22,8 @@ interface CourseMaterialFile {
 }
 
 const props = defineProps<{
-  courseId: string
+  courseId?: string | null
+  templateId?: string | null
   active: boolean
   canUpload: boolean
 }>()
@@ -41,15 +44,16 @@ const materialInputRef = ref<HTMLInputElement | null>(null)
 const uploadingMaterial = ref(false)
 
 async function loadCourseMaterials() {
-  if (!props.courseId || !props.active) {
+  if ((!props.courseId && !props.templateId) || !props.active) {
     courseMaterials.value = []
     return
   }
   loadingMaterials.value = true
   try {
-    const res = await $fetch<CourseMaterialFile[]>('/api/files', {
-      query: { category: 'material', sameCourseForId: props.courseId },
-    })
+    const query = props.courseId
+      ? { category: 'material', sameCourseForId: props.courseId }
+      : { category: 'material', templateId: props.templateId }
+    const res = await $fetch<CourseMaterialFile[]>('/api/files', { query })
     courseMaterials.value = Array.isArray(res) ? res : []
   } catch {
     courseMaterials.value = []
@@ -59,16 +63,13 @@ async function loadCourseMaterials() {
 }
 
 watch(
-  () => [props.active, props.courseId],
+  () => [props.active, props.courseId, props.templateId],
   () => {
     materialLabel.value = ''
     materialFileObj.value = null
     if (materialInputRef.value) materialInputRef.value.value = ''
-    if (props.active && props.courseId) {
-      loadCourseMaterials()
-    } else {
-      courseMaterials.value = []
-    }
+    if (props.active && (props.courseId || props.templateId)) loadCourseMaterials()
+    else courseMaterials.value = []
   },
   { immediate: true },
 )
@@ -79,13 +80,14 @@ function onMaterialFileChange(event: Event) {
 }
 
 async function uploadCourseMaterial() {
-  if (!props.courseId || !materialFileObj.value) return
+  if ((!props.courseId && !props.templateId) || !materialFileObj.value) return
   uploadingMaterial.value = true
   try {
     const fd = new FormData()
     fd.append('file', materialFileObj.value)
     fd.append('category', 'material')
-    fd.append('courseId', props.courseId)
+    if (props.courseId) fd.append('courseId', props.courseId)
+    else if (props.templateId) fd.append('templateId', props.templateId)
     if (materialLabel.value.trim()) fd.append('label', materialLabel.value.trim())
     await $fetch('/api/files/upload', { method: 'POST', body: fd })
     materialLabel.value = ''
@@ -108,12 +110,6 @@ async function deleteCourseMaterial(fileId: string) {
   } catch (err) {
     toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   }
-}
-
-function formatMaterialSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 </script>
 
@@ -186,7 +182,16 @@ function formatMaterialSize(bytes: number): string {
                 {{ file.label || file.originalName }}
               </span>
               <UBadge
-                v-if="file.courseId && file.courseId !== courseId"
+                v-if="props.courseId && file.templateId && !file.courseId"
+                color="neutral"
+                variant="subtle"
+                size="xs"
+                class="rounded-full"
+              >
+                {{ locale === 'en' ? 'From template' : 'Aus Vorlage' }}
+              </UBadge>
+              <UBadge
+                v-else-if="props.courseId && file.courseId && file.courseId !== props.courseId"
                 color="info"
                 variant="subtle"
                 size="xs"
@@ -196,7 +201,7 @@ function formatMaterialSize(bytes: number): string {
               </UBadge>
             </div>
             <div class="font-mono-num text-[11px] text-[var(--lum-muted)]">
-              {{ file.ownerName }} · {{ formatMaterialSize(file.sizeBytes) }}
+              {{ file.ownerName }} · {{ formatBytes(file.sizeBytes) }}
             </div>
           </div>
         </div>

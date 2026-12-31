@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatBytes as formatSize } from '#shared/utils/format'
 import type { FileCategory, LuminoviaTone } from '#shared/schemas/common'
 
 export interface DirectoryFileRow {
@@ -28,12 +29,6 @@ const emit = defineEmits<{
 }>()
 
 const { locale, t } = useLocale()
-
-function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-}
 
 function fileCategoryTone(category: FileCategory): LuminoviaTone {
   switch (category) {

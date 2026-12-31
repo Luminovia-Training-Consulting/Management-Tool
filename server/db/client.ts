@@ -4,6 +4,7 @@ import { dirname } from 'node:path'
 import { drizzle } from 'drizzle-orm/bun-sqlite'
 import type { BunSQLiteDatabase } from 'drizzle-orm/bun-sqlite'
 import * as schema from './schema'
+import { aliasAuditStore, registerAuditStore } from '../utils/audit-file'
 
 export type AppDatabase = BunSQLiteDatabase<typeof schema>
 
@@ -46,6 +47,50 @@ export function createDbClient(dbPath: string): DbClient {
   `)
 
   const db = drizzle(sqlite, { schema })
+  const auditStore = registerAuditStore(db, dbPath)
+  const origTransaction = db.transaction.bind(db)
+  db.transaction = ((
+    fn: Parameters<typeof origTransaction>[0],
+    config?: Parameters<typeof origTransaction>[1],
+  ) => {
+    auditStore.beginTx()
+    try {
+      const result = origTransaction((tx) => {
+        aliasAuditStore(tx, db)
+        return fn(tx)
+      }, config)
+      auditStore.commitTx()
+      return result
+    } catch (error) {
+      auditStore.rollbackTx()
+      throw error
+    }
+  }) as typeof db.transaction
+
+  const sanitizeSyncStatement = (stmt: string): string => {
+    const indexFixed = stmt.replace(
+      /^(\s*CREATE\s+(?:UNIQUE\s+)?INDEX)\s+(?!IF\s+NOT\s+EXISTS\b)/i,
+      '$1 IF NOT EXISTS ',
+    )
+    const rebuildMatch = indexFixed.match(
+      /^(\s*INSERT\s+INTO\s+[`"](__new_[^`"]+)[`"]\s*)\(([^)]+)\)\s*SELECT\s+(.+?)\s+FROM\s+[`"]([^`"]+)[`"]\s*;?\s*$/is,
+    )
+    if (!rebuildMatch) return indexFixed
+    const [, prefix, , rawTargetCols, , sourceTable] = rebuildMatch
+    if (!prefix || !rawTargetCols || !sourceTable) return indexFixed
+    const escapedSource = sourceTable.replaceAll('"', '""')
+    const infoRows = sqlite.query(`PRAGMA table_info("${escapedSource}")`).all() as Array<{
+      name: string
+    }>
+    if (infoRows.length === 0) return indexFixed
+    const existingCols = new Set(infoRows.map((r) => r.name))
+    const targetCols = rawTargetCols
+      .split(',')
+      .map((c) => c.trim().replace(/^[`"]|[`"]$/g, ''))
+      .filter((col) => existingCols.has(col))
+    const colsSql = targetCols.map((c) => `"${c.replaceAll('"', '""')}"`).join(', ')
+    return `${prefix}(${colsSql}) SELECT ${colsSql} FROM \`${sourceTable}\`;`
+  }
 
   schemaSyncAdapters.set(db, {
     listUserTableNames: () => {
@@ -72,8 +117,19 @@ export function createDbClient(dbPath: string): DbClient {
       return obsolete
     },
     applyStatements: (statements) => {
-      for (const stmt of statements) {
-        sqlite.exec(stmt)
+      const seenIndexStatements = new Set<string>()
+      try {
+        for (const raw of statements) {
+          const stmt = sanitizeSyncStatement(raw)
+          if (/^\s*CREATE\s+(?:UNIQUE\s+)?INDEX\b/i.test(stmt)) {
+            const key = stmt.trim().replace(/\s+/g, ' ')
+            if (seenIndexStatements.has(key)) continue
+            seenIndexStatements.add(key)
+          }
+          sqlite.exec(stmt)
+        }
+      } finally {
+        sqlite.exec('PRAGMA foreign_keys = ON;')
       }
     },
     compactDatabase: () => {

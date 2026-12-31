@@ -1,14 +1,13 @@
 import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { getFileRecordById } from '../../dao/files.dao'
 import {
-  assertPathInsideDir,
   getSafeFilesDir,
   handleApiError,
   requireActor,
   requireRouteParam,
   safeFilename,
 } from '../../utils/api'
+import { resolveSafeStoredFilePath } from '../../utils/file-storage'
 
 export default defineEventHandler(async (event) => {
   try {
@@ -16,7 +15,12 @@ export default defineEventHandler(async (event) => {
     const id = requireRouteParam(event, 'id')
     const record = getFileRecordById(actor, id)
     const filesDir = getSafeFilesDir()
-    const fullPath = assertPathInsideDir(filesDir, join(filesDir, record.storedName))
+    let fullPath: string
+    try {
+      fullPath = resolveSafeStoredFilePath(filesDir, record.storedName)
+    } catch {
+      throw createError({ statusCode: 403, statusMessage: 'Invalid file path' })
+    }
 
     if (!existsSync(fullPath)) {
       throw createError({

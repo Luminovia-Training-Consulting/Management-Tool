@@ -17,16 +17,17 @@ flowchart LR
   end
 
   subgraph Server["Nitro Server (Bun Preset · Port 3000)"]
-    API["server/api/* (96 Endpunkte inkl. /api/health)\nZod Validation · RBAC · Session · /api/openapi.json"]
+    API["server/api/* (100 Endpunkte inkl. /api/health)\nZod Validation · RBAC · Session · /api/openapi.json"]
     Auth["nuxt-auth-utils v0.6\n(NUXT_APP_SECRET + sessionVersion)"]
     Scheduler["30s Scheduler & Cron Task\njobs:flush (* * * * *)"]
     DAO["server/dao/*.dao.ts\nStrict Boundary · 4-Role Stripping\nSynchronous IMMEDIATE Tx"]
-    Migrate["server/plugins/01.bootstrap.ts\nDeclarative Drizzle Schema Sync (19 Tabellen)"]
+    Migrate["server/plugins/01.bootstrap.ts\nDeclarative Drizzle Schema Sync (18 Tabellen)"]
   end
 
   subgraph Volume["Persistent Volume (/data)"]
     DB[("SQLite WAL\n/data/luminovia.db\n(Drizzle ORM · 0 Raw SQL)")]
-    Files[("Private File Store\n/data/files\n(CVs · Zertifikate · PDFs)")]
+    Files[("Structured File Store\n/data/files/lecturers/&lt;id&gt;/\n(CVs · Zertifikate · PDFs)")]
+    Logs[("File Logs\n/data/logs/audit.jsonl\n/data/logs/change-requests.json")]
   end
 
   SMTP["SMTP Relay\n(nodemailer Outbox)"]
@@ -40,13 +41,14 @@ flowchart LR
   Scheduler --> DAO
   Scheduler -->|"email:send (max 5 attempts)"| SMTP
   DAO --> DB
+  DAO --> Logs
 ```
 
 ---
 
-## Datenmodell (ER-Diagramm — 19 Tabellen)
+## Datenmodell (ER-Diagramm — 18 Tabellen)
 
-Alle 19 Tabellen und Relationen (`relations(...)`) sind in [`server/db/schema.ts`](../server/db/schema.ts) mit **Drizzle ORM** definiert und werden beim Start deklarativ über `syncDatabaseSchema` (`pushSQLiteSchema`) synchronisiert — ganz ohne `.sql`-Migrationsdateien oder Raw SQL.
+Alle 18 Tabellen und Relationen (`relations(...)`) sind in [`server/db/schema.ts`](../server/db/schema.ts) mit **Drizzle ORM** definiert und werden beim Start deklarativ über `syncDatabaseSchema` (`pushSQLiteSchema`) synchronisiert — ganz ohne `.sql`-Migrationsdateien oder Raw SQL. Audit-Logs liegen außerhalb von SQLite in `/data/logs/audit.jsonl` und offene Firmen-Änderungsanträge in `/data/logs/change-requests.json`.
 
 ```mermaid
 erDiagram
@@ -182,6 +184,7 @@ erDiagram
     text id PK
     text owner_user_id FK
     text course_id FK
+    text template_id FK
     text category "cv | qualification | invoice | material | avatar"
     text stored_name UK
     text mime_type
@@ -232,17 +235,6 @@ erDiagram
     text tone
     text title_de
     text title_en
-  }
-
-  AUDIT_LOGS {
-    text id PK
-    text actor_user_id
-    text actor_email
-    text actor_role
-    text action
-    text entity_type
-    text entity_id
-    text created_at "UTC ISO-8601"
   }
 
   JOBS {
@@ -319,13 +311,13 @@ Benutzer-HTTP-Mutationen senden niemals direkt per SMTP. Stattdessen wird innerh
 
 - **Caddy 2 (`Caddyfile`) & Nitro:** Terminiert HTTPS/TLS für `SITE_DOMAIN`, aktiviert `zstd`/`gzip` (sowie Nitro `compressPublicAssets` für `gzip`/`brotli`), setzt Security-Header (`X-Content-Type-Options: nosniff` inkl. `/api/**`-RouteRules, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Strict-Transport-Security`, `Permissions-Policy`) sowie `immutable`-Caching für `/_nuxt/*`.
 - **App-Container (`Dockerfile` + `.dockerignore`):** Multi-Stage-Build mit `oven/bun:1-slim`, läuft als **Non-Root-Benutzer `bun`** und führt `bun .output/server/index.mjs` auf Port `3000` aus. `.dockerignore` schließt `data`, `.git`, `.env*`, `tests` und `docs` aus. Healthcheck prüft `GET /api/health`.
-- **Persistenz:** `./data:/data` hält sowohl `/data/luminovia.db` (+ WAL/SHM) als auch `/data/files`.
+- **Persistenz:** `./data:/data` hält `/data/luminovia.db` (+ WAL/SHM), `/data/logs/audit.jsonl`, `/data/logs/change-requests.json` und `/data/files/lecturers/<id>/<kategorie>/`.
 - **Backups:** VM-Backups und Snapshots erfolgen direkt über **Hostinger** (kein separates Backup-Skript im Repository).
 - **CMS-CLI:** [`scripts/cms.ts`](../scripts/cms.ts) (`bun run cms`) steuert Health, Stats, Benutzer/Einladungen, Kurse, SMTP, Import/Export und Dataset-Reset im lokalen DAO-Modus oder remote via `--url` (`--json` für Automationen).
 
-### 6. OpenAPI-Spezifikation & API-Übersicht (96 Endpunkte)
+### 6. OpenAPI-Spezifikation & API-Übersicht (100 Endpunkte)
 
-- **Umfang:** `server/api/` stellt insgesamt **96 HTTP-Endpunkte** bereit (inkl. `GET /api/health`, `GET /api/openapi.json`, `GET /api/settings/defaults`, `/api/labels*` und `/api/calendar/events*`).
+- **Umfang:** `server/api/` stellt insgesamt **100 HTTP-Endpunkte** bereit (inkl. `GET /api/health`, `GET /api/openapi.json`, `GET /api/settings/defaults`, `/api/labels*`, `/api/calendar/events*` und `/api/change-requests*`).
 - **Maschinenlesbare OpenAPI-Spezifikation:** `GET /api/openapi.json` wird dynamisch als OpenAPI `3.1.0` aus [`server/utils/openapi.ts`](../server/utils/openapi.ts) und [`server/utils/openapi-schemas.ts`](../server/utils/openapi-schemas.ts) ausgeliefert (Schemas, Routen, `sessionCookie`-Security-Scheme und Tag-Gruppen).
 - **Universeller Roundtrip-Import (`luminovia.v1`):** `POST /api/import/entity` erlaubt den direkten JSON-Envelope-Import (`luminovia.v1`) für `courses`, `templates`, `companies`, `lecturers`, `invoices`, `ratings`, `tickets`, `wiki`, `logs` und `bundle`; `POST /api/import/parse` verarbeitet Einzel-JSON, Multi-JSON-ZIP sowie verschachtelte ZIP-in-ZIP-Archive.
 - **Vollständige Referenz:** Alle Routen, Rollenregeln, Payloads und `DaoError`-Codes sind in [api.md](./api.md) dokumentiert.

@@ -1,0 +1,244 @@
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+
+export interface AuditLogRecord {
+  id: string
+  actorUserId: string | null
+  actorEmail: string
+  actorRole: string
+  action: string
+  entityType: string
+  entityId: string
+  summary: string
+  detailsJson: string
+  createdAt: string
+}
+
+type StagedAuditOp =
+  | { type: 'append'; entry: AuditLogRecord }
+  | { type: 'clear' }
+  | { type: 'upsert'; entries: AuditLogRecord[] }
+
+export interface AuditFileStore {
+  readonly filePath: string | null
+  beginTx: () => void
+  commitTx: () => void
+  rollbackTx: () => void
+  recordEntry: (entry: AuditLogRecord) => void
+  clear: () => void
+  readEntries: (limit?: number) => AuditLogRecord[]
+  upsertEntries: (entries: AuditLogRecord[]) => number
+}
+
+const storesByKey = new WeakMap<object, AuditFileStore>()
+const dbPathByKey = new WeakMap<object, string>()
+let defaultDbKey: object | null = null
+
+export function resolveAuditLogFilePath(dbPath: string): string | null {
+  if (process.env.AUDIT_LOG_PATH) return resolve(process.env.AUDIT_LOG_PATH)
+  if (dbPath === ':memory:') return null
+  return resolve(join(dirname(dbPath), 'logs', 'audit.jsonl'))
+}
+
+function writeJsonlAtomic(filePath: string, entries: AuditLogRecord[]): void {
+  mkdirSync(dirname(filePath), { recursive: true })
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`
+  const payload = entries.length > 0 ? `${entries.map((e) => JSON.stringify(e)).join('\n')}\n` : ''
+  writeFileSync(tmpPath, payload, 'utf8')
+  renameSync(tmpPath, filePath)
+}
+
+function readJsonlFile(filePath: string): AuditLogRecord[] {
+  if (!existsSync(filePath)) return []
+  const raw = readFileSync(filePath, 'utf8')
+  if (!raw.trim()) return []
+  const out: AuditLogRecord[] = []
+  for (const line of raw.split('\n')) {
+    const trimmed = line.trim()
+    if (!trimmed) continue
+    try {
+      const parsed = JSON.parse(trimmed) as AuditLogRecord
+      if (parsed && typeof parsed.id === 'string' && typeof parsed.createdAt === 'string') {
+        out.push(parsed)
+      }
+    } catch {
+      // Skip malformed line so audit view stays resilient
+    }
+  }
+  return out
+}
+
+function mergeById(
+  base: AuditLogRecord[],
+  incoming: AuditLogRecord[],
+): {
+  merged: AuditLogRecord[]
+  added: number
+} {
+  const byId = new Map<string, AuditLogRecord>()
+  for (const existing of base) byId.set(existing.id, existing)
+  let added = 0
+  for (const entry of incoming) {
+    if (byId.has(entry.id)) continue
+    byId.set(entry.id, entry)
+    added += 1
+  }
+  const merged = Array.from(byId.values()).sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+  return { merged, added }
+}
+
+function createStore(filePath: string | null): AuditFileStore {
+  let memoryEntries: AuditLogRecord[] = []
+  let txDepth = 0
+  let stagedOps: StagedAuditOp[] = []
+
+  const applyOps = (ops: StagedAuditOp[]) => {
+    if (ops.length === 0) return
+    if (filePath === null) {
+      for (const op of ops) {
+        if (op.type === 'clear') {
+          memoryEntries = []
+        } else if (op.type === 'append') {
+          memoryEntries.push(op.entry)
+        } else {
+          memoryEntries = mergeById(memoryEntries, op.entries).merged
+        }
+      }
+      return
+    }
+    const hasClear = ops.some((op) => op.type === 'clear')
+    const hasUpsert = ops.some((op) => op.type === 'upsert')
+    if (!hasClear && !hasUpsert) {
+      const lines = ops
+        .filter((op): op is { type: 'append'; entry: AuditLogRecord } => op.type === 'append')
+        .map((op) => `${JSON.stringify(op.entry)}\n`)
+        .join('')
+      if (!lines) return
+      mkdirSync(dirname(filePath), { recursive: true })
+      appendFileSync(filePath, lines, 'utf8')
+      return
+    }
+    let current = hasClear ? [] : readJsonlFile(filePath)
+    const startIdx = hasClear ? ops.findLastIndex((op) => op.type === 'clear') + 1 : 0
+    for (let i = startIdx; i < ops.length; i += 1) {
+      const op = ops[i]!
+      if (op.type === 'append') current.push(op.entry)
+      else if (op.type === 'upsert') current = mergeById(current, op.entries).merged
+    }
+    writeJsonlAtomic(filePath, current)
+  }
+
+  return {
+    filePath,
+    beginTx: () => {
+      if (txDepth === 0) stagedOps = []
+      txDepth += 1
+    },
+    commitTx: () => {
+      if (txDepth <= 0) return
+      txDepth -= 1
+      if (txDepth === 0) {
+        const ops = stagedOps
+        stagedOps = []
+        applyOps(ops)
+      }
+    },
+    rollbackTx: () => {
+      if (txDepth <= 0) return
+      txDepth -= 1
+      if (txDepth === 0) stagedOps = []
+    },
+    recordEntry: (entry) => {
+      if (txDepth > 0) {
+        stagedOps.push({ type: 'append', entry })
+        return
+      }
+      applyOps([{ type: 'append', entry }])
+    },
+    clear: () => {
+      if (txDepth > 0) {
+        stagedOps = [{ type: 'clear' }]
+        return
+      }
+      applyOps([{ type: 'clear' }])
+    },
+    readEntries: (limit) => {
+      const all = filePath === null ? [...memoryEntries] : readJsonlFile(filePath)
+      all.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      if (limit === undefined) return all
+      const bounded = Math.max(1, Math.min(10_000, Math.floor(limit)))
+      return all.slice(0, bounded)
+    },
+    upsertEntries: (entries) => {
+      if (entries.length === 0) return 0
+      const base = filePath === null ? [...memoryEntries] : readJsonlFile(filePath)
+      if (txDepth > 0) {
+        const stagedIds = new Set<string>()
+        const startIdx = stagedOps.findLastIndex((op) => op.type === 'clear')
+        const effectiveBase = startIdx >= 0 ? [] : base
+        if (startIdx >= 0) {
+          for (let i = startIdx + 1; i < stagedOps.length; i += 1) {
+            const op = stagedOps[i]!
+            if (op.type === 'append') stagedIds.add(op.entry.id)
+            else if (op.type === 'upsert') for (const e of op.entries) stagedIds.add(e.id)
+          }
+        }
+        const existingIds = new Set([...effectiveBase.map((e) => e.id), ...stagedIds])
+        const fresh = entries.filter((e) => {
+          if (existingIds.has(e.id)) return false
+          existingIds.add(e.id)
+          return true
+        })
+        if (fresh.length > 0) stagedOps.push({ type: 'upsert', entries: fresh })
+        return fresh.length
+      }
+      const { merged, added } = mergeById(base, entries)
+      if (added === 0) return 0
+      if (filePath === null) memoryEntries = merged
+      else writeJsonlAtomic(filePath, merged)
+      return added
+    },
+  }
+}
+
+export function registerAuditStore(dbKey: object, dbPath: string): AuditFileStore {
+  const store = createStore(resolveAuditLogFilePath(dbPath))
+  storesByKey.set(dbKey, store)
+  dbPathByKey.set(dbKey, dbPath)
+  defaultDbKey = dbKey
+  return store
+}
+
+export function aliasAuditStore(aliasKey: object, targetKey: object): void {
+  const store = storesByKey.get(targetKey)
+  if (store) storesByKey.set(aliasKey, store)
+  const dbPath = dbPathByKey.get(targetKey)
+  if (dbPath !== undefined) dbPathByKey.set(aliasKey, dbPath)
+}
+
+export function getAuditStore(dbOrTxKey: object): AuditFileStore {
+  const direct = storesByKey.get(dbOrTxKey)
+  if (direct) return direct
+  if (defaultDbKey) {
+    const fallback = storesByKey.get(defaultDbKey)
+    if (fallback) return fallback
+  }
+  return createStore(resolveAuditLogFilePath(':memory:'))
+}
+
+export function getRegisteredDbPath(dbOrTxKey: object): string {
+  const direct = dbPathByKey.get(dbOrTxKey)
+  if (direct !== undefined) return direct
+  if (defaultDbKey) {
+    const fallback = dbPathByKey.get(defaultDbKey)
+    if (fallback !== undefined) return fallback
+  }
+  return ':memory:'
+}

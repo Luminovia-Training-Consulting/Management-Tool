@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { and, asc, count, desc, eq, isNotNull, lte, or } from 'drizzle-orm'
+import { and, asc, count, desc, eq, isNotNull, lt, lte, or } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
-import { jobs } from '../db/schema'
+import { jobs, notifications } from '../db/schema'
 import type { JobRow } from '../db/schema'
 import { nowUtcIso } from '../../shared/utils/dates'
 import {
@@ -272,6 +272,34 @@ export function deleteJobByAdmin(
         nowIso,
       })
       return { deleted: true as const, id: jobId }
+    },
+    { behavior: 'immediate' },
+  )
+}
+
+export function pruneOldJobsAndNotifications(
+  db: AppDatabase = getDb().db,
+  nowIso = nowUtcIso(),
+): { prunedJobs: number; prunedNotifications: number } {
+  const nowMs = new Date(nowIso).getTime()
+  const jobsCutoffIso = new Date(nowMs - 14 * 86_400_000).toISOString()
+  const notificationsCutoffIso = new Date(nowMs - 30 * 86_400_000).toISOString()
+
+  return db.transaction(
+    (tx) => {
+      const prunedJobs = tx
+        .delete(jobs)
+        .where(and(eq(jobs.status, 'completed'), lt(jobs.updatedAt, jobsCutoffIso)))
+        .returning({ id: jobs.id })
+        .all().length
+      const prunedNotifications = tx
+        .delete(notifications)
+        .where(
+          and(eq(notifications.isRead, true), lt(notifications.createdAt, notificationsCutoffIso)),
+        )
+        .returning({ id: notifications.id })
+        .all().length
+      return { prunedJobs, prunedNotifications }
     },
     { behavior: 'immediate' },
   )

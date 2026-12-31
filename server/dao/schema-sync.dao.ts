@@ -26,22 +26,35 @@ export async function syncDatabaseSchema(
 
   const droppedTables = adapter ? adapter.dropObsoleteTables(ACTIVE_TABLE_NAMES) : []
 
-  const plan = await pushSQLiteSchema(
-    schema as Record<string, unknown>,
-    dbInstance as unknown as Parameters<typeof pushSQLiteSchema>[1],
-  )
+  let totalApplied = 0
+  const maxPasses = existingTables.length > 0 ? 3 : 1
 
-  if (
-    existingTables.length === 0 &&
-    droppedTables.length === 0 &&
-    plan.statementsToExecute.length > 0
-  ) {
-    cachedFreshStatements = [...plan.statementsToExecute]
+  for (let pass = 0; pass < maxPasses; pass++) {
+    const plan = await pushSQLiteSchema(
+      schema as Record<string, unknown>,
+      dbInstance as unknown as Parameters<typeof pushSQLiteSchema>[1],
+    )
+
+    if (
+      pass === 0 &&
+      existingTables.length === 0 &&
+      droppedTables.length === 0 &&
+      plan.statementsToExecute.length > 0
+    ) {
+      cachedFreshStatements = [...plan.statementsToExecute]
+    }
+
+    if (plan.statementsToExecute.length === 0) {
+      break
+    }
+
+    if (adapter) {
+      adapter.applyStatements(plan.statementsToExecute)
+    } else {
+      await plan.apply()
+    }
+    totalApplied += plan.statementsToExecute.length
   }
 
-  if (plan.statementsToExecute.length > 0) {
-    await plan.apply()
-  }
-
-  return { appliedStatements: plan.statementsToExecute.length, droppedTables }
+  return { appliedStatements: totalApplied, droppedTables }
 }

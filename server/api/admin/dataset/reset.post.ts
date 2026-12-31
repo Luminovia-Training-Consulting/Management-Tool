@@ -1,14 +1,12 @@
-import { existsSync, unlinkSync } from 'node:fs'
-import { join } from 'node:path'
 import { resetDatasetSchema } from '../../../../shared/schemas/settings'
 import { resetPlatformDataset } from '../../../dao/settings.dao'
 import {
-  assertPathInsideDir,
   getSafeFilesDir,
   handleApiError,
   parseWithSchema,
   requireAdminActor,
 } from '../../../utils/api'
+import { clearFilesDirectory, removeStoredFiles } from '../../../utils/file-storage'
 import { clearAllInviteTokens } from '../../../utils/invite-tokens'
 
 export default defineEventHandler(async (event) => {
@@ -20,14 +18,8 @@ export default defineEventHandler(async (event) => {
     clearAllInviteTokens()
 
     const filesDir = getSafeFilesDir()
-    for (const storedName of res.deletedFiles) {
-      try {
-        const fullPath = assertPathInsideDir(filesDir, join(filesDir, storedName))
-        if (existsSync(fullPath)) unlinkSync(fullPath)
-      } catch {
-        // Ignore individual disk cleanup errors after committed DB reset.
-      }
-    }
+    removeStoredFiles(filesDir, res.deletedFiles)
+    clearFilesDirectory(filesDir)
 
     return { reset: true, deletedFiles: res.deletedFiles.length }
   } catch (error) {

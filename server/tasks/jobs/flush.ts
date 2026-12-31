@@ -1,11 +1,16 @@
 import { existsSync } from 'node:fs'
-import { join, resolve, sep } from 'node:path'
 import { eq } from 'drizzle-orm'
 import { enqueueDueCourseReminders } from '../../dao/courses.dao'
-import { claimDueJobs, markJobCompleted, markJobFailed } from '../../dao/jobs.dao'
+import {
+  claimDueJobs,
+  markJobCompleted,
+  markJobFailed,
+  pruneOldJobsAndNotifications,
+} from '../../dao/jobs.dao'
 import { getEffectiveSmtpConfig } from '../../dao/settings.dao'
 import { getDb } from '../../db/client'
 import { files } from '../../db/schema'
+import { resolveFilesDir, resolveSafeStoredFilePath } from '../../utils/file-storage'
 import { createSmtpTransport } from '../../utils/mailer'
 
 interface EmailAttachmentRef {
@@ -24,18 +29,13 @@ interface EmailJobPayload {
 const LOCK_DURATION_MS = 60_000
 const BASE_RETRY_MS = 30_000
 
-function resolveFilesDir(): string {
-  if (process.env.FILES_DIR) return resolve(process.env.FILES_DIR)
-  if (process.env.DATA_DIR) return resolve(join(process.env.DATA_DIR, 'files'))
-  return resolve('./.data/files')
-}
-
 function resolveSafeAttachmentPath(filesDir: string, storedName: string): string | null {
-  const base = resolve(filesDir)
-  const target = resolve(join(base, storedName))
-  const prefix = base.endsWith(sep) ? base : `${base}${sep}`
-  if (target === base || !target.startsWith(prefix)) return null
-  return existsSync(target) ? target : null
+  try {
+    const target = resolveSafeStoredFilePath(filesDir, storedName)
+    return existsSync(target) ? target : null
+  } catch {
+    return null
+  }
 }
 
 function resolveEmailAttachments(
@@ -77,15 +77,17 @@ function resolveEmailAttachments(
 export default defineTask({
   meta: {
     name: 'jobs:flush',
-    description: 'Enqueue due course reminders and flush due outbox email jobs from SQLite',
+    description:
+      'Enqueue due course reminders, prune old completed rows, and flush due outbox email jobs',
   },
   async run() {
     const { db } = getDb()
     const now = new Date()
     const nowIso = now.toISOString()
 
-    // Enqueue 7-day lecturer reminders before claiming due jobs.
+    // Enqueue 7-day lecturer reminders and keep SQLite lean.
     const reminders = enqueueDueCourseReminders(nowIso, db)
+    pruneOldJobsAndNotifications(db, nowIso)
 
     const lockUntilIso = new Date(now.getTime() + LOCK_DURATION_MS).toISOString()
     // Claim batch synchronously inside an IMMEDIATE transaction.

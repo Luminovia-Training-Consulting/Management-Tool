@@ -24,7 +24,12 @@ import type {
 } from '../../shared/schemas/auth'
 import { isManagementRole } from '../../shared/schemas/common'
 import type { LuminoviaTone } from '../../shared/schemas/common'
-import { nowUtcIso } from '../../shared/utils/dates'
+import {
+  COMPANY_DELETE_MIN_DAYS_BEFORE,
+  daysBetweenBerlinDates,
+  formatBerlinDate,
+  nowUtcIso,
+} from '../../shared/utils/dates'
 import {
   DaoError,
   enqueueEmailsInTx,
@@ -251,6 +256,15 @@ export function createCompany(
           details: { code: inserted.code },
           nowIso,
         })
+        enqueueEmailsInTx(
+          tx,
+          [...getActiveManagementEmailsInTx(tx), inserted.contactEmail],
+          `[Luminovia] Unternehmen angelegt: ${inserted.name} (${inserted.code})`,
+          `Das Unternehmen "${inserted.name}" (${inserted.code}) wurde im Luminovia-Portal angelegt.`,
+          undefined,
+          nowIso,
+          { category: 'system', link: '/directory' },
+        )
 
         return mapCompanyDto(actor, inserted, 0, [])
       },
@@ -345,6 +359,15 @@ export function updateCompany(
           details: { fields: Object.keys(input) },
           nowIso,
         })
+        enqueueEmailsInTx(
+          tx,
+          [...getActiveManagementEmailsInTx(tx), updated.contactEmail],
+          `[Luminovia] Unternehmen aktualisiert: ${updated.name} (${updated.code})`,
+          `Die Unternehmensdaten für "${updated.name}" (${updated.code}) wurden von ${actor.name} aktualisiert.`,
+          undefined,
+          nowIso,
+          { category: 'system', link: '/directory' },
+        )
 
         const courseCount =
           tx.select({ count: count() }).from(courses).where(eq(courses.companyId, companyId)).get()
@@ -419,6 +442,15 @@ export function updateCompanyStatus(
         details: { isActive, revokedUsers },
         nowIso,
       })
+      enqueueEmailsInTx(
+        tx,
+        [...getActiveManagementEmailsInTx(tx), updated.contactEmail],
+        `[Luminovia] Unternehmensstatus geändert: ${updated.name} (${isActive ? 'aktiv' : 'gesperrt'})`,
+        `Das Unternehmen "${updated.name}" (${updated.code}) wurde ${isActive ? 'freigeschaltet' : 'gesperrt'}.`,
+        undefined,
+        nowIso,
+        { category: 'system', link: '/directory' },
+      )
 
       const courseCount =
         tx.select({ count: count() }).from(courses).where(eq(courses.companyId, companyId)).get()
@@ -535,6 +567,7 @@ export function deleteCompanyCascading(
 
       tx.delete(companies).where(eq(companies.id, companyId)).run()
 
+      const nowIso = nowUtcIso()
       insertAuditLogInTx(tx, {
         actor,
         action: 'company.deleted',
@@ -546,7 +579,17 @@ export function deleteCompanyCascading(
           deletedCourses: companyCourseIds.length,
           deletedFiles: fileIds.length,
         },
+        nowIso,
       })
+      enqueueEmailsInTx(
+        tx,
+        [...getActiveManagementEmailsInTx(tx), company.contactEmail],
+        `[Luminovia] Unternehmen gelöscht: ${company.name} (${company.code})`,
+        `Das Unternehmen "${company.name}" (${company.code}) wurde von ${actor.name} vollständig gelöscht.`,
+        undefined,
+        nowIso,
+        { category: 'system', link: '/directory' },
+      )
 
       return { deletedCompanyId: companyId, storedFileNames }
     },
@@ -585,6 +628,33 @@ export function blockLecturerForCompany(
         .get()
       if (!lecturer) {
         throw new DaoError(404, 'LECTURER_NOT_FOUND', 'Lecturer not found')
+      }
+
+      if (actor.role === 'company') {
+        const todayBerlin = formatBerlinDate()
+        const activeCourses = tx
+          .select({ firstStartDate: courses.firstStartDate, lastEndDate: courses.lastEndDate })
+          .from(courses)
+          .where(
+            and(
+              eq(courses.companyId, companyId),
+              eq(courses.lecturerId, input.lecturerId),
+              eq(courses.status, 'assigned'),
+            ),
+          )
+          .all()
+        const hasSoonCourse = activeCourses.some(
+          (c) =>
+            c.lastEndDate >= todayBerlin &&
+            daysBetweenBerlinDates(todayBerlin, c.firstStartDate) < COMPANY_DELETE_MIN_DAYS_BEFORE,
+        )
+        if (hasSoonCourse) {
+          throw new DaoError(
+            409,
+            'BLOCK_DEADLINE_PASSED',
+            'Dieser Dozent unterrichtet einen Kurs Ihres Unternehmens mit Start in weniger als 7 Tagen. Bitte stellen Sie einen Änderungsantrag an das Management.',
+          )
+        }
       }
 
       const existing = tx
@@ -699,6 +769,17 @@ export function unblockLecturerForCompany(
         .get()
 
       if (deleted) {
+        const nowIso = nowUtcIso()
+        const comp = tx
+          .select({ name: companies.name, contactEmail: companies.contactEmail })
+          .from(companies)
+          .where(eq(companies.id, companyId))
+          .get()
+        const lec = tx
+          .select({ name: users.name, email: users.email })
+          .from(users)
+          .where(eq(users.id, lecturerId))
+          .get()
         insertAuditLogInTx(tx, {
           actor,
           action: 'company.lecturer_unblocked',
@@ -706,7 +787,21 @@ export function unblockLecturerForCompany(
           entityId: deleted.id,
           summary: `Unblocked lecturer ${lecturerId} for company ${companyId}`,
           details: { companyId, lecturerId },
+          nowIso,
         })
+        enqueueEmailsInTx(
+          tx,
+          [
+            ...getActiveManagementEmailsInTx(tx),
+            ...(comp ? [comp.contactEmail] : []),
+            ...(lec ? [lec.email] : []),
+          ],
+          `[Luminovia] Sperre aufgehoben: ${lec?.name ?? lecturerId}`,
+          `Die Sperre für Dozent ${lec?.name ?? lecturerId} bei ${comp?.name ?? companyId} wurde aufgehoben.`,
+          undefined,
+          nowIso,
+          { category: 'course', link: '/directory' },
+        )
       }
 
       return { unblocked: Boolean(deleted) }

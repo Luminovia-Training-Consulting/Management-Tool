@@ -181,6 +181,7 @@ export const courses = sqliteTable(
     totalDays: integer('total_days').notNull().default(1),
     termsConfirmedAt: text('terms_confirmed_at'),
     reminderSentAt: text('reminder_sent_at'),
+    startNotificationSentAt: text('start_notification_sent_at'),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },
@@ -217,6 +218,7 @@ export const files = sqliteTable(
       .references(() => users.id, { onDelete: 'cascade' }),
     companyId: text('company_id').references(() => companies.id, { onDelete: 'set null' }),
     courseId: text('course_id').references(() => courses.id, { onDelete: 'set null' }),
+    templateId: text('template_id').references(() => courseTemplates.id, { onDelete: 'set null' }),
     category: text('category', {
       enum: ['cv', 'qualification', 'invoice', 'material', 'avatar'],
     }).notNull(),
@@ -230,6 +232,7 @@ export const files = sqliteTable(
   (table) => [
     index('files_owner_cat_idx').on(table.ownerUserId, table.category),
     index('files_course_idx').on(table.courseId),
+    index('files_template_idx').on(table.templateId),
   ],
 )
 
@@ -344,23 +347,6 @@ export const wikiArticles = sqliteTable('wiki_articles', {
   sortOrder: integer('sort_order').notNull().default(0),
   updatedAt: text('updated_at').notNull(),
 })
-
-export const auditLogs = sqliteTable(
-  'audit_logs',
-  {
-    id: text('id').primaryKey(),
-    actorUserId: text('actor_user_id'),
-    actorEmail: text('actor_email').notNull(),
-    actorRole: text('actor_role').notNull(),
-    action: text('action').notNull(),
-    entityType: text('entity_type').notNull(),
-    entityId: text('entity_id').notNull(),
-    summary: text('summary').notNull(),
-    detailsJson: text('details_json').notNull().default('{}'),
-    createdAt: text('created_at').notNull(),
-  },
-  (table) => [index('audit_logs_created_idx').on(table.createdAt)],
-)
 
 export const jobs = sqliteTable(
   'jobs',
@@ -518,6 +504,7 @@ export const courseTemplatesRelations = relations(courseTemplates, ({ one, many 
     relationName: 'templateCreator',
   }),
   courses: many(courses),
+  files: many(files),
 }))
 
 export const coursesRelations = relations(courses, ({ one, many }) => ({
@@ -559,6 +546,10 @@ export const filesRelations = relations(files, ({ one, many }) => ({
   course: one(courses, {
     fields: [files.courseId],
     references: [courses.id],
+  }),
+  template: one(courseTemplates, {
+    fields: [files.templateId],
+    references: [courseTemplates.id],
   }),
   invoices: many(invoices),
 }))
@@ -670,7 +661,6 @@ export type RatingRow = typeof ratings.$inferSelect
 export type SupportTicketRow = typeof supportTickets.$inferSelect
 export type SupportMessageRow = typeof supportMessages.$inferSelect
 export type WikiArticleRow = typeof wikiArticles.$inferSelect
-export type AuditLogRow = typeof auditLogs.$inferSelect
 export type JobRow = typeof jobs.$inferSelect
 export type NewJobRow = typeof jobs.$inferInsert
 export type SystemSettingRow = typeof systemSettings.$inferSelect

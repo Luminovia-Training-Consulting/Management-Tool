@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import { and, desc, eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
-import { auditLogs, companies, jobs, notifications, users } from '../db/schema'
-import type { AuditLogRow, JobRow } from '../db/schema'
+import { companies, jobs, notifications, users } from '../db/schema'
+import type { JobRow } from '../db/schema'
+import { getAuditStore } from '../utils/audit-file'
+import type { AuditLogRecord } from '../utils/audit-file'
 import { isManagementRole } from '../../shared/schemas/common'
 import type { UserRole } from '../../shared/schemas/common'
 import type { NotificationCategory } from '../../shared/schemas/notifications'
@@ -109,28 +111,25 @@ export function isSqliteUniqueError(error: unknown): boolean {
   )
 }
 
-export function insertAuditLogInTx(tx: DbOrTx, input: AuditLogInput): AuditLogRow {
-  const row = tx
-    .insert(auditLogs)
-    .values({
-      id: randomUUID(),
-      actorUserId: input.actor.id,
-      actorEmail: input.actor.email,
-      actorRole: input.actor.role,
-      action: input.action,
-      entityType: input.entityType,
-      entityId: input.entityId,
-      summary: input.summary,
-      detailsJson: JSON.stringify(input.details ?? {}),
-      createdAt: input.nowIso ?? nowUtcIso(),
-    })
-    .returning()
-    .get()
-
-  if (!row) {
-    throw new DaoError(500, 'AUDIT_INSERT_FAILED', 'Failed to persist audit log entry')
+export function insertAuditLogInTx(tx: DbOrTx, input: AuditLogInput): AuditLogRecord {
+  const row: AuditLogRecord = {
+    id: randomUUID(),
+    actorUserId: input.actor.id,
+    actorEmail: input.actor.email,
+    actorRole: input.actor.role,
+    action: input.action,
+    entityType: input.entityType,
+    entityId: input.entityId,
+    summary: input.summary,
+    detailsJson: JSON.stringify(input.details ?? {}),
+    createdAt: input.nowIso ?? nowUtcIso(),
   }
+  getAuditStore(tx).recordEntry(row)
   return row
+}
+
+export function clearAuditLogsInTx(tx: DbOrTx): void {
+  getAuditStore(tx).clear()
 }
 
 function inferNotificationMeta(
@@ -339,6 +338,13 @@ export function getActiveManagementEmailsInTx(tx: DbOrTx): string[] {
     .map((row) => row.email)
 }
 
+export function importAuditLogRecords(
+  records: AuditLogRecord[],
+  dbOrTx: DbOrTx = getDb().db,
+): number {
+  return getAuditStore(dbOrTx).upsertEntries(records)
+}
+
 export function listAuditLogs(
   actor: SessionActor,
   limit = 100,
@@ -346,12 +352,7 @@ export function listAuditLogs(
 ): AuditLogDto[] {
   requireManagement(actor)
   const boundedLimit = Math.max(1, Math.min(1000, Math.floor(limit)))
-  const rows = db
-    .select()
-    .from(auditLogs)
-    .orderBy(desc(auditLogs.createdAt))
-    .limit(boundedLimit)
-    .all()
+  const rows = getAuditStore(db).readEntries(boundedLimit)
 
   const avatarMap = new Map(
     db

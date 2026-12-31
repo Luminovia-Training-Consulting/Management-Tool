@@ -2,13 +2,26 @@ import { randomUUID } from 'node:crypto'
 import { and, desc, eq, inArray } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
-import { companies, companyLecturerBlocks, courses, files, invoices, users } from '../db/schema'
+import {
+  companies,
+  companyLecturerBlocks,
+  courses,
+  courseTemplates,
+  files,
+  invoices,
+  users,
+} from '../db/schema'
 import type { FileRow } from '../db/schema'
 import { isManagementRole } from '../../shared/schemas/common'
 import type { FileCategory } from '../../shared/schemas/common'
 import type { UpdateFileMetadataInput } from '../../shared/schemas/files'
 import { nowUtcIso } from '../../shared/utils/dates'
-import { DaoError, insertAuditLogInTx } from './audit.dao'
+import {
+  DaoError,
+  enqueueEmailsInTx,
+  getActiveManagementEmailsInTx,
+  insertAuditLogInTx,
+} from './audit.dao'
 import type { SessionActor } from './audit.dao'
 
 export interface FileDto {
@@ -21,6 +34,8 @@ export interface FileDto {
   courseId: string | null
   courseCode: string | null
   courseTitle: string | null
+  templateId: string | null
+  templateTitle: string | null
   category: FileCategory
   label: string
   originalName: string
@@ -36,6 +51,7 @@ export interface CreateFileRecordInput {
   ownerUserId?: string
   companyId?: string | null
   courseId?: string | null
+  templateId?: string | null
   category: FileCategory
   label?: string
   originalName: string
@@ -52,7 +68,14 @@ export interface FileFilters {
   category?: FileCategory
   ownerUserId?: string
   courseId?: string
+  templateId?: string
   sameCourseForId?: string
+}
+
+export interface UploadStorageTarget {
+  ownerUserId: string
+  isLecturerOwner: boolean
+  companyId: string | null
 }
 
 interface CourseRef {
@@ -63,6 +86,12 @@ interface CourseRef {
   templateId: string | null
   lecturerId: string | null
   status: string
+}
+
+interface TemplateRef {
+  id: string
+  title: string
+  companyId: string
 }
 
 export function areCoursesEquivalent(
@@ -89,6 +118,7 @@ function canActorViewFile(
   ownerRole: string | undefined,
   ownerIsLecturer: boolean | undefined,
   fileCourse: CourseRef | undefined,
+  fileTemplate: TemplateRef | undefined,
   lecturerContext?: { blockedCompanyIds: Set<string>; takenCourses: CourseRef[] },
 ): boolean {
   if (isManagementRole(actor.role)) return true
@@ -96,9 +126,15 @@ function canActorViewFile(
 
   if (actor.role === 'lecturer') {
     if (row.ownerUserId === actor.id) return true
-    if (row.category === 'material' && row.courseId && fileCourse && lecturerContext) {
-      if (lecturerContext.blockedCompanyIds.has(fileCourse.companyId)) return false
-      return lecturerContext.takenCourses.some((mine) => areCoursesEquivalent(mine, fileCourse))
+    if (row.category === 'material' && lecturerContext) {
+      if (row.courseId && fileCourse) {
+        if (lecturerContext.blockedCompanyIds.has(fileCourse.companyId)) return false
+        return lecturerContext.takenCourses.some((mine) => areCoursesEquivalent(mine, fileCourse))
+      }
+      if (row.templateId && fileTemplate) {
+        if (lecturerContext.blockedCompanyIds.has(fileTemplate.companyId)) return false
+        return lecturerContext.takenCourses.some((mine) => mine.templateId === row.templateId)
+      }
     }
     return false
   }
@@ -110,9 +146,8 @@ function canActorViewFile(
   }
   if (row.category === 'material') {
     if (!actor.companyId) return false
-    if (row.courseId) {
-      return fileCourse?.companyId === actor.companyId
-    }
+    if (row.courseId) return fileCourse?.companyId === actor.companyId
+    if (row.templateId) return fileTemplate?.companyId === actor.companyId
     return row.companyId === actor.companyId
   }
   return false
@@ -125,6 +160,7 @@ function mapFileDto(
   ownerAvatarFileId: string | null,
   companyName: string | null,
   course: CourseRef | undefined,
+  template: TemplateRef | undefined,
 ): FileDto {
   return {
     id: row.id,
@@ -136,6 +172,8 @@ function mapFileDto(
     courseId: row.courseId,
     courseCode: course?.courseCode ?? null,
     courseTitle: course?.title ?? null,
+    templateId: row.templateId,
+    templateTitle: template?.title ?? null,
     category: row.category,
     label: row.label,
     originalName: row.originalName,
@@ -145,6 +183,99 @@ function mapFileDto(
     canDelete: canActorDeleteFile(actor, row),
     createdAt: row.createdAt,
   }
+}
+
+export function resolveUploadStorageTarget(
+  actor: SessionActor,
+  input: {
+    category: FileCategory
+    ownerUserId?: string
+    companyId?: string | null
+    courseId?: string | null
+    templateId?: string | null
+  },
+  db: AppDatabase = getDb().db,
+): UploadStorageTarget {
+  const isMgmt = isManagementRole(actor.role)
+  const ownerUserId = isMgmt && input.ownerUserId ? input.ownerUserId : actor.id
+  const owner = db
+    .select({
+      id: users.id,
+      role: users.role,
+      isLecturer: users.isLecturer,
+      companyId: users.companyId,
+    })
+    .from(users)
+    .where(eq(users.id, ownerUserId))
+    .get()
+  if (!owner) throw new DaoError(404, 'USER_NOT_FOUND', 'File owner does not exist')
+
+  let companyId: string | null =
+    actor.role === 'company' ? actor.companyId : (input.companyId ?? owner.companyId ?? null)
+  if (input.courseId && input.category !== 'avatar') {
+    const course = db
+      .select({ companyId: courses.companyId })
+      .from(courses)
+      .where(eq(courses.id, input.courseId))
+      .get()
+    if (course) companyId = course.companyId
+  } else if (input.templateId && input.category !== 'avatar') {
+    const tpl = db
+      .select({ companyId: courseTemplates.companyId })
+      .from(courseTemplates)
+      .where(eq(courseTemplates.id, input.templateId))
+      .get()
+    if (tpl) companyId = tpl.companyId
+  }
+  return {
+    ownerUserId: owner.id,
+    isLecturerOwner: owner.role === 'lecturer' || Boolean(owner.isLecturer),
+    companyId,
+  }
+}
+
+function notifyMaterialChangeInTx(
+  tx: Parameters<Parameters<AppDatabase['transaction']>[0]>[0],
+  actor: SessionActor,
+  action: 'uploaded' | 'deleted',
+  fileName: string,
+  course: CourseRef | undefined,
+  companyId: string | null,
+  nowIso: string,
+): void {
+  if (!course && !companyId) return
+  const recipients: string[] = []
+  if (actor.role === 'lecturer') {
+    recipients.push(...getActiveManagementEmailsInTx(tx))
+    if (companyId) {
+      const comp = tx
+        .select({ contactEmail: companies.contactEmail })
+        .from(companies)
+        .where(eq(companies.id, companyId))
+        .get()
+      if (comp) recipients.push(comp.contactEmail)
+    }
+  } else if (course?.lecturerId) {
+    const lec = tx
+      .select({ email: users.email, isActive: users.isActive })
+      .from(users)
+      .where(eq(users.id, course.lecturerId))
+      .get()
+    if (lec?.isActive) recipients.push(lec.email)
+  }
+  if (recipients.length === 0) return
+  const verb = action === 'uploaded' ? 'hinterlegt' : 'entfernt'
+  const subjectPrefix = action === 'uploaded' ? 'Neue Kursunterlage' : 'Kursunterlage entfernt'
+  const scopeLabel = course ? `${course.title} (${course.courseCode})` : 'Kursvorlage'
+  enqueueEmailsInTx(
+    tx,
+    recipients,
+    `[Luminovia] ${subjectPrefix}: ${scopeLabel}`,
+    `Die Unterlage "${fileName}" wurde von ${actor.name} für ${scopeLabel} ${verb}.`,
+    undefined,
+    nowIso,
+    { category: 'course', link: '/materials' },
+  )
 }
 
 export function listFiles(
@@ -186,6 +317,17 @@ export function listFiles(
     .from(courses)
     .all()
   const courseMap = new Map(allCourses.map((c) => [c.id, c]))
+  const templateMap = new Map(
+    db
+      .select({
+        id: courseTemplates.id,
+        title: courseTemplates.title,
+        companyId: courseTemplates.companyId,
+      })
+      .from(courseTemplates)
+      .all()
+      .map((t) => [t.id, t]),
+  )
 
   const lecturerContext =
     actor.role === 'lecturer'
@@ -208,17 +350,34 @@ export function listFiles(
   const referenceCourse = filters?.sameCourseForId
     ? courseMap.get(filters.sameCourseForId)
     : undefined
+  const filteredCourse = filters?.courseId ? courseMap.get(filters.courseId) : undefined
 
   return allRows
     .filter((row) => {
       if (filters?.category && row.category !== filters.category) return false
       if (filters?.ownerUserId && row.ownerUserId !== filters.ownerUserId) return false
-      if (filters?.courseId && row.courseId !== filters.courseId) return false
+      if (filters?.templateId && row.templateId !== filters.templateId) return false
+      if (filters?.courseId) {
+        const directMatch = row.courseId === filters.courseId
+        const inheritedTemplateMatch =
+          Boolean(filteredCourse?.templateId) &&
+          row.category === 'material' &&
+          !row.courseId &&
+          row.templateId === filteredCourse?.templateId
+        if (!directMatch && !inheritedTemplateMatch) return false
+      }
       const fileCourse = row.courseId ? courseMap.get(row.courseId) : undefined
+      const fileTemplate = row.templateId ? templateMap.get(row.templateId) : undefined
       if (filters?.sameCourseForId) {
-        if (!referenceCourse || !fileCourse || !areCoursesEquivalent(referenceCourse, fileCourse)) {
-          return false
-        }
+        const directEquiv =
+          Boolean(referenceCourse && fileCourse) &&
+          areCoursesEquivalent(referenceCourse!, fileCourse!)
+        const tplEquiv =
+          Boolean(referenceCourse?.templateId) &&
+          row.category === 'material' &&
+          !row.courseId &&
+          row.templateId === referenceCourse?.templateId
+        if (!directEquiv && !tplEquiv) return false
       }
       const owner = userMap.get(row.ownerUserId)
       return canActorViewFile(
@@ -227,12 +386,14 @@ export function listFiles(
         owner?.role,
         owner?.isLecturer,
         fileCourse,
+        fileTemplate,
         lecturerContext,
       )
     })
     .map((row) => {
       const course = row.courseId ? courseMap.get(row.courseId) : undefined
-      const companyId = course?.companyId ?? row.companyId
+      const template = row.templateId ? templateMap.get(row.templateId) : undefined
+      const companyId = course?.companyId ?? template?.companyId ?? row.companyId
       const owner = userMap.get(row.ownerUserId)
       return mapFileDto(
         actor,
@@ -241,6 +402,7 @@ export function listFiles(
         owner?.avatarFileId ?? null,
         companyId ? (companyMap.get(companyId) ?? null) : null,
         course,
+        template,
       )
     })
 }
@@ -251,9 +413,7 @@ export function getFileRecordById(
   db: AppDatabase = getDb().db,
 ): FileDto {
   const row = db.select().from(files).where(eq(files.id, fileId)).get()
-  if (!row) {
-    throw new DaoError(404, 'FILE_NOT_FOUND', 'File not found')
-  }
+  if (!row) throw new DaoError(404, 'FILE_NOT_FOUND', 'File not found')
   const owner = db
     .select({
       id: users.id,
@@ -278,6 +438,17 @@ export function getFileRecordById(
         })
         .from(courses)
         .where(eq(courses.id, row.courseId))
+        .get()
+    : undefined
+  const fileTemplate = row.templateId
+    ? db
+        .select({
+          id: courseTemplates.id,
+          title: courseTemplates.title,
+          companyId: courseTemplates.companyId,
+        })
+        .from(courseTemplates)
+        .where(eq(courseTemplates.id, row.templateId))
         .get()
     : undefined
 
@@ -313,11 +484,21 @@ export function getFileRecordById(
         }
       : undefined
 
-  if (!canActorViewFile(actor, row, owner?.role, owner?.isLecturer, fileCourse, lecturerContext)) {
+  if (
+    !canActorViewFile(
+      actor,
+      row,
+      owner?.role,
+      owner?.isLecturer,
+      fileCourse,
+      fileTemplate,
+      lecturerContext,
+    )
+  ) {
     throw new DaoError(403, 'FORBIDDEN', 'You do not have permission to access this file')
   }
 
-  const resolvedCompanyId = fileCourse?.companyId ?? row.companyId
+  const resolvedCompanyId = fileCourse?.companyId ?? fileTemplate?.companyId ?? row.companyId
   const companyName = resolvedCompanyId
     ? (db
         .select({ name: companies.name })
@@ -333,6 +514,7 @@ export function getFileRecordById(
     owner?.avatarFileId ?? null,
     companyName,
     fileCourse,
+    fileTemplate,
   )
 }
 
@@ -365,15 +547,37 @@ export function createFileRecord(
         .from(users)
         .where(eq(users.id, ownerUserId))
         .get()
-      if (!owner) {
-        throw new DaoError(404, 'USER_NOT_FOUND', 'File owner does not exist')
-      }
+      if (!owner) throw new DaoError(404, 'USER_NOT_FOUND', 'File owner does not exist')
 
       const isAvatar = input.category === 'avatar'
       const targetCourseId = isAvatar ? null : (input.courseId ?? null)
+      const targetTemplateId = isAvatar ? null : (input.templateId ?? null)
       let resolvedCompanyId: string | null =
         actor.role === 'company' ? actor.companyId : (input.companyId ?? owner.companyId ?? null)
       let courseRef: CourseRef | undefined
+      let templateRef: TemplateRef | undefined
+
+      if (targetTemplateId) {
+        if (actor.role === 'lecturer') {
+          throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot attach files to course templates')
+        }
+        templateRef = tx
+          .select({
+            id: courseTemplates.id,
+            title: courseTemplates.title,
+            companyId: courseTemplates.companyId,
+          })
+          .from(courseTemplates)
+          .where(eq(courseTemplates.id, targetTemplateId))
+          .get()
+        if (!templateRef) {
+          throw new DaoError(404, 'TEMPLATE_NOT_FOUND', 'Linked course template does not exist')
+        }
+        if (actor.role === 'company' && templateRef.companyId !== actor.companyId) {
+          throw new DaoError(403, 'FORBIDDEN', 'Cannot attach file to another company template')
+        }
+        resolvedCompanyId = templateRef.companyId
+      }
 
       if (targetCourseId) {
         courseRef = tx
@@ -423,6 +627,7 @@ export function createFileRecord(
           ownerUserId,
           companyId: resolvedCompanyId,
           courseId: targetCourseId,
+          templateId: targetTemplateId,
           category: input.category,
           label: input.label?.trim() ?? '',
           originalName: input.originalName.trim(),
@@ -433,10 +638,7 @@ export function createFileRecord(
         })
         .returning()
         .get()
-
-      if (!row) {
-        throw new DaoError(500, 'FILE_INSERT_FAILED', 'Failed to store file metadata')
-      }
+      if (!row) throw new DaoError(500, 'FILE_INSERT_FAILED', 'Failed to store file metadata')
 
       if (isAvatar) {
         tx.update(users)
@@ -449,6 +651,16 @@ export function createFileRecord(
             .where(eq(companies.id, owner.companyId))
             .run()
         }
+      } else if (input.category === 'material' && courseRef) {
+        notifyMaterialChangeInTx(
+          tx,
+          actor,
+          'uploaded',
+          row.originalName,
+          courseRef,
+          resolvedCompanyId,
+          nowIso,
+        )
       }
 
       insertAuditLogInTx(tx, {
@@ -457,7 +669,12 @@ export function createFileRecord(
         entityType: 'file',
         entityId: id,
         summary: `Uploaded ${input.category} file "${row.originalName}"`,
-        details: { category: input.category, sizeBytes: row.sizeBytes, courseId: row.courseId },
+        details: {
+          category: input.category,
+          sizeBytes: row.sizeBytes,
+          courseId: row.courseId,
+          templateId: row.templateId,
+        },
         nowIso,
       })
 
@@ -477,6 +694,7 @@ export function createFileRecord(
           isAvatar ? id : (owner.avatarFileId ?? null),
           companyName,
           courseRef,
+          templateRef,
         ),
         ...(replacedStoredNames.length > 0 ? { replacedStoredNames } : {}),
       }
@@ -494,9 +712,7 @@ export function updateFileRecord(
   return db.transaction(
     (tx) => {
       const existing = tx.select().from(files).where(eq(files.id, fileId)).get()
-      if (!existing) {
-        throw new DaoError(404, 'FILE_NOT_FOUND', 'File not found')
-      }
+      if (!existing) throw new DaoError(404, 'FILE_NOT_FOUND', 'File not found')
       if (!canActorDeleteFile(actor, existing)) {
         throw new DaoError(403, 'FORBIDDEN', 'You can only update your own files')
       }
@@ -526,8 +742,37 @@ export function updateFileRecord(
           : input.courseId !== undefined
             ? input.courseId
             : existing.courseId
+      const nextTemplateId =
+        existing.category === 'avatar'
+          ? null
+          : input.templateId !== undefined
+            ? input.templateId
+            : existing.templateId
       let nextCompanyId = existing.companyId
       let courseRef: CourseRef | undefined
+      let templateRef: TemplateRef | undefined
+
+      if (nextTemplateId) {
+        if (actor.role === 'lecturer' && input.templateId !== undefined) {
+          throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot link files to course templates')
+        }
+        templateRef = tx
+          .select({
+            id: courseTemplates.id,
+            title: courseTemplates.title,
+            companyId: courseTemplates.companyId,
+          })
+          .from(courseTemplates)
+          .where(eq(courseTemplates.id, nextTemplateId))
+          .get()
+        if (!templateRef) {
+          throw new DaoError(404, 'TEMPLATE_NOT_FOUND', 'Linked course template does not exist')
+        }
+        if (actor.role === 'company' && templateRef.companyId !== actor.companyId) {
+          throw new DaoError(403, 'FORBIDDEN', 'Cannot attach file to another company template')
+        }
+        nextCompanyId = templateRef.companyId
+      }
 
       if (nextCourseId) {
         courseRef = tx
@@ -543,9 +788,7 @@ export function updateFileRecord(
           .from(courses)
           .where(eq(courses.id, nextCourseId))
           .get()
-        if (!courseRef) {
-          throw new DaoError(404, 'COURSE_NOT_FOUND', 'Linked course does not exist')
-        }
+        if (!courseRef) throw new DaoError(404, 'COURSE_NOT_FOUND', 'Linked course does not exist')
         if (actor.role === 'company' && courseRef.companyId !== actor.companyId) {
           throw new DaoError(403, 'FORBIDDEN', 'Cannot attach file to another company course')
         }
@@ -561,15 +804,13 @@ export function updateFileRecord(
           label: nextLabel,
           category: nextCategory,
           courseId: nextCourseId,
+          templateId: nextTemplateId,
           companyId: nextCompanyId,
         })
         .where(eq(files.id, fileId))
         .returning()
         .get()
-
-      if (!updated) {
-        throw new DaoError(500, 'FILE_UPDATE_FAILED', 'Failed to update file metadata')
-      }
+      if (!updated) throw new DaoError(500, 'FILE_UPDATE_FAILED', 'Failed to update file metadata')
 
       insertAuditLogInTx(tx, {
         actor,
@@ -581,6 +822,7 @@ export function updateFileRecord(
           label: updated.label,
           category: updated.category,
           courseId: updated.courseId,
+          templateId: updated.templateId,
         },
         nowIso: nowUtcIso(),
       })
@@ -605,6 +847,7 @@ export function updateFileRecord(
         owner?.avatarFileId ?? null,
         companyName,
         courseRef,
+        templateRef,
       )
     },
     { behavior: 'immediate' },
@@ -619,20 +862,45 @@ export function deleteFileRecord(
   return db.transaction(
     (tx) => {
       const existing = tx.select().from(files).where(eq(files.id, fileId)).get()
-      if (!existing) {
-        throw new DaoError(404, 'FILE_NOT_FOUND', 'File not found')
-      }
+      if (!existing) throw new DaoError(404, 'FILE_NOT_FOUND', 'File not found')
       if (!canActorDeleteFile(actor, existing)) {
         throw new DaoError(403, 'FORBIDDEN', 'You can only delete your own files')
       }
+
+      const courseRef = existing.courseId
+        ? tx
+            .select({
+              id: courses.id,
+              courseCode: courses.courseCode,
+              title: courses.title,
+              companyId: courses.companyId,
+              templateId: courses.templateId,
+              lecturerId: courses.lecturerId,
+              status: courses.status,
+            })
+            .from(courses)
+            .where(eq(courses.id, existing.courseId))
+            .get()
+        : undefined
 
       tx.update(users).set({ avatarFileId: null }).where(eq(users.avatarFileId, fileId)).run()
       tx.update(companies).set({ logoFileId: null }).where(eq(companies.logoFileId, fileId)).run()
       tx.update(invoices).set({ fileId: null }).where(eq(invoices.fileId, fileId)).run()
 
       const deleted = tx.delete(files).where(eq(files.id, fileId)).returning().get()
-      if (!deleted) {
-        throw new DaoError(404, 'FILE_NOT_FOUND', 'File not found')
+      if (!deleted) throw new DaoError(404, 'FILE_NOT_FOUND', 'File not found')
+
+      const nowIso = nowUtcIso()
+      if (deleted.category === 'material' && courseRef) {
+        notifyMaterialChangeInTx(
+          tx,
+          actor,
+          'deleted',
+          deleted.originalName,
+          courseRef,
+          deleted.companyId,
+          nowIso,
+        )
       }
 
       insertAuditLogInTx(tx, {
@@ -642,6 +910,7 @@ export function deleteFileRecord(
         entityId: fileId,
         summary: `Deleted ${deleted.category} file "${deleted.originalName}"`,
         details: { storedName: deleted.storedName },
+        nowIso,
       })
 
       return deleted

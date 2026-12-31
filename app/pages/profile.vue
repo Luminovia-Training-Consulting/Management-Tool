@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatBytes as formatSize } from '#shared/utils/format'
 import {
   LUMINOVIA_TONES,
   type FileCategory,
@@ -343,12 +344,6 @@ async function rotateIcs() {
   }
 }
 
-const formatSize = (b: number) =>
-  b < 1024
-    ? `${b} B`
-    : b < 1048576
-      ? `${(b / 1024).toFixed(1)} KB`
-      : `${(b / 1048576).toFixed(1)} MB`
 const identityTone = computed<LuminoviaTone>(() =>
   isManagement.value ? 'blue' : isLecturer.value ? 'mint' : 'lilac',
 )

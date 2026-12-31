@@ -1,10 +1,14 @@
 import { mkdirSync } from 'node:fs'
-import { resolve, sep } from 'node:path'
+import { resolve } from 'node:path'
 import type { H3Event } from 'h3'
 import type { ZodType } from 'zod'
 import { isManagementRole } from '../../shared/schemas/common'
 import { DaoError } from '../dao/audit.dao'
 import type { SessionActor } from '../dao/audit.dao'
+import {
+  ensurePathInsideDir as assertPathInsideBaseDir,
+  ensureFilesDir as getStorageSafeFilesDir,
+} from './file-storage'
 
 export function toHttpStatusMessage(raw: string, fallback = 'Request Error'): string {
   const ascii = raw
@@ -150,23 +154,23 @@ export function requireRouteParam(event: H3Event, name: string): string {
 
 export function getSafeFilesDir(): string {
   const config = useRuntimeConfig()
-  const resolvedDir = resolve(config.filesDir || './.data/files')
-  mkdirSync(resolvedDir, { recursive: true })
-  return resolvedDir
+  if (config.filesDir) {
+    mkdirSync(resolve(config.filesDir), { recursive: true })
+    return resolve(config.filesDir)
+  }
+  return getStorageSafeFilesDir()
 }
 
 export function assertPathInsideDir(baseDir: string, targetPath: string): string {
-  const resolvedBase = resolve(baseDir)
-  const resolvedTarget = resolve(targetPath)
-  const baseWithSep = resolvedBase.endsWith(sep) ? resolvedBase : `${resolvedBase}${sep}`
-  if (resolvedTarget !== resolvedBase && !resolvedTarget.startsWith(baseWithSep)) {
+  try {
+    return assertPathInsideBaseDir(baseDir, targetPath)
+  } catch {
     throw createError({
       statusCode: 403,
       statusMessage: 'Invalid file path',
       message: 'Invalid file path',
     })
   }
-  return resolvedTarget
 }
 
 export function safeFilename(raw: string): string {

@@ -25,7 +25,7 @@ Zentrale Full-Stack-Plattform auf einem einzelnen VPS zur Steuerung von Weiterbi
 - **Moderner JSON- & ZIP-Import/Export (`luminovia.v1`):** Vorschau, Validierung, Zielmodus-Überschreibung (`draft`, `published`, `assigned`, `template`), Einzel-JSON, Multi-JSON-ZIP sowie verschachtelte ZIP-in-ZIP-Archive inkl. Auto-Anlage fehlender Labels und Firmen.
 - **7-Tage-Vorab-Erinnerungen:** Automatische E-Mail-Erinnerung an Dozenten 7 Tage vor Kursstart über die persistente Job-Queue (`reminderSentAt`).
 - **Support-Tickets mit Zuweisung & 9 zweisprachige Wiki-Artikel:** Internes Ticketsystem (`open`, `in_progress`, `resolved`, `closed`) mit Bearbeiter-Zuweisung (`assignedToUserId`) plus 9 DE/EN-Wissensartikel.
-- **Unveränderliche Audit-Logs & In-App-Glocke:** Nachvollziehbare Protokollierung sicherheits- und geschäftsrelevanter Aktionen (`audit_logs`) und gespiegelte In-App-Benachrichtigungen (`notifications`).
+- **Datei-Audit-Logs, Änderungsanträge & In-App-Glocke:** Transaktionssicheres, dateibasiertes Protokoll (`/data/logs/audit.jsonl`), flüchtige Firmen-Änderungsanträge unter 7 Tagen (`/data/logs/change-requests.json`, nach Entscheidung entfernt), strukturierte Dozenten-Ordner (`/data/files/lecturers/<id>/<kategorie>/`), vererbbare Vorlagen-Materialien und gespiegelte In-App-Benachrichtigungen (`notifications`).
 - **Light/Dark/System & DE/EN:** Schnell umschaltbar über das Profile Glass Pill Popover in der Topbar.
 
 ---
@@ -119,7 +119,7 @@ Die CI/CD-Pipeline in [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) p
 
 ## Produktions-Deployment (Docker Compose + Caddy)
 
-Die Produktion besteht aus genau zwei Containern (`app` und `caddy`) und **einem persistenten Applikations-Volume** (`./data:/data` für `/data/luminovia.db` und `/data/files`). Zusätzlich nutzt Caddy die eigenen TLS-Volumes `caddy_data` und `caddy_config`.
+Die Produktion besteht aus genau zwei Containern (`app` und `caddy`) und **einem persistenten Applikations-Volume** (`./data:/data` für `/data/luminovia.db`, `/data/logs/audit.jsonl`, `/data/logs/change-requests.json` und `/data/files/lecturers/<id>/`). Zusätzlich nutzt Caddy die eigenen TLS-Volumes `caddy_data` und `caddy_config`.
 
 ```bash
 cp .env.example .env
@@ -127,7 +127,7 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-- Der App-Container läuft als **Non-Root-Benutzer `bun`** (`.dockerignore` schließt `data`, `.git`, `.env*`, Tests und Doku aus), synchronisiert beim Start deklarativ das Drizzle-Schema (`server/plugins/01.bootstrap.ts`, 19 Tabellen, 0 Migrationsdateien), legt die 9 zweisprachigen Standard-Wiki-Artikel an und stellt den Standard-Admin (`DEFAULT_ADMIN_EMAIL`, Standard `info@luminovia.org`) sicher.
+- Der App-Container läuft als **Non-Root-Benutzer `bun`** (`.dockerignore` schließt `data`, `.git`, `.env*`, Tests und Doku aus), synchronisiert beim Start deklarativ das Drizzle-Schema (`server/plugins/01.bootstrap.ts`, 18 Tabellen, 0 Migrationsdateien), lädt die 9 zweisprachigen Standard-Wiki-Artikel aus `shared/data/default-wiki.luminovia.v1.json` und stellt den Standard-Admin (`DEFAULT_ADMIN_EMAIL`, Standard `info@luminovia.org`) sicher.
 - **Admin-Einstellungen & Onboarding:** Über **`/settings`** verwaltet `admin` SMTP-Einstellungen inkl. Live-Testmail, Standard-Plattformanteil (`defaultPlatformShareBps`), Standard-Sprache/-Theme, optionales Startpasswort sowie den geschützten Datensatz-Reset (`RESET LUMINOVIA`). Neue Benutzer können über einmalige RAM-Einladungslinks (**`/activate?token=...`**, 72h gültig) ihr Passwort selbst setzen; angemeldete Benutzer ändern ihr Passwort unter **`/profile`**.
 - **CLI für Automationen & KI-Agenten:** `bun run cms health --json`, `stats`, `users list|create|invite`, `courses list`, `smtp status|set|test`, `export`, `import`, `dataset reset --confirm "RESET LUMINOVIA"` (lokal über DAOs oder remote via `--url https://cms.luminovia.org`).
 - Healthcheck: `GET /api/health` (prüft SQLite-Status, `journalMode`, `foreignKeys` und Zeitzone `Europe/Berlin`).
@@ -139,9 +139,9 @@ docker compose up -d --build
 ## Dokumentation
 
 - [AGENTS.md](./AGENTS.md) — Verbindliche Architektur-Invarianten & 4-Rollen-Datenschutzmatrix
-- [docs/api.md](./docs/api.md) — Vollständige REST-API-Referenz (96 Endpunkte inkl. `/api/health` & `/api/openapi.json`)
-- [docs/architecture.md](./docs/architecture.md) — Systemarchitektur, Scheduler & ER-Diagramm (19 Tabellen)
-- [docs/workflows.md](./docs/workflows.md) — End-to-End-Prozesse, Fristen (14/7 Tage), Onboarding & Vergütung
+- [docs/api.md](./docs/api.md) — Vollständige REST-API-Referenz (100 Endpunkte inkl. `/api/health` & `/api/openapi.json`)
+- [docs/architecture.md](./docs/architecture.md) — Systemarchitektur, Scheduler & ER-Diagramm (18 Tabellen)
+- [docs/workflows.md](./docs/workflows.md) — End-to-End-Prozesse, Fristen (14/7 Tage), Änderungsanträge, Onboarding & Vergütung
 - [docs/json-schemas.md](./docs/json-schemas.md) — `luminovia.v1` JSON- & ZIP-Import/Export-Spezifikation
 - [docs/design-system-2027.md](./docs/design-system-2027.md) — 2027 Luminous Glassmorphism, 8 Töne, Typografie & 3 Layout-Archetypen
 - [SECURITY.md](./SECURITY.md) — Sicherheitsarchitektur & Schwachstellenmeldung

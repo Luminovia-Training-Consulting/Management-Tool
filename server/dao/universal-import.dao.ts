@@ -4,7 +4,6 @@ import { z } from 'zod'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import {
-  auditLogs,
   companies,
   companyLecturerBlocks,
   courses,
@@ -32,7 +31,7 @@ import {
   wikiArticleSchema,
 } from '../../shared/schemas/support'
 import { nowUtcIso } from '../../shared/utils/dates'
-import { DaoError, insertAuditLogInTx } from './audit.dao'
+import { DaoError, importAuditLogRecords, insertAuditLogInTx } from './audit.dao'
 import type { DbOrTx, SessionActor } from './audit.dao'
 import { computeCourseSchedule, createCourseInTx, hasLecturerOverlapInTx } from './courses.dao'
 import { resolveOrCreateImportCompanyInTx } from './import-export.dao'
@@ -104,8 +103,7 @@ function hasId(
     | typeof invoices
     | typeof ratings
     | typeof supportTickets
-    | typeof supportMessages
-    | typeof auditLogs,
+    | typeof supportMessages,
   id: string,
 ): boolean {
   return Boolean(tx.select({ id: table.id }).from(table).where(eq(table.id, id)).get())
@@ -743,35 +741,25 @@ function importTicketItemsInTx(
 }
 
 function importLogItemsInTx(tx: DbOrTx, rawItems: unknown[], nowIso: string): number {
-  let count = 0
-  for (let i = 0; i < rawItems.length; i += 1) {
-    const item = parseItem(
-      importLogItemSchema,
-      rawItems[i],
-      'INVALID_LOG_ITEM',
-      `Log item #${i + 1}`,
-    )
-    if (item.id && hasId(tx, auditLogs, item.id)) continue
-    tx.insert(auditLogs)
-      .values({
-        id: item.id ?? randomUUID(),
-        actorUserId: item.actorUserId ?? null,
-        actorEmail: item.actorEmail,
-        actorRole: item.actorRole,
-        action: item.action,
-        entityType: item.entityType,
-        entityId: item.entityId,
-        summary: item.summary,
-        detailsJson:
-          typeof item.detailsJson === 'string'
-            ? item.detailsJson
-            : JSON.stringify(item.details ?? {}),
-        createdAt: item.createdAt ?? nowIso,
-      })
-      .run()
-    count += 1
-  }
-  return count
+  const records = rawItems.map((raw, i) => {
+    const item = parseItem(importLogItemSchema, raw, 'INVALID_LOG_ITEM', `Log item #${i + 1}`)
+    return {
+      id: item.id ?? randomUUID(),
+      actorUserId: item.actorUserId ?? null,
+      actorEmail: item.actorEmail,
+      actorRole: item.actorRole,
+      action: item.action,
+      entityType: item.entityType,
+      entityId: item.entityId,
+      summary: item.summary,
+      detailsJson:
+        typeof item.detailsJson === 'string'
+          ? item.detailsJson
+          : JSON.stringify(item.details ?? {}),
+      createdAt: item.createdAt ?? nowIso,
+    }
+  })
+  return importAuditLogRecords(records, tx)
 }
 
 export function importEntityEnvelope(

@@ -5,9 +5,16 @@ import * as s from '../db/schema'
 import type { ResetDatasetInput, UpdateSystemSettingsInput } from '../../shared/schemas/settings'
 import { nowUtcIso } from '../../shared/utils/dates'
 import type { EffectiveSmtpConfig } from '../utils/mailer'
-import { DaoError, insertAuditLogInTx, requireAdmin, safeJsonParse } from './audit.dao'
+import {
+  DaoError,
+  clearAuditLogsInTx,
+  insertAuditLogInTx,
+  requireAdmin,
+  safeJsonParse,
+} from './audit.dao'
 import type { SessionActor } from './audit.dao'
 import { ensureDefaultWikiArticlesInTx } from './seed.dao'
+import { clearChangeRequests } from './change-requests.dao'
 
 const SETTINGS_KEY = 'platform'
 const DEFAULT_FROM = 'noreply@luminovia.org'
@@ -293,9 +300,9 @@ export function resetPlatformDataset(
         s.lecturerProfiles,
         s.companies,
         s.jobs,
-        s.auditLogs,
       ] as const
       for (const table of clearOrder) tx.delete(table).run()
+      clearAuditLogsInTx(tx)
       tx.delete(s.users)
         .where(and(ne(s.users.id, actor.id), ne(s.users.email, protectedEmail)))
         .run()
@@ -325,6 +332,7 @@ export function resetPlatformDataset(
     { behavior: 'immediate' },
   )
 
+  clearChangeRequests(db)
   getDbSchemaSyncAdapter(db)?.compactDatabase()
   return result
 }

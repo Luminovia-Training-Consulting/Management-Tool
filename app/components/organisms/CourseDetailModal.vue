@@ -21,6 +21,13 @@ const emit = defineEmits<{
   deleted: [id: string]
   edit: [course: CourseItem]
   templateSaved: []
+  requestChange: [
+    payload: {
+      courseId: string
+      lecturerId: string | null
+      requestType: 'remove_lecturer' | 'cancel_course'
+    },
+  ]
 }>()
 
 const { locale, t } = useLocale()
@@ -89,11 +96,18 @@ const isOwnCompanyCourse = computed(
     isCompany.value && Boolean(props.course && props.course.companyId === user.value?.companyId),
 )
 const canManageCourse = computed(() => isManagement.value || isOwnCompanyCourse.value)
+const isUnder7DaysForCompany = computed(() => {
+  if (!isOwnCompanyCourse.value || !props.course || props.course.status === 'draft') return false
+  return (
+    daysBetweenBerlinDates(formatBerlinDate(), props.course.firstStartDate) <
+    COMPANY_DELETE_MIN_DAYS_BEFORE
+  )
+})
 const canDeleteCourse = computed(() => {
   if (!props.course) return false
   if (isAdmin.value) return true
   if (isManager.value) return props.course.status === 'draft'
-  return isOwnCompanyCourse.value
+  return isOwnCompanyCourse.value && !isUnder7DaysForCompany.value
 })
 
 const canActAsLecturer = computed(() => isLecturer.value || isDualLecturer.value)
@@ -835,7 +849,23 @@ async function handleSubmitCourseRating() {
               {{ t('courses.saveAsTemplate') }}
             </UButton>
             <UButton
-              v-if="course.lecturerId"
+              v-if="isUnder7DaysForCompany"
+              color="warning"
+              variant="soft"
+              size="sm"
+              icon="i-lucide-git-pull-request"
+              @click="
+                emit('requestChange', {
+                  courseId: course.id,
+                  lecturerId: course.lecturerId,
+                  requestType: course.lecturerId ? 'remove_lecturer' : 'cancel_course',
+                })
+              "
+            >
+              {{ tr('Änderungsantrag stellen', 'Request change') }}
+            </UButton>
+            <UButton
+              v-else-if="course.lecturerId"
               color="warning"
               variant="soft"
               size="sm"

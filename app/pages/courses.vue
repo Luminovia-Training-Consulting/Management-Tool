@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { LUMINOVIA_TONES, type LuminoviaTone } from '#shared/schemas/common'
+import type { ChangeRequestType } from '#shared/schemas/change-requests'
 import type { FilterChipItem } from '~/components/molecules/GlassFilterBar.vue'
 import type { CourseItem } from '~/components/organisms/CourseCardGrid.vue'
 import type {
@@ -31,6 +32,21 @@ const loading = ref(true)
 
 const selectedCourse = ref<CourseItem | null>(null)
 const detailOpen = ref(false)
+const changeRequestsRef = ref<{ reload: () => Promise<void> } | null>(null)
+const changeRequestPrefill = ref<{
+  courseId?: string | null
+  lecturerId?: string | null
+  requestType?: ChangeRequestType
+} | null>(null)
+
+function openChangeRequest(payload: {
+  courseId: string
+  lecturerId: string | null
+  requestType: 'remove_lecturer' | 'cancel_course'
+}) {
+  detailOpen.value = false
+  changeRequestPrefill.value = payload
+}
 
 const wizardOpen = ref(false)
 const editingCourse = ref<CourseItem | null>(null)
@@ -483,6 +499,14 @@ async function handleDeleteLabel(id: string) {
       </template>
     </PageHeroBanner>
 
+    <ChangeRequestsPanel
+      v-if="isManagement || isCompany"
+      ref="changeRequestsRef"
+      :prefill="changeRequestPrefill"
+      @resolved="loadAll"
+      @clear-prefill="changeRequestPrefill = null"
+    />
+
     <!-- Sleek Frosted Glass Filter Toolbar -->
     <GlassFilterBar
       v-model:search="search"
@@ -765,6 +789,7 @@ async function handleDeleteLabel(id: string) {
       @deleted="loadAll"
       @edit="openEditWizard"
       @template-saved="loadAll"
+      @request-change="openChangeRequest"
     />
 
     <CourseWizardModal

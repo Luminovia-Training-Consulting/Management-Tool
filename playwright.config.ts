@@ -10,9 +10,12 @@ const serverEnv =
 
 const seedCommand = `${serverEnv} bun tests/fixtures/e2e-seed.ts`
 
+const cleanCmd =
+  'rm -rf ./.data/e2e.db ./.data/e2e.db-wal ./.data/e2e.db-shm ./.data/logs ./.data/e2e-files'
+
 const webCommand = useBuiltServer
-  ? `rm -f ./.data/e2e.db ./.data/e2e.db-wal ./.data/e2e.db-shm && ${seedCommand} && ${serverEnv} bun .output/server/index.mjs`
-  : `rm -f ./.data/e2e.db ./.data/e2e.db-wal ./.data/e2e.db-shm && ${seedCommand} && ${serverEnv} bun --bun nuxt dev --port 3100 --host 127.0.0.1`
+  ? `${cleanCmd} && ${seedCommand} && ${serverEnv} bun .output/server/index.mjs`
+  : `${cleanCmd} && ${seedCommand} && ${serverEnv} bun --bun nuxt dev --port 3100 --host 127.0.0.1`
 
 export default defineConfig({
   testDir: './tests/e2e',

@@ -69,7 +69,7 @@ Kurse (`courses`) bestehen aus mindestens einer Terminsession (`course_sessions`
    - Eintägige Sessions am selben Tag vergleichen zusätzlich ihre Uhrzeitintervalle (`HH:mm`).
 4. **Verbindliche Übernahme & automatischer CV-Anhang (`POST /api/courses/:id/claim`):**
    - Der Dozent bestätigt **`confirmTerms: true`**.
-   - In einer **synchronen `IMMEDIATE`-SQLite-Transaktion** wechselt der Kurs auf `assigned`, `lecturerId`, `termsConfirmedAt` und das berechnete `lecturerFeeCents` werden fixiert, ein `audit_logs`-Eintrag geschrieben und Outbox-E-Mails (`jobs`) erzeugt:
+   - In einer **synchronen `IMMEDIATE`-SQLite-Transaktion** wechselt der Kurs auf `assigned`, `lecturerId`, `termsConfirmedAt` und das berechnete `lecturerFeeCents` werden fixiert, ein Eintrag in `/data/logs/audit.jsonl` vorgemerkt (erst nach Commit geschrieben) und Outbox-E-Mails (`jobs`) erzeugt:
      - Buchungsbestätigung an den Dozenten inkl. Honorar, Terminen und Zugangshinweis.
      - Benachrichtigungs-E-Mail an das Partnerunternehmen (`company.contactEmail`) mit vollständigen Kontaktdaten des Dozenten **sowie dem aktuellsten hochgeladenen Lebenslauf (`category: 'cv'`) als direktem E-Mail-Anhang** aus `/data/files`.
      - Informationsmail an das aktive Management.

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatBytes as formatSize } from '#shared/utils/format'
 import type { PreviewableFile } from '~/components/molecules/FilePreviewModal.vue'
 import type { FilterChipItem } from '~/components/molecules/GlassFilterBar.vue'
 import type { LuminoviaTone } from '#shared/schemas/common'
@@ -10,6 +11,8 @@ interface MaterialFileRow {
   courseId: string | null
   courseCode: string | null
   courseTitle: string | null
+  templateId: string | null
+  templateTitle: string | null
   companyId: string | null
   companyName: string | null
   category: 'material'
@@ -28,6 +31,12 @@ interface CourseOptionRow {
   companyName: string
 }
 
+interface TemplateOptionRow {
+  id: string
+  title: string
+  companyName: string
+}
+
 type MaterialFormatCategory = '__all__' | 'pdf' | 'office' | 'text' | 'image' | 'archive'
 
 const { locale, t } = useLocale()
@@ -37,11 +46,12 @@ const toast = useToast()
 const loading = ref(true)
 const files = ref<MaterialFileRow[]>([])
 const courses = ref<CourseOptionRow[]>([])
+const templates = ref<TemplateOptionRow[]>([])
 const search = ref('')
 const selectedCourseFilter = ref('__all__')
 const selectedCategoryFilter = ref<MaterialFormatCategory>('__all__')
 
-const uploadCourseId = ref('')
+const uploadTarget = ref('')
 const uploadLabel = ref('')
 const uploadFileObj = ref<File | null>(null)
 const fileInputRef = ref<HTMLInputElement | null>(null)
@@ -57,6 +67,10 @@ const deleting = ref(false)
 const courseFilterItems = computed(() => [
   { label: t('materials.allCourses'), value: '__all__' },
   ...courses.value.map((c) => ({ label: `${c.courseCode} · ${c.title}`, value: c.id })),
+  ...templates.value.map((tpl) => ({
+    label: `${locale.value === 'en' ? 'Template' : 'Vorlage'} · ${tpl.title}`,
+    value: `tpl:${tpl.id}`,
+  })),
 ])
 
 const categoryFilterItems = computed<Array<{ label: string; value: MaterialFormatCategory }>>(
@@ -89,14 +103,26 @@ function classifyMaterialFormat(file: MaterialFileRow): MaterialFormatCategory {
 const activeChips = computed<FilterChipItem[]>(() => {
   const list: FilterChipItem[] = []
   if (selectedCourseFilter.value !== '__all__') {
-    const course = courses.value.find((c) => c.id === selectedCourseFilter.value)
-    if (course) {
-      list.push({
-        key: 'course',
-        label: `${course.courseCode} · ${course.title}`,
-        tone: 'sky',
-        icon: 'i-lucide-book-open',
-      })
+    if (selectedCourseFilter.value.startsWith('tpl:')) {
+      const tpl = templates.value.find((x) => `tpl:${x.id}` === selectedCourseFilter.value)
+      if (tpl) {
+        list.push({
+          key: 'course',
+          label: `${locale.value === 'en' ? 'Template' : 'Vorlage'} · ${tpl.title}`,
+          tone: 'lilac',
+          icon: 'i-lucide-bookmark',
+        })
+      }
+    } else {
+      const course = courses.value.find((c) => c.id === selectedCourseFilter.value)
+      if (course) {
+        list.push({
+          key: 'course',
+          label: `${course.courseCode} · ${course.title}`,
+          tone: 'sky',
+          icon: 'i-lucide-book-open',
+        })
+      }
     }
   }
   if (selectedCategoryFilter.value !== '__all__') {
@@ -123,15 +149,23 @@ function removeFilterChip(key: string) {
   if (key === 'category') selectedCategoryFilter.value = '__all__'
 }
 
-const uploadCourseItems = computed(() =>
-  courses.value.map((c) => ({ label: `${c.courseCode} · ${c.title}`, value: c.id })),
-)
+const uploadCourseItems = computed(() => [
+  ...courses.value.map((c) => ({ label: `${c.courseCode} · ${c.title}`, value: `course:${c.id}` })),
+  ...templates.value.map((tpl) => ({
+    label: `${locale.value === 'en' ? 'Template' : 'Vorlage'} · ${tpl.title}`,
+    value: `tpl:${tpl.id}`,
+  })),
+])
 
 const filteredFiles = computed(() => {
   const q = search.value.trim().toLowerCase()
   return files.value.filter((f) => {
-    if (selectedCourseFilter.value !== '__all__' && f.courseId !== selectedCourseFilter.value) {
-      return false
+    if (selectedCourseFilter.value !== '__all__') {
+      if (selectedCourseFilter.value.startsWith('tpl:')) {
+        if (f.templateId !== selectedCourseFilter.value.slice(4)) return false
+      } else if (f.courseId !== selectedCourseFilter.value) {
+        return false
+      }
     }
     if (
       selectedCategoryFilter.value !== '__all__' &&
@@ -145,6 +179,7 @@ const filteredFiles = computed(() => {
       f.originalName.toLowerCase().includes(q) ||
       (f.courseCode ?? '').toLowerCase().includes(q) ||
       (f.courseTitle ?? '').toLowerCase().includes(q) ||
+      (f.templateTitle ?? '').toLowerCase().includes(q) ||
       f.ownerName.toLowerCase().includes(q)
     )
   })
@@ -155,29 +190,29 @@ function cardTone(index: number): LuminoviaTone {
   return CARD_TONES[index % CARD_TONES.length] ?? 'sky'
 }
 
-function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-}
-
 async function loadMaterials() {
   loading.value = true
   try {
-    const [filesRes, coursesRes] = await Promise.all([
+    const [filesRes, coursesRes, templatesRes] = await Promise.all([
       $fetch<MaterialFileRow[]>('/api/files', { query: { category: 'material' } }),
       $fetch<CourseOptionRow[]>('/api/courses', {
         query: isLecturer.value ? { scope: 'mine' } : undefined,
       }).catch(() => []),
+      isManagement.value || isCompany.value
+        ? $fetch<TemplateOptionRow[]>('/api/templates').catch(() => [])
+        : Promise.resolve([]),
     ])
     files.value = Array.isArray(filesRes) ? filesRes : []
     courses.value = Array.isArray(coursesRes) ? coursesRes : []
-    if (!uploadCourseId.value && courses.value[0]) {
-      uploadCourseId.value = courses.value[0].id
+    templates.value = Array.isArray(templatesRes) ? templatesRes : []
+    if (!uploadTarget.value) {
+      if (courses.value[0]) uploadTarget.value = `course:${courses.value[0].id}`
+      else if (templates.value[0]) uploadTarget.value = `tpl:${templates.value[0].id}`
     }
   } catch {
     files.value = []
     courses.value = []
+    templates.value = []
   } finally {
     loading.value = false
   }
@@ -192,10 +227,13 @@ function onFileChange(event: Event) {
 
 async function uploadMaterial() {
   if (!uploadFileObj.value) return
-  if (!isManagement.value && !uploadCourseId.value) {
+  if (!isManagement.value && !uploadTarget.value) {
     toast.add({
       color: 'error',
-      title: locale.value === 'en' ? 'Please select a course.' : 'Bitte zuerst einen Kurs wählen.',
+      title:
+        locale.value === 'en'
+          ? 'Please select a course or template.'
+          : 'Bitte zuerst Kurs oder Vorlage wählen.',
     })
     return
   }
@@ -204,7 +242,9 @@ async function uploadMaterial() {
     const fd = new FormData()
     fd.append('file', uploadFileObj.value)
     fd.append('category', 'material')
-    if (uploadCourseId.value) fd.append('courseId', uploadCourseId.value)
+    if (uploadTarget.value.startsWith('tpl:')) fd.append('templateId', uploadTarget.value.slice(4))
+    else if (uploadTarget.value.startsWith('course:'))
+      fd.append('courseId', uploadTarget.value.slice(7))
     if (uploadLabel.value.trim()) fd.append('label', uploadLabel.value.trim())
     await $fetch('/api/files/upload', { method: 'POST', body: fd })
     uploadLabel.value = ''
@@ -284,9 +324,12 @@ async function confirmDelete() {
       </div>
 
       <div class="lum-subtile grid grid-cols-1 gap-3 rounded-2xl p-4 md:grid-cols-3">
-        <UFormField :label="t('materials.courseLabel')" :required="!isManagement">
+        <UFormField
+          :label="locale === 'en' ? 'Course or template' : 'Kurs oder Vorlage'"
+          :required="!isManagement"
+        >
           <USelect
-            v-model="uploadCourseId"
+            v-model="uploadTarget"
             :items="uploadCourseItems"
             value-key="value"
             :placeholder="t('materials.courseLabel')"
@@ -316,7 +359,7 @@ async function confirmDelete() {
         <UButton
           class="btn-brand-gradient rounded-full"
           icon="i-lucide-upload"
-          :disabled="!uploadFileObj || (!isManagement && !uploadCourseId)"
+          :disabled="!uploadFileObj || (!isManagement && !uploadTarget)"
           :loading="uploading"
           @click="uploadMaterial"
         >
@@ -334,7 +377,7 @@ async function confirmDelete() {
       @remove-chip="removeFilterChip"
     >
       <template #filters>
-        <UFormField :label="t('materials.courseLabel')">
+        <UFormField :label="locale === 'en' ? 'Course or template' : 'Kurs oder Vorlage'">
           <USelect
             v-model="selectedCourseFilter"
             :items="courseFilterItems"
@@ -406,6 +449,15 @@ async function confirmDelete() {
             >
               {{ file.courseCode }}
             </UBadge>
+            <UBadge
+              v-else-if="file.templateId"
+              color="neutral"
+              variant="subtle"
+              size="xs"
+              class="shrink-0 rounded-full"
+            >
+              {{ locale === 'en' ? 'Template' : 'Vorlage' }}
+            </UBadge>
           </div>
 
           <div class="grid grid-cols-2 gap-2">
@@ -413,10 +465,16 @@ async function confirmDelete() {
               <div
                 class="text-[10px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
               >
-                {{ t('materials.courseLabel') }}
+                {{
+                  file.templateId && !file.courseId
+                    ? locale === 'en'
+                      ? 'Template'
+                      : 'Vorlage'
+                    : t('materials.courseLabel')
+                }}
               </div>
               <div class="mt-0.5 truncate text-xs font-semibold text-[var(--lum-fg)]">
-                {{ file.courseTitle || '—' }}
+                {{ file.courseTitle || file.templateTitle || '—' }}
               </div>
             </div>
             <div class="lum-subtile rounded-2xl p-2.5">

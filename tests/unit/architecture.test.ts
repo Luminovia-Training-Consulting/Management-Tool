@@ -122,8 +122,8 @@ describe('AGENTS.md Invariant #2: strict DAO boundary', () => {
           const lineCount = readFileSync(fullPath, 'utf8').split('\n').length
           expect(
             lineCount,
-            `File ${fullPath} exceeds 1,000 lines (${lineCount}); split into focused modules`,
-          ).toBeLessThanOrEqual(1000)
+            `File ${fullPath} exceeds 960 lines (${lineCount}); split into focused modules`,
+          ).toBeLessThanOrEqual(960)
         }
       }
     }

@@ -882,6 +882,40 @@ export function buildOpenApiSpec(): JsonObj {
           },
         ),
       },
+      '/api/change-requests': {
+        get: op('Courses', 'List pending company change requests (change-requests.json)', {
+          ok: ok200('Pending change requests', arrOf('ChangeRequestDto')),
+          errs: [401],
+        }),
+        post: op('Courses', 'Submit a company change request for Management approval', {
+          req: ref('CreateChangeRequestInput'),
+          ok: ok201('Created change request', ref('ChangeRequestDto')),
+          errs: [400, 401, 403, 404, 409],
+        }),
+      },
+      '/api/change-requests/{id}/resolve': {
+        post: op('Courses', 'Approve or reject a pending change request (management)', {
+          params: [ID_PARAM],
+          req: ref('ResolveChangeRequestInput'),
+          ok: ok200(
+            'Resolved and removed from pending queue',
+            obj({
+              resolved: B,
+              id: S,
+              decision: E(['approve', 'reject']),
+              requestType: S,
+            }),
+          ),
+          errs: [400, 401, 403, 404],
+        }),
+      },
+      '/api/change-requests/{id}': {
+        delete: op('Courses', 'Withdraw or dismiss a pending change request', {
+          params: [ID_PARAM],
+          ok: ok200('Deleted', deletedIdSchema),
+          errs: [401, 403, 404],
+        }),
+      },
     },
   }
 }

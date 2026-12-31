@@ -538,6 +538,8 @@ export const OPENAPI_SCHEMAS: Record<string, JsonObj> = {
       courseId: { type: ['string', 'null'] },
       courseCode: { type: ['string', 'null'] },
       courseTitle: { type: ['string', 'null'] },
+      templateId: { type: ['string', 'null'] },
+      templateTitle: { type: ['string', 'null'] },
       companyId: { type: ['string', 'null'] },
       companyName: { type: ['string', 'null'] },
       category: { type: 'string', enum: [...FILE_CATEGORIES] },
@@ -648,5 +650,58 @@ export const OPENAPI_SCHEMAS: Record<string, JsonObj> = {
       data: {},
     },
     required: ['entity'],
+  },
+  ChangeRequestDto: {
+    type: 'object',
+    properties: {
+      id: { type: 'string' },
+      companyId: { type: 'string' },
+      companyName: { type: 'string' },
+      requestedByUserId: { type: 'string' },
+      requestedByName: { type: 'string' },
+      courseId: { type: ['string', 'null'] },
+      courseCode: { type: ['string', 'null'] },
+      courseTitle: { type: ['string', 'null'] },
+      lecturerId: { type: ['string', 'null'] },
+      lecturerName: { type: ['string', 'null'] },
+      requestType: {
+        type: 'string',
+        enum: ['remove_lecturer', 'block_lecturer', 'cancel_course', 'update_course'],
+      },
+      reason: { type: 'string' },
+      createdAt: { type: 'string', format: 'date-time' },
+    },
+    required: ['id', 'companyId', 'companyName', 'requestType', 'reason', 'createdAt'],
+  },
+  CreateChangeRequestInput: {
+    type: 'object',
+    properties: {
+      courseId: { type: ['string', 'null'] },
+      lecturerId: { type: ['string', 'null'] },
+      requestType: {
+        type: 'string',
+        enum: ['remove_lecturer', 'block_lecturer', 'cancel_course', 'update_course'],
+      },
+      reason: { type: 'string', minLength: 3, maxLength: 2000 },
+      patch: {
+        type: 'object',
+        properties: {
+          title: { type: 'string' },
+          description: { type: 'string' },
+          className: { type: 'string' },
+          meetingLink: { type: ['string', 'null'] },
+          credentialsProvided: { type: 'boolean' },
+        },
+      },
+    },
+    required: ['requestType', 'reason'],
+  },
+  ResolveChangeRequestInput: {
+    type: 'object',
+    properties: {
+      decision: { type: 'string', enum: ['approve', 'reject'] },
+      resolutionNote: { type: 'string', maxLength: 1000 },
+    },
+    required: ['decision'],
   },
 }

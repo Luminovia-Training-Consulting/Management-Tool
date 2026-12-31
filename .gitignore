@@ -9,8 +9,8 @@ node_modules/
 dist/
 
 # Local runtime data (SQLite + uploaded PDFs)
-.data/
-data/
+/.data/
+/data/
 *.db
 *.db-wal
 *.db-shm

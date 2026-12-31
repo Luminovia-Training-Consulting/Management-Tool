@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { eq } from 'drizzle-orm'
-import { DaoError } from '../../server/dao/audit.dao'
+import { DaoError, listAuditLogs } from '../../server/dao/audit.dao'
 import type { SessionActor } from '../../server/dao/audit.dao'
 import { createCompany } from '../../server/dao/companies.dao'
 import { createFileRecord, updateFileRecord } from '../../server/dao/files.dao'
@@ -253,7 +253,7 @@ describe('settings.dao.ts', () => {
       expect(client.db.select().from(s.companies).all().length).toBe(0)
       expect(client.db.select().from(s.wikiArticles).all().length).toBeGreaterThan(0)
       expect(getSystemSettings(adminActor, client.db).smtpHost).toBe('smtp.keep.test')
-      const logs = client.db.select().from(s.auditLogs).all()
+      const logs = listAuditLogs(adminActor, 100, client.db)
       expect(logs.some((l) => l.action === 'system.dataset_reset')).toBe(true)
 
       const res2 = resetPlatformDataset(

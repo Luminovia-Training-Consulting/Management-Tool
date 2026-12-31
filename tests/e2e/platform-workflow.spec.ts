@@ -230,14 +230,14 @@ test('multi-role platform workflow from import through claim, rating, and invoic
     await navigateViaSidebar(page, 'Support & Wiki', /\/support$/)
     await expect(page.getByRole('heading', { name: 'Support & Wiki' })).toBeVisible()
     const wikiCard = page.getByRole('button', {
-      name: /Kurse, Vorlagen, Klassennamen & Themen-Labels/,
+      name: /Kurse, Vorlagen, Klassennamen, Materialien & Themen-Labels/,
     })
     await expect(wikiCard).toBeVisible()
     await wikiCard.click()
     const wikiDialog = page.getByRole('dialog', {
-      name: 'Kurse, Vorlagen, Klassennamen & Themen-Labels',
+      name: 'Kurse, Vorlagen, Klassennamen, Materialien & Themen-Labels',
     })
-    await expect(wikiDialog.getByText(/Kursvorlagen & Klassennamen/)).toBeVisible()
+    await expect(wikiDialog.getByText(/Kursvorlagen, Materialien & Klassennamen/)).toBeVisible()
     await wikiDialog.getByRole('button', { name: 'Schließen', exact: true }).click()
     await expect(wikiDialog).toBeHidden()
 
