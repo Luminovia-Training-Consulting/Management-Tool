@@ -88,7 +88,7 @@ const kpis = computed(() => {
         value: formatEuroCents(s?.totalRevenueCents ?? 0, locale.value),
         sub: allYearsLabel,
         icon: 'i-lucide-trending-up',
-        tone: 'slate' as const,
+        tone: 'mint' as const,
         mono: true,
       },
       {
@@ -96,7 +96,7 @@ const kpis = computed(() => {
         value: formatEuroCents(s?.totalProfitCents ?? 0, locale.value),
         sub: t('finance.profit'),
         icon: 'i-lucide-wallet',
-        tone: 'slate' as const,
+        tone: 'lilac' as const,
         mono: true,
       },
       {
@@ -104,7 +104,7 @@ const kpis = computed(() => {
         value: s?.openInvoicesCount ?? 0,
         sub: t('statuses.open'),
         icon: 'i-lucide-file-text',
-        tone: 'blue' as const,
+        tone: 'yellow' as const,
         mono: true,
       },
     ]
@@ -125,7 +125,7 @@ const kpis = computed(() => {
         value: formatEuroCents(s?.totalEarnedCents ?? 0, locale.value),
         sub: allYearsLabel,
         icon: 'i-lucide-wallet',
-        tone: 'slate' as const,
+        tone: 'mint' as const,
         mono: true,
       },
       {
@@ -133,7 +133,7 @@ const kpis = computed(() => {
         value: `${(s?.utilizationPercent ?? 0).toFixed(1)}%`,
         sub: `${s?.taughtDays ?? 0} / 220 ${t('finance.daysCount')}`,
         icon: 'i-lucide-trending-up',
-        tone: 'slate' as const,
+        tone: 'sky' as const,
         mono: true,
       },
       {
@@ -141,7 +141,7 @@ const kpis = computed(() => {
         value: avgLabel,
         sub: t('directory.ratingsHeading'),
         icon: 'i-lucide-star',
-        tone: 'blue' as const,
+        tone: 'yellow' as const,
         mono: true,
       },
     ]
@@ -161,7 +161,7 @@ const kpis = computed(() => {
       value: s?.upcomingCourses ?? upcomingCourses.value.length,
       sub: t('statuses.upcoming'),
       icon: 'i-lucide-calendar-days',
-      tone: 'slate' as const,
+      tone: 'sky' as const,
       mono: true,
     },
     {
@@ -169,7 +169,7 @@ const kpis = computed(() => {
       value: formatEuroCents(s?.totalSpendCents ?? 0, locale.value),
       sub: allYearsLabel,
       icon: 'i-lucide-wallet',
-      tone: 'slate' as const,
+      tone: 'lilac' as const,
       mono: true,
     },
     {
@@ -177,7 +177,7 @@ const kpis = computed(() => {
       value: avgLabel,
       sub: t('directory.ratingsHeading'),
       icon: 'i-lucide-star',
-      tone: 'blue' as const,
+      tone: 'mint' as const,
       mono: true,
     },
   ]
@@ -196,14 +196,14 @@ const quickLinks = computed(() => {
         to: '/directory',
         label: t('nav.directory'),
         icon: 'i-lucide-users',
-        tone: 'slate' as const,
+        tone: 'lilac' as const,
       },
-      { to: '/finance', label: t('nav.finance'), icon: 'i-lucide-wallet', tone: 'slate' as const },
+      { to: '/finance', label: t('nav.finance'), icon: 'i-lucide-wallet', tone: 'mint' as const },
       {
         to: '/import-export',
         label: t('nav.importExport'),
         icon: 'i-lucide-arrow-left-right',
-        tone: 'slate' as const,
+        tone: 'sky' as const,
       },
       { to: '/logs', label: t('nav.logs'), icon: 'i-lucide-scroll-text', tone: 'slate' as const },
     ]
@@ -215,10 +215,10 @@ const quickLinks = computed(() => {
         to: '/calendar',
         label: t('nav.calendar'),
         icon: 'i-lucide-calendar-days',
-        tone: 'slate' as const,
+        tone: 'sky' as const,
       },
-      { to: '/finance', label: t('nav.finance'), icon: 'i-lucide-wallet', tone: 'slate' as const },
-      { to: '/profile', label: t('nav.profile'), icon: 'i-lucide-user', tone: 'slate' as const },
+      { to: '/finance', label: t('nav.finance'), icon: 'i-lucide-wallet', tone: 'mint' as const },
+      { to: '/profile', label: t('nav.profile'), icon: 'i-lucide-user', tone: 'lilac' as const },
       {
         to: '/support',
         label: t('nav.support'),
@@ -233,10 +233,10 @@ const quickLinks = computed(() => {
       to: '/calendar',
       label: t('nav.calendar'),
       icon: 'i-lucide-calendar-days',
-      tone: 'slate' as const,
+      tone: 'sky' as const,
     },
-    { to: '/directory', label: t('nav.directory'), icon: 'i-lucide-users', tone: 'slate' as const },
-    { to: '/finance', label: t('nav.finance'), icon: 'i-lucide-wallet', tone: 'slate' as const },
+    { to: '/directory', label: t('nav.directory'), icon: 'i-lucide-users', tone: 'lilac' as const },
+    { to: '/finance', label: t('nav.finance'), icon: 'i-lucide-wallet', tone: 'mint' as const },
     { to: '/support', label: t('nav.support'), icon: 'i-lucide-life-buoy', tone: 'slate' as const },
   ]
 })
@@ -291,7 +291,7 @@ function handleEditFromDetail() {
     </PageHeroBanner>
 
     <!-- 4 Role-Aware KPI Tiles -->
-    <section class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+    <section class="grid grid-cols-1 gap-3.5 sm:gap-4 @xl:grid-cols-2 @4xl:grid-cols-4">
       <template v-if="loading">
         <div v-for="i in 4" :key="i" class="surface-bento tone-slate h-34 rounded-3xl p-5">
           <div class="flex items-start justify-between gap-3">
@@ -315,10 +315,10 @@ function handleEditFromDetail() {
     </section>
 
     <!-- 12-Column Bento Row: Upcoming Sessions + Action Tiles -->
-    <section class="grid grid-cols-1 gap-5 lg:grid-cols-12">
+    <section class="grid grid-cols-1 gap-4 sm:gap-5 @4xl:grid-cols-12">
       <!-- Left: Upcoming Sessions Bento Card -->
       <div
-        class="tone-slate surface-bento relative flex flex-col gap-4 overflow-hidden rounded-3xl p-5 sm:p-6 lg:col-span-7"
+        class="tone-slate surface-bento relative flex flex-col gap-4 overflow-hidden rounded-3xl p-4 sm:p-6 @4xl:col-span-7"
       >
         <div class="relative flex flex-wrap items-center justify-between gap-3">
           <div class="flex items-center gap-3">
@@ -424,7 +424,7 @@ function handleEditFromDetail() {
       <!-- Right: Balanced 5-Tile Action Bento Grid -->
       <nav
         :aria-label="t('dashboard.quickActions')"
-        class="grid h-full grid-cols-2 gap-3 lg:col-span-5"
+        class="grid h-full grid-cols-1 gap-3 min-[380px]:grid-cols-2 @4xl:col-span-5"
       >
         <NuxtLink
           v-for="(item, idx) in quickLinks"
@@ -433,10 +433,10 @@ function handleEditFromDetail() {
           :class="[
             `tone-${item.tone}`,
             idx === quickLinks.length - 1
-              ? 'col-span-2 flex-row items-center justify-between'
+              ? 'flex-row items-center justify-between min-[380px]:col-span-2'
               : 'flex-col justify-between',
           ]"
-          class="surface-tile surface-tile-interactive group relative flex gap-3 overflow-hidden rounded-3xl p-4 focus-visible:ring-3 focus-visible:ring-[var(--lum-primary)]/35 focus-visible:outline-none"
+          class="surface-tile surface-tile-interactive group relative flex gap-3 overflow-hidden rounded-3xl p-3.5 focus-visible:ring-3 focus-visible:ring-[var(--lum-primary)]/35 focus-visible:outline-none sm:p-4"
         >
           <template v-if="idx === quickLinks.length - 1">
             <div class="relative flex min-w-0 items-center gap-3">
@@ -461,7 +461,9 @@ function handleEditFromDetail() {
                 aria-hidden="true"
               />
             </div>
-            <span class="font-display relative text-sm leading-snug font-bold text-[var(--lum-fg)]">
+            <span
+              class="font-display relative min-w-0 text-sm leading-snug font-bold break-words text-[var(--lum-fg)]"
+            >
               {{ item.label }}
             </span>
           </template>

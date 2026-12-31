@@ -39,7 +39,7 @@ export default defineNuxtConfig({
       },
       meta: [
         { charset: 'utf-8' },
-        { name: 'viewport', content: 'width=device-width, initial-scale=1' },
+        { name: 'viewport', content: 'width=device-width, initial-scale=1, viewport-fit=cover' },
         { name: 'color-scheme', content: 'light dark' },
         { name: 'theme-color', content: '#1d4ed8' },
         { name: 'apple-mobile-web-app-capable', content: 'yes' },
@@ -138,6 +138,7 @@ export default defineNuxtConfig({
         'lucide:message-square',
         'lucide:badge-check',
         'lucide:eye',
+        'lucide:eye-off',
         'lucide:camera',
         'lucide:lock-open',
         'lucide:smartphone',

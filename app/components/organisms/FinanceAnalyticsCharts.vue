@@ -267,8 +267,8 @@ const inspectedCompany = computed(() => {
   <section v-if="summary" class="space-y-5">
     <!-- ==================== 1. MANAGEMENT / ADMIN PLATFORM ANALYTICS ==================== -->
     <template v-if="summary.role === 'admin'">
-      <div class="grid grid-cols-1 gap-5 xl:grid-cols-12">
-        <div class="lum-glass-panel tone-blue rounded-3xl p-5 sm:p-6 xl:col-span-8">
+      <div class="grid grid-cols-1 gap-5 @5xl:grid-cols-12">
+        <div class="lum-glass-panel tone-blue rounded-3xl p-5 sm:p-6 @5xl:col-span-8">
           <div class="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h2 class="font-display text-base font-bold text-[var(--lum-fg)] sm:text-lg">
@@ -455,7 +455,7 @@ const inspectedCompany = computed(() => {
 
         <!-- Radial Plattform-Eigenanteil % Ring -->
         <div
-          class="tone-mint surface-tile relative flex flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5 sm:p-6 xl:col-span-4"
+          class="tone-mint surface-tile relative flex flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5 sm:p-6 @5xl:col-span-4"
         >
           <div>
             <h2 class="font-display text-base font-bold text-[var(--lum-fg)] sm:text-lg">
@@ -535,7 +535,7 @@ const inspectedCompany = computed(() => {
       <!-- Top Partner Companies & Top Lecturers Share Bars -->
       <div
         v-if="topCompanies.length > 0 || topLecturers.length > 0"
-        class="grid grid-cols-1 gap-5 lg:grid-cols-2"
+        class="grid grid-cols-1 gap-5 @4xl:grid-cols-2"
       >
         <div
           v-if="topCompanies.length > 0"
@@ -636,11 +636,11 @@ const inspectedCompany = computed(() => {
     <template v-else>
       <div
         class="grid grid-cols-1 gap-5"
-        :class="summary.role === 'lecturer' ? 'xl:grid-cols-12' : ''"
+        :class="summary.role === 'lecturer' ? '@5xl:grid-cols-12' : ''"
       >
         <div
           class="lum-glass-panel rounded-3xl p-5 sm:p-6"
-          :class="summary.role === 'lecturer' ? 'tone-mint xl:col-span-8' : 'tone-blue'"
+          :class="summary.role === 'lecturer' ? 'tone-mint @5xl:col-span-8' : 'tone-blue'"
         >
           <div class="flex flex-wrap items-start justify-between gap-3">
             <div>
@@ -828,7 +828,7 @@ const inspectedCompany = computed(() => {
 
         <div
           v-if="summary.role === 'lecturer'"
-          class="tone-sky surface-tile relative flex flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5 sm:p-6 xl:col-span-4"
+          class="tone-sky surface-tile relative flex flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5 sm:p-6 @5xl:col-span-4"
         >
           <div>
             <h2 class="font-display text-base font-bold text-[var(--lum-fg)] sm:text-lg">

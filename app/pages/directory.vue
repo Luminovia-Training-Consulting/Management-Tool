@@ -472,7 +472,7 @@ const safeTone = (tone: LuminoviaTone | undefined): LuminoviaTone =>
 
     <!-- Lecturers Bento Grid -->
     <template v-if="activeTab === 'lecturers'">
-      <div v-if="loading" class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+      <div v-if="loading" class="grid grid-cols-1 gap-4 @2xl:grid-cols-2 @5xl:grid-cols-3">
         <div v-for="n in 6" :key="n" class="tone-slate surface-bento space-y-4 rounded-3xl p-5">
           <div class="shimmer-bar h-24 rounded-2xl" />
         </div>
@@ -489,7 +489,7 @@ const safeTone = (tone: LuminoviaTone | undefined): LuminoviaTone =>
         v-else
         role="region"
         :aria-label="t('directory.tabLecturers')"
-        class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3"
+        class="grid grid-cols-1 gap-4 @2xl:grid-cols-2 @5xl:grid-cols-3"
       >
         <button
           v-for="lec in filteredLecturers"
@@ -634,7 +634,7 @@ const safeTone = (tone: LuminoviaTone | undefined): LuminoviaTone =>
 
     <!-- Companies Bento Grid -->
     <template v-else-if="activeTab === 'companies'">
-      <div v-if="loading" class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+      <div v-if="loading" class="grid grid-cols-1 gap-4 @2xl:grid-cols-2 @5xl:grid-cols-3">
         <div v-for="n in 3" :key="n" class="tone-slate surface-bento rounded-3xl p-5">
           <div class="shimmer-bar h-20 rounded-2xl" />
         </div>
@@ -651,7 +651,7 @@ const safeTone = (tone: LuminoviaTone | undefined): LuminoviaTone =>
         v-else
         role="region"
         :aria-label="t('directory.tabCompanies')"
-        class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3"
+        class="grid grid-cols-1 gap-4 @2xl:grid-cols-2 @5xl:grid-cols-3"
       >
         <article
           v-for="comp in filteredCompanies"

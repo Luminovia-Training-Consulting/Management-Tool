@@ -18,7 +18,7 @@ async function signIn(page: Page, email: string, password = DEMO_PASSWORD) {
   await page.goto('/login')
   await expect(page.getByRole('heading', { name: 'Willkommen zurück' })).toBeVisible()
   await page.getByLabel(/E-Mail-Adresse/).fill(email)
-  await page.getByLabel(/Passwort/).fill(password)
+  await page.getByRole('textbox', { name: /Passwort/ }).fill(password)
   await page.getByRole('button', { name: 'Anmelden', exact: true }).click()
   await expect(page).toHaveURL(/\/$/)
 }

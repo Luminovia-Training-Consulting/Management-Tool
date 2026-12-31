@@ -402,7 +402,7 @@ async function confirmDelete() {
     </GlassFilterBar>
 
     <!-- Materials Bento Grid -->
-    <div v-if="loading" class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+    <div v-if="loading" class="grid grid-cols-1 gap-4 @2xl:grid-cols-2 @5xl:grid-cols-3">
       <div v-for="n in 6" :key="n" class="tone-slate surface-bento space-y-3 rounded-3xl p-5">
         <div class="shimmer-bar h-5 w-2/3 rounded-full" />
         <div class="shimmer-bar h-12 rounded-2xl" />
@@ -416,7 +416,7 @@ async function confirmDelete() {
       tone="slate"
     />
 
-    <div v-else class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+    <div v-else class="grid grid-cols-1 gap-4 @2xl:grid-cols-2 @5xl:grid-cols-3">
       <article
         v-for="file in filteredFiles"
         :key="file.id"

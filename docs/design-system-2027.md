@@ -1,26 +1,29 @@
-# Luminovia Design System 2027 — Business-Elegant Verwaltungs-CMS
+# Luminovia Design System 2027 — Balanced Tonal Shimmer Verwaltungs-CMS
 
-**Leitmotiv:** _Neutral High-Contrast Surfaces · Deep Obsidian-Navy Rail · Executive Royal Blue Accent · 8 Micro-Badge Tones_
+**Leitmotiv:** _Opaque High-Contrast Surfaces · Soft Corner Shimmer on Toned Tiles · Deep Obsidian-Navy Rail · Executive Royal Blue Accent · Pure Neutral Lists & Tables_
 
 Die verbindlichen CSS-Tokens und Oberflächen-Rezepte liegen in [`app/assets/css/main.css`](../app/assets/css/main.css), die `@nuxt/ui` v4 Komponenten-Defaults in [`app/app.config.ts`](../app/app.config.ts) und die Nuxt-4-View-Transition-Konfiguration (`experimental.viewTransition: true`) in [`nuxt.config.ts`](../nuxt.config.ts).
 
 ---
 
-## 1. Farbpalette & Neutral Business-Elegant Tokens
+## 1. Farbpalette & Balanced Tonal Shimmer Tokens
 
 ### Core Surfaces & Contrast Tokens (Light & Dark)
 
 | Token                        | Light (Crisp Porcelain)     | Dark (Slate Obsidian)       | Verwendung                                                                                          |
 | ---------------------------- | --------------------------- | --------------------------- | --------------------------------------------------------------------------------------------------- |
-| `--lum-canvas`               | `#f3f5f9`                   | `#090d16`                   | Neutraler Seitenhintergrund mit ruhigem vertikalem Verlauf (keine Aurora-/Neon-Blobs)               |
-| `--lum-surface`              | `#ffffff`                   | `#111827`                   | Solide Standardfläche für Karten, Tabellen & Panels (keine Regenbogen-Washes)                       |
+| `--lum-canvas`               | `#f3f5f9`                   | `#090d16`                   | Seitenhintergrund mit dezentem ambientem Blau-/Mint-Schimmer oben (null blurry Neon-Blobs)          |
+| `--lum-surface`              | `#ffffff`                   | `#111827`                   | 100 % deckende Basisfläche für Karten, Tabellen & Panels (optimale Lesbarkeit & Kontrast)           |
 | `--lum-surface-glass`        | `rgba(255, 255, 255, 0.94)` | `rgba(17, 24, 39, 0.92)`    | Topbar mit dezentem `blur(12px)`                                                                    |
 | `--lum-surface-glass-strong` | `#ffffff`                   | `#172033`                   | Stark kontrastierende Container & Auth-Flächen (Popovers sind 100 % deckend: `#ffffff` / `#111a2e`) |
 | `--lum-surface-muted`        | `#f8fafc`                   | `#172033`                   | Subtile Container, Hover-Flächen & Shimmer-Basis                                                    |
 | `--lum-elevated`             | `#ffffff`                   | `#1e293b`                   | Abgehobene Modals / Slideovers                                                                      |
-| `--lum-hairline`             | `#e2e8f0`                   | `#243044`                   | Klare 1px-Haarlinien & Tabellenränder                                                               |
+| `--lum-hairline`             | `#e2e8f0`                   | `#243044`                   | Klare 1px-Haarlinien & Tabellenränder (auf `.tone-slate` & `.lum-card` unverändert neutral)         |
 | `--lum-glass-border`         | `#e2e8f0`                   | `#243044`                   | Einheitliche Karten- und Panel-Rahmen                                                               |
-| `--lum-glass-highlight`      | `rgba(255, 255, 255, 0.85)` | `rgba(255, 255, 255, 0.04)` | Subtiler oberer `inset`-Kantenreflex                                                                |
+| `--lum-glass-highlight`      | `rgba(255, 255, 255, 0.88)` | `rgba(255, 255, 255, 0.05)` | Subtiler oberer `inset`-Kantenreflex (u. a. in `.lum-orb`)                                          |
+| `--tone-shimmer`             | `9%`                        | `12%`                       | Radialer Eck-Schimmer auf chromatischen `.tone-*` Tiles (`0%` auf `.tone-slate`)                    |
+| `--tone-wash`                | `2.8%`                      | `3.5%`                      | Zarter Flächen-Verlauf auf chromatischen `.tone-*` Tiles (`0%` auf `.tone-slate`)                   |
+| `--tone-border`              | `22%`                       | `24%`                       | Feine tonale Rahmenkante auf chromatischen `.tone-*` Tiles (`0%` auf `.tone-slate`)                 |
 | `--lum-fg`                   | `#0f172a`                   | `#f8fafc`                   | Primärtext (hoher WCAG-Kontrast)                                                                    |
 | `--lum-muted`                | `#475569`                   | `#94a3b8`                   | Sekundärtext & Labels                                                                               |
 | `--lum-primary`              | `#1d4ed8`                   | `#60a5fa`                   | Executive Royal Blue für Primäraktionen & Fokusringe                                                |
@@ -42,9 +45,9 @@ Die verbindlichen CSS-Tokens und Oberflächen-Rezepte liegen in [`app/assets/css
 
 ---
 
-## 2. Die 8 redaktionellen Töne (Micro-Badges, Status-Pills & Termin-Chips)
+## 2. Die 8 redaktionellen Töne (KPIs, Kurse, Wiki & Micro-Badges)
 
-Farbtöne werden **bewusst sparsam** eingesetzt — **keine vollflächigen Regenbogen-Karten**, sondern neutrale `#ffffff` / `#111827`-Karten mit feiner Farbcodierung an Mikro-Badges, Status-Pills, Avataren und Kalender-Chips. Jedes Unternehmen (`companies.labelTone`), Themen-Label (`course_labels.tone`), persönlicher Kalendereintrag (`calendar_events.tone`) und Wiki-Thema (`wiki_articles.tone`) referenziert einen der 8 semantischen Töne über `.tone-<name>`:
+Das System bildet den ausgewogenen **Zwischenton** zwischen zu bunten Regenbogen-Flächen und zu schlichtem Weiß: Jede Karte ruht auf einer **100 % deckenden Basis** (`#ffffff` / `#111827`). Auf **KPI-Tiles, Dashboard-Quick-Actions, Kurs-/Stellenbörsen-Karten, Vorlagen und Wiki-Hilfekarten** setzt `.tone-<name>` einen feinen Eck-Schimmer (`--tone-shimmer`), einen zarten Flächenverlauf (`--tone-wash`) und eine dezente Rahmenfarbe (`--tone-border`). Administrative Listen, Tabellen, Tickets, Logs, Settings und Kalenderzellen nutzen **`.tone-slate`** oder **`.lum-card`** und bleiben bewusst ruhig und neutral (`--tone-shimmer: 0%`).
 
 | Ton      | Klasse         | Light Hex | Dark Hex  |
 | -------- | -------------- | --------- | --------- |
@@ -74,17 +77,17 @@ Farbtöne werden **bewusst sparsam** eingesetzt — **keine vollflächigen Regen
 
 ## 4. Oberflächen-Rezepte, Popovers, Sidebar & Scrollbars
 
-- **`.lum-app-canvas` (Neutral Canvas):** Ruhiger, vertikaler Neutral-Verlauf (`#f8fafc` → `#f2f5f9` Light, `#0d1320` → `#090d16` Dark) — **null blurry Neon-Blobs**, null Aurora-Farbwolken.
-- **Deep Obsidian-Navy Sidebar Rail (`.sidebar-surface` + `.lum-glass-nav-active`):** Aufgeräumte, dunkle Navigationsleiste ([`app/components/organisms/AppNavySidebar.vue`](../app/components/organisms/AppNavySidebar.vue)) mit:
-  - **Null Pastelltropfen** und ruhigen, einheitlichen **Slate-Icon-Chips** für alle Menüpunkte.
-  - Klarem aktivem Navigationszustand (`.lum-glass-nav-active`, Royal-Blue-Tint `rgba(37, 99, 235, 0.24)` + `1px` Kante).
-  - **6-stelliger Commit-Version im Footer** (`commitHash`, z. B. `abc123`, identisch zu `GET /api/health` → `version`) für eindeutige Deployment-Prüfung.
-  - Persistentem Einklapp-Zustand über das 1-Jahres-Cookie `lum_sidebar_collapsed`.
-- **Solide Karten & 100 % deckende Popovers:**
+- **`.lum-app-canvas` (Ambient Canvas):** Vertikaler Neutral-Verlauf (`#f8fafd` → `#f1f5fb` Light, `#0d1322` → `#090d16` Dark) mit sehr dezenter Blau-/Mint-Atmosphäre oben — **null blurry `blur-*` DOM-Blobs**.
+- **Deep Obsidian-Navy Sidebar Rail (`.sidebar-surface` + `.lum-glass-nav-active`):** Aufgeräumte, dunkle Navigationsleiste ([`app/components/organisms/AppNavySidebar.vue`](../app/components/organisms/AppNavySidebar.vue)) mit dezentem dualem Boden-Schimmer (Sky/Indigo), ruhigen Slate-Icon-Chips, klarem aktivem Zustand (`.lum-glass-nav-active`), **6-stelliger Commit-Version im Footer** (`commitHash`, identisch zu `GET /api/health` → `version`) und persistentem Einklapp-Zustand über `lum_sidebar_collapsed`.
+- **Deckende Karten mit tonalem Schimmer & 100 % deckende Popovers:**
   - `.lum-glass-topbar`: Klare Kopfzeile mit `1px` Hairline (`#e2e8f0` / `#243044`), Breadcrumb/Kontext, Benachrichtigungsglocke und Profile Pill.
-  - `.lum-glass-panel`, `.lum-card`, `.surface-tile`, `.surface-bento`, `.surface-hero`: Solide, hochkontrastige `#ffffff` / `#111827`-Flächen (`backdrop-filter: none`, `background-image: none`) mit feiner `1px`-Hairline und ruhigem Hover-Border-Highlight — **null vollflächige Regenbogen-Washes**.
+  - `.lum-card` & `.lum-glass-panel`: Rein neutrale, solide `#ffffff` / `#111827`-Flächen für Tabellen, Formulare, Logs & Einstellungen.
+  - `.surface-tile`, `.surface-bento`, `.surface-hero`: 100 % deckende `#ffffff` / `#111827`-Basis mit feinem radialem Eck-Schimmer, zartem Flächen-Verlauf und `color-mix`-Rahmenfarbe bei chromatischen `.tone-*`-Klassen (`0%` neutral bei `.tone-slate`).
+  - `.lum-orb`: Edelstein-artiger Icon-Chip mit sanftem tonalem Verlauf (`16%` → `6%`), `26%`-Rand und dezentem `inset`-Lichtreflex.
   - `.lum-glass-popover`: **100 % deckend** (`#ffffff` Light / `#111a2e` Dark, `opacity: 1`), `backdrop-filter: none`, ohne Durchscheinen darunterliegender Inhalte; öffnet mit sanftem Trigger-Origin-Pop (`lum-popover-pop`, `160ms var(--ease-spring)`, `transform-origin: top right`).
   - `.lum-glass-pill` & `.btn-brand-gradient`: Taktiles Press-Feedback (`transform: scale(0.98)` auf `:active`).
+  - **Mobile-first Auth-Karten (`/login`, `/activate`):** Zentrierte `420px`/`440px`-Karten mit kompakter Kopfzeile, hauchfeiner 3px-Verlaufsakzentkante oben (Blau → Sky → Mint), Passwort-Sichtbarkeitsschalter und direkter Erreichbarkeit von E-Mail, Passwort und Submit ohne Scrollen auf `390×844`.
+  - **Container-bewusstes Scaling (Handy · Tablet · Laptop · PC):** `<main>` nutzt Tailwind v4 `@container` (`@xl`/`@2xl`/`@4xl`/`@5xl`), sodass KPI-, Kurs-, Vorlagen-, Wiki-, Verzeichnis-, Finanz- und Log-Raster auf die **tatsächlich verfügbare Inhaltsbreite** (inkl. geöffneter/eingeklappter `AppNavySidebar`) reagieren statt nur auf die rohe Viewport-Breite; weite PC-Monitore atmen mit `2xl:max-w-[92rem] 2xl:px-10`. `viewport-fit=cover`, horizontale/untere `env(safe-area-inset-*)`-Paddings, `scroll-padding` gegen verdeckten Fokus (`WCAG 2.4.11`), `min-h-11`-Touch-Ziele in der mobilen Bottom-Navigation sowie horizontales Scrollen der Kalender-Wochenansicht verhindern Überläufe von `375px` bis `1920px`.
 - **Dünne High-Contrast-Scrollbars (`.lum-scrollbar` / `.lum-scrollbar-dark`):**
   - Standardkonformes `scrollbar-width: thin` und `scrollbar-color` mit `>= 3:1` Kontrast (`#64748b` Light / `#7f95bc` Dark) sowie `@media (prefers-contrast: more)` und `@supports not (scrollbar-color: auto)` WebKit-Fallback.
   - **Scroll-State Edge Shadows:** `container-type: scroll-state` blendet über `@container scroll-state(scrollable: block-start | block-end)` dezente Schattenkanten ein, sobald weiterer Inhalt scrollbar ist.

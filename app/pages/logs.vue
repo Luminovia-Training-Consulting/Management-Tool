@@ -196,7 +196,7 @@ async function deleteJob(job: JobRow) {
     />
 
     <template v-else>
-      <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
+      <div class="grid grid-cols-1 gap-3.5 min-[420px]:grid-cols-2 sm:gap-4 @4xl:grid-cols-4">
         <KpiToneTile
           :label="locale === 'en' ? 'Audit events' : 'Audit-Ereignisse'"
           :value="auditLogs.length"
@@ -270,7 +270,7 @@ async function deleteJob(job: JobRow) {
           v-if="loading"
           role="region"
           :aria-label="t('logs.tabAudit')"
-          class="grid grid-cols-1 gap-3.5 lg:grid-cols-2"
+          class="grid grid-cols-1 gap-3.5 @4xl:grid-cols-2"
         >
           <div
             v-for="idx in 4"
@@ -292,7 +292,7 @@ async function deleteJob(job: JobRow) {
           v-else
           role="region"
           :aria-label="t('logs.tabAudit')"
-          class="grid grid-cols-1 gap-3.5 lg:grid-cols-2"
+          class="grid grid-cols-1 gap-3.5 @4xl:grid-cols-2"
         >
           <article
             v-for="entry in auditLogs"
@@ -361,14 +361,14 @@ async function deleteJob(job: JobRow) {
           v-if="!loading && jobs.length === 0"
           icon="i-lucide-inbox"
           :title="locale === 'en' ? 'No mail jobs queued' : 'Keine E-Mail-Jobs vorhanden'"
-          tone="blue"
+          tone="slate"
         />
         <div
           v-else
           tabindex="0"
           role="region"
           :aria-label="t('logs.tabJobs')"
-          class="lum-table-region tone-blue surface-bento overflow-x-auto rounded-3xl p-3 sm:p-4"
+          class="lum-table-region tone-slate surface-bento overflow-x-auto rounded-3xl p-3 sm:p-4"
         >
           <table
             class="w-full min-w-[820px] border-separate border-spacing-y-2.5 text-left text-xs"

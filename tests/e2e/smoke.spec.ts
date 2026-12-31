@@ -55,7 +55,7 @@ test('unauthenticated users redirect to login without demo quick-login cards and
   await expect(page.getByRole('heading', { name: 'Willkommen zurück' })).toBeVisible()
 
   await expect(page.getByLabel(/E-Mail-Adresse/)).toBeVisible()
-  await expect(page.getByLabel(/Passwort/)).toBeVisible()
+  await expect(page.getByRole('textbox', { name: /Passwort/ })).toBeVisible()
   const rememberMeCheckbox = page.getByRole('checkbox', { name: 'Angemeldet bleiben (30 Tage)' })
   await expect(rememberMeCheckbox).toBeVisible()
   await expect(rememberMeCheckbox).toBeChecked()
@@ -127,7 +127,7 @@ test('admin settings save, dataset reset confirmation guard, and RAM invite onbo
   await expect(rememberMeCheckbox).toBeVisible()
   await expect(rememberMeCheckbox).toBeChecked()
   await page.getByLabel(/E-Mail-Adresse/).fill('info@luminovia.org')
-  await page.getByLabel(/Passwort/).fill(DEMO_PASSWORD)
+  await page.getByRole('textbox', { name: /Passwort/ }).fill(DEMO_PASSWORD)
   await page.getByRole('button', { name: 'Anmelden', exact: true }).click()
   await expect(page).toHaveURL(/\/$/)
 

@@ -55,7 +55,7 @@ const hasChipsRow = computed(() => props.chips.length > 0)
         :class="$slots.tabs ? 'sm:flex-initial' : 'w-full justify-between'"
       >
         <div
-          class="lum-glass-pill flex h-9 min-w-[12rem] flex-1 items-center gap-2 rounded-full pr-1.5 pl-3 focus-within:border-[var(--lum-primary)] focus-within:ring-2 focus-within:ring-[var(--lum-primary)]/25"
+          class="lum-glass-pill flex h-9 min-w-[10.5rem] flex-1 items-center gap-2 rounded-full pr-1.5 pl-3 focus-within:border-[var(--lum-primary)] focus-within:ring-2 focus-within:ring-[var(--lum-primary)]/25"
           :class="$slots.tabs ? 'sm:w-60 sm:flex-initial lg:w-72' : 'sm:max-w-sm'"
         >
           <UIcon

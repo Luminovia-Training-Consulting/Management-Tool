@@ -18,7 +18,7 @@ test.describe('Compact storage, audit.jsonl, change-requests & template material
     // Login as admin and check /logs shows file-backed audit.jsonl pill
     await page.goto('/login')
     await page.getByLabel(/E-Mail|Email/i).fill('admin@luminovia.de')
-    await page.getByLabel(/Passwort|Password/i).fill('Luminovia2027!')
+    await page.getByRole('textbox', { name: /Passwort|Password/i }).fill('Luminovia2027!')
     await page.getByRole('button', { name: /Anmelden|Sign in/i }).click()
     await page.waitForURL('/')
 

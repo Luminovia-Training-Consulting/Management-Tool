@@ -402,8 +402,8 @@ const fileActions = (file: UserFile) => [
       <div class="shimmer-bar h-24 rounded-xl" />
     </div>
 
-    <div v-else-if="profileData" class="grid grid-cols-1 gap-6 lg:grid-cols-3">
-      <div class="space-y-6 lg:col-span-2">
+    <div v-else-if="profileData" class="grid grid-cols-1 gap-6 @4xl:grid-cols-3">
+      <div class="space-y-6 @4xl:col-span-2">
         <!-- Role-toned Identity Header Card -->
         <div :class="`tone-${identityTone}`" class="surface-tile rounded-3xl p-6">
           <div class="flex flex-wrap items-center justify-between gap-4">

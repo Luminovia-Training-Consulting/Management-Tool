@@ -2,8 +2,8 @@
 @import '@nuxt/ui';
 
 /* ==========================================================================
-   LUMINOVIA 2027 BUSINESS-ELEGANT NEUTRAL DESIGN TOKENS
-   High-Contrast Administrative CMS · Solid Surfaces · Deep Obsidian-Navy Rail
+   LUMINOVIA 2027 BALANCED TONAL SHIMMER DESIGN TOKENS
+   Opaque High-Contrast Surfaces · Soft Corner Shimmer · Deep Obsidian-Navy Rail
    ========================================================================== */
 :root {
   color-scheme: light;
@@ -16,7 +16,10 @@
   --lum-hairline: #e2e8f0;
   --lum-glass-border: #e2e8f0;
   --lum-glass-edge: rgba(15, 23, 42, 0.05);
-  --lum-glass-highlight: rgba(255, 255, 255, 0.85);
+  --lum-glass-highlight: rgba(255, 255, 255, 0.88);
+  --tone-shimmer: 9%;
+  --tone-wash: 2.8%;
+  --tone-border: 22%;
 
   --lum-fg: #0f172a;
   --lum-muted: #475569;
@@ -73,7 +76,10 @@
   --lum-hairline: #243044;
   --lum-glass-border: #243044;
   --lum-glass-edge: rgba(0, 0, 0, 0.35);
-  --lum-glass-highlight: rgba(255, 255, 255, 0.04);
+  --lum-glass-highlight: rgba(255, 255, 255, 0.05);
+  --tone-shimmer: 12%;
+  --tone-wash: 3.5%;
+  --tone-border: 24%;
 
   --lum-fg: #f8fafc;
   --lum-muted: #94a3b8;
@@ -98,6 +104,17 @@
   --scroll-shadow: rgba(0, 0, 0, 0.45);
 }
 
+html {
+  scroll-padding-top: 5rem;
+  scroll-padding-bottom: calc(5.75rem + env(safe-area-inset-bottom, 0px));
+}
+
+@media (min-width: 1024px) {
+  html {
+    scroll-padding-bottom: 1.5rem;
+  }
+}
+
 html,
 body {
   background-color: var(--lum-canvas);
@@ -107,12 +124,23 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+body {
+  overflow-wrap: break-word;
+}
+
+img,
+video {
+  max-inline-size: 100%;
+  block-size: auto;
+}
+
 h1,
 h2,
 h3,
 .font-display {
   font-family: var(--font-display);
   letter-spacing: -0.025em;
+  text-wrap: balance;
 }
 
 .font-mono-num {
@@ -144,11 +172,14 @@ h3,
 }
 .tone-slate {
   --tone: var(--tone-slate);
+  --tone-shimmer: 0%;
+  --tone-wash: 0%;
+  --tone-border: 0%;
 }
 
 /* ==========================================================================
-   NEUTRAL APP CANVAS
-   Clean vertical gradient with zero aurora color washes.
+   SOFT AMBIENT APP CANVAS
+   Clean vertical gradient with whisper-subtle blue/mint top sheen (zero DOM blobs).
    ========================================================================== */
 .lum-app-canvas {
   position: relative;
@@ -162,11 +193,17 @@ h3,
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  background: linear-gradient(180deg, #f8fafc 0%, #f2f5f9 100%);
+  background:
+    radial-gradient(46rem 30rem at 10% 0%, rgba(29, 78, 216, 0.055), transparent 65%),
+    radial-gradient(42rem 28rem at 92% 6%, rgba(16, 185, 129, 0.045), transparent 62%),
+    linear-gradient(180deg, #f8fafd 0%, #f1f5fb 100%);
 }
 
 .dark .lum-app-canvas::before {
-  background: linear-gradient(180deg, #0d1320 0%, #090d16 100%);
+  background:
+    radial-gradient(46rem 30rem at 10% 0%, rgba(59, 130, 246, 0.09), transparent 65%),
+    radial-gradient(42rem 28rem at 92% 6%, rgba(20, 184, 166, 0.06), transparent 62%),
+    linear-gradient(180deg, #0d1322 0%, #090d16 100%);
 }
 
 /* ==========================================================================
@@ -174,12 +211,15 @@ h3,
    ========================================================================== */
 .sidebar-surface {
   background-color: var(--lum-sidebar-from);
-  background-image: linear-gradient(
-    180deg,
-    var(--lum-sidebar-from) 0%,
-    var(--lum-sidebar-mid) 55%,
-    var(--lum-sidebar-to) 100%
-  );
+  background-image:
+    radial-gradient(14rem 9rem at 15% 102%, rgba(56, 189, 248, 0.14), transparent 72%),
+    radial-gradient(14rem 9rem at 88% 102%, rgba(99, 102, 241, 0.16), transparent 72%),
+    linear-gradient(
+      180deg,
+      var(--lum-sidebar-from) 0%,
+      var(--lum-sidebar-mid) 55%,
+      var(--lum-sidebar-to) 100%
+    );
   box-shadow:
     0 16px 38px -18px rgba(2, 6, 23, 0.42),
     inset 0 1px 0 rgba(255, 255, 255, 0.08);
@@ -314,10 +354,8 @@ h3,
     inset 0 1px 0 rgba(255, 255, 255, 0.24);
 }
 
-/* Semantic Surface Recipes (crisp solid neutral cards) */
-.lum-card,
-.surface-tile,
-.surface-bento {
+/* Semantic Surface Recipes: pure neutral .lum-card vs opaque tonal-shimmer tiles */
+.lum-card {
   background-color: var(--lum-surface);
   background-image: none;
   border: 1px solid var(--lum-hairline);
@@ -333,47 +371,99 @@ h3,
     transform 160ms var(--ease-spring);
 }
 
+.surface-tile,
+.surface-bento {
+  background-color: var(--lum-surface);
+  background-image:
+    radial-gradient(
+      14rem 10rem at 96% 0%,
+      color-mix(in oklab, var(--tone, var(--lum-primary)) var(--tone-shimmer), transparent),
+      transparent 70%
+    ),
+    linear-gradient(
+      145deg,
+      color-mix(in oklab, var(--tone, var(--lum-primary)) var(--tone-wash), transparent) 0%,
+      transparent 60%
+    );
+  border: 1px solid
+    color-mix(in oklab, var(--tone, var(--lum-primary)) var(--tone-border), var(--lum-hairline));
+  border-radius: 1.125rem;
+  box-shadow:
+    0 1px 3px rgba(15, 23, 42, 0.055),
+    0 1px 2px rgba(15, 23, 42, 0.035),
+    inset 0 1px 0 var(--lum-glass-highlight);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transition:
+    border-color 160ms var(--ease-spring),
+    box-shadow 160ms var(--ease-spring),
+    transform 160ms var(--ease-spring);
+}
+
 .dark .lum-card,
 .dark .surface-tile,
 .dark .surface-bento {
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.32);
+  box-shadow:
+    0 2px 8px rgba(0, 0, 0, 0.34),
+    inset 0 1px 0 var(--lum-glass-highlight);
 }
 
 .surface-hero {
   background-color: var(--lum-surface);
-  background-image: none;
-  border: 1px solid var(--lum-hairline);
+  background-image:
+    radial-gradient(
+      26rem 14rem at 98% 0%,
+      color-mix(in oklab, var(--tone, var(--lum-primary)) var(--tone-shimmer), transparent),
+      transparent 72%
+    ),
+    linear-gradient(
+      135deg,
+      color-mix(in oklab, var(--tone, var(--lum-primary)) var(--tone-wash), transparent) 0%,
+      transparent 62%
+    );
+  border: 1px solid
+    color-mix(in oklab, var(--tone, var(--lum-primary)) var(--tone-border), var(--lum-hairline));
   border-radius: 1.25rem;
   box-shadow:
-    0 1px 3px rgba(15, 23, 42, 0.06),
-    0 1px 2px rgba(15, 23, 42, 0.04);
+    0 1px 3px rgba(15, 23, 42, 0.055),
+    0 1px 2px rgba(15, 23, 42, 0.035),
+    inset 0 1px 0 var(--lum-glass-highlight);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
 
 .dark .surface-hero {
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.32);
+  box-shadow:
+    0 2px 10px rgba(0, 0, 0, 0.36),
+    inset 0 1px 0 var(--lum-glass-highlight);
 }
 
 .surface-tile-interactive:hover,
 .surface-bento-interactive:hover {
-  border-color: color-mix(in oklab, var(--lum-primary) 34%, var(--lum-hairline));
+  border-color: color-mix(in oklab, var(--tone, var(--lum-primary)) 40%, var(--lum-hairline));
   box-shadow:
-    0 8px 20px -8px rgba(15, 23, 42, 0.12),
+    0 10px 24px -10px
+      color-mix(in oklab, var(--tone, var(--lum-primary)) 18%, rgba(15, 23, 42, 0.12)),
     0 2px 6px rgba(15, 23, 42, 0.05);
   transform: translateY(-1px);
 }
 
 .dark .surface-tile-interactive:hover,
 .dark .surface-bento-interactive:hover {
-  box-shadow: 0 10px 24px -8px rgba(0, 0, 0, 0.48);
+  box-shadow:
+    0 12px 28px -10px color-mix(in oklab, var(--tone, var(--lum-primary)) 22%, rgba(0, 0, 0, 0.5)),
+    0 2px 6px rgba(0, 0, 0, 0.3);
 }
 
 .lum-orb {
-  background: color-mix(in oklab, var(--tone, var(--lum-primary)) 10%, var(--lum-surface-muted));
+  background: linear-gradient(
+    145deg,
+    color-mix(in oklab, var(--tone, var(--lum-primary)) 16%, var(--lum-surface)),
+    color-mix(in oklab, var(--tone, var(--lum-primary)) 6%, var(--lum-surface-muted))
+  );
   color: var(--tone, var(--lum-primary));
-  border: 1px solid color-mix(in oklab, var(--tone, var(--lum-primary)) 22%, transparent);
-  box-shadow: none;
+  border: 1px solid color-mix(in oklab, var(--tone, var(--lum-primary)) 26%, transparent);
+  box-shadow: inset 0 1px 0 var(--lum-glass-highlight);
 }
 
 .lum-subtile {

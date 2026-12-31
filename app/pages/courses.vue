@@ -583,7 +583,7 @@ async function handleDeleteLabel(id: string) {
 
     <!-- Templates Tab Grid -->
     <template v-if="activeTab === 'templates' && canManage">
-      <div v-if="loading" class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+      <div v-if="loading" class="grid grid-cols-1 gap-4 @2xl:grid-cols-2 @5xl:grid-cols-3">
         <div v-for="i in 6" :key="i" class="surface-bento tone-slate space-y-4 rounded-3xl p-5">
           <div class="flex items-center justify-between gap-2">
             <div class="shimmer-bar size-10 rounded-full" />
@@ -603,11 +603,12 @@ async function handleDeleteLabel(id: string) {
         :description="t('courses.noTemplatesDesc')"
         tone="slate"
       />
-      <div v-else class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+      <div v-else class="grid grid-cols-1 gap-4 @2xl:grid-cols-2 @5xl:grid-cols-3">
         <article
           v-for="tpl in filteredTemplates"
           :key="tpl.id"
-          class="tone-slate surface-tile surface-tile-interactive relative flex flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
+          :class="`tone-${tpl.companyTone}`"
+          class="surface-tile surface-tile-interactive relative flex flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
         >
           <div class="relative space-y-3.5">
             <div class="flex items-center justify-between gap-2">

@@ -11,19 +11,19 @@ const props = withDefaults(
   {
     eyebrow: undefined,
     subtitle: undefined,
-    tone: 'slate',
+    tone: 'blue',
   },
 )
 
 const safeTone = computed<LuminoviaTone>(() =>
-  LUMINOVIA_TONES.includes(props.tone) ? props.tone : 'slate',
+  LUMINOVIA_TONES.includes(props.tone) ? props.tone : 'blue',
 )
 </script>
 
 <template>
   <section
     :class="`tone-${safeTone}`"
-    class="surface-hero relative flex flex-col gap-5 overflow-hidden p-6 sm:flex-row sm:items-center sm:justify-between sm:p-7"
+    class="surface-hero relative flex flex-col gap-4 overflow-hidden p-4 sm:p-6 @2xl:flex-row @2xl:items-center @2xl:justify-between lg:p-7"
   >
     <div class="relative min-w-0 space-y-2">
       <span
@@ -33,7 +33,9 @@ const safeTone = computed<LuminoviaTone>(() =>
         <span class="size-1.5 rounded-full bg-[var(--tone)]" aria-hidden="true" />
         {{ eyebrow }}
       </span>
-      <h1 class="font-display text-2xl font-bold tracking-tight text-[var(--lum-fg)] sm:text-3xl">
+      <h1
+        class="font-display text-xl font-bold tracking-tight text-[var(--lum-fg)] sm:text-2xl lg:text-3xl"
+      >
         {{ title }}
       </h1>
       <p v-if="subtitle" class="max-w-2xl text-sm leading-relaxed text-[var(--lum-muted)]">
@@ -41,7 +43,10 @@ const safeTone = computed<LuminoviaTone>(() =>
       </p>
     </div>
 
-    <div v-if="$slots.actions" class="relative flex shrink-0 flex-wrap items-center gap-2.5">
+    <div
+      v-if="$slots.actions"
+      class="relative flex w-full shrink-0 flex-wrap items-center gap-2 @2xl:w-auto @2xl:justify-end"
+    >
       <slot name="actions" />
     </div>
   </section>

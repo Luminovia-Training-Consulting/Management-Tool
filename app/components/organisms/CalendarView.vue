@@ -432,143 +432,147 @@ function handleDeletePersonalEvent(ev: PersonalCalendarEvent) {
     </div>
 
     <!-- Modern Rounded Bento Calendar Grid -->
-    <div class="tone-slate surface-bento space-y-2 rounded-3xl p-3 sm:p-4">
-      <div class="grid grid-cols-7 gap-1.5 sm:gap-2">
-        <div
-          v-for="wd in weekdayLabels"
-          :key="wd"
-          class="rounded-full bg-[var(--lum-surface)]/75 py-1.5 text-center text-[11px] font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
-        >
-          {{ wd }}
-        </div>
-      </div>
-
-      <div v-if="loading" class="grid grid-cols-7 gap-1.5 sm:gap-2">
-        <div
-          v-for="n in viewMode === 'month' ? 35 : 7"
-          :key="n"
-          class="rounded-2xl border border-[var(--lum-hairline)]/60 bg-[var(--lum-surface)]/80 p-2"
-          :class="viewMode === 'month' ? 'min-h-22 sm:min-h-28' : 'min-h-56 sm:min-h-72'"
-        >
-          <div class="shimmer-bar size-6 rounded-full" />
-          <div class="shimmer-bar mt-2 h-5 w-full rounded-xl" />
-        </div>
-      </div>
-
-      <div v-else class="grid grid-cols-7 gap-1.5 sm:gap-2">
-        <button
-          v-for="cell in visibleCells"
-          :key="cell.ymd"
-          type="button"
-          class="flex w-full cursor-pointer flex-col items-stretch justify-start gap-1.5 rounded-2xl p-1.5 text-left transition-all duration-150 focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)] focus-visible:outline-none sm:p-2"
-          :class="[
-            viewMode === 'month' ? 'min-h-22 sm:min-h-28' : 'min-h-56 sm:min-h-72',
-            ...dayTileClass(cell),
-          ]"
-          :aria-label="`${cell.ymd} (${combinedItemsFor(cell.ymd).length})`"
-          @click="openDay(cell.ymd)"
-        >
-          <div class="flex items-center justify-between gap-1">
-            <span
-              class="font-mono-num grid size-6.5 place-items-center rounded-full text-xs font-bold"
-              :class="
-                cell.isToday
-                  ? 'btn-brand-gradient text-white shadow-xs'
-                  : cell.inMonth
-                    ? 'text-[var(--lum-fg)]'
-                    : 'text-[var(--lum-muted)]/70'
-              "
+    <div class="tone-slate surface-bento rounded-3xl p-2.5 sm:p-4">
+      <div class="lum-scrollbar overflow-x-auto">
+        <div :class="viewMode === 'week' ? 'min-w-[640px] space-y-2' : 'min-w-0 space-y-2'">
+          <div class="grid grid-cols-7 gap-1 sm:gap-2">
+            <div
+              v-for="wd in weekdayLabels"
+              :key="wd"
+              class="rounded-full bg-[var(--lum-surface)]/75 py-1.5 text-center text-[11px] font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
             >
-              {{ cell.day }}
-            </span>
-            <span
-              v-if="combinedItemsFor(cell.ymd).length > 0"
-              class="lum-pill-tone font-mono-num hidden rounded-full px-1.5 py-0.5 text-[10px] leading-none font-bold sm:inline-flex"
-            >
-              {{ combinedItemsFor(cell.ymd).length }}
-            </span>
+              {{ wd }}
+            </div>
           </div>
 
-          <div class="space-y-1">
-            <template v-if="viewMode === 'week'">
-              <template v-for="item in combinedItemsFor(cell.ymd).slice(0, 8)" :key="item.key">
-                <div
-                  v-if="item.kind === 'course'"
-                  :class="`tone-${item.entry.course.companyTone}`"
-                  class="lum-event-pill space-y-1.5 rounded-2xl px-2.5 py-2 text-[11px] leading-tight"
+          <div v-if="loading" class="grid grid-cols-7 gap-1 sm:gap-2">
+            <div
+              v-for="n in viewMode === 'month' ? 35 : 7"
+              :key="n"
+              class="rounded-2xl border border-[var(--lum-hairline)]/60 bg-[var(--lum-surface)]/80 p-1.5 sm:p-2"
+              :class="viewMode === 'month' ? 'min-h-22 sm:min-h-28' : 'min-h-56 sm:min-h-72'"
+            >
+              <div class="shimmer-bar size-6 rounded-full" />
+              <div class="shimmer-bar mt-2 h-5 w-full rounded-xl" />
+            </div>
+          </div>
+
+          <div v-else class="grid grid-cols-7 gap-1 sm:gap-2">
+            <button
+              v-for="cell in visibleCells"
+              :key="cell.ymd"
+              type="button"
+              class="flex w-full min-w-0 cursor-pointer flex-col items-stretch justify-start gap-1 rounded-2xl p-1 text-left transition-all duration-150 focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)] focus-visible:outline-none sm:gap-1.5 sm:p-2"
+              :class="[
+                viewMode === 'month' ? 'min-h-22 sm:min-h-28' : 'min-h-56 sm:min-h-72',
+                ...dayTileClass(cell),
+              ]"
+              :aria-label="`${cell.ymd} (${combinedItemsFor(cell.ymd).length})`"
+              @click="openDay(cell.ymd)"
+            >
+              <div class="flex items-center justify-between gap-1">
+                <span
+                  class="font-mono-num grid size-6 place-items-center rounded-full text-xs font-bold sm:size-6.5"
+                  :class="
+                    cell.isToday
+                      ? 'btn-brand-gradient text-white shadow-xs'
+                      : cell.inMonth
+                        ? 'text-[var(--lum-fg)]'
+                        : 'text-[var(--lum-muted)]/70'
+                  "
                 >
-                  <div class="flex flex-wrap items-center justify-between gap-x-1.5 gap-y-1">
-                    <span
-                      class="font-mono-num inline-flex items-center gap-1 text-[10px] font-semibold whitespace-nowrap opacity-85"
+                  {{ cell.day }}
+                </span>
+                <span
+                  v-if="combinedItemsFor(cell.ymd).length > 0"
+                  class="lum-pill-tone font-mono-num hidden rounded-full px-1.5 py-0.5 text-[10px] leading-none font-bold sm:inline-flex"
+                >
+                  {{ combinedItemsFor(cell.ymd).length }}
+                </span>
+              </div>
+
+              <div class="min-w-0 space-y-1">
+                <template v-if="viewMode === 'week'">
+                  <template v-for="item in combinedItemsFor(cell.ymd).slice(0, 8)" :key="item.key">
+                    <div
+                      v-if="item.kind === 'course'"
+                      :class="`tone-${item.entry.course.companyTone}`"
+                      class="lum-event-pill space-y-1.5 rounded-2xl px-2.5 py-2 text-[11px] leading-tight"
+                    >
+                      <div class="flex flex-wrap items-center justify-between gap-x-1.5 gap-y-1">
+                        <span
+                          class="font-mono-num inline-flex items-center gap-1 text-[10px] font-semibold whitespace-nowrap opacity-85"
+                        >
+                          <span
+                            class="size-1.5 shrink-0 rounded-full bg-[var(--tone)]"
+                            aria-hidden="true"
+                          />
+                          {{ item.entry.startTime }} – {{ item.entry.endTime }}
+                        </span>
+                        <span
+                          class="lum-pill-tone font-mono-num hidden rounded-full px-1.5 py-0.5 text-[9px] font-bold xl:inline-flex"
+                        >
+                          {{ item.entry.course.companyCode }}
+                        </span>
+                      </div>
+                      <span class="line-clamp-2 block font-semibold">{{
+                        item.entry.course.title
+                      }}</span>
+                    </div>
+
+                    <div
+                      v-else
+                      :class="`tone-${item.event.tone}`"
+                      class="lum-event-pill space-y-1 rounded-2xl border-dashed px-2.5 py-2 text-[11px] leading-tight hover:brightness-97"
+                      @click.stop="emit('editEvent', item.event)"
+                    >
+                      <div class="flex items-center justify-between gap-1">
+                        <span
+                          class="font-mono-num inline-flex items-center gap-1 text-[10px] font-semibold opacity-90"
+                        >
+                          <UIcon name="i-lucide-user" class="size-3 shrink-0" aria-hidden="true" />
+                          {{ item.event.startTime }} – {{ item.event.endTime }}
+                        </span>
+                      </div>
+                      <span class="line-clamp-2 block font-semibold">{{ item.event.title }}</span>
+                    </div>
+                  </template>
+                </template>
+
+                <template v-else>
+                  <template v-for="item in combinedItemsFor(cell.ymd).slice(0, 2)" :key="item.key">
+                    <div
+                      v-if="item.kind === 'course'"
+                      :class="`tone-${item.entry.course.companyTone}`"
+                      class="lum-event-pill flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] leading-tight font-semibold sm:gap-1.5 sm:px-2 sm:text-[11px]"
                     >
                       <span
                         class="size-1.5 shrink-0 rounded-full bg-[var(--tone)]"
                         aria-hidden="true"
                       />
-                      {{ item.entry.startTime }} – {{ item.entry.endTime }}
-                    </span>
-                    <span
-                      class="lum-pill-tone font-mono-num hidden rounded-full px-1.5 py-0.5 text-[9px] font-bold xl:inline-flex"
-                    >
-                      {{ item.entry.course.companyCode }}
-                    </span>
-                  </div>
-                  <span class="line-clamp-2 block font-semibold">{{
-                    item.entry.course.title
-                  }}</span>
-                </div>
-
-                <div
-                  v-else
-                  :class="`tone-${item.event.tone}`"
-                  class="lum-event-pill space-y-1 rounded-2xl border-dashed px-2.5 py-2 text-[11px] leading-tight hover:brightness-97"
-                  @click.stop="emit('editEvent', item.event)"
-                >
-                  <div class="flex items-center justify-between gap-1">
-                    <span
-                      class="font-mono-num inline-flex items-center gap-1 text-[10px] font-semibold opacity-90"
+                      <span class="truncate">{{ item.entry.course.title }}</span>
+                    </div>
+                    <div
+                      v-else
+                      :class="`tone-${item.event.tone}`"
+                      class="lum-event-pill flex items-center gap-1 rounded-full border-dashed px-1.5 py-0.5 text-[10px] leading-tight font-semibold sm:px-2 sm:text-[11px]"
+                      @click.stop="emit('editEvent', item.event)"
                     >
                       <UIcon name="i-lucide-user" class="size-3 shrink-0" aria-hidden="true" />
-                      {{ item.event.startTime }} – {{ item.event.endTime }}
-                    </span>
+                      <span class="truncate">{{ item.event.title }}</span>
+                    </div>
+                  </template>
+                  <div
+                    v-if="combinedItemsFor(cell.ymd).length > 2"
+                    class="font-mono-num px-1 text-[10px] font-semibold text-[var(--lum-muted)] sm:px-1.5"
+                  >
+                    +{{ combinedItemsFor(cell.ymd).length - 2 }}
                   </div>
-                  <span class="line-clamp-2 block font-semibold">{{ item.event.title }}</span>
-                </div>
-              </template>
-            </template>
-
-            <template v-else>
-              <template v-for="item in combinedItemsFor(cell.ymd).slice(0, 2)" :key="item.key">
-                <div
-                  v-if="item.kind === 'course'"
-                  :class="`tone-${item.entry.course.companyTone}`"
-                  class="lum-event-pill flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] leading-tight font-semibold sm:text-[11px]"
-                >
-                  <span
-                    class="size-1.5 shrink-0 rounded-full bg-[var(--tone)]"
-                    aria-hidden="true"
-                  />
-                  <span class="truncate">{{ item.entry.course.title }}</span>
-                </div>
-                <div
-                  v-else
-                  :class="`tone-${item.event.tone}`"
-                  class="lum-event-pill flex items-center gap-1 rounded-full border-dashed px-2 py-0.5 text-[10px] leading-tight font-semibold sm:text-[11px]"
-                  @click.stop="emit('editEvent', item.event)"
-                >
-                  <UIcon name="i-lucide-user" class="size-3 shrink-0" aria-hidden="true" />
-                  <span class="truncate">{{ item.event.title }}</span>
-                </div>
-              </template>
-              <div
-                v-if="combinedItemsFor(cell.ymd).length > 2"
-                class="font-mono-num px-1.5 text-[10px] font-semibold text-[var(--lum-muted)]"
-              >
-                +{{ combinedItemsFor(cell.ymd).length - 2 }}
+                </template>
               </div>
-            </template>
+            </button>
           </div>
-        </button>
+        </div>
       </div>
     </div>
 
@@ -579,7 +583,7 @@ function handleDeletePersonalEvent(ev: PersonalCalendarEvent) {
           locale === 'en' ? 'Upcoming scheduled sessions' : 'Nächste geplante Termine im Kalender'
         }}
       </h3>
-      <div class="grid grid-cols-1 gap-3.5 md:grid-cols-3">
+      <div class="grid grid-cols-1 gap-3.5 @2xl:grid-cols-2 @5xl:grid-cols-3">
         <button
           v-for="course in upcomingCourses"
           :key="course.id"

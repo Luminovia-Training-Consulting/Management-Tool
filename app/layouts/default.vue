@@ -62,7 +62,7 @@ onBeforeUnmount(() => {
       <PwaInstallBanner />
 
       <main
-        class="anim-page mx-auto w-full max-w-7xl flex-1 px-4 py-5 pb-24 sm:px-6 lg:px-8 lg:py-6 lg:pb-10"
+        class="anim-page @container mx-auto w-full max-w-7xl flex-1 px-3.5 py-4 pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] sm:px-6 sm:py-5 sm:pb-[calc(6rem+env(safe-area-inset-bottom,0px))] lg:px-7 lg:py-6 lg:pb-10 xl:px-8 2xl:max-w-[92rem] 2xl:px-10"
       >
         <slot />
       </main>

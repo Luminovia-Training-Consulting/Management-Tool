@@ -219,7 +219,7 @@ const exportCards = computed(() => {
 
     <EntityJsonImportPanel v-else-if="activeTab === 'universal'" />
 
-    <div v-else class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+    <div v-else class="grid grid-cols-1 gap-4 @2xl:grid-cols-2 @5xl:grid-cols-3">
       <article
         v-for="card in exportCards"
         :key="card.entity"

@@ -119,7 +119,7 @@ function resolvePlatformSharePercent(course: CourseItem): number | null {
 </script>
 
 <template>
-  <div v-if="loading" class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+  <div v-if="loading" class="grid grid-cols-1 gap-4 @2xl:grid-cols-2 @5xl:grid-cols-3">
     <div v-for="i in 6" :key="i" class="surface-bento tone-slate space-y-4 rounded-3xl p-5">
       <div class="flex items-center justify-between gap-2">
         <div class="flex items-center gap-2">
@@ -153,12 +153,13 @@ function resolvePlatformSharePercent(course: CourseItem): number | null {
     </template>
   </EmptyStateCard>
 
-  <div v-else class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+  <div v-else class="grid grid-cols-1 gap-4 @2xl:grid-cols-2 @5xl:grid-cols-3">
     <button
       v-for="course in props.courses"
       :key="course.id"
       type="button"
-      class="tone-slate surface-bento surface-bento-interactive group relative flex h-full w-full cursor-pointer flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5 text-left focus-visible:ring-3 focus-visible:ring-[var(--lum-primary)]/35 focus-visible:outline-none"
+      :class="`tone-${course.companyTone}`"
+      class="surface-bento surface-bento-interactive group relative flex h-full w-full cursor-pointer flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5 text-left focus-visible:ring-3 focus-visible:ring-[var(--lum-primary)]/35 focus-visible:outline-none"
       @click="emit('select', course)"
     >
       <div class="relative w-full space-y-3.5">
@@ -242,7 +243,7 @@ function resolvePlatformSharePercent(course: CourseItem): number | null {
         </div>
 
         <!-- Dual meta sub-tiles -->
-        <div class="grid w-full grid-cols-2 gap-2.5 text-xs">
+        <div class="grid w-full grid-cols-1 gap-2.5 text-xs min-[400px]:grid-cols-2">
           <div class="lum-subtile flex min-w-0 flex-col justify-between gap-2 rounded-2xl p-3">
             <div class="flex items-start gap-1.5 text-[var(--lum-muted)]">
               <UIcon
@@ -341,7 +342,7 @@ function resolvePlatformSharePercent(course: CourseItem): number | null {
 
       <!-- Role-safe financial capsule -->
       <div
-        class="lum-subtile relative flex w-full items-end justify-between gap-3 rounded-2xl px-3.5 py-3"
+        class="lum-subtile relative flex w-full flex-wrap items-end justify-between gap-3 rounded-2xl px-3.5 py-3"
       >
         <div class="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
           <div

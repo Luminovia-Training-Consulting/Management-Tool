@@ -144,7 +144,7 @@ const boardKpis = computed(() => [
     value: totalTeachingDays.value,
     sub: t('courses.daysCount', { count: totalTeachingDays.value }),
     icon: 'i-lucide-calendar-days',
-    tone: 'slate' as const,
+    tone: 'mint' as const,
     mono: true,
   },
   {
@@ -152,7 +152,7 @@ const boardKpis = computed(() => [
     value: companyFilters.value.length,
     sub: locale.value === 'en' ? 'With open dates' : 'Mit offenen Terminen',
     icon: 'i-lucide-building-2',
-    tone: 'slate' as const,
+    tone: 'lilac' as const,
     mono: true,
   },
 ])
@@ -275,7 +275,7 @@ function handleEdit() {
       </div>
 
       <!-- 3-Tile Bento Summary Strip -->
-      <section class="grid grid-cols-1 gap-4 sm:grid-cols-3">
+      <section class="grid grid-cols-1 gap-3.5 sm:gap-4 @xl:grid-cols-3">
         <template v-if="loading">
           <div v-for="i in 3" :key="i" class="surface-bento tone-slate h-32 rounded-3xl p-5">
             <div class="flex items-start justify-between gap-3">

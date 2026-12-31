@@ -156,7 +156,7 @@ onBeforeUnmount(() => {
         variant="ghost"
         size="sm"
         icon="i-lucide-menu"
-        class="rounded-xl hover:bg-[var(--lum-accent)]/60 lg:hidden"
+        class="min-h-10 min-w-10 justify-center rounded-xl hover:bg-[var(--lum-accent)]/60 lg:hidden"
         :aria-label="t('nav.openMenu')"
         @click="emit('openMobileMenu')"
       />
@@ -186,7 +186,7 @@ onBeforeUnmount(() => {
       <button
         type="button"
         :aria-label="t('common.search')"
-        class="lum-glass-pill inline-flex h-9 cursor-pointer items-center gap-2 rounded-full px-3 text-[var(--lum-muted)] hover:text-[var(--lum-fg)] focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)] focus-visible:outline-none"
+        class="lum-glass-pill inline-flex h-10 cursor-pointer items-center gap-2 rounded-full px-3 text-[var(--lum-muted)] hover:text-[var(--lum-fg)] focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)] focus-visible:outline-none sm:h-9"
         @click="paletteOpen = true"
       >
         <UIcon name="i-lucide-search" class="size-4 shrink-0" aria-hidden="true" />
@@ -224,7 +224,7 @@ onBeforeUnmount(() => {
           data-testid="profile-menu-trigger"
           :aria-label="`${user.name} — ${roleLabel}`"
           :aria-expanded="profileMenuOpen"
-          class="lum-glass-pill flex h-9 cursor-pointer items-center gap-2 rounded-full pr-2.5 pl-1 text-left focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)] focus-visible:outline-none"
+          class="lum-glass-pill flex h-10 cursor-pointer items-center gap-2 rounded-full pr-2.5 pl-1 text-left focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)] focus-visible:outline-none sm:h-9"
         >
           <ToneAvatarOrb :name="user.name" :avatar-file-id="user.avatarFileId ?? null" size="sm" />
           <div class="hidden min-w-0 md:block">

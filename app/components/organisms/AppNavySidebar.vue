@@ -339,14 +339,14 @@ onBeforeUnmount(() => {
   <!-- Mobile Bottom Navigation Bar -->
   <nav
     :aria-label="t('brand.name')"
-    class="lum-glass-topbar fixed right-2 bottom-2 left-2 z-20 grid grid-cols-5 rounded-2xl px-1 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] lg:hidden"
+    class="lum-glass-topbar fixed right-2 bottom-2 left-2 z-20 grid grid-cols-5 rounded-2xl pt-1.5 pr-[max(0.25rem,env(safe-area-inset-right))] pb-[max(0.5rem,env(safe-area-inset-bottom))] pl-[max(0.25rem,env(safe-area-inset-left))] sm:right-4 sm:left-4 lg:hidden"
   >
     <NuxtLink
       v-for="item in mobilePrimaryItems"
       :key="item.to"
       :to="item.to"
       :aria-current="isActive(item.to) ? 'page' : undefined"
-      class="flex min-w-0 flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 text-[10px] font-semibold transition-colors"
+      class="flex min-h-11 min-w-0 flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 text-[10px] font-semibold transition-colors"
       :class="
         isActive(item.to)
           ? 'text-[var(--lum-primary)]'
@@ -365,7 +365,7 @@ onBeforeUnmount(() => {
 
     <button
       type="button"
-      class="flex min-w-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 text-[10px] font-semibold text-[var(--lum-muted)] transition-colors hover:text-[var(--lum-fg)]"
+      class="flex min-h-11 min-w-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 text-[10px] font-semibold text-[var(--lum-muted)] transition-colors hover:text-[var(--lum-fg)]"
       :aria-label="t('nav.openMenu')"
       :aria-expanded="mobileOpen"
       @click="mobileOpen = true"

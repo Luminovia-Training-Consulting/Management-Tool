@@ -495,7 +495,7 @@ const profitSharePercent = (row: FinanceChartAdminPerCompany): number =>
     />
 
     <!-- KPI Row -->
-    <section class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+    <section class="grid grid-cols-1 gap-3.5 sm:gap-4 @xl:grid-cols-2 @4xl:grid-cols-4">
       <template v-if="loading">
         <div v-for="i in 4" :key="i" class="lum-card h-28 p-5">
           <div class="shimmer-bar h-4 w-24 rounded" />
@@ -526,7 +526,7 @@ const profitSharePercent = (row: FinanceChartAdminPerCompany): number =>
       <div
         role="region"
         :aria-label="t('finance.perLecturer')"
-        class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3"
+        class="grid grid-cols-1 gap-4 @2xl:grid-cols-2 @5xl:grid-cols-3"
       >
         <article
           v-for="row in adminPerLecturer"
@@ -630,7 +630,7 @@ const profitSharePercent = (row: FinanceChartAdminPerCompany): number =>
       <div
         role="region"
         :aria-label="t('finance.perCompany')"
-        class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3"
+        class="grid grid-cols-1 gap-4 @2xl:grid-cols-2 @5xl:grid-cols-3"
       >
         <article
           v-for="row in summary?.perCompany ?? []"
@@ -715,7 +715,7 @@ const profitSharePercent = (row: FinanceChartAdminPerCompany): number =>
       <div
         role="region"
         :aria-label="t('finance.perLecturer')"
-        class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3"
+        class="grid grid-cols-1 gap-4 @2xl:grid-cols-2 @5xl:grid-cols-3"
       >
         <article
           v-for="row in companyPerLecturer"

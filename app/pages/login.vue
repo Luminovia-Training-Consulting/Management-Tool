@@ -11,6 +11,7 @@ const { refreshSession } = useAuthSession()
 
 const email = ref('')
 const password = ref('')
+const showPassword = ref(false)
 const rememberMe = ref(true)
 const loading = ref(false)
 const errorMsg = ref<string | null>(null)
@@ -54,149 +55,141 @@ async function submitLogin() {
 </script>
 
 <template>
-  <div class="mx-auto flex w-full max-w-6xl flex-1 items-center px-4 py-6 sm:px-6 lg:px-8">
-    <div
-      class="lum-glass-panel grid w-full overflow-hidden rounded-[2rem] shadow-[0_32px_80px_-28px_rgba(10,24,60,0.34)] lg:grid-cols-12"
-    >
-      <!-- Left: Brand Panel -->
-      <section
-        class="sidebar-surface relative flex flex-col justify-between gap-8 overflow-hidden p-8 text-white sm:p-10 lg:col-span-6 lg:p-12"
-      >
-        <div class="relative z-10 flex items-center gap-3.5">
-          <LuminoviaLogo size="lg" />
-          <div>
-            <div class="font-display text-xl leading-tight font-bold tracking-tight">
-              {{ t('brand.name') }}
-            </div>
-            <div class="text-xs font-medium text-white/72">
-              {{ t('brand.subtitle') }}
-            </div>
-          </div>
-        </div>
-
-        <div class="relative z-10 space-y-4">
-          <span
-            class="inline-flex items-center gap-1.5 rounded-full border border-white/22 bg-white/10 px-3.5 py-1 text-[11px] font-semibold tracking-wider text-white/92 uppercase shadow-[inset_0_1px_0_rgba(255,255,255,0.28)] backdrop-blur-md"
-          >
-            <UIcon name="i-lucide-shield-check" class="size-3.5 text-blue-200" aria-hidden="true" />
-            Luminovia Portal 2027
-          </span>
-          <h1 class="font-display text-3xl leading-tight font-bold tracking-tight sm:text-4xl">
-            {{ t('auth.heroTitle') }}
-          </h1>
-          <p class="max-w-md text-sm leading-relaxed text-white/78">
-            {{ t('auth.heroSubtitle') }}
-          </p>
-        </div>
-
-        <div class="relative z-10 grid grid-cols-3 gap-3">
-          <div
-            class="rounded-2xl border border-white/16 bg-white/10 p-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] backdrop-blur-md transition-transform duration-150 hover:-translate-y-0.5 hover:bg-white/14"
-          >
-            <div class="font-mono-num text-lg font-bold text-white">4</div>
-            <div class="text-[11px] font-medium text-white/75">
-              {{ locale === 'en' ? 'Roles isolated' : 'Rollen getrennt' }}
-            </div>
-          </div>
-          <div
-            class="rounded-2xl border border-white/16 bg-white/10 p-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] backdrop-blur-md transition-transform duration-150 hover:-translate-y-0.5 hover:bg-white/14"
-          >
-            <div class="font-mono-num text-lg font-bold text-white">14/7</div>
-            <div class="text-[11px] font-medium text-white/75">
-              {{ locale === 'en' ? 'Day rules' : 'Tage-Fristen' }}
-            </div>
-          </div>
-          <div
-            class="rounded-2xl border border-white/16 bg-white/10 p-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] backdrop-blur-md transition-transform duration-150 hover:-translate-y-0.5 hover:bg-white/14"
-          >
-            <div class="font-mono-num text-lg font-bold text-white">DE/EN</div>
-            <div class="text-[11px] font-medium text-white/75">
-              {{ locale === 'en' ? 'Bilingual' : 'Zweisprachig' }}
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- Right: Solid Production Login Form -->
-      <section
-        class="flex flex-col justify-center gap-6 bg-[var(--lum-surface)] p-8 sm:p-10 lg:col-span-6 lg:p-12"
-      >
-        <div class="space-y-1.5">
-          <h2 class="font-display text-2xl font-bold tracking-tight text-[var(--lum-fg)]">
-            {{ t('auth.loginTitle') }}
-          </h2>
-          <p class="text-sm text-[var(--lum-muted)]">
-            {{ t('auth.loginSubtitle') }}
-          </p>
-        </div>
-
-        <UAlert
-          v-if="errorMsg"
-          color="error"
-          variant="subtle"
-          icon="i-lucide-alert-triangle"
-          :title="errorMsg"
-        />
-
-        <form class="space-y-4" @submit.prevent="submitLogin">
-          <UFormField :label="t('auth.emailLabel')" required>
-            <UInput
-              v-model="email"
-              type="email"
-              size="lg"
-              icon="i-lucide-mail"
-              autocomplete="email"
-              placeholder="info@luminovia.org"
-              required
-              class="w-full"
-            />
-          </UFormField>
-
-          <UFormField :label="t('auth.passwordLabel')" required>
-            <UInput
-              v-model="password"
-              type="password"
-              size="lg"
-              icon="i-lucide-lock"
-              autocomplete="current-password"
-              placeholder="••••••••"
-              required
-              class="w-full"
-            />
-          </UFormField>
-
-          <UCheckbox v-model="rememberMe" :label="t('auth.rememberMe')" />
-
-          <UButton
-            type="submit"
-            block
-            size="lg"
-            class="btn-brand-gradient mt-2 rounded-full"
-            :loading="loading"
-            icon="i-lucide-check-circle"
-          >
-            {{ t('auth.submitLogin') }}
-          </UButton>
-        </form>
-
+  <div class="w-full max-w-[420px]">
+    <!-- Compact Centered Brand Header -->
+    <div class="mb-5 flex flex-col items-center gap-2.5 text-center">
+      <LuminoviaLogo size="md" />
+      <div class="space-y-0.5">
         <div
-          class="lum-subtile flex items-center gap-2.5 px-4 py-3 text-xs text-[var(--lum-muted)]"
+          class="font-display text-lg leading-tight font-bold tracking-tight text-[var(--lum-fg)]"
         >
-          <span
-            class="lum-orb tone-blue grid size-7 shrink-0 place-items-center rounded-lg"
-            aria-hidden="true"
-          >
-            <UIcon name="i-lucide-shield-check" class="size-3.5" />
-          </span>
-          <span class="leading-relaxed">
-            {{
-              locale === 'en'
-                ? 'Access is strictly role-based. New accounts receive a personal activation link by email.'
-                : 'Der Zugang ist rollenbasiert geschützt. Neue Konten erhalten einen persönlichen Aktivierungslink per E-Mail.'
-            }}
-          </span>
+          {{ t('brand.name') }}
         </div>
-      </section>
+        <div class="text-xs font-medium tracking-wide text-[var(--lum-muted)]">
+          Luminovia Portal 2027
+        </div>
+      </div>
     </div>
+
+    <!-- Crisp Executive Sign-In Card -->
+    <section
+      class="relative w-full overflow-hidden rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface)] bg-[radial-gradient(14rem_10rem_at_98%_0%,rgba(29,78,216,0.065),transparent_72%)] p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_16px_40px_-20px_rgba(15,23,42,0.12)] sm:p-8 dark:bg-[radial-gradient(14rem_10rem_at_98%_0%,rgba(96,165,250,0.09),transparent_72%)] dark:shadow-[0_20px_48px_-20px_rgba(0,0,0,0.65)]"
+    >
+      <span
+        aria-hidden="true"
+        class="pointer-events-none absolute inset-x-0 top-0 h-[3px] bg-gradient-to-r from-blue-600 via-sky-500 to-emerald-400 opacity-90"
+      />
+      <div class="relative mb-6 space-y-1">
+        <h1
+          class="font-display text-xl font-semibold tracking-tight text-[var(--lum-fg)] [text-wrap:balance] sm:text-2xl"
+        >
+          {{ t('auth.loginTitle') }}
+        </h1>
+        <p class="text-sm text-[var(--lum-muted)] [text-wrap:pretty]">
+          {{ t('auth.loginSubtitle') }}
+        </p>
+      </div>
+
+      <UAlert
+        v-if="errorMsg"
+        color="error"
+        variant="subtle"
+        icon="i-lucide-alert-triangle"
+        :title="errorMsg"
+        class="mb-5"
+      />
+
+      <form class="space-y-4" @submit.prevent="submitLogin">
+        <UFormField :label="t('auth.emailLabel')" name="email" required>
+          <UInput
+            id="email"
+            v-model="email"
+            name="email"
+            type="email"
+            inputmode="email"
+            autocomplete="username"
+            spellcheck="false"
+            autocapitalize="none"
+            enterkeyhint="next"
+            size="lg"
+            icon="i-lucide-mail"
+            placeholder="info@luminovia.org"
+            required
+            class="w-full"
+          />
+        </UFormField>
+
+        <UFormField :label="t('auth.passwordLabel')" name="password" required>
+          <UInput
+            id="password"
+            v-model="password"
+            name="password"
+            :type="showPassword ? 'text' : 'password'"
+            autocomplete="current-password"
+            enterkeyhint="done"
+            size="lg"
+            icon="i-lucide-lock"
+            placeholder="••••••••"
+            required
+            class="w-full"
+            :ui="{ trailing: 'pe-1' }"
+          >
+            <template #trailing>
+              <UButton
+                type="button"
+                color="neutral"
+                variant="ghost"
+                size="xs"
+                :icon="showPassword ? 'i-lucide-eye-off' : 'i-lucide-eye'"
+                :aria-label="
+                  showPassword
+                    ? locale === 'en'
+                      ? 'Hide password'
+                      : 'Passwort verbergen'
+                    : locale === 'en'
+                      ? 'Show password'
+                      : 'Passwort anzeigen'
+                "
+                :aria-pressed="showPassword"
+                class="min-h-7 min-w-7 rounded-lg text-[var(--lum-muted)] hover:text-[var(--lum-fg)]"
+                @click="showPassword = !showPassword"
+              />
+            </template>
+          </UInput>
+        </UFormField>
+
+        <div class="pt-0.5">
+          <UCheckbox v-model="rememberMe" :label="t('auth.rememberMe')" />
+        </div>
+
+        <UButton
+          type="submit"
+          block
+          size="lg"
+          class="btn-brand-gradient mt-1 min-h-11 rounded-xl font-semibold"
+          :loading="loading"
+        >
+          {{ t('auth.submitLogin') }}
+        </UButton>
+      </form>
+    </section>
+
+    <!-- Quiet Security Footnote -->
+    <p
+      class="mt-5 flex items-center justify-center gap-2 px-2 text-center text-xs leading-relaxed text-[var(--lum-muted)] [text-wrap:pretty]"
+    >
+      <UIcon
+        name="i-lucide-shield-check"
+        class="size-3.5 shrink-0 text-[var(--lum-primary)]"
+        aria-hidden="true"
+      />
+      <span>
+        {{
+          locale === 'en'
+            ? 'Role-based access — new accounts are activated via email link.'
+            : 'Rollenbasierter Zugang — neue Konten werden per E-Mail-Link aktiviert.'
+        }}
+      </span>
+    </p>
   </div>
 </template>

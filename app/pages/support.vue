@@ -476,12 +476,13 @@ async function submitTicket() {
         :title="t('support.noArticles')"
         tone="slate"
       />
-      <div v-else class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+      <div v-else class="grid grid-cols-1 gap-4 @2xl:grid-cols-2 @5xl:grid-cols-3">
         <button
           v-for="article in filteredArticles"
           :key="article.id"
           type="button"
-          class="group tone-slate surface-tile surface-tile-interactive relative flex h-full w-full cursor-pointer flex-col justify-between gap-4 overflow-hidden rounded-3xl p-6 text-left"
+          :class="`tone-${article.tone}`"
+          class="group surface-tile surface-tile-interactive relative flex h-full w-full cursor-pointer flex-col justify-between gap-4 overflow-hidden rounded-3xl p-6 text-left"
           @click="openArticle(article)"
         >
           <div class="relative space-y-3">
@@ -519,7 +520,7 @@ async function submitTicket() {
 
     <!-- Tickets Tab -->
     <template v-else>
-      <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
+      <div class="grid grid-cols-1 gap-3.5 sm:gap-4 @xl:grid-cols-3">
         <KpiToneTile
           v-for="kpi in ticketKpis"
           :key="kpi.label"

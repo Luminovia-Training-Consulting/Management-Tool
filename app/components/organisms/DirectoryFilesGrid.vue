@@ -79,7 +79,7 @@ function fileCategoryLabel(category: FileCategory): string {
 </script>
 
 <template>
-  <div v-if="loading" class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+  <div v-if="loading" class="grid grid-cols-1 gap-4 @2xl:grid-cols-2 @5xl:grid-cols-3">
     <div v-for="n in 6" :key="n" class="tone-slate surface-bento space-y-3 rounded-3xl p-5">
       <div class="shimmer-bar h-10 rounded-2xl" />
       <div class="shimmer-bar h-12 rounded-2xl" />
@@ -97,7 +97,7 @@ function fileCategoryLabel(category: FileCategory): string {
     v-else
     role="region"
     :aria-label="t('directory.tabFiles')"
-    class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3"
+    class="grid grid-cols-1 gap-4 @2xl:grid-cols-2 @5xl:grid-cols-3"
   >
     <article
       v-for="file in props.files"

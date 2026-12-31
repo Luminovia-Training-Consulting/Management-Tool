@@ -94,35 +94,51 @@ async function submitActivation() {
 </script>
 
 <template>
-  <div class="mx-auto flex w-full max-w-2xl flex-1 items-center px-4 py-6 sm:px-6">
-    <div class="lum-card w-full overflow-hidden rounded-3xl shadow-xl">
-      <div class="sidebar-surface flex items-center justify-between gap-4 px-7 py-6 text-white">
-        <div class="flex items-center gap-3">
-          <LuminoviaLogo size="lg" />
-          <div>
-            <div class="text-[11px] font-semibold tracking-wider text-white/70 uppercase">
-              {{ t('activate.eyebrow') }}
-            </div>
-            <h1 class="font-display text-xl font-bold tracking-tight">
-              {{ t('activate.title') }}
-            </h1>
-          </div>
-        </div>
-        <UBadge
-          v-if="invite"
-          color="neutral"
-          variant="subtle"
-          class="rounded-full bg-white/15 text-white"
+  <div class="w-full max-w-[440px]">
+    <!-- Compact Centered Brand Header -->
+    <div class="mb-5 flex flex-col items-center gap-2.5 text-center">
+      <LuminoviaLogo size="md" />
+      <div class="space-y-0.5">
+        <div
+          class="font-display text-lg leading-tight font-bold tracking-tight text-[var(--lum-fg)]"
         >
+          {{ t('brand.name') }}
+        </div>
+        <div class="text-xs font-medium tracking-wide text-[var(--lum-muted)]">
+          {{ t('activate.eyebrow') }}
+        </div>
+      </div>
+    </div>
+
+    <!-- Crisp Activation Card -->
+    <section
+      class="relative w-full overflow-hidden rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface)] bg-[radial-gradient(14rem_10rem_at_98%_0%,rgba(29,78,216,0.065),transparent_72%)] p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_16px_40px_-20px_rgba(15,23,42,0.12)] sm:p-8 dark:bg-[radial-gradient(14rem_10rem_at_98%_0%,rgba(96,165,250,0.09),transparent_72%)] dark:shadow-[0_20px_48px_-20px_rgba(0,0,0,0.65)]"
+    >
+      <span
+        aria-hidden="true"
+        class="pointer-events-none absolute inset-x-0 top-0 h-[3px] bg-gradient-to-r from-blue-600 via-sky-500 to-emerald-400 opacity-90"
+      />
+      <div class="relative mb-6 flex items-start justify-between gap-3">
+        <div class="space-y-1">
+          <h1
+            class="font-display text-xl font-semibold tracking-tight text-[var(--lum-fg)] [text-wrap:balance] sm:text-2xl"
+          >
+            {{ t('activate.title') }}
+          </h1>
+          <p v-if="invite" class="text-sm text-[var(--lum-muted)] [text-wrap:pretty]">
+            {{ t('activate.subtitle') }}
+          </p>
+        </div>
+        <UBadge v-if="invite" color="neutral" variant="subtle" class="shrink-0 rounded-full">
           {{ t(`roles.${invite.user.role}`) }}
         </UBadge>
       </div>
 
-      <div class="space-y-5 bg-[var(--lum-surface)] p-7 sm:p-8">
-        <div v-if="checking" class="space-y-3 py-4">
+      <div class="space-y-5">
+        <div v-if="checking" class="space-y-3 py-2">
           <div class="shimmer-bar h-5 w-2/3 rounded-full" />
-          <div class="shimmer-bar h-11 rounded-2xl" />
-          <div class="shimmer-bar h-11 rounded-2xl" />
+          <div class="shimmer-bar h-11 rounded-xl" />
+          <div class="shimmer-bar h-11 rounded-xl" />
         </div>
 
         <div v-else-if="invalidError || !invite" class="space-y-4">
@@ -133,19 +149,23 @@ async function submitActivation() {
             :title="t('activate.invalidTitle')"
             :description="invalidError ?? t('activate.invalidDesc')"
           />
-          <div class="flex justify-end">
-            <UButton to="/login" color="primary" icon="i-lucide-arrow-left" class="rounded-full">
-              {{ t('activate.backToLogin') }}
-            </UButton>
-          </div>
+          <UButton
+            to="/login"
+            block
+            size="lg"
+            color="primary"
+            icon="i-lucide-arrow-left"
+            class="min-h-11 rounded-xl"
+          >
+            {{ t('activate.backToLogin') }}
+          </UButton>
         </div>
 
         <template v-else>
-          <div class="space-y-1">
-            <p class="text-sm text-[var(--lum-muted)]">{{ t('activate.subtitle') }}</p>
-            <div class="font-mono-num text-xs font-semibold text-[var(--lum-primary)]">
-              {{ invite.user.email }}
-            </div>
+          <div
+            class="font-mono-num rounded-xl border border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)] px-3.5 py-2.5 text-xs font-semibold text-[var(--lum-primary)]"
+          >
+            {{ invite.user.email }}
           </div>
 
           <UAlert
@@ -157,23 +177,31 @@ async function submitActivation() {
           />
 
           <form class="space-y-4" @submit.prevent="submitActivation">
-            <UFormField :label="t('common.name')" required>
+            <UFormField :label="t('common.name')" name="name" required>
               <UInput
+                id="name"
                 v-model="name"
+                name="name"
+                size="lg"
                 icon="i-lucide-user"
                 autocomplete="name"
+                enterkeyhint="next"
                 required
                 minlength="2"
                 class="w-full"
               />
             </UFormField>
 
-            <UFormField :label="t('accountPrefs.newPassword')" required>
+            <UFormField :label="t('accountPrefs.newPassword')" name="new-password" required>
               <UInput
+                id="new-password"
                 v-model="password"
+                name="new-password"
                 type="password"
+                size="lg"
                 icon="i-lucide-lock"
                 autocomplete="new-password"
+                enterkeyhint="next"
                 minlength="8"
                 placeholder="••••••••"
                 required
@@ -181,12 +209,16 @@ async function submitActivation() {
               />
             </UFormField>
 
-            <UFormField :label="t('accountPrefs.confirmPassword')" required>
+            <UFormField :label="t('accountPrefs.confirmPassword')" name="confirm-password" required>
               <UInput
+                id="confirm-password"
                 v-model="confirmPassword"
+                name="confirm-password"
                 type="password"
+                size="lg"
                 icon="i-lucide-shield-check"
                 autocomplete="new-password"
+                enterkeyhint="done"
                 minlength="8"
                 placeholder="••••••••"
                 required
@@ -194,26 +226,27 @@ async function submitActivation() {
               />
             </UFormField>
 
-            <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <NuxtLink
-                to="/login"
-                class="text-xs font-semibold text-[var(--lum-muted)] hover:text-[var(--lum-fg)]"
-              >
-                {{ t('activate.backToLogin') }}
-              </NuxtLink>
-              <UButton
-                type="submit"
-                size="lg"
-                class="btn-brand-gradient rounded-full px-6"
-                :loading="submitting"
-                icon="i-lucide-check-circle"
-              >
-                {{ t('activate.submit') }}
-              </UButton>
-            </div>
+            <UButton
+              type="submit"
+              block
+              size="lg"
+              class="btn-brand-gradient mt-1 min-h-11 rounded-xl font-semibold"
+              :loading="submitting"
+            >
+              {{ t('activate.submit') }}
+            </UButton>
           </form>
         </template>
       </div>
+    </section>
+
+    <div v-if="invite && !checking" class="mt-5 text-center">
+      <NuxtLink
+        to="/login"
+        class="text-xs font-medium text-[var(--lum-muted)] hover:text-[var(--lum-fg)]"
+      >
+        {{ t('activate.backToLogin') }}
+      </NuxtLink>
     </div>
   </div>
 </template>
