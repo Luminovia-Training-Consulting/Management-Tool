@@ -5,7 +5,7 @@ import {
   type LuminoviaTone,
   type PayoutModeType,
 } from '#shared/schemas/common'
-import { formatBytes as formatSize, formatPayoutRule } from '#shared/utils/money'
+import { computeAvgRating, formatBytes as formatSize, formatPayoutRule } from '#shared/utils/money'
 import { formatApiError } from '~/utils/error'
 
 interface ProfileResponse {
@@ -78,11 +78,10 @@ const { locale, t, tr } = useLocale()
 const { isManagement, isLecturer, isCompany, isDualLecturer, roleLabel, refreshSession } =
   useAuthSession()
 const toast = useToast()
-const config = useRuntimeConfig()
+const { rotatingIcs, icsFeedUrl, setIcsToken, copyIcsUrl, rotateIcsToken } = useIcsFeed()
 
 const loading = ref(true)
 const saving = ref(false)
-const rotatingIcs = ref(false)
 const profileData = ref<ProfileResponse | null>(null)
 const myFiles = ref<UserFile[]>([])
 const myRatings = ref<ReceivedRating[]>([])
@@ -130,13 +129,7 @@ const fileCategoryItems = computed(() =>
         { label: t('profile.catMaterial'), value: 'material' },
       ],
 )
-const avgRating = computed(() =>
-  myRatings.value.length === 0
-    ? 0
-    : Math.round(
-        (myRatings.value.reduce((acc, r) => acc + r.stars, 0) / myRatings.value.length) * 10,
-      ) / 10,
-)
+const avgRating = computed(() => computeAvgRating(myRatings.value.map((r) => r.stars)) ?? 0)
 const starDistribution = computed(() => {
   const total = myRatings.value.length
   return ([5, 4, 3, 2, 1] as const).map((star) => {
@@ -146,18 +139,13 @@ const starDistribution = computed(() => {
 })
 const resolveCourseTitle = (r: ReceivedRating): string | null =>
   r.courseTitle || (r.courseId ? (courseTitleById.value[r.courseId] ?? null) : null)
-const icsFeedUrl = computed(() => {
-  const token = profileData.value?.user.icsToken
-  if (!token) return ''
-  const origin = typeof window !== 'undefined' ? window.location.origin : config.public.appUrl || ''
-  return `${origin}/api/calendar/ics?token=${token}`
-})
 
 async function loadProfile() {
   loading.value = true
   try {
     const res = await $fetch<ProfileResponse>('/api/profile')
     profileData.value = res
+    setIcsToken(res.user.icsToken)
     Object.assign(adminForm, { name: res.user.name, bio: res.user.bio ?? '' })
     if (res.lecturerProfile) {
       const { skills, payoutMode: _m, payoutValue: _v, ...lp } = res.lecturerProfile
@@ -328,36 +316,13 @@ async function confirmRemoveFile() {
   }
 }
 
-async function copyIcsUrl() {
-  if (!icsFeedUrl.value) return
-  try {
-    await navigator.clipboard.writeText(icsFeedUrl.value)
-    toast.add({ color: 'success', title: tr('ICS-Link kopiert.', 'ICS link copied.') })
-  } catch {
-    toast.add({
-      color: 'error',
-      title: tr('Zwischenablage nicht verfügbar', 'Clipboard unavailable'),
-    })
-  }
-}
-
-async function rotateIcs() {
-  rotatingIcs.value = true
-  try {
-    const res = await $fetch<{ icsToken?: string }>('/api/calendar/ics-token', { method: 'POST' })
-    if (profileData.value && res?.icsToken) {
-      profileData.value = {
-        ...profileData.value,
-        user: { ...profileData.value.user, icsToken: res.icsToken },
-      }
-    } else {
-      await loadProfile()
+async function handleRotateIcs() {
+  const next = await rotateIcsToken()
+  if (next && profileData.value) {
+    profileData.value = {
+      ...profileData.value,
+      user: { ...profileData.value.user, icsToken: next },
     }
-    toast.add({ color: 'success', title: tr('ICS-Token erneuert.', 'ICS token rotated.') })
-  } catch (err) {
-    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
-  } finally {
-    rotatingIcs.value = false
   }
 }
 
@@ -903,7 +868,7 @@ const fileActions = (file: UserFile) => [
               icon="i-lucide-refresh-cw"
               class="rounded-full"
               :loading="rotatingIcs"
-              @click="rotateIcs"
+              @click="handleRotateIcs"
             >
               {{ tr('Token erneuern', 'Rotate token') }}
             </UButton>

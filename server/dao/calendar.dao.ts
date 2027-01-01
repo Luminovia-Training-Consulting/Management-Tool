@@ -12,7 +12,7 @@ import { isLecturerRole, isManagementRole, resolveAutoTone } from '../../shared/
 import type { CalendarEventKind, CourseStatus, LuminoviaTone } from '../../shared/schemas/common'
 import { nowUtcIso } from '../../shared/utils/dates'
 import { DaoError, insertAuditLogInTx } from './audit.dao'
-import type { DbOrTx, SessionActor } from './audit.dao'
+import type { SessionActor } from './audit.dao'
 
 export interface IcsCourseDto {
   id: string
@@ -70,18 +70,6 @@ function mapCalendarEventDto(row: CalendarEventRow): CalendarEventDto {
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   }
-}
-
-export function listBlackoutEventsForUsersInTx(
-  tx: DbOrTx,
-  userIds: readonly string[],
-): CalendarEventRow[] {
-  if (userIds.length === 0) return []
-  return tx
-    .select()
-    .from(calendarEvents)
-    .where(and(inArray(calendarEvents.userId, [...userIds]), eq(calendarEvents.kind, 'blackout')))
-    .all()
 }
 
 export function findUserByIcsToken(

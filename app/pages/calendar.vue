@@ -34,48 +34,7 @@ const eventForm = reactive({
 })
 
 const icsPopoverOpen = ref(false)
-const icsToken = ref<string | null>(null)
-const rotatingIcs = ref(false)
-const icsFeedUrl = computed(() => {
-  if (!icsToken.value) return ''
-  const origin = import.meta.client ? window.location.origin : ''
-  return `${origin}/api/calendar/ics?token=${encodeURIComponent(icsToken.value)}`
-})
-
-async function ensureIcsToken(forceRotate = false) {
-  if (!forceRotate && icsToken.value) return
-  rotatingIcs.value = true
-  try {
-    const res = await $fetch<{ icsToken?: string; token?: string }>('/api/calendar/ics-token', {
-      method: 'POST',
-    })
-    icsToken.value = res.icsToken ?? res.token ?? null
-    if (forceRotate) {
-      toast.add({
-        color: 'success',
-        title: locale.value === 'en' ? 'ICS feed token rotated.' : 'ICS-Feed-Token erneuert.',
-      })
-    }
-  } catch (err) {
-    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
-  } finally {
-    rotatingIcs.value = false
-  }
-}
-
-async function copyIcsUrl() {
-  if (!icsFeedUrl.value) await ensureIcsToken()
-  if (!icsFeedUrl.value) return
-  try {
-    await navigator.clipboard.writeText(icsFeedUrl.value)
-    toast.add({
-      color: 'success',
-      title: locale.value === 'en' ? 'ICS subscription URL copied.' : 'ICS-Abo-URL kopiert.',
-    })
-  } catch {
-    toast.add({ color: 'info', title: icsFeedUrl.value })
-  }
-}
+const { rotatingIcs, icsFeedUrl, ensureIcsToken, rotateIcsToken, copyIcsUrl } = useIcsFeed()
 
 async function loadCalendarData() {
   loading.value = true
@@ -359,7 +318,7 @@ async function confirmDeletePersonalEvent() {
                   variant="outline"
                   icon="i-lucide-refresh-cw"
                   :loading="rotatingIcs"
-                  @click="ensureIcsToken(true)"
+                  @click="rotateIcsToken()"
                 >
                   {{ locale === 'en' ? 'Rotate' : 'Erneuern' }}
                 </UButton>

@@ -4,19 +4,16 @@ import type { AppDatabase } from '../db/client'
 import { users } from '../db/schema'
 import type { UserRole } from '../../shared/schemas/common'
 import { nowUtcIso } from '../../shared/utils/dates'
-import { DaoError, enqueueEmailInTx, insertAuditLogInTx, requireManagement } from './audit.dao'
+import {
+  DaoError,
+  enqueueEmailInTx,
+  escapeHtml,
+  insertAuditLogInTx,
+  requireManagement,
+} from './audit.dao'
 import type { SessionActor } from './audit.dao'
 import { isCompanyActive, mapSessionUser } from './users.dao'
 import type { VerifiedSessionUser } from './users.dao'
-
-function escapeHtml(raw: string): string {
-  return raw
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;')
-}
 
 export function getInviteTargetUser(
   actor: SessionActor,

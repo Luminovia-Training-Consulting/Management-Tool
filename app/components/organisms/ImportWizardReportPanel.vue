@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { ImportExecutionReportDto } from '#shared/schemas/import-export'
+import { downloadJson } from '~/utils/download'
 
 const props = defineProps<{
   report: ImportExecutionReportDto
@@ -13,15 +14,7 @@ const { locale } = useLocale()
 
 function downloadReportJson() {
   const datePart = props.report.executedAt.slice(0, 10) || 'report'
-  const blob = new Blob([JSON.stringify(props.report, null, 2)], { type: 'application/json' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `luminovia-import-report-${datePart}.json`
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  URL.revokeObjectURL(url)
+  downloadJson(props.report, `luminovia-import-report-${datePart}.json`)
 }
 
 function outcomeTone(outcome: 'imported' | 'skipped' | 'failed'): string {

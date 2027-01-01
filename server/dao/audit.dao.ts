@@ -87,6 +87,15 @@ export function safeJsonParse<T>(raw: string, fallback: T): T {
   }
 }
 
+export function escapeHtml(raw: unknown): string {
+  return String(raw ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;')
+}
+
 export function requireAdmin(actor: SessionActor): void {
   if (actor.role !== 'admin') {
     throw new DaoError(403, 'FORBIDDEN', 'Admin privileges are required for this action')

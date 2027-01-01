@@ -5,6 +5,7 @@ import {
   formatBerlinDate,
 } from '#shared/utils/dates'
 import type { CourseItem } from '~/components/organisms/CourseCardGrid.vue'
+import { downloadBlob } from '~/utils/download'
 import { formatApiError } from '~/utils/error'
 
 const props = defineProps<{
@@ -84,15 +85,10 @@ async function downloadExport(format: 'json' | 'zip') {
     const res = await fetch(url, { credentials: 'include' })
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
     const blob = await res.blob()
-    const objectUrl = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = objectUrl
-    a.download =
-      format === 'zip' ? 'luminovia-courses-selected.zip' : 'luminovia-courses-selected.json'
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    URL.revokeObjectURL(objectUrl)
+    downloadBlob(
+      blob,
+      format === 'zip' ? 'luminovia-courses-selected.zip' : 'luminovia-courses-selected.json',
+    )
     toast.add({
       color: 'success',
       title:

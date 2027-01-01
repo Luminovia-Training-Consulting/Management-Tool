@@ -13,6 +13,7 @@ import type { SessionDateRange } from '../../shared/utils/dates'
 import {
   enqueueEmailInTx,
   enqueueEmailsInTx,
+  escapeHtml,
   getActiveManagementEmailsInTx,
   isLecturerUserSql,
   safeJsonParse,
@@ -197,13 +198,6 @@ export function computeCoursePublicDiff(
     changes.push({ field: 'sessions', before: prevSched || '—', after: nextSched || '—' })
   }
   return changes
-}
-
-function escapeHtml(val: unknown): string {
-  return String(val ?? '')
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
 }
 
 export function notifyCourseChangeInTx(

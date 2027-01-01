@@ -49,7 +49,7 @@ import {
   isLecturerBlockedInTx,
 } from './course-rules.dao'
 import { createCourseInTx } from './courses.dao'
-import { resolveOrCreateImportCompanyInTx } from './import-export.dao'
+import { resolveOrCreateImportCompanyInTx } from './course-import.dao'
 import { createTemplateInTx } from './templates.dao'
 
 interface UniversalImportResult {
@@ -144,7 +144,7 @@ function resolveAdminCompanyIdInTx(
     itemCompanyId: companyId,
     companyCode,
     companyName,
-  })
+  })?.id
   if (resolved) return resolved
   const fallback = tx.select({ id: companies.id }).from(companies).limit(1).get()
   if (!fallback) {

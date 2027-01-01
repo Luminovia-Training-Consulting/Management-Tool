@@ -6,11 +6,8 @@ import type { ExportEntity } from '../../shared/schemas/import-export'
 import { nowUtcIso } from '../../shared/utils/dates'
 import { createZipArchive } from '../../shared/utils/zip'
 import { DaoError, insertAuditLogInTx, listAuditLogs } from './audit.dao'
-import type { DbOrTx, SessionActor } from './audit.dao'
-import {
-  executeCourseImport,
-  resolveOrCreateImportCompanyInTx as resolveImportCompanyRecordInTx,
-} from './course-import.dao'
+import type { SessionActor } from './audit.dao'
+import { executeCourseImport } from './course-import.dao'
 import type { ExecuteImportResult } from './course-import.dao'
 import { listCourses } from './courses.dao'
 import { getFinanceSummary, listInvoices } from './finance.dao'
@@ -30,19 +27,6 @@ interface ExportEnvelope<T = unknown> {
   exportedAt: string
   items?: T[]
   data?: T
-}
-
-export function resolveOrCreateImportCompanyInTx(
-  tx: DbOrTx,
-  actor: SessionActor,
-  opts: {
-    explicitCompanyId?: string | null
-    itemCompanyId?: string | null
-    companyCode?: string | null
-    companyName?: string | null
-  },
-): string | null {
-  return resolveImportCompanyRecordInTx(tx, actor, opts)?.id ?? null
 }
 
 export function exportEntityData(

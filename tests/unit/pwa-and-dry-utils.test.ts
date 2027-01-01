@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { appendFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { escapeHtml } from '../../server/dao/audit.dao'
 import {
   clearChangeRequestsStore,
   readChangeRequestsFile,
@@ -72,6 +73,15 @@ describe('shared/utils DRY formatting helpers', () => {
     expect(resolveCurrencyCode('GBP')).toBe('EUR')
     expect(resolveCurrencyCode(null)).toBe('EUR')
     expect(resolveCurrencyCode(undefined)).toBe('EUR')
+  })
+
+  test('escapeHtml escapes all 5 HTML special characters and handles nullish/numeric input', () => {
+    expect(escapeHtml(`<a href="x" onclick='y'>&</a>`)).toBe(
+      '&lt;a href=&quot;x&quot; onclick=&#39;y&#39;&gt;&amp;&lt;/a&gt;',
+    )
+    expect(escapeHtml(42)).toBe('42')
+    expect(escapeHtml(null)).toBe('')
+    expect(escapeHtml(undefined)).toBe('')
   })
 })
 
