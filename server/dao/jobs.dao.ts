@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, asc, count, desc, eq, isNotNull, lt, lte, or } from 'drizzle-orm'
+import { and, asc, count, desc, eq, inArray, isNull, lt, lte, or } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import { jobs, notifications } from '../db/schema'
@@ -52,11 +52,26 @@ export interface JobCountsDto {
   total: number
 }
 
+function redactPayloadTokens(value: unknown): unknown {
+  if (typeof value === 'string') {
+    return value.replaceAll(/\/activate\?token=[A-Za-z0-9_-]+/g, '/activate?token=[REDACTED]')
+  }
+  if (Array.isArray(value)) return value.map(redactPayloadTokens)
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = redactPayloadTokens(v)
+    }
+    return out
+  }
+  return value
+}
+
 function mapJobDto(row: JobRow): JobDto {
   return {
     id: row.id,
     type: row.type,
-    payload: safeJsonParse<unknown>(row.payloadJson, {}),
+    payload: redactPayloadTokens(safeJsonParse<unknown>(row.payloadJson, {})),
     status: row.status,
     attempts: row.attempts,
     maxAttempts: row.maxAttempts,
@@ -97,39 +112,56 @@ export function enqueueJob(db: AppDatabase, input: EnqueueJobInput): JobRow {
 
 export function claimDueJobs(db: AppDatabase, input: ClaimDueJobsInput): JobRow[] {
   const limit = input.limit ?? 25
+  const duePredicate = and(
+    lt(jobs.attempts, jobs.maxAttempts),
+    or(
+      and(eq(jobs.status, 'pending'), lte(jobs.runAfter, input.nowIso)),
+      and(
+        eq(jobs.status, 'processing'),
+        or(isNull(jobs.lockedUntil), lte(jobs.lockedUntil, input.nowIso)),
+      ),
+    ),
+  )
+  // Avoid acquiring a write lock on idle scheduler ticks.
+  const hasDue = db.select({ id: jobs.id }).from(jobs).where(duePredicate).limit(1).get()
+  if (!hasDue) return []
+
   return db.transaction(
     (tx) => {
       const dueRows = tx
         .select()
         .from(jobs)
-        .where(
-          or(
-            and(eq(jobs.status, 'pending'), lte(jobs.runAfter, input.nowIso)),
-            and(
-              eq(jobs.status, 'processing'),
-              isNotNull(jobs.lockedUntil),
-              lte(jobs.lockedUntil, input.nowIso),
-            ),
-          ),
-        )
+        .where(duePredicate)
         .orderBy(asc(jobs.runAfter), asc(jobs.createdAt))
         .limit(limit)
         .all()
-      const claimed: JobRow[] = []
+      if (dueRows.length === 0) return []
+
+      const byAttempts = new Map<number, string[]>()
       for (const row of dueRows) {
+        const list = byAttempts.get(row.attempts) ?? []
+        list.push(row.id)
+        byAttempts.set(row.attempts, list)
+      }
+
+      const claimed: JobRow[] = []
+      for (const [attempts, ids] of byAttempts.entries()) {
         const updated = tx
           .update(jobs)
           .set({
             status: 'processing',
             lockedUntil: input.lockUntilIso,
-            attempts: row.attempts + 1,
+            attempts: attempts + 1,
             updatedAt: input.nowIso,
           })
-          .where(eq(jobs.id, row.id))
+          .where(inArray(jobs.id, ids))
           .returning()
-          .get()
-        if (updated) claimed.push(updated)
+          .all()
+        claimed.push(...updated)
       }
+      claimed.sort(
+        (a, b) => a.runAfter.localeCompare(b.runAfter) || a.createdAt.localeCompare(b.createdAt),
+      )
       return claimed
     },
     { behavior: 'immediate' },

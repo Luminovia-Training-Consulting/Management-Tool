@@ -68,6 +68,8 @@ const props = withDefaults(
     emptyTitle?: string
     emptyDescription?: string
     showClaimHint?: boolean
+    selectable?: boolean
+    selectedIds?: string[]
     labelTones?: Record<string, LuminoviaTone>
   }>(),
   {
@@ -75,13 +77,24 @@ const props = withDefaults(
     emptyTitle: undefined,
     emptyDescription: undefined,
     showClaimHint: false,
+    selectable: false,
+    selectedIds: () => [],
     labelTones: () => ({}),
   },
 )
 
 const emit = defineEmits<{
   select: [course: CourseItem]
+  'update:selectedIds': [ids: string[]]
 }>()
+
+const isSelected = (id: string) => props.selectedIds.includes(id)
+function toggleSelection(id: string) {
+  const next = isSelected(id)
+    ? props.selectedIds.filter((item) => item !== id)
+    : [...props.selectedIds, id]
+  emit('update:selectedIds', next)
+}
 
 const { locale, t } = useLocale()
 const { isManagement, isCompany, isLecturer, isDualLecturer } = useAuthSession()
@@ -153,17 +166,20 @@ const resolvePlatformSharePercent = (course: CourseItem): number | null => {
   </EmptyStateCard>
 
   <div v-else class="grid grid-cols-1 gap-4 @2xl:grid-cols-2 @5xl:grid-cols-3">
-    <button
+    <article
       v-for="course in props.courses"
       :key="course.id"
-      type="button"
       :title="sessionTooltip(course)"
-      :class="`tone-${cardTone(course)}`"
-      class="surface-bento surface-bento-interactive group relative flex h-full w-full cursor-pointer flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5 text-left focus-visible:ring-3 focus-visible:ring-[var(--lum-primary)]/35 focus-visible:outline-none"
-      @click="emit('select', course)"
+      :class="[
+        `tone-${cardTone(course)}`,
+        selectable && isSelected(course.id)
+          ? 'ring-2 ring-[var(--lum-primary)] ring-offset-2 ring-offset-[var(--lum-bg)]'
+          : '',
+      ]"
+      class="surface-bento surface-bento-interactive group relative flex h-full w-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5 text-left"
     >
       <div class="relative w-full space-y-3.5">
-        <!-- Header row: orb + code pill + status badges -->
+        <!-- Header row: orb + code pill + status badges (+ optional checkbox) -->
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex min-w-0 items-center gap-2">
             <ToneAvatarOrb
@@ -181,15 +197,42 @@ const resolvePlatformSharePercent = (course: CourseItem): number | null => {
           <div class="flex flex-wrap items-center gap-1.5">
             <CourseStatusBadge :status="course.timeline" />
             <CourseStatusBadge :status="course.status" />
+            <button
+              v-if="selectable"
+              type="button"
+              role="checkbox"
+              :aria-checked="isSelected(course.id)"
+              :aria-label="`${locale === 'en' ? 'Select' : 'Auswählen'}: ${course.courseCode}`"
+              class="relative z-10 grid size-7 cursor-pointer place-items-center rounded-full border transition-colors focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)] focus-visible:outline-none"
+              :class="
+                isSelected(course.id)
+                  ? 'border-[var(--lum-primary)] bg-[var(--lum-primary)] text-[var(--lum-primary-fg)]'
+                  : 'border-[var(--lum-hairline)] bg-[var(--lum-surface)] text-[var(--lum-muted)] hover:border-[var(--lum-primary)] hover:text-[var(--lum-primary)]'
+              "
+              @click.stop="toggleSelection(course.id)"
+            >
+              <UIcon
+                :name="isSelected(course.id) ? 'i-lucide-check' : 'i-lucide-square'"
+                class="size-3.5"
+                aria-hidden="true"
+              />
+            </button>
           </div>
         </div>
 
-        <!-- Title & description -->
+        <!-- Title & description (stretched button preserves whole-card click + E2E button role) -->
         <div class="space-y-1.5">
           <h3
             class="font-display line-clamp-2 text-base leading-snug font-bold text-[var(--lum-fg)] transition-colors group-hover:text-[var(--lum-primary)] sm:text-lg"
           >
-            {{ course.title }}
+            <button
+              type="button"
+              :aria-label="`${course.courseCode} — ${course.title}`"
+              class="cursor-pointer text-left after:absolute after:inset-0 focus-visible:outline-none"
+              @click="emit('select', course)"
+            >
+              {{ course.title }}
+            </button>
           </h3>
           <p class="line-clamp-2 text-sm leading-relaxed text-[var(--lum-muted)]">
             {{ course.description }}
@@ -424,6 +467,6 @@ const resolvePlatformSharePercent = (course: CourseItem): number | null => {
           <UIcon name="i-lucide-chevron-right" class="size-3.5" aria-hidden="true" />
         </span>
       </div>
-    </button>
+    </article>
   </div>
 </template>

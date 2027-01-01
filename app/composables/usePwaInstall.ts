@@ -9,8 +9,9 @@ export type PwaPlatform = 'chromium' | 'ios' | 'other'
 export const PWA_DISMISS_STORAGE_KEY = 'lum_pwa_install_dismissed_until'
 const PWA_DISMISS_TTL_MS = 14 * 24 * 60 * 60 * 1000
 
+const deferredPrompt = shallowRef<BeforeInstallPromptEvent | null>(null)
+
 export function usePwaInstall() {
-  const deferredPrompt = useState<BeforeInstallPromptEvent | null>('pwa-install-prompt', () => null)
   const isInstalled = useState<boolean>('pwa-installed', () => false)
   const platform = useState<PwaPlatform>('pwa-platform', () => 'other')
   const isMobile = useState<boolean>('pwa-mobile', () => false)
@@ -28,15 +29,20 @@ export function usePwaInstall() {
   async function promptInstall(): Promise<boolean> {
     const promptEvent = deferredPrompt.value
     if (!promptEvent) return false
-    await promptEvent.prompt()
-    const choice = await promptEvent.userChoice
-    deferredPrompt.value = null
-    if (choice.outcome === 'accepted') {
-      isInstalled.value = true
-      guideOpen.value = false
-      return true
+    try {
+      await promptEvent.prompt()
+      const choice = await promptEvent.userChoice
+      if (choice.outcome === 'accepted') {
+        isInstalled.value = true
+        guideOpen.value = false
+        return true
+      }
+      return false
+    } catch {
+      return false
+    } finally {
+      deferredPrompt.value = null
     }
-    return false
   }
 
   async function triggerInstallOrGuide(): Promise<void> {

@@ -147,7 +147,7 @@ function inferNotificationMeta(
   explicitCategory?: NotificationCategory,
   explicitLink?: string,
 ): { category: NotificationCategory; title: string; link: string } {
-  const title = subject.replace(/^\[Luminovia\]\s*/i, '').trim() || subject.trim()
+  const title = subject.replace(/^\[Luminovia(?:\s+Support)?\]\s*/i, '').trim() || subject.trim()
   if (explicitCategory && explicitLink) {
     return { category: explicitCategory, title, link: explicitLink }
   }
@@ -193,20 +193,33 @@ function inferNotificationMeta(
   }
 }
 
-function mirrorEmailToNotificationsInTx(tx: DbOrTx, input: EmailOutboxInput, nowIso: string): void {
-  const normalizedTo = input.to.trim().toLowerCase()
-  if (!normalizedTo) return
+function mirrorEmailsToNotificationsInTx(
+  tx: DbOrTx,
+  normalizedRecipients: readonly string[],
+  input: {
+    subject: string
+    text: string
+    category?: NotificationCategory
+    link?: string
+    notifiedUserIds?: Set<string>
+  },
+  nowIso: string,
+): void {
+  const emails = [
+    ...new Set(normalizedRecipients.map((e) => e.trim().toLowerCase()).filter(Boolean)),
+  ]
+  if (emails.length === 0) return
 
   const directUsers = tx
     .select({ id: users.id })
     .from(users)
-    .where(and(eq(users.email, normalizedTo), eq(users.isActive, true)))
+    .where(and(inArray(users.email, emails), eq(users.isActive, true)))
     .all()
 
   const matchingCompanies = tx
     .select({ id: companies.id })
     .from(companies)
-    .where(and(eq(companies.contactEmail, normalizedTo), eq(companies.isActive, true)))
+    .where(and(inArray(companies.contactEmail, emails), eq(companies.isActive, true)))
     .all()
 
   const companyUsers =
@@ -229,23 +242,25 @@ function mirrorEmailToNotificationsInTx(tx: DbOrTx, input: EmailOutboxInput, now
   const meta = inferNotificationMeta(input.subject, input.category, input.link)
   const body = input.text.trim().slice(0, 600)
   const seen = input.notifiedUserIds ?? new Set<string>()
+  const rows: Array<typeof notifications.$inferInsert> = []
 
   for (const recipient of [...directUsers, ...companyUsers]) {
     if (seen.has(recipient.id)) continue
     seen.add(recipient.id)
-    tx.insert(notifications)
-      .values({
-        id: randomUUID(),
-        userId: recipient.id,
-        category: meta.category,
-        title: meta.title,
-        body,
-        link: meta.link,
-        isRead: false,
-        readAt: null,
-        createdAt: nowIso,
-      })
-      .run()
+    rows.push({
+      id: randomUUID(),
+      userId: recipient.id,
+      category: meta.category,
+      title: meta.title,
+      body,
+      link: meta.link,
+      isRead: false,
+      readAt: null,
+      createdAt: nowIso,
+    })
+  }
+  if (rows.length > 0) {
+    tx.insert(notifications).values(rows).run()
   }
 }
 
@@ -282,7 +297,7 @@ export function enqueueEmailInTx(tx: DbOrTx, input: EmailOutboxInput): JobRow {
   }
 
   if (!input.skipInApp) {
-    mirrorEmailToNotificationsInTx(tx, input, nowIso)
+    mirrorEmailsToNotificationsInTx(tx, [input.to], input, nowIso)
   }
 
   return row
@@ -303,31 +318,50 @@ export function enqueueEmailsInTx(
   },
 ): number {
   const seen = new Set<string>()
-  const notifiedUserIds = new Set<string>()
-  const ts = nowIso ?? nowUtcIso()
-  let count = 0
-
+  const uniqueEmails: string[] = []
   for (const raw of recipients) {
     const email = raw.trim()
     if (!email) continue
     const key = email.toLowerCase()
     if (seen.has(key)) continue
     seen.add(key)
-    enqueueEmailInTx(tx, {
+    uniqueEmails.push(email)
+  }
+  if (uniqueEmails.length === 0) return 0
+
+  const ts = nowIso ?? nowUtcIso()
+  const attachments =
+    options?.attachments && options.attachments.length > 0 ? options.attachments : undefined
+  const jobRows = uniqueEmails.map((email) => ({
+    id: randomUUID(),
+    type: 'email:send',
+    payloadJson: JSON.stringify({
       to: email,
       subject,
       text,
       html,
-      attachments: options?.attachments,
-      nowIso: ts,
-      category: options?.category,
-      link: options?.link,
-      skipInApp: options?.skipInApp,
-      notifiedUserIds,
-    })
-    count += 1
+      ...(attachments ? { attachments } : {}),
+    }),
+    status: 'pending' as const,
+    attempts: 0,
+    maxAttempts: 5,
+    runAfter: ts,
+    lockedUntil: null,
+    lastError: null,
+    createdAt: ts,
+    updatedAt: ts,
+  }))
+  tx.insert(jobs).values(jobRows).run()
+
+  if (!options?.skipInApp) {
+    mirrorEmailsToNotificationsInTx(
+      tx,
+      uniqueEmails,
+      { subject, text, category: options?.category, link: options?.link },
+      ts,
+    )
   }
-  return count
+  return uniqueEmails.length
 }
 
 export function getActiveManagementEmailsInTx(tx: DbOrTx): string[] {

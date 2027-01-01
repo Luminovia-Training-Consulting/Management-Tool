@@ -182,6 +182,7 @@ export function exportEntityData(
   actor: SessionActor,
   entity: ExportEntity,
   db: AppDatabase = getDb().db,
+  ids?: readonly string[],
 ): ExportEnvelope {
   const exportedAt = nowUtcIso()
   const isMgmt = isManagementRole(actor.role)
@@ -189,11 +190,12 @@ export function exportEntityData(
 
   switch (entity) {
     case 'courses': {
+      const courseFilters = ids && ids.length > 0 ? { ids } : undefined
       envelope = {
         schemaVersion: IMPORT_EXPORT_SCHEMA_VERSION,
         entity,
         exportedAt,
-        items: listCourses(actor, undefined, db),
+        items: listCourses(actor, courseFilters, db),
       }
       break
     }
@@ -335,7 +337,7 @@ export function exportEntityData(
         action: 'export.downloaded',
         entityType: 'export',
         entityId: entity,
-        summary: `Exported ${entity} JSON (${actor.role})`,
+        summary: `Exported ${entity} JSON (${actor.role})${ids && ids.length > 0 ? ` [${ids.length} selected]` : ''}`,
         nowIso: exportedAt,
       })
     },
@@ -345,9 +347,14 @@ export function exportEntityData(
   return envelope
 }
 
-export function exportCoursesAsZip(actor: SessionActor, db: AppDatabase = getDb().db): Uint8Array {
-  const courseList = listCourses(actor, undefined, db)
+export function exportCoursesAsZip(
+  actor: SessionActor,
+  db: AppDatabase = getDb().db,
+  ids?: readonly string[],
+): Uint8Array {
+  const courseList = listCourses(actor, ids && ids.length > 0 ? { ids } : undefined, db)
   const exportedAt = nowUtcIso()
+  const usedNames = new Set<string>()
 
   const entries = [
     {
@@ -365,7 +372,14 @@ export function exportCoursesAsZip(actor: SessionActor, db: AppDatabase = getDb(
       ),
     },
     ...courseList.map((course, idx) => {
-      const safeCode = course.courseCode.replace(/[^A-Za-z0-9_-]/g, '_') || `course_${idx + 1}`
+      const baseCode = course.courseCode.replace(/[^A-Za-z0-9_-]/g, '_') || `course_${idx + 1}`
+      let safeCode = baseCode
+      let suffix = 2
+      while (usedNames.has(safeCode.toLowerCase())) {
+        safeCode = `${baseCode}_${suffix}`
+        suffix += 1
+      }
+      usedNames.add(safeCode.toLowerCase())
       return {
         name: `courses/${safeCode}.json`,
         data: JSON.stringify(

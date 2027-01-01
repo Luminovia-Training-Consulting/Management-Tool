@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, desc, eq, inArray, or } from 'drizzle-orm'
+import { and, desc, eq, or } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import { companies, courses, ratings, users } from '../db/schema'
@@ -18,6 +18,7 @@ export interface RatingDto {
   companyName: string | null
   courseId: string | null
   courseCode: string | null
+  courseTitle: string | null
   authorUserId: string | null
   authorName: string
   authorAvatarFileId: string | null
@@ -46,13 +47,13 @@ function loadRatingDtoInTx(tx: DbOrTx, row: RatingRow): RatingDto {
         .where(eq(companies.id, row.companyId))
         .get()?.name ?? null)
     : null
-  const courseCode = row.courseId
-    ? (tx
-        .select({ courseCode: courses.courseCode })
+  const courseRef = row.courseId
+    ? tx
+        .select({ courseCode: courses.courseCode, title: courses.title })
         .from(courses)
         .where(eq(courses.id, row.courseId))
-        .get()?.courseCode ?? null)
-    : null
+        .get()
+    : undefined
   return {
     id: row.id,
     lecturerId: row.lecturerId,
@@ -61,7 +62,8 @@ function loadRatingDtoInTx(tx: DbOrTx, row: RatingRow): RatingDto {
     companyId: row.companyId,
     companyName,
     courseId: row.courseId,
-    courseCode,
+    courseCode: courseRef?.courseCode ?? null,
+    courseTitle: courseRef?.title ?? null,
     authorUserId: row.authorUserId,
     authorName: row.authorName,
     authorAvatarFileId: author?.avatarFileId ?? null,
@@ -85,83 +87,37 @@ export function listRatings(
   }
   if (lecturerId) conditions.push(eq(ratings.lecturerId, lecturerId))
 
-  const rows: RatingRow[] =
-    conditions.length > 0
-      ? db
-          .select()
-          .from(ratings)
-          .where(and(...conditions))
-          .orderBy(desc(ratings.createdAt))
-          .all()
-      : db.select().from(ratings).orderBy(desc(ratings.createdAt)).all()
-  if (rows.length === 0) return []
-
-  const userIds = [
-    ...new Set(
-      rows.flatMap((r) => [r.lecturerId, r.authorUserId]).filter((id): id is string => Boolean(id)),
-    ),
-  ]
-  const companyIds = [
-    ...new Set(rows.map((r) => r.companyId).filter((id): id is string => Boolean(id))),
-  ]
-  const courseIds = [
-    ...new Set(rows.map((r) => r.courseId).filter((id): id is string => Boolean(id))),
-  ]
-
-  const userMap = new Map(
-    userIds.length > 0
-      ? db
-          .select({ id: users.id, name: users.name, avatarFileId: users.avatarFileId })
-          .from(users)
-          .where(inArray(users.id, userIds))
-          .all()
-          .map((u) => [u.id, u])
-      : [],
-  )
-  const companyMap = new Map(
-    companyIds.length > 0
-      ? db
-          .select({ id: companies.id, name: companies.name })
-          .from(companies)
-          .where(inArray(companies.id, companyIds))
-          .all()
-          .map((c) => [c.id, c.name])
-      : [],
-  )
-  const courseMap = new Map(
-    courseIds.length > 0
-      ? db
-          .select({ id: courses.id, courseCode: courses.courseCode })
-          .from(courses)
-          .where(inArray(courses.id, courseIds))
-          .all()
-          .map((c) => [c.id, c.courseCode])
-      : [],
-  )
+  const rows = db.query.ratings
+    .findMany({
+      where: conditions.length > 0 ? and(...conditions) : undefined,
+      orderBy: [desc(ratings.createdAt)],
+      with: {
+        lecturer: { columns: { name: true, avatarFileId: true } },
+        author: { columns: { avatarFileId: true } },
+        company: { columns: { name: true } },
+        course: { columns: { courseCode: true, title: true } },
+      },
+    })
+    .sync()
 
   return rows.map((r) => {
     const isRedacted =
       actor.role === 'company' &&
       Boolean(lecturerId) &&
       !(actor.companyId && r.companyId === actor.companyId)
-    const lec = userMap.get(r.lecturerId)
-    const author = r.authorUserId ? userMap.get(r.authorUserId) : undefined
     return {
       id: r.id,
       lecturerId: r.lecturerId,
-      lecturerName: lec?.name ?? 'Unknown',
-      lecturerAvatarFileId: lec?.avatarFileId ?? null,
+      lecturerName: r.lecturer?.name ?? 'Unknown',
+      lecturerAvatarFileId: r.lecturer?.avatarFileId ?? null,
       companyId: isRedacted ? null : r.companyId,
-      companyName: isRedacted
-        ? 'Verifiziertes Unternehmen'
-        : r.companyId
-          ? (companyMap.get(r.companyId) ?? null)
-          : null,
+      companyName: isRedacted ? 'Verifiziertes Unternehmen' : (r.company?.name ?? null),
       courseId: isRedacted ? null : r.courseId,
-      courseCode: isRedacted ? null : r.courseId ? (courseMap.get(r.courseId) ?? null) : null,
+      courseCode: isRedacted ? null : (r.course?.courseCode ?? null),
+      courseTitle: isRedacted ? null : (r.course?.title ?? null),
       authorUserId: isRedacted ? null : r.authorUserId,
       authorName: isRedacted ? 'Verifiziertes Unternehmen' : r.authorName,
-      authorAvatarFileId: isRedacted ? null : (author?.avatarFileId ?? null),
+      authorAvatarFileId: isRedacted ? null : (r.author?.avatarFileId ?? null),
       stars: r.stars,
       comment: r.comment,
       createdAt: r.createdAt,
@@ -194,13 +150,20 @@ export function createRating(
       let resolvedCompanyId: string | null = actor.role === 'company' ? actor.companyId : null
       if (input.courseId) {
         const course = tx
-          .select({ companyId: courses.companyId })
+          .select({ companyId: courses.companyId, lecturerId: courses.lecturerId })
           .from(courses)
           .where(eq(courses.id, input.courseId))
           .get()
         if (!course) throw new DaoError(404, 'COURSE_NOT_FOUND', 'Course not found')
         if (actor.role === 'company' && course.companyId !== actor.companyId) {
           throw new DaoError(403, 'FORBIDDEN', 'You can only rate courses for your own company')
+        }
+        if (course.lecturerId !== input.lecturerId) {
+          throw new DaoError(
+            400,
+            'LECTURER_COURSE_MISMATCH',
+            'The selected course is not assigned to this lecturer',
+          )
         }
         resolvedCompanyId = resolvedCompanyId ?? course.companyId
       }

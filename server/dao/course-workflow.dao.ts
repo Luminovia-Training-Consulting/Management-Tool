@@ -30,6 +30,12 @@ import {
 } from './audit.dao'
 import type { DbOrTx, SessionActor } from './audit.dao'
 import {
+  readAccessRemindersMap,
+  writeAccessRemindersMap,
+  purgeAccessRemindersForCourses,
+} from '../utils/audit-file'
+import { purgeChangeRequestsForScope } from './change-requests.dao'
+import {
   hasLecturerOverlapInTx,
   isLecturerBlockedInTx,
   loadCourseDtoInTx,
@@ -343,6 +349,23 @@ export function completeCourse(
         `Der Kurs "${existing.title}" (${existing.courseCode}) wurde von ${actor.name} (${actor.email}) als abgeschlossen markiert.\nZeitraum: ${existing.firstStartDate} bis ${existing.lastEndDate} (${existing.totalDays} Tage).`,
         nowIso,
       )
+      if (existing.lecturerId && actor.id !== existing.lecturerId) {
+        const lec = tx
+          .select({ email: users.email, isActive: users.isActive })
+          .from(users)
+          .where(eq(users.id, existing.lecturerId))
+          .get()
+        if (lec?.isActive) {
+          enqueueEmailInTx(tx, {
+            to: lec.email,
+            subject: `[Luminovia] Kurs abgeschlossen: ${existing.title} (${existing.courseCode})`,
+            text: `Der Kurs "${existing.title}" (${existing.courseCode}) wurde von ${actor.name} als abgeschlossen markiert.`,
+            nowIso,
+            category: 'course',
+            link: '/courses',
+          })
+        }
+      }
       insertAuditLogInTx(tx, {
         actor,
         action: 'course.completed',
@@ -378,6 +401,13 @@ export function rejectLecturerFromCourse(
       if (!course) throw new DaoError(404, 'COURSE_NOT_FOUND', 'Course not found')
       if (actor.role === 'company' && course.companyId !== actor.companyId) {
         throw new DaoError(403, 'FORBIDDEN', 'You can only manage lecturers on your own courses')
+      }
+      if (course.status !== 'assigned') {
+        throw new DaoError(
+          409,
+          'INVALID_STATUS',
+          'Lecturers can only be removed from assigned courses',
+        )
       }
       if (!course.lecturerId) {
         throw new DaoError(409, 'NO_LECTURER_ASSIGNED', 'No lecturer is assigned to this course')
@@ -418,9 +448,14 @@ export function rejectLecturerFromCourse(
         newlyBlocked = true
       }
       reopenAssignedCourseInTx(tx, course, company, nowIso, rejectedLecturerId)
+      const mgmtRecipients = getActiveManagementEmailsInTx(tx)
+      const notifyRecipients =
+        isManagementRole(actor.role) && company?.contactEmail
+          ? [company.contactEmail, ...mgmtRecipients]
+          : mgmtRecipients
       enqueueEmailsInTx(
         tx,
-        getActiveManagementEmailsInTx(tx),
+        notifyRecipients,
         newlyBlocked
           ? `[Luminovia] Dozent abgelehnt & gesperrt: ${rejectedLecturer?.name ?? rejectedLecturerId}`
           : `[Luminovia] Dozent abgelehnt: ${rejectedLecturer?.name ?? rejectedLecturerId}`,
@@ -453,6 +488,136 @@ export function rejectLecturerFromCourse(
   )
 }
 
+function assertCanDeleteCourse(
+  actor: SessionActor,
+  course: typeof courses.$inferSelect,
+  todayBerlin: string,
+): void {
+  if (actor.role === 'manager' && course.status !== 'draft') {
+    throw new DaoError(
+      403,
+      'FORBIDDEN',
+      'Bereits veröffentlichte Kurse dürfen nur von Administratoren gelöscht werden.',
+    )
+  }
+  if (actor.role === 'company') {
+    if (course.companyId !== actor.companyId) {
+      throw new DaoError(403, 'FORBIDDEN', 'You can only delete your own company courses')
+    }
+    const daysUntilStart = daysBetweenBerlinDates(todayBerlin, course.firstStartDate)
+    if (course.status !== 'draft' && daysUntilStart < COMPANY_DELETE_MIN_DAYS_BEFORE) {
+      throw new DaoError(
+        409,
+        'DELETE_DEADLINE_PASSED',
+        `Non-draft courses can only be deleted at least ${COMPANY_DELETE_MIN_DAYS_BEFORE} days before start (${daysUntilStart} days remaining)`,
+      )
+    }
+  }
+}
+
+function deleteCourseRecordsInTx(
+  tx: DbOrTx,
+  actor: SessionActor,
+  courseList: Array<typeof courses.$inferSelect>,
+  nowIso: string,
+): string[] {
+  const courseIds = courseList.map((c) => c.id)
+  if (courseIds.length === 0) return []
+
+  // Batch lookup companies and assigned lecturers for notifications.
+  const companyIds = [...new Set(courseList.map((c) => c.companyId))]
+  const companyMap = new Map(
+    tx
+      .select({ id: companies.id, name: companies.name, contactEmail: companies.contactEmail })
+      .from(companies)
+      .where(inArray(companies.id, companyIds))
+      .all()
+      .map((c) => [c.id, c]),
+  )
+  const lecturerIds = [
+    ...new Set(courseList.map((c) => c.lecturerId).filter((id): id is string => Boolean(id))),
+  ]
+  const lecturerMap = new Map(
+    lecturerIds.length > 0
+      ? tx
+          .select({ id: users.id, email: users.email, name: users.name })
+          .from(users)
+          .where(inArray(users.id, lecturerIds))
+          .all()
+          .map((u) => [u.id, u])
+      : [],
+  )
+  const managementEmails = getActiveManagementEmailsInTx(tx)
+
+  for (const course of courseList) {
+    if (course.status === 'assigned' || course.status === 'published') {
+      const company = companyMap.get(course.companyId)
+      const assignedLecturer = course.lecturerId ? lecturerMap.get(course.lecturerId) : undefined
+      const recipients: string[] = [...managementEmails]
+      if (company?.contactEmail) recipients.push(company.contactEmail)
+      if (assignedLecturer) recipients.push(assignedLecturer.email)
+      if (recipients.length > 0) {
+        enqueueEmailsInTx(
+          tx,
+          recipients,
+          `[Luminovia] Kurs gelöscht: ${course.title} (${course.courseCode})`,
+          `Der Kurs "${course.title}" (${course.courseCode}) bei ${company?.name ?? course.companyId} (${course.firstStartDate} bis ${course.lastEndDate}) wurde von ${actor.name} (${actor.email}) gelöscht.`,
+          undefined,
+          nowIso,
+          { category: 'course', link: '/courses' },
+        )
+      }
+    }
+  }
+
+  // Detach shared template-linked materials so deleting a course never wipes template scripts.
+  tx.update(files)
+    .set({ courseId: null })
+    .where(and(inArray(files.courseId, courseIds), isNotNull(files.templateId)))
+    .run()
+
+  const exclusiveMats = tx
+    .select({ id: files.id, storedName: files.storedName })
+    .from(files)
+    .where(
+      and(
+        inArray(files.courseId, courseIds),
+        eq(files.category, 'material'),
+        isNull(files.templateId),
+      ),
+    )
+    .all()
+  const storedFileNames = exclusiveMats.map((f) => f.storedName)
+  if (exclusiveMats.length > 0) {
+    tx.delete(files)
+      .where(
+        inArray(
+          files.id,
+          exclusiveMats.map((f) => f.id),
+        ),
+      )
+      .run()
+  }
+  tx.delete(courses).where(inArray(courses.id, courseIds)).run()
+
+  for (const course of courseList) {
+    insertAuditLogInTx(tx, {
+      actor,
+      action: 'course.deleted',
+      entityType: 'course',
+      entityId: course.id,
+      summary: `Deleted course ${course.courseCode}: ${course.title}`,
+      details: {
+        status: course.status,
+        companyId: course.companyId,
+        bulk: courseList.length > 1,
+      },
+      nowIso,
+    })
+  }
+  return storedFileNames
+}
+
 export function deleteCourse(
   actor: SessionActor,
   courseId: string,
@@ -462,99 +627,56 @@ export function deleteCourse(
     throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot delete courses')
   }
 
-  return db.transaction(
+  const storedFileNames = db.transaction(
     (tx) => {
       const course = tx.select().from(courses).where(eq(courses.id, courseId)).get()
       if (!course) throw new DaoError(404, 'COURSE_NOT_FOUND', 'Course not found')
-
-      if (actor.role === 'manager' && course.status !== 'draft') {
-        throw new DaoError(
-          403,
-          'FORBIDDEN',
-          'Bereits veröffentlichte Kurse dürfen nur von Administratoren gelöscht werden.',
-        )
-      }
-
-      if (actor.role === 'company') {
-        if (course.companyId !== actor.companyId) {
-          throw new DaoError(403, 'FORBIDDEN', 'You can only delete your own company courses')
-        }
-        const daysUntilStart = daysBetweenBerlinDates(formatBerlinDate(), course.firstStartDate)
-        if (course.status !== 'draft' && daysUntilStart < COMPANY_DELETE_MIN_DAYS_BEFORE) {
-          throw new DaoError(
-            409,
-            'DELETE_DEADLINE_PASSED',
-            `Non-draft courses can only be deleted at least ${COMPANY_DELETE_MIN_DAYS_BEFORE} days before start (${daysUntilStart} days remaining)`,
-          )
-        }
-      }
-
-      const nowIso = nowUtcIso()
-      if (course.status === 'assigned' || course.status === 'published') {
-        const assignedLecturer = course.lecturerId
-          ? tx
-              .select({ email: users.email, name: users.name })
-              .from(users)
-              .where(eq(users.id, course.lecturerId))
-              .get()
-          : undefined
-        const company = tx
-          .select({ name: companies.name, contactEmail: companies.contactEmail })
-          .from(companies)
-          .where(eq(companies.id, course.companyId))
-          .get()
-        const recipients: string[] = [...getActiveManagementEmailsInTx(tx)]
-        if (company?.contactEmail) recipients.push(company.contactEmail)
-        if (assignedLecturer) recipients.push(assignedLecturer.email)
-        if (recipients.length > 0) {
-          enqueueEmailsInTx(
-            tx,
-            recipients,
-            `[Luminovia] Kurs gelöscht: ${course.title} (${course.courseCode})`,
-            `Der Kurs "${course.title}" (${course.courseCode}) bei ${company?.name ?? course.companyId} (${course.firstStartDate} bis ${course.lastEndDate}) wurde von ${actor.name} (${actor.email}) gelöscht.`,
-            undefined,
-            nowIso,
-            { category: 'course', link: '/courses' },
-          )
-        }
-      }
-
-      const mats = tx
-        .select({ id: files.id, storedName: files.storedName })
-        .from(files)
-        .where(and(eq(files.courseId, courseId), eq(files.category, 'material')))
-        .all()
-      const storedFileNames = mats.map((f) => f.storedName)
-      if (mats.length > 0) {
-        tx.delete(files)
-          .where(
-            inArray(
-              files.id,
-              mats.map((f) => f.id),
-            ),
-          )
-          .run()
-      }
-      tx.delete(courses).where(eq(courses.id, courseId)).run()
-
-      insertAuditLogInTx(tx, {
-        actor,
-        action: 'course.deleted',
-        entityType: 'course',
-        entityId: courseId,
-        summary: `Deleted course ${course.courseCode}: ${course.title}`,
-        details: {
-          status: course.status,
-          companyId: course.companyId,
-          deletedMaterials: mats.length,
-        },
-        nowIso,
-      })
-
-      return { deleted: true as const, id: courseId, storedFileNames }
+      assertCanDeleteCourse(actor, course, formatBerlinDate())
+      return deleteCourseRecordsInTx(tx, actor, [course], nowUtcIso())
     },
     { behavior: 'immediate' },
   )
+  purgeChangeRequestsForScope({ courseId }, db)
+  purgeAccessRemindersForCourses([courseId], db)
+  return { deleted: true as const, id: courseId, storedFileNames }
+}
+
+export function deleteCoursesBulk(
+  actor: SessionActor,
+  ids: readonly string[],
+  db: AppDatabase = getDb().db,
+): { deleted: true; count: number; ids: string[]; storedFileNames: string[] } {
+  if (actor.role === 'lecturer') {
+    throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot delete courses')
+  }
+  const uniqueIds = [...new Set(ids.map((id) => id.trim()).filter(Boolean))]
+  if (uniqueIds.length === 0) {
+    throw new DaoError(400, 'EMPTY_SELECTION', 'At least one course id is required')
+  }
+
+  const todayBerlin = formatBerlinDate()
+  const result = db.transaction(
+    (tx) => {
+      const rows = tx.select().from(courses).where(inArray(courses.id, uniqueIds)).all()
+      if (rows.length !== uniqueIds.length) {
+        throw new DaoError(404, 'COURSE_NOT_FOUND', 'One or more selected courses were not found')
+      }
+      for (const course of rows) {
+        assertCanDeleteCourse(actor, course, todayBerlin)
+      }
+      const storedFileNames = deleteCourseRecordsInTx(tx, actor, rows, nowUtcIso())
+      return { ids: rows.map((r) => r.id), storedFileNames }
+    },
+    { behavior: 'immediate' },
+  )
+  purgeChangeRequestsForScope({ courseIds: result.ids }, db)
+  purgeAccessRemindersForCourses(result.ids, db)
+  return {
+    deleted: true as const,
+    count: result.ids.length,
+    ids: result.ids,
+    storedFileNames: result.storedFileNames,
+  }
 }
 
 export function enqueueDueCourseReminders(
@@ -670,4 +792,150 @@ export function enqueueDueCourseReminders(
     },
     { behavior: 'immediate' },
   )
+}
+
+export function enqueueDueAccessReminders(
+  nowIso = nowUtcIso(),
+  db: AppDatabase = getDb().db,
+): { enqueued: number; courseIds: string[] } {
+  const todayBerlin = formatBerlinDate(new Date(nowIso))
+  const windowEndBerlin = addBerlinDays(todayBerlin, 3)
+  const ramMap = readAccessRemindersMap(db)
+  let mapDirty = false
+
+  for (const [courseId, record] of ramMap.entries()) {
+    if (record.firstStartDate < todayBerlin) {
+      ramMap.delete(courseId)
+      mapDirty = true
+    }
+  }
+
+  const windowCourses = db
+    .select({
+      id: courses.id,
+      courseCode: courses.courseCode,
+      title: courses.title,
+      companyId: courses.companyId,
+      lecturerId: courses.lecturerId,
+      accessType: courses.accessType,
+      credentialsProvided: courses.credentialsProvided,
+      meetingLink: courses.meetingLink,
+      firstStartDate: courses.firstStartDate,
+      lastEndDate: courses.lastEndDate,
+    })
+    .from(courses)
+    .where(
+      and(
+        eq(courses.status, 'assigned'),
+        gte(courses.firstStartDate, todayBerlin),
+        lte(courses.firstStartDate, windowEndBerlin),
+      ),
+    )
+    .all()
+
+  const windowIds = new Set(windowCourses.map((c) => c.id))
+  const missingByCourseId = new Map<string, (typeof windowCourses)[number]>()
+  for (const c of windowCourses) {
+    const missing =
+      (c.accessType === 'company_credentials' && !c.credentialsProvided) ||
+      (c.accessType === 'meeting_link' && !c.meetingLink?.trim())
+    if (missing) {
+      missingByCourseId.set(c.id, c)
+    } else if (ramMap.delete(c.id)) {
+      mapDirty = true
+    }
+  }
+
+  for (const [courseId, record] of ramMap.entries()) {
+    if (record.firstStartDate <= windowEndBerlin && !windowIds.has(courseId)) {
+      ramMap.delete(courseId)
+      mapDirty = true
+    }
+  }
+
+  const due = [...missingByCourseId.values()].filter(
+    (c) => ramMap.get(c.id)?.firstStartDate !== c.firstStartDate,
+  )
+  if (due.length === 0) {
+    if (mapDirty) writeAccessRemindersMap(db, ramMap)
+    return { enqueued: 0, courseIds: [] }
+  }
+
+  const enqueuedCourseIds = db.transaction(
+    (tx) => {
+      const compIds = [...new Set(due.map((c) => c.companyId))]
+      const compMap = new Map(
+        tx
+          .select({ id: companies.id, name: companies.name, contactEmail: companies.contactEmail })
+          .from(companies)
+          .where(inArray(companies.id, compIds))
+          .all()
+          .map((c) => [c.id, c]),
+      )
+      const lecIds = [
+        ...new Set(due.map((c) => c.lecturerId).filter((id): id is string => Boolean(id))),
+      ]
+      const lecMap = new Map(
+        lecIds.length > 0
+          ? tx
+              .select({ id: users.id, name: users.name, email: users.email })
+              .from(users)
+              .where(inArray(users.id, lecIds))
+              .all()
+              .map((u) => [u.id, u])
+          : [],
+      )
+      const managementEmails = getActiveManagementEmailsInTx(tx)
+      const ids: string[] = []
+
+      for (const c of due) {
+        const company = compMap.get(c.companyId)
+        const lecturer = c.lecturerId ? lecMap.get(c.lecturerId) : undefined
+        const daysUntil = daysBetweenBerlinDates(todayBerlin, c.firstStartDate)
+        const missingLabel =
+          c.accessType === 'meeting_link'
+            ? 'Meeting-Link fehlt noch'
+            : 'Unternehmens-Zugangsdaten fehlen noch'
+        const recipients = company?.contactEmail
+          ? [company.contactEmail, ...managementEmails]
+          : managementEmails
+        if (recipients.length > 0) {
+          enqueueEmailsInTx(
+            tx,
+            recipients,
+            `[Luminovia] Zugangsdaten fehlen (Start in ${daysUntil} Tag(en)): ${c.title} (${c.courseCode})`,
+            `Für den bevorstehenden Kurs "${c.title}" (${c.courseCode}) fehlen noch Zugangsdaten:\n\nStatus: ${missingLabel}\nUnternehmen: ${company?.name ?? c.companyId}\nDozent: ${lecturer?.name ?? 'Zugewiesen'}\nZeitraum: ${c.firstStartDate} bis ${c.lastEndDate}\n\nBitte hinterlegen Sie den Meeting-Link bzw. bestätigen Sie die Übermittlung der Unternehmens-Zugangsdaten direkt in der Kursansicht.`,
+            undefined,
+            nowIso,
+            { category: 'course', link: '/courses' },
+          )
+        }
+        insertAuditLogInTx(tx, {
+          actor: { id: null, email: 'scheduler@luminovia.system', role: 'system' },
+          action: 'course.access_reminder_enqueued',
+          entityType: 'course',
+          entityId: c.id,
+          summary: `Queued T-${daysUntil} missing-access reminder for ${c.courseCode} (${missingLabel})`,
+          details: { daysUntil, accessType: c.accessType, firstStartDate: c.firstStartDate },
+          nowIso,
+        })
+        ids.push(c.id)
+      }
+      return ids
+    },
+    { behavior: 'immediate' },
+  )
+
+  for (const id of enqueuedCourseIds) {
+    const c = missingByCourseId.get(id)!
+    ramMap.set(id, {
+      courseId: id,
+      firstStartDate: c.firstStartDate,
+      accessType: c.accessType,
+      sentAt: nowIso,
+    })
+    mapDirty = true
+  }
+  if (mapDirty) writeAccessRemindersMap(db, ramMap)
+  return { enqueued: enqueuedCourseIds.length, courseIds: enqueuedCourseIds }
 }

@@ -75,7 +75,9 @@ export function parsePayoutInput(
   raw: string,
 ): { ok: true; value: number } | { ok: false; kind: 'percent' | 'euro' } {
   if (mode === 'percent') {
-    const num = Number(raw.replace(',', '.'))
+    const trimmed = raw.trim()
+    if (!trimmed) return { ok: false, kind: 'percent' }
+    const num = Number(trimmed.replace(',', '.'))
     if (!Number.isFinite(num) || num < 0 || num > 100) {
       return { ok: false, kind: 'percent' }
     }

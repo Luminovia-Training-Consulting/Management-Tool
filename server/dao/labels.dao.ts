@@ -236,6 +236,7 @@ export function ensureLabelsExistInTx(
   }
 
   const canonicalNames: string[] = []
+  const toInsert: Array<typeof courseLabels.$inferInsert> = []
   for (const name of cleanedUnique) {
     const key = name.toLowerCase()
     const existingName = existingByKey.get(key)
@@ -245,20 +246,20 @@ export function ensureLabelsExistInTx(
     }
 
     const tone = resolveAutoTone(name, usedTones)
-    tx.insert(courseLabels)
-      .values({
-        id: randomUUID(),
-        name,
-        tone,
-        companyId,
-        createdByUserId: actorId,
-        createdAt: nowIso,
-      })
-      .onConflictDoNothing()
-      .run()
+    toInsert.push({
+      id: randomUUID(),
+      name,
+      tone,
+      companyId,
+      createdByUserId: actorId,
+      createdAt: nowIso,
+    })
     existingByKey.set(key, name)
     usedTones.push(tone)
     canonicalNames.push(name)
+  }
+  if (toInsert.length > 0) {
+    tx.insert(courseLabels).values(toInsert).onConflictDoNothing().run()
   }
 
   return canonicalNames

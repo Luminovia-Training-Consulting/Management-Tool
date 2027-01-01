@@ -279,16 +279,30 @@ async function confirmDeleteMessage() {
   if (!ticket.value || !msgToDelete.value || !isAdmin.value) return
   deletingMsg.value = true
   try {
-    await $fetch(`/api/support/tickets/${ticket.value.id}/messages/${msgToDelete.value.id}`, {
-      method: 'DELETE',
-    })
+    const res = await $fetch<TicketDetailItem | { ok?: boolean }>(
+      `/api/support/tickets/${ticket.value.id}/messages/${msgToDelete.value.id}`,
+      {
+        method: 'DELETE',
+      },
+    )
     toast.add({
       color: 'success',
       title: locale.value === 'en' ? 'Message deleted.' : 'Nachricht gelöscht.',
     })
+    const deletedId = msgToDelete.value.id
     deleteMsgConfirmOpen.value = false
     msgToDelete.value = null
-    await loadTicket()
+    if (res && 'id' in res && 'messages' in res) {
+      ticket.value = res
+      syncMeta(res)
+    } else if (ticket.value) {
+      const nextMsgs = (ticket.value.messages ?? []).filter((m) => m.id !== deletedId)
+      ticket.value = {
+        ...ticket.value,
+        messages: nextMsgs,
+        messageCount: nextMsgs.length,
+      }
+    }
     emit('updated')
   } catch (err) {
     toast.add({ color: 'error', title: formatApiError(err, locale.value) })

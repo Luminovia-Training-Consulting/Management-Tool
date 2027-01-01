@@ -54,23 +54,24 @@ export function createDbClient(dbPath: string): DbClient {
 
   const sqlite = new Database(dbPath, { create: true })
   sqlite.exec('PRAGMA busy_timeout = 5000;')
-  const currentJournal = sqlite.query('PRAGMA journal_mode').get() as {
-    journal_mode?: string
-  } | null
-  if (String(currentJournal?.journal_mode ?? '').toLowerCase() !== 'wal') {
-    sqlite.exec('PRAGMA journal_mode = WAL;')
+  if (dbPath !== ':memory:') {
+    const currentJournal = sqlite.query('PRAGMA journal_mode').get() as {
+      journal_mode?: string
+    } | null
+    if (String(currentJournal?.journal_mode ?? '').toLowerCase() !== 'wal') {
+      sqlite.exec('PRAGMA journal_mode = WAL;')
+    }
+    sqlite.exec(`
+      PRAGMA journal_size_limit = 67108864;
+      PRAGMA cache_size = -32000;
+      PRAGMA mmap_size = 134217728;
+    `)
   }
   sqlite.exec(`
     PRAGMA foreign_keys = ON;
     PRAGMA synchronous = NORMAL;
     PRAGMA temp_store = MEMORY;
   `)
-  if (dbPath !== ':memory:') {
-    sqlite.exec(`
-      PRAGMA cache_size = -32000;
-      PRAGMA mmap_size = 134217728;
-    `)
-  }
   const sqliteVersionRow = sqlite.query('SELECT sqlite_version() AS version').get() as {
     version?: string
   } | null
@@ -85,10 +86,13 @@ export function createDbClient(dbPath: string): DbClient {
   ) => {
     auditStore.beginTx()
     try {
-      const result = origTransaction((tx) => {
-        aliasAuditStore(tx, db)
-        return fn(tx)
-      }, config)
+      const result = origTransaction(
+        (tx) => {
+          aliasAuditStore(tx, db)
+          return fn(tx)
+        },
+        config ?? { behavior: 'immediate' },
+      )
       auditStore.commitTx()
       return result
     } catch (error) {
@@ -301,6 +305,10 @@ export function createDbClient(dbPath: string): DbClient {
         sqlite.exec('PRAGMA optimize;')
       } catch {
         // Ignore if connection already closed
+      }
+      if (globalForDb.__luminoviaDb?.sqlite === sqlite) {
+        globalForDb.__luminoviaDb = undefined
+        globalForDb.__luminoviaDbPath = undefined
       }
       sqlite.close()
     },

@@ -532,6 +532,9 @@ export function mapCourseDto(
 
   const isOpenJob = course.status === 'published' && course.lecturerId === null
   base.isOpenJob = isOpenJob
+  if (isOpenJob) {
+    base.meetingLink = null
+  }
   if (isOpenJob && lecturerContext) {
     base.lecturerFeeCents = resolveCourseLecturerFeeInTx(lecturerContext.db, {
       companyPriceCents: course.companyPriceCents,

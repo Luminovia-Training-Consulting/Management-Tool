@@ -532,7 +532,8 @@ test('full feature coverage across OpenAPI, wizard, templates, ZIP/JSON import, 
     await expect(page.getByText('Kurs als abgeschlossen markiert.').first()).toBeVisible()
     await expect(courseDialog).toBeHidden()
 
-    await expect(completionCard.getByText('Abgeschlossen')).toBeVisible()
+    const completionArticle = page.getByRole('article').filter({ hasText: completionCourseTitle })
+    await expect(completionArticle.getByText('Abgeschlossen')).toBeVisible()
     await completionCard.click()
     await expect(courseDialog).toBeVisible()
     await expect(courseDialog.getByText('Abgeschlossen')).toBeVisible()

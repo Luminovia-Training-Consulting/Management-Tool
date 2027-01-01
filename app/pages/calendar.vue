@@ -53,10 +53,14 @@ async function loadCalendarData() {
 onMounted(loadCalendarData)
 
 const scopedCourses = computed(() => {
+  const base =
+    !isManagement.value && isLecturer.value
+      ? courses.value.filter((c) => c.status !== 'draft')
+      : courses.value
   if (isManagement.value && calendarScope.value === 'mine') {
-    return courses.value.filter((c) => c.lecturerId && c.lecturerId === user.value?.id)
+    return base.filter((c) => c.lecturerId && c.lecturerId === user.value?.id)
   }
-  return courses.value
+  return base
 })
 
 const activeCourses = computed(() => scopedCourses.value.filter((c) => c.status !== 'cancelled'))
@@ -78,6 +82,32 @@ const nextCourse = computed(() => {
 function openCourse(course: CourseItem) {
   selectedCourse.value = course
   detailOpen.value = true
+}
+
+function handleCourseUpdated(updated: CourseItem) {
+  selectedCourse.value = updated
+  const idx = courses.value.findIndex((c) => c.id === updated.id)
+  if (idx >= 0) courses.value[idx] = updated
+  else courses.value = [updated, ...courses.value]
+}
+
+function handleCourseDeleted(id: string) {
+  courses.value = courses.value.filter((c) => c.id !== id)
+}
+
+function handleRequestChangeFromDetail(payload: {
+  courseId: string
+  lecturerId: string | null
+  requestType: 'remove_lecturer' | 'cancel_course'
+}) {
+  detailOpen.value = false
+  navigateTo({
+    path: '/courses',
+    query: {
+      requestChangeCourseId: payload.courseId,
+      requestType: payload.requestType,
+    },
+  })
 }
 
 function handleEdit() {
@@ -161,26 +191,33 @@ async function savePersonalEvent() {
       description: eventForm.description.trim(),
     }
     if (editingEventId.value) {
-      await $fetch(`/api/calendar/events/${editingEventId.value}`, {
-        method: 'PUT',
-        body: payload,
-      })
+      const updated = await $fetch<PersonalCalendarEvent>(
+        `/api/calendar/events/${editingEventId.value}`,
+        {
+          method: 'PUT',
+          body: payload,
+        },
+      )
+      const idx = personalEvents.value.findIndex((e) => e.id === editingEventId.value)
+      if (idx >= 0 && updated?.id) personalEvents.value[idx] = updated
+      else if (!updated?.id) await loadCalendarData()
       toast.add({
         color: 'success',
         title: locale.value === 'en' ? 'Personal event updated.' : 'Eigener Termin aktualisiert.',
       })
     } else {
-      await $fetch('/api/calendar/events', {
+      const created = await $fetch<PersonalCalendarEvent>('/api/calendar/events', {
         method: 'POST',
         body: payload,
       })
+      if (created?.id) personalEvents.value = [...personalEvents.value, created]
+      else await loadCalendarData()
       toast.add({
         color: 'success',
         title: locale.value === 'en' ? 'Personal event saved.' : 'Eigener Termin gespeichert.',
       })
     }
     eventModalOpen.value = false
-    await loadCalendarData()
   } catch (err) {
     toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   } finally {
@@ -190,18 +227,19 @@ async function savePersonalEvent() {
 
 async function confirmDeletePersonalEvent() {
   if (!eventToDelete.value) return
+  const targetId = eventToDelete.value.id
   deletingEvent.value = true
   try {
-    await $fetch(`/api/calendar/events/${eventToDelete.value.id}`, {
+    await $fetch(`/api/calendar/events/${targetId}`, {
       method: 'DELETE',
     })
+    personalEvents.value = personalEvents.value.filter((e) => e.id !== targetId)
     toast.add({
       color: 'success',
       title: locale.value === 'en' ? 'Personal event deleted.' : 'Eigener Termin gelöscht.',
     })
     deleteConfirmOpen.value = false
     eventToDelete.value = null
-    await loadCalendarData()
   } catch (err) {
     toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   } finally {
@@ -329,9 +367,10 @@ async function confirmDeletePersonalEvent() {
     <CourseDetailModal
       v-model:open="detailOpen"
       :course="selectedCourse"
-      @updated="loadCalendarData"
-      @deleted="loadCalendarData"
+      @updated="handleCourseUpdated"
+      @deleted="handleCourseDeleted"
       @edit="handleEdit"
+      @request-change="handleRequestChangeFromDetail"
     />
 
     <!-- Personal Calendar Event Create / Edit Glass Modal -->

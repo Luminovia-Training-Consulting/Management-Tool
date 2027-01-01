@@ -93,28 +93,20 @@ export function listTemplates(
   if (actor.role === 'lecturer') {
     throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot access course templates')
   }
+  if (actor.role === 'company' && !actor.companyId) return []
 
-  const rows =
-    actor.role === 'company'
-      ? actor.companyId
-        ? db
-            .select()
-            .from(courseTemplates)
-            .where(eq(courseTemplates.companyId, actor.companyId))
-            .orderBy(desc(courseTemplates.updatedAt))
-            .all()
-        : []
-      : db.select().from(courseTemplates).orderBy(desc(courseTemplates.updatedAt)).all()
+  const rows = db.query.courseTemplates
+    .findMany({
+      where:
+        actor.role === 'company' && actor.companyId
+          ? eq(courseTemplates.companyId, actor.companyId)
+          : undefined,
+      orderBy: [desc(courseTemplates.updatedAt)],
+      with: { company: true },
+    })
+    .sync()
 
-  const companyMap = new Map(
-    db
-      .select()
-      .from(companies)
-      .all()
-      .map((c) => [c.id, c]),
-  )
-
-  return rows.map((row) => mapTemplateDto(actor, row, companyMap.get(row.companyId)))
+  return rows.map((row) => mapTemplateDto(actor, row, row.company ?? undefined))
 }
 
 export function createTemplateInTx(
@@ -140,7 +132,7 @@ export function createTemplateInTx(
   const normalizedLabels = ensureLabelsExistInTx(
     tx,
     input.labels ?? [],
-    companyId,
+    isMgmt ? null : companyId,
     actor.id,
     nowIso,
   )
@@ -345,7 +337,8 @@ export function deleteTemplate(
       const referencingCourse = tx
         .select({ id: courses.id })
         .from(courses)
-        .where(eq(courses.templateId, templateId))
+        .where(and(eq(courses.templateId, templateId), eq(courses.companyId, existing.companyId)))
+        .orderBy(desc(courses.createdAt))
         .get()
 
       const exclusiveMats = tx
@@ -410,6 +403,13 @@ export function publishTemplate(
 ): CourseDto {
   if (actor.role === 'lecturer') {
     throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot publish course templates')
+  }
+  if (input.status === 'assigned' && !input.lecturerId) {
+    throw new DaoError(
+      400,
+      'LECTURER_REQUIRED',
+      'A lecturer must be specified when publishing directly as assigned',
+    )
   }
 
   return db.transaction(

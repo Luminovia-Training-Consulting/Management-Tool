@@ -29,6 +29,7 @@ interface CourseOptionRow {
   courseCode: string
   title: string
   companyName: string
+  templateId?: string | null
 }
 
 interface TemplateOptionRow {
@@ -163,8 +164,12 @@ const filteredFiles = computed(() => {
     if (selectedCourseFilter.value !== '__all__') {
       if (selectedCourseFilter.value.startsWith('tpl:')) {
         if (f.templateId !== selectedCourseFilter.value.slice(4)) return false
-      } else if (f.courseId !== selectedCourseFilter.value) {
-        return false
+      } else {
+        const selectedCourse = courses.value.find((c) => c.id === selectedCourseFilter.value)
+        const inheritedFromTemplate =
+          !f.courseId &&
+          Boolean(selectedCourse?.templateId && f.templateId === selectedCourse.templateId)
+        if (f.courseId !== selectedCourseFilter.value && !inheritedFromTemplate) return false
       }
     }
     if (
@@ -248,12 +253,16 @@ async function uploadMaterial() {
     else if (uploadTarget.value.startsWith('course:'))
       fd.append('courseId', uploadTarget.value.slice(7))
     if (uploadLabel.value.trim()) fd.append('label', uploadLabel.value.trim())
-    await $fetch('/api/files/upload', { method: 'POST', body: fd })
+    const uploaded = await $fetch<MaterialFileRow>('/api/files/upload', {
+      method: 'POST',
+      body: fd,
+    })
     uploadLabel.value = ''
     uploadFileObj.value = null
     if (fileInputRef.value) fileInputRef.value.value = ''
+    if (uploaded?.id) files.value = [uploaded, ...files.value]
+    else await loadMaterials()
     toast.add({ color: 'success', title: t('materials.uploaded') })
-    await loadMaterials()
   } catch (err) {
     const e = err as { data?: { message?: string; statusMessage?: string }; message?: string }
     toast.add({
@@ -277,13 +286,14 @@ function promptDelete(file: MaterialFileRow) {
 
 async function confirmDelete() {
   if (!deleteTarget.value) return
+  const targetId = deleteTarget.value.id
   deleting.value = true
   try {
-    await $fetch(`/api/files/${deleteTarget.value.id}`, { method: 'DELETE' })
+    await $fetch(`/api/files/${targetId}`, { method: 'DELETE' })
+    files.value = files.value.filter((f) => f.id !== targetId)
     toast.add({ color: 'success', title: t('materials.deleted') })
     deleteOpen.value = false
     deleteTarget.value = null
-    await loadMaterials()
   } catch (err) {
     const e = err as { data?: { message?: string }; message?: string }
     toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Delete failed' })

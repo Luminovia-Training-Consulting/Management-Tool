@@ -1,5 +1,5 @@
 import { TZDate } from '@date-fns/tz'
-import { addDays, differenceInCalendarDays, format } from 'date-fns'
+import { format } from 'date-fns'
 
 export const BERLIN_TIMEZONE = 'Europe/Berlin'
 export const LECTURER_CANCEL_MIN_DAYS_BEFORE = 14
@@ -34,10 +34,10 @@ function parseYmdUtc(ymd: string): Date {
 }
 
 /**
- * Computes signed calendar day difference (toYmd - fromYmd).
+ * Computes signed calendar day difference (toYmd - fromYmd) strictly in UTC.
  */
 export function daysBetweenBerlinDates(fromYmd: string, toYmd: string): number {
-  return differenceInCalendarDays(parseYmdUtc(toYmd), parseYmdUtc(fromYmd))
+  return Math.round((parseYmdUtc(toYmd).getTime() - parseYmdUtc(fromYmd).getTime()) / 86_400_000)
 }
 
 /**
@@ -49,10 +49,11 @@ export function countInclusiveDays(startDate: string, endDate: string): number {
 }
 
 /**
- * Adds a number of calendar days to a YYYY-MM-DD string.
+ * Adds a number of calendar days to a YYYY-MM-DD string strictly in UTC.
  */
 export function addBerlinDays(ymd: string, days: number): string {
-  return format(addDays(parseYmdUtc(ymd), days), 'yyyy-MM-dd')
+  const [y, m, d] = ymd.split('-').map(Number)
+  return new Date(Date.UTC(y || 1970, (m || 1) - 1, (d || 1) + days)).toISOString().slice(0, 10)
 }
 
 /**

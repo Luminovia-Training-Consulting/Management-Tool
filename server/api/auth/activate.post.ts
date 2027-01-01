@@ -48,15 +48,14 @@ export default defineEventHandler(async (event) => {
       activateUserWithPassword(consumed.userId, passwordHash, input.name),
     )
     const nowIso = new Date().toISOString()
-    // refreshedAt/rememberMe extend UserSession beyond the base #auth-utils declaration.
-    await setUserSession(
+    await replaceUserSession(
       event,
       {
         user,
         loggedInAt: nowIso,
         refreshedAt: nowIso,
         rememberMe: true,
-      } as Parameters<typeof setUserSession>[1],
+      } as Parameters<typeof replaceUserSession>[1],
       sessionConfigFor(true),
     )
 

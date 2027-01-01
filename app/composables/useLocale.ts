@@ -25,8 +25,7 @@ function interpolate(template: string, params?: LocaleParams): string {
 }
 
 export function useLocale() {
-  const cookie = useCookie<AppLocale>('lum_locale', {
-    default: () => 'de',
+  const cookie = useCookie<AppLocale | null | undefined>('lum_locale', {
     sameSite: 'lax',
     path: '/',
     maxAge: 60 * 60 * 24 * 365,

@@ -21,6 +21,10 @@ export const courseSessionSchema = z
     message: 'Session end date must be on or after start date',
     path: ['endDate'],
   })
+  .refine((s) => s.endDate > s.startDate || s.endTime > s.startTime, {
+    message: 'End time must be after start time on single-day entries',
+    path: ['endTime'],
+  })
 export type CourseSessionInput = z.infer<typeof courseSessionSchema>
 
 export const createCourseSchema = z.object({
@@ -68,6 +72,15 @@ export const updateCourseSchema = z.object({
 })
 export type UpdateCourseInput = z.infer<typeof updateCourseSchema>
 
+export const bulkDeleteCoursesSchema = z.object({
+  ids: z.array(z.string().trim().min(1)).min(1).max(200),
+})
+
+export const bulkPublishCoursesSchema = z.object({
+  ids: z.array(z.string().trim().min(1)).min(1).max(200),
+  status: z.literal('published').default('published'),
+})
+
 export const claimCourseSchema = z.object({
   confirmTerms: z.literal(true, {
     error: 'You must confirm the course conditions before taking this course',
@@ -100,6 +113,30 @@ export const courseTemplateSchema = z.object({
 })
 export type CourseTemplateInput = z.infer<typeof courseTemplateSchema>
 
+export const updateCourseTemplateSchema = z
+  .object({
+    companyId: z.string().trim().min(1).optional(),
+    title: z.string().trim().min(2).max(200).optional(),
+    description: z.string().trim().min(1).max(8000).optional(),
+    className: z.string().trim().max(120).optional(),
+    labels: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
+    requiresExam: z.boolean().optional(),
+    requiresCertification: z.boolean().optional(),
+    accessType: accessTypeSchema.optional(),
+    credentialsProvided: z.boolean().optional(),
+    meetingLink: z.string().trim().max(500).nullable().optional(),
+    companyPriceCents: z.number().int().min(0).max(500_000_000).optional(),
+    lecturerPayoutOverrideMode: coursePayoutModeSchema.optional(),
+    lecturerPayoutOverrideValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
+    defaultSessions: z.array(courseSessionSchema).optional(),
+    internalNotes: z.string().trim().max(4000).optional(),
+  })
+  .refine(
+    (obj) => Object.values(obj).some((v) => v !== undefined),
+    'At least one template field must be provided',
+  )
+export type UpdateCourseTemplateInput = z.infer<typeof updateCourseTemplateSchema>
+
 export const publishTemplateSchema = z.object({
   status: z.enum(['draft', 'published', 'assigned']).default('published'),
   lecturerId: z.string().trim().min(1).nullable().optional(),
@@ -127,6 +164,10 @@ export const createCalendarEventSchema = z
   .refine((event) => event.endDate >= event.startDate, {
     message: 'End date must be on or after start date',
     path: ['endDate'],
+  })
+  .refine((event) => event.endDate > event.startDate || event.endTime > event.startTime, {
+    message: 'End time must be after start time on single-day entries',
+    path: ['endTime'],
   })
 export type CreateCalendarEventInput = z.infer<typeof createCalendarEventSchema>
 
@@ -167,20 +208,52 @@ export type ChangeRequestType = (typeof CHANGE_REQUEST_TYPES)[number]
 
 const changeRequestPatchSchema = z.object({
   title: z.string().trim().min(2).max(200).optional(),
-  description: z.string().trim().max(8000).optional(),
+  description: z.string().trim().min(1).max(8000).optional(),
   className: z.string().trim().max(120).optional(),
   meetingLink: z.string().trim().max(500).nullable().optional(),
   credentialsProvided: z.boolean().optional(),
 })
 type ChangeRequestPatch = z.infer<typeof changeRequestPatchSchema>
 
-export const createChangeRequestSchema = z.object({
-  courseId: z.string().trim().min(1).nullable().optional(),
-  lecturerId: z.string().trim().min(1).nullable().optional(),
-  requestType: z.enum(CHANGE_REQUEST_TYPES),
-  reason: z.string().trim().min(3).max(2000),
-  patch: changeRequestPatchSchema.optional(),
-})
+export const createChangeRequestSchema = z
+  .object({
+    courseId: z.string().trim().min(1).nullable().optional(),
+    lecturerId: z.string().trim().min(1).nullable().optional(),
+    requestType: z.enum(CHANGE_REQUEST_TYPES),
+    reason: z.string().trim().min(3).max(2000),
+    patch: changeRequestPatchSchema.optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (
+      (val.requestType === 'remove_lecturer' ||
+        val.requestType === 'cancel_course' ||
+        val.requestType === 'update_course') &&
+      !val.courseId
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'courseId is required for this request type',
+        path: ['courseId'],
+      })
+    }
+    if (val.requestType === 'block_lecturer' && !val.lecturerId && !val.courseId) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'lecturerId or courseId is required to block a lecturer',
+        path: ['lecturerId'],
+      })
+    }
+    if (
+      val.requestType === 'update_course' &&
+      (!val.patch || Object.values(val.patch).every((v) => v === undefined))
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'At least one patch field is required for update_course',
+        path: ['patch'],
+      })
+    }
+  })
 export type CreateChangeRequestInput = z.infer<typeof createChangeRequestSchema>
 
 export const resolveChangeRequestSchema = z.object({

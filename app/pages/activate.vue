@@ -18,7 +18,7 @@ interface InvitePreview {
 
 const route = useRoute()
 const { locale, t } = useLocale()
-const { refreshSession } = useAuthSession()
+const { setSessionUser, refreshSession } = useAuthSession()
 const toast = useToast()
 
 const token = computed(() =>
@@ -74,15 +74,22 @@ async function submitActivation() {
 
   submitting.value = true
   try {
-    await $fetch('/api/auth/activate', {
-      method: 'POST',
-      body: {
-        token: token.value,
-        password: password.value,
-        name: name.value.trim() || undefined,
+    const res = await $fetch<{ ok?: boolean; user?: Record<string, unknown> }>(
+      '/api/auth/activate',
+      {
+        method: 'POST',
+        body: {
+          token: token.value,
+          password: password.value,
+          name: name.value.trim() || undefined,
+        },
       },
-    })
-    await refreshSession()
+    )
+    if (res?.user) {
+      setSessionUser(res.user)
+    } else {
+      await refreshSession()
+    }
     toast.add({ color: 'success', title: t('activate.success') })
     await navigateTo('/')
   } catch (err) {

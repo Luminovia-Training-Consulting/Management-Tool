@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import {
   appendFileSync,
   existsSync,
@@ -49,12 +50,21 @@ function resolveAuditLogFilePath(dbPath: string): string | null {
   return resolve(join(dirname(dbPath), 'logs', 'audit.jsonl'))
 }
 
-function writeJsonlAtomic(filePath: string, entries: AuditLogRecord[]): void {
+function writeFileAtomic(filePath: string, payload: string): void {
   mkdirSync(dirname(filePath), { recursive: true })
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.${randomUUID().slice(0, 8)}.tmp`
+  try {
+    writeFileSync(tmpPath, payload, 'utf8')
+    renameSync(tmpPath, filePath)
+  } catch (error) {
+    rmSync(tmpPath, { force: true })
+    throw error
+  }
+}
+
+function writeJsonlAtomic(filePath: string, entries: AuditLogRecord[]): void {
   const payload = entries.length > 0 ? `${entries.map((e) => JSON.stringify(e)).join('\n')}\n` : ''
-  writeFileSync(tmpPath, payload, 'utf8')
-  renameSync(tmpPath, filePath)
+  writeFileAtomic(filePath, payload)
 }
 
 function readJsonlFile(filePath: string): AuditLogRecord[] {
@@ -288,12 +298,95 @@ export function writeChangeRequestsFile<T>(dbKey: object, items: T[]): void {
     rmSync(filePath, { force: true })
     return
   }
-  mkdirSync(dirname(filePath), { recursive: true })
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`
-  writeFileSync(tmpPath, JSON.stringify(items, null, 2), 'utf8')
-  renameSync(tmpPath, filePath)
+  writeFileAtomic(filePath, JSON.stringify(items, null, 2))
 }
 
 export function clearChangeRequestsStore(dbKey: object): void {
   writeChangeRequestsFile(dbKey, [])
+}
+
+export interface AccessReminderRecord {
+  courseId: string
+  firstStartDate: string
+  accessType: string
+  sentAt: string
+}
+
+const accessReminderRamCache = new WeakMap<object, Map<string, AccessReminderRecord>>()
+
+function resolveAccessRemindersFilePath(dbKey: object): string | null {
+  if (process.env.ACCESS_REMINDERS_PATH) return resolve(process.env.ACCESS_REMINDERS_PATH)
+  const dbPath = getRegisteredDbPath(dbKey)
+  if (dbPath === ':memory:') return null
+  return resolve(join(dirname(dbPath), 'logs', 'access-reminders.json'))
+}
+
+export function readAccessRemindersMap(dbKey: object): Map<string, AccessReminderRecord> {
+  const cached = accessReminderRamCache.get(dbKey)
+  if (cached) return new Map(cached)
+
+  const filePath = resolveAccessRemindersFilePath(dbKey)
+  const map = new Map<string, AccessReminderRecord>()
+  if (filePath !== null && existsSync(filePath)) {
+    try {
+      const parsed = JSON.parse(readFileSync(filePath, 'utf8'))
+      if (Array.isArray(parsed)) {
+        for (const item of parsed as AccessReminderRecord[]) {
+          if (
+            item &&
+            typeof item.courseId === 'string' &&
+            typeof item.firstStartDate === 'string'
+          ) {
+            map.set(item.courseId, item)
+          }
+        }
+      }
+    } catch {
+      // Resilient fallback: treat corrupted file as empty map
+    }
+  }
+  accessReminderRamCache.set(dbKey, map)
+  return new Map(map)
+}
+
+export function writeAccessRemindersMap(
+  dbKey: object,
+  map: Map<string, AccessReminderRecord>,
+): void {
+  const copy = new Map(map)
+  accessReminderRamCache.set(dbKey, copy)
+
+  const filePath = resolveAccessRemindersFilePath(dbKey)
+  if (filePath === null) return
+  if (copy.size === 0) {
+    rmSync(filePath, { force: true })
+    return
+  }
+  const sorted = Array.from(copy.values()).sort(
+    (a, b) =>
+      a.firstStartDate.localeCompare(b.firstStartDate) || a.courseId.localeCompare(b.courseId),
+  )
+  writeFileAtomic(filePath, JSON.stringify(sorted, null, 2))
+}
+
+export function purgeAccessRemindersForCourses(
+  courseIds: readonly string[],
+  dbKey: object,
+): number {
+  if (courseIds.length === 0) return 0
+  const map = readAccessRemindersMap(dbKey)
+  let removed = 0
+  for (const id of courseIds) {
+    if (map.delete(id)) removed += 1
+  }
+  if (removed > 0) writeAccessRemindersMap(dbKey, map)
+  return removed
+}
+
+export function clearAccessRemindersStore(dbKey: object): void {
+  accessReminderRamCache.set(dbKey, new Map())
+  const filePath = resolveAccessRemindersFilePath(dbKey)
+  if (filePath !== null) {
+    rmSync(filePath, { force: true })
+  }
 }

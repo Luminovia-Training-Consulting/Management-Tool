@@ -30,8 +30,6 @@ function checkIsInstalled(): boolean {
 }
 
 export default defineNuxtPlugin(() => {
-  if (!import.meta.client) return
-
   const { deferredPrompt, isInstalled, platform, isMobile, dismissed } = usePwaInstall()
 
   platform.value = detectPwaPlatform()
@@ -70,7 +68,6 @@ export default defineNuxtPlugin(() => {
     const swVersion = encodeURIComponent(String(useRuntimeConfig().public.commitHash || 'dev000'))
     navigator.serviceWorker
       .register(`/sw.js?v=${swVersion}`, { scope: '/', updateViaCache: 'none' })
-      .then((reg) => reg.update().catch(() => undefined))
       .catch(() => {
         // Service worker registration failure should not interrupt app usage.
       })
@@ -79,7 +76,9 @@ export default defineNuxtPlugin(() => {
   // Automatically upgrade stale browser tabs & installed PWAs when a new commit is live
   const clientVersion = String(useRuntimeConfig().public.commitHash || 'dev000').slice(0, 6)
   const AUTO_UPDATE_KEY = 'lum_auto_updated_version'
+  const CHECK_COOLDOWN_MS = 15_000
   let checkingUpdate = false
+  let lastCheckAt = 0
 
   function isUserActivelyEditing(): boolean {
     if (document.querySelector('[role="dialog"]')) return true
@@ -89,9 +88,12 @@ export default defineNuxtPlugin(() => {
     return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || active.isContentEditable
   }
 
-  async function checkLiveVersionAndAutoUpdate(): Promise<void> {
+  async function checkLiveVersionAndAutoUpdate(force = false): Promise<void> {
     if (checkingUpdate || !clientVersion || clientVersion === 'dev000') return
     if (document.visibilityState === 'hidden') return
+    const now = Date.now()
+    if (!force && now - lastCheckAt < CHECK_COOLDOWN_MS) return
+    lastCheckAt = now
     checkingUpdate = true
     try {
       const res = await $fetch<{ version?: string }>('/api/health', {
@@ -99,6 +101,7 @@ export default defineNuxtPlugin(() => {
       })
       const liveVersion = String(res?.version || '').slice(0, 6)
       if (!liveVersion || liveVersion === clientVersion) return
+      if (isUserActivelyEditing()) return
       try {
         if (sessionStorage.getItem(AUTO_UPDATE_KEY) === liveVersion) return
       } catch {
@@ -117,7 +120,6 @@ export default defineNuxtPlugin(() => {
         if (reg?.waiting) reg.waiting.postMessage('SKIP_WAITING')
         await reg?.update().catch(() => undefined)
       }
-      if (isUserActivelyEditing()) return
       try {
         sessionStorage.setItem(AUTO_UPDATE_KEY, liveVersion)
       } catch {
@@ -132,7 +134,7 @@ export default defineNuxtPlugin(() => {
   }
 
   window.setTimeout(() => {
-    void checkLiveVersionAndAutoUpdate()
+    void checkLiveVersionAndAutoUpdate(true)
   }, 2500)
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
@@ -141,7 +143,7 @@ export default defineNuxtPlugin(() => {
   })
   window.setInterval(() => {
     if (document.visibilityState === 'visible') {
-      void checkLiveVersionAndAutoUpdate()
+      void checkLiveVersionAndAutoUpdate(true)
     }
   }, 60_000)
 })

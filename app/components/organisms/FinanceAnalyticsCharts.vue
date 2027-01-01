@@ -397,6 +397,7 @@ const inspectedCompany = computed(() => {
                   class="text-[var(--lum-primary)]/8"
                 />
                 <rect
+                  v-if="m.revenueCents > 0"
                   :x="53 + m.idx * 45"
                   :y="166 - Math.max(2, (m.revenueCents / adminMax) * 136)"
                   width="12"
@@ -405,6 +406,7 @@ const inspectedCompany = computed(() => {
                   :fill="`url(#rev-${uid})`"
                 />
                 <rect
+                  v-if="m.feesCents > 0"
                   :x="68 + m.idx * 45"
                   :y="166 - Math.max(2, (m.feesCents / adminMax) * 136)"
                   width="12"
@@ -488,6 +490,7 @@ const inspectedCompany = computed(() => {
                   stroke-width="11"
                 />
                 <circle
+                  v-if="platformSharePct > 0"
                   cx="64"
                   cy="64"
                   :r="RING_RADIUS"
@@ -772,6 +775,7 @@ const inspectedCompany = computed(() => {
                 @mouseleave="activeMonthIdx = null"
               >
                 <rect
+                  v-if="('earnedCents' in m ? m.earnedCents : m.spendCents) > 0"
                   :x="36 + m.idx * 46 + 9"
                   :y="
                     166 -
@@ -861,6 +865,7 @@ const inspectedCompany = computed(() => {
                   stroke-width="11"
                 />
                 <circle
+                  v-if="lecturerUtilization > 0"
                   cx="64"
                   cy="64"
                   :r="RING_RADIUS"

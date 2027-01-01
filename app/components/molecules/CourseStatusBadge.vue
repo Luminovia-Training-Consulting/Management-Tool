@@ -45,7 +45,7 @@ const label = computed(() => {
 </script>
 
 <template>
-  <UBadge :color="meta.color" variant="subtle" size="sm" class="whitespace-nowrap">
+  <UBadge :color="meta.color" variant="subtle" size="md" class="whitespace-nowrap">
     <template #leading>
       <span class="size-1.5 shrink-0 rounded-full" :class="meta.dot" aria-hidden="true" />
     </template>

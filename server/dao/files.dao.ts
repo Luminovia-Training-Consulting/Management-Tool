@@ -23,7 +23,13 @@ import {
   getActiveManagementEmailsInTx,
   insertAuditLogInTx,
 } from './audit.dao'
-import type { SessionActor } from './audit.dao'
+import type { DbOrTx, SessionActor } from './audit.dao'
+
+const getCompanyName = (q: DbOrTx, id: string | null): string | null =>
+  id
+    ? (q.select({ name: companies.name }).from(companies).where(eq(companies.id, id)).get()?.name ??
+      null)
+    : null
 
 export interface FileDto {
   id: string
@@ -273,7 +279,7 @@ export function resolveUploadStorageTarget(
 }
 
 function notifyMaterialChangeInTx(
-  tx: Parameters<Parameters<AppDatabase['transaction']>[0]>[0],
+  tx: DbOrTx,
   actor: SessionActor,
   action: 'uploaded' | 'deleted',
   fileName: string,
@@ -362,7 +368,9 @@ export function listFiles(
       ].filter((id): id is string => Boolean(id)),
     ),
   ]
-  const needAllCoursesForLecturer = actor.role === 'lecturer'
+  const needAllCoursesForLecturer =
+    actor.role === 'lecturer' &&
+    (filters?.ownerUserId !== actor.id || Boolean(filters?.sameCourseForId))
   const loadedCourses = needAllCoursesForLecturer
     ? db.select(COURSE_REF_COLUMNS).from(courses).all()
     : courseIdsNeeded.length > 0
@@ -527,13 +535,7 @@ export function getFileRecordById(
   }
 
   const resolvedCompanyId = fileCourse?.companyId ?? fileTemplate?.companyId ?? row.companyId
-  const companyName = resolvedCompanyId
-    ? (db
-        .select({ name: companies.name })
-        .from(companies)
-        .where(eq(companies.id, resolvedCompanyId))
-        .get()?.name ?? null)
-    : null
+  const companyName = getCompanyName(db, resolvedCompanyId)
 
   return mapFileDto(
     actor,
@@ -543,6 +545,75 @@ export function getFileRecordById(
     companyName,
     fileCourse,
     fileTemplate,
+  )
+}
+
+function resolveLinkedRefsInTx(
+  tx: DbOrTx,
+  actor: SessionActor,
+  params: {
+    templateId: string | null
+    courseId: string | null
+    category: FileCategory
+    baseCompanyId: string | null
+    checkTemplateRole?: boolean
+  },
+): { courseRef?: CourseRef; templateRef?: TemplateRef; resolvedCompanyId: string | null } {
+  let courseRef: CourseRef | undefined
+  let templateRef: TemplateRef | undefined
+  let resolvedCompanyId = params.baseCompanyId
+  if (params.templateId) {
+    if (actor.role === 'lecturer' && params.checkTemplateRole)
+      throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot link files to course templates')
+    templateRef = tx
+      .select({
+        id: courseTemplates.id,
+        title: courseTemplates.title,
+        companyId: courseTemplates.companyId,
+      })
+      .from(courseTemplates)
+      .where(eq(courseTemplates.id, params.templateId))
+      .get()
+    if (!templateRef)
+      throw new DaoError(404, 'TEMPLATE_NOT_FOUND', 'Linked course template does not exist')
+    if (actor.role === 'company' && templateRef.companyId !== actor.companyId)
+      throw new DaoError(403, 'FORBIDDEN', 'Cannot attach file to another company template')
+    if (params.category === 'material') resolvedCompanyId = templateRef.companyId
+  }
+  if (params.courseId) {
+    courseRef = tx
+      .select(COURSE_REF_COLUMNS)
+      .from(courses)
+      .where(eq(courses.id, params.courseId))
+      .get()
+    if (!courseRef) throw new DaoError(404, 'COURSE_NOT_FOUND', 'Linked course does not exist')
+    if (actor.role === 'company' && courseRef.companyId !== actor.companyId)
+      throw new DaoError(403, 'FORBIDDEN', 'Cannot attach file to another company course')
+    if (actor.role === 'lecturer' && courseRef.lecturerId !== actor.id)
+      throw new DaoError(403, 'FORBIDDEN', 'Cannot attach file to an unassigned course')
+    if (params.category === 'material') resolvedCompanyId = courseRef.companyId
+  }
+  return { courseRef, templateRef, resolvedCompanyId }
+}
+
+export function getEmailAttachmentFilesByIds(
+  ids: readonly string[],
+  db: AppDatabase = getDb().db,
+): Map<string, { id: string; storedName: string; originalName: string; mimeType: string }> {
+  const uniqueIds = [...new Set(ids.map((id) => id.trim()).filter(Boolean))]
+  if (uniqueIds.length === 0) return new Map()
+  return new Map(
+    db
+      .select({
+        id: files.id,
+        storedName: files.storedName,
+        originalName: files.originalName,
+        mimeType: files.mimeType,
+      })
+      .from(files)
+      .where(inArray(files.id, uniqueIds))
+      .all()
+      .map((r) => [r.id, r]),
   )
 }
 
@@ -558,9 +629,8 @@ export function createFileRecord(
       'Companies can only upload course material or profile avatar files',
     )
   }
-
-  const isMgmt = isManagementRole(actor.role)
-  const ownerUserId = isMgmt && input.ownerUserId ? input.ownerUserId : actor.id
+  const ownerUserId =
+    isManagementRole(actor.role) && input.ownerUserId ? input.ownerUserId : actor.id
 
   return db.transaction(
     (tx) => {
@@ -580,63 +650,24 @@ export function createFileRecord(
       const isAvatar = input.category === 'avatar'
       const targetCourseId = isAvatar ? null : (input.courseId ?? null)
       const targetTemplateId = isAvatar ? null : (input.templateId ?? null)
-      let resolvedCompanyId: string | null =
+      const baseCompanyId =
         actor.role === 'company' ? actor.companyId : (input.companyId ?? owner.companyId ?? null)
-      let courseRef: CourseRef | undefined
-      let templateRef: TemplateRef | undefined
+      const { courseRef, templateRef, resolvedCompanyId } = resolveLinkedRefsInTx(tx, actor, {
+        templateId: targetTemplateId,
+        courseId: targetCourseId,
+        category: input.category,
+        baseCompanyId,
+        checkTemplateRole: true,
+      })
 
-      if (targetTemplateId) {
-        if (actor.role === 'lecturer') {
-          throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot attach files to course templates')
-        }
-        templateRef = tx
-          .select({
-            id: courseTemplates.id,
-            title: courseTemplates.title,
-            companyId: courseTemplates.companyId,
-          })
-          .from(courseTemplates)
-          .where(eq(courseTemplates.id, targetTemplateId))
-          .get()
-        if (!templateRef) {
-          throw new DaoError(404, 'TEMPLATE_NOT_FOUND', 'Linked course template does not exist')
-        }
-        if (actor.role === 'company' && templateRef.companyId !== actor.companyId) {
-          throw new DaoError(403, 'FORBIDDEN', 'Cannot attach file to another company template')
-        }
-        resolvedCompanyId = templateRef.companyId
-      }
-
-      if (targetCourseId) {
-        courseRef = tx
-          .select(COURSE_REF_COLUMNS)
-          .from(courses)
-          .where(eq(courses.id, targetCourseId))
-          .get()
-        if (!courseRef) {
-          throw new DaoError(404, 'COURSE_NOT_FOUND', 'Linked course does not exist')
-        }
-        if (actor.role === 'company' && courseRef.companyId !== actor.companyId) {
-          throw new DaoError(403, 'FORBIDDEN', 'Cannot attach file to another company course')
-        }
-        if (actor.role === 'lecturer' && courseRef.lecturerId !== actor.id) {
-          throw new DaoError(403, 'FORBIDDEN', 'Cannot attach file to an unassigned course')
-        }
-        resolvedCompanyId = courseRef.companyId
-      }
-
-      const replacedStoredNames: string[] = []
-      if (isAvatar) {
-        const previousAvatars = tx
-          .select()
-          .from(files)
-          .where(and(eq(files.ownerUserId, ownerUserId), eq(files.category, 'avatar')))
-          .all()
-        for (const prev of previousAvatars) {
-          replacedStoredNames.push(prev.storedName)
-          tx.delete(files).where(eq(files.id, prev.id)).run()
-        }
-      }
+      const replacedStoredNames = isAvatar
+        ? tx
+            .delete(files)
+            .where(and(eq(files.ownerUserId, ownerUserId), eq(files.category, 'avatar')))
+            .returning({ storedName: files.storedName })
+            .all()
+            .map((p) => p.storedName)
+        : []
 
       const id = input.id ?? randomUUID()
       const nowIso = nowUtcIso()
@@ -698,14 +729,7 @@ export function createFileRecord(
         nowIso,
       })
 
-      const companyName = resolvedCompanyId
-        ? (tx
-            .select({ name: companies.name })
-            .from(companies)
-            .where(eq(companies.id, resolvedCompanyId))
-            .get()?.name ?? null)
-        : null
-
+      const companyName = getCompanyName(tx, resolvedCompanyId)
       return {
         ...mapFileDto(
           actor,
@@ -739,21 +763,28 @@ export function updateFileRecord(
       if (!canActorDeleteFile(actor, existing)) {
         throw new DaoError(403, 'FORBIDDEN', 'You can only update your own files')
       }
-
       if (input.category !== undefined) {
-        if (existing.category === 'avatar') {
+        if (existing.category === 'avatar')
           throw new DaoError(
             400,
             'INVALID_CATEGORY_CHANGE',
             'Avatar files cannot be reclassified to another category',
           )
-        }
-        if (actor.role === 'company' && input.category !== 'material') {
+        if (actor.role === 'company' && input.category !== 'material')
           throw new DaoError(
             403,
             'FORBIDDEN',
             'Companies can only classify files as course material',
           )
+        if (input.category !== existing.category) {
+          if (
+            tx.select({ id: invoices.id }).from(invoices).where(eq(invoices.fileId, fileId)).get()
+          )
+            throw new DaoError(
+              409,
+              'INVALID_CATEGORY_CHANGE',
+              'Invoice-linked files cannot be reclassified',
+            )
         }
       }
 
@@ -771,47 +802,17 @@ export function updateFileRecord(
           : input.templateId !== undefined
             ? input.templateId
             : existing.templateId
-      let nextCompanyId = existing.companyId
-      let courseRef: CourseRef | undefined
-      let templateRef: TemplateRef | undefined
-
-      if (nextTemplateId) {
-        if (actor.role === 'lecturer' && input.templateId !== undefined) {
-          throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot link files to course templates')
-        }
-        templateRef = tx
-          .select({
-            id: courseTemplates.id,
-            title: courseTemplates.title,
-            companyId: courseTemplates.companyId,
-          })
-          .from(courseTemplates)
-          .where(eq(courseTemplates.id, nextTemplateId))
-          .get()
-        if (!templateRef) {
-          throw new DaoError(404, 'TEMPLATE_NOT_FOUND', 'Linked course template does not exist')
-        }
-        if (actor.role === 'company' && templateRef.companyId !== actor.companyId) {
-          throw new DaoError(403, 'FORBIDDEN', 'Cannot attach file to another company template')
-        }
-        nextCompanyId = templateRef.companyId
-      }
-
-      if (nextCourseId) {
-        courseRef = tx
-          .select(COURSE_REF_COLUMNS)
-          .from(courses)
-          .where(eq(courses.id, nextCourseId))
-          .get()
-        if (!courseRef) throw new DaoError(404, 'COURSE_NOT_FOUND', 'Linked course does not exist')
-        if (actor.role === 'company' && courseRef.companyId !== actor.companyId) {
-          throw new DaoError(403, 'FORBIDDEN', 'Cannot attach file to another company course')
-        }
-        if (actor.role === 'lecturer' && courseRef.lecturerId !== actor.id) {
-          throw new DaoError(403, 'FORBIDDEN', 'Cannot attach file to an unassigned course')
-        }
-        nextCompanyId = courseRef.companyId
-      }
+      const {
+        courseRef,
+        templateRef,
+        resolvedCompanyId: nextCompanyId,
+      } = resolveLinkedRefsInTx(tx, actor, {
+        templateId: nextTemplateId,
+        courseId: nextCourseId,
+        category: nextCategory,
+        baseCompanyId: existing.companyId,
+        checkTemplateRole: input.templateId !== undefined,
+      })
 
       const owner = tx
         .select({
@@ -862,13 +863,7 @@ export function updateFileRecord(
         nowIso: nowUtcIso(),
       })
 
-      const companyName = nextCompanyId
-        ? (tx
-            .select({ name: companies.name })
-            .from(companies)
-            .where(eq(companies.id, nextCompanyId))
-            .get()?.name ?? null)
-        : null
+      const companyName = getCompanyName(tx, nextCompanyId)
 
       return mapFileDto(
         actor,

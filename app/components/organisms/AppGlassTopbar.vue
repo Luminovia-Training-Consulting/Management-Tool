@@ -63,14 +63,15 @@ const localeOptions: { value: AppLocale; label: string; aria: string }[] = [
 
 const roleBadgeColor = computed(() => getRoleBadgeColor(user.value?.role))
 
-watch(query, () => {
+watch(query, (val) => {
   activeIndex.value = 0
+  if (paletteOpen.value && val.trim().length > 0) {
+    void ensureSearchIndex()
+  }
 })
 
 watch(paletteOpen, (isOpen) => {
-  if (isOpen) {
-    void ensureSearchIndex()
-  } else {
+  if (!isOpen) {
     query.value = ''
     activeIndex.value = 0
   }

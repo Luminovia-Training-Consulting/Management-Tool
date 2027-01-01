@@ -42,11 +42,64 @@ const loading = ref(true)
 
 const selectedCourse = ref<CourseItem | null>(null)
 const detailOpen = ref(false)
+const selectedCourseIds = ref<string[]>([])
+const changeRequestsRef = ref<{ reload: () => Promise<void> } | null>(null)
 const changeRequestPrefill = ref<{
   courseId?: string | null
   lecturerId?: string | null
   requestType?: ChangeRequestType
 } | null>(null)
+
+function onCoursesUpdated(updatedCourse?: CourseItem) {
+  if (updatedCourse?.id) {
+    const isMineScope =
+      isLecturer.value ||
+      (isManagement.value && isDualLecturer.value && managementScope.value === 'mine')
+    if (isMineScope && updatedCourse.lecturerId !== user.value?.id) {
+      courses.value = courses.value.filter((c) => c.id !== updatedCourse.id)
+      selectedCourseIds.value = selectedCourseIds.value.filter((id) => id !== updatedCourse.id)
+      if (selectedCourse.value?.id === updatedCourse.id) selectedCourse.value = null
+      return
+    }
+    const idx = courses.value.findIndex((c) => c.id === updatedCourse.id)
+    if (idx >= 0) {
+      courses.value.splice(idx, 1, updatedCourse)
+      if (selectedCourse.value?.id === updatedCourse.id) selectedCourse.value = updatedCourse
+      return
+    }
+  }
+  void loadAll()
+}
+
+function onCourseDeleted(deletedId?: string) {
+  if (deletedId) {
+    courses.value = courses.value.filter((c) => c.id !== deletedId)
+    selectedCourseIds.value = selectedCourseIds.value.filter((id) => id !== deletedId)
+    if (selectedCourse.value?.id === deletedId) {
+      selectedCourse.value = null
+      detailOpen.value = false
+    }
+    void changeRequestsRef.value?.reload()
+    return
+  }
+  void loadAll()
+}
+
+function onBulkPublished(updatedCourses: CourseItem[]) {
+  const byId = new Map(updatedCourses.map((c) => [c.id, c]))
+  courses.value = courses.value.map((c) => byId.get(c.id) ?? c)
+}
+
+function onBulkDeleted(ids: string[]) {
+  const removed = new Set(ids)
+  courses.value = courses.value.filter((c) => !removed.has(c.id))
+  selectedCourseIds.value = selectedCourseIds.value.filter((id) => !removed.has(id))
+  if (selectedCourse.value && removed.has(selectedCourse.value.id)) {
+    selectedCourse.value = null
+    detailOpen.value = false
+  }
+  void changeRequestsRef.value?.reload()
+}
 
 function openChangeRequest(payload: {
   courseId: string
@@ -121,6 +174,8 @@ async function loadAll() {
     }
     const [cRes, lblRes, tRes, coRes, lRes] = await Promise.all(reqs)
     courses.value = Array.isArray(cRes) ? (cRes as CourseItem[]) : []
+    const validIds = new Set(courses.value.map((c) => c.id))
+    selectedCourseIds.value = selectedCourseIds.value.filter((id) => validIds.has(id))
     labels.value = Array.isArray(lblRes) ? (lblRes as WizardLabelOption[]) : []
     if (canManage.value) {
       templates.value = Array.isArray(tRes) ? (tRes as WizardTemplateOption[]) : []
@@ -142,11 +197,31 @@ watch(managementScope, () => {
   loadAll()
 })
 
+watch(activeTab, () => {
+  selectedCourseIds.value = []
+})
+
 async function applyRouteActions() {
   if (!canManage.value) return
   if (route.query.new === '1') {
     openCreateWizard()
     return
+  }
+  const reqCourseId =
+    typeof route.query.requestChangeCourseId === 'string' ? route.query.requestChangeCourseId : null
+  if (isCompany.value && reqCourseId) {
+    const target = courses.value.find((c) => c.id === reqCourseId)
+    if (target) {
+      changeRequestPrefill.value = {
+        courseId: target.id,
+        lecturerId: target.lecturerId,
+        requestType:
+          route.query.requestType === 'remove_lecturer' && target.lecturerId
+            ? 'remove_lecturer'
+            : 'cancel_course',
+      }
+      return
+    }
   }
   const editId = typeof route.query.edit === 'string' ? route.query.edit : null
   if (!editId) return
@@ -160,7 +235,7 @@ async function applyRouteActions() {
 }
 
 watch(
-  () => route.query.edit,
+  () => [route.query.edit, route.query.requestChangeCourseId],
   () => {
     void applyRouteActions()
   },
@@ -518,6 +593,7 @@ async function handleDeleteLabel(id: string) {
 
     <ChangeRequestsPanel
       v-if="isManagement || isCompany"
+      ref="changeRequestsRef"
       :prefill="changeRequestPrefill"
       @resolved="loadAll"
       @clear-prefill="changeRequestPrefill = null"
@@ -597,208 +673,46 @@ async function handleDeleteLabel(id: string) {
     </GlassFilterBar>
 
     <!-- Templates Tab Grid -->
-    <template v-if="activeTab === 'templates' && canManage">
-      <div v-if="loading" class="grid grid-cols-1 gap-4 @2xl:grid-cols-2 @5xl:grid-cols-3">
-        <div v-for="i in 6" :key="i" class="surface-bento tone-slate space-y-4 rounded-3xl p-5">
-          <div class="flex items-center justify-between gap-2">
-            <div class="shimmer-bar size-10 rounded-full" />
-            <div class="shimmer-bar h-7 w-24 rounded-full" />
-          </div>
-          <div class="space-y-2">
-            <div class="shimmer-bar h-5 w-3/4 rounded-full" />
-            <div class="shimmer-bar h-4 w-full rounded-full" />
-          </div>
-          <div class="shimmer-bar h-9 w-full rounded-full" />
-        </div>
-      </div>
-      <EmptyStateCard
-        v-else-if="filteredTemplates.length === 0"
-        icon="i-lucide-bookmark-plus"
-        :title="t('courses.noTemplates')"
-        :description="t('courses.noTemplatesDesc')"
-        tone="slate"
-      />
-      <div v-else class="grid grid-cols-1 gap-4 @2xl:grid-cols-2 @5xl:grid-cols-3">
-        <article
-          v-for="tpl in filteredTemplates"
-          :key="tpl.id"
-          :class="`tone-${resolveLabelTone(tpl.labels?.[0] || tpl.title)}`"
-          class="surface-tile surface-tile-interactive relative flex flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
-        >
-          <div class="relative space-y-3.5">
-            <div class="flex items-center justify-between gap-2">
-              <ToneAvatarOrb icon="i-lucide-bookmark-plus" :tone="tpl.companyTone" size="md" />
-              <div class="lum-subtile rounded-full px-3 py-1">
-                <MoneyText :cents="tpl.companyPriceCents" class="text-sm" />
-              </div>
-            </div>
-
-            <div class="space-y-1.5">
-              <h3
-                class="font-display text-base leading-snug font-bold text-[var(--lum-fg)] sm:text-lg"
-              >
-                {{ tpl.title }}
-              </h3>
-              <p class="line-clamp-2 text-sm leading-relaxed text-[var(--lum-muted)]">
-                {{ tpl.description }}
-              </p>
-            </div>
-
-            <div class="flex flex-wrap items-center gap-1.5">
-              <CompanyToneBadge
-                :name="tpl.companyName"
-                :code="tpl.companyCode"
-                :tone="tpl.companyTone"
-              />
-              <span
-                v-if="tpl.className?.trim()"
-                class="lum-glass-pill font-mono-num inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold text-[var(--lum-fg)]"
-              >
-                <UIcon
-                  name="i-lucide-users"
-                  class="size-3 text-[var(--lum-primary)]"
-                  aria-hidden="true"
-                />
-                <span>{{ tpl.className.trim() }}</span>
-              </span>
-              <CourseStatusBadge status="template" />
-            </div>
-
-            <div
-              v-if="tpl.labels && tpl.labels.length > 0"
-              class="flex flex-wrap items-center gap-1.5"
-            >
-              <span
-                v-for="lbl in tpl.labels"
-                :key="lbl"
-                :class="`tone-${resolveLabelTone(lbl)}`"
-                class="lum-pill-tone inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold"
-              >
-                <UIcon name="i-lucide-tag" class="size-2.5 shrink-0" aria-hidden="true" />
-                <span>{{ lbl }}</span>
-              </span>
-            </div>
-
-            <div class="flex flex-wrap items-center gap-1.5">
-              <UBadge
-                color="neutral"
-                variant="subtle"
-                size="xs"
-                icon="i-lucide-calendar"
-                class="rounded-full"
-              >
-                {{ tpl.defaultSessions.length }} {{ t('courses.sessions') }}
-              </UBadge>
-              <UBadge
-                v-if="tpl.accessType === 'meeting_link'"
-                color="info"
-                variant="subtle"
-                size="xs"
-                icon="i-lucide-link"
-                class="rounded-full"
-              >
-                {{ locale === 'en' ? 'Meeting Link' : 'Meeting-Link' }}
-              </UBadge>
-              <UBadge
-                v-else
-                :color="tpl.credentialsProvided ? 'success' : 'neutral'"
-                variant="subtle"
-                size="xs"
-                icon="i-lucide-key-round"
-                class="rounded-full"
-              >
-                {{
-                  tpl.credentialsProvided
-                    ? locale === 'en'
-                      ? 'Credentials ready'
-                      : 'Zugangsdaten bereit'
-                    : locale === 'en'
-                      ? 'Credentials'
-                      : 'Zugangsdaten'
-                }}
-              </UBadge>
-              <UBadge
-                v-if="tpl.requiresExam"
-                color="warning"
-                variant="subtle"
-                size="xs"
-                icon="i-lucide-clipboard-check"
-                class="rounded-full"
-              >
-                {{ locale === 'en' ? 'Exam' : 'Klausur' }}
-              </UBadge>
-              <UBadge
-                v-if="tpl.requiresCertification"
-                color="primary"
-                variant="subtle"
-                size="xs"
-                icon="i-lucide-award"
-                class="rounded-full"
-              >
-                {{ locale === 'en' ? 'Certificate' : 'Zertifikat' }}
-              </UBadge>
-            </div>
-          </div>
-
-          <div
-            class="relative flex items-center justify-between gap-2 border-t border-[var(--lum-hairline)]/70 pt-3"
-          >
-            <UButton
-              color="primary"
-              variant="soft"
-              size="sm"
-              icon="i-lucide-plus"
-              class="rounded-full"
-              @click="useTemplate(tpl)"
-            >
-              {{ t('courses.useTemplate') }}
-            </UButton>
-            <div class="flex items-center gap-1">
-              <UButton
-                color="neutral"
-                variant="ghost"
-                size="sm"
-                icon="i-lucide-pencil"
-                class="rounded-full"
-                :aria-label="locale === 'en' ? 'Edit template' : 'Vorlage bearbeiten'"
-                @click="openEditTemplate(tpl)"
-              />
-              <UButton
-                color="error"
-                variant="ghost"
-                size="sm"
-                icon="i-lucide-trash-2"
-                class="rounded-full"
-                :aria-label="t('courses.deleteTemplate')"
-                @click="confirmDeleteTemplate(tpl)"
-              />
-            </div>
-          </div>
-        </article>
-      </div>
-    </template>
-
-    <!-- Courses Card Grid -->
-    <CourseCardGrid
-      v-else
-      :courses="filteredCourses"
+    <CourseTemplatesGrid
+      v-if="activeTab === 'templates' && canManage"
+      :templates="filteredTemplates"
       :loading="loading"
       :label-tones="labelToneMap"
-      @select="openCourse"
-    >
-      <template v-if="canManage" #emptyAction>
-        <UButton color="primary" icon="i-lucide-plus" @click="openCreateWizard">
-          {{ t('courses.newCourse') }}
-        </UButton>
-      </template>
-    </CourseCardGrid>
+      @use="useTemplate"
+      @edit="openEditTemplate"
+      @delete="confirmDeleteTemplate"
+    />
+
+    <!-- Courses Multi-Select Bulk Action Bar + Card Grid -->
+    <template v-else>
+      <CourseBulkActionBar
+        v-model:selected-ids="selectedCourseIds"
+        :visible-courses="filteredCourses"
+        @published="onBulkPublished"
+        @deleted="onBulkDeleted"
+      />
+      <CourseCardGrid
+        v-model:selected-ids="selectedCourseIds"
+        :courses="filteredCourses"
+        :loading="loading"
+        :label-tones="labelToneMap"
+        selectable
+        @select="openCourse"
+      >
+        <template v-if="canManage" #emptyAction>
+          <UButton color="primary" icon="i-lucide-plus" @click="openCreateWizard">
+            {{ t('courses.newCourse') }}
+          </UButton>
+        </template>
+      </CourseCardGrid>
+    </template>
 
     <CourseDetailModal
       v-model:open="detailOpen"
       :course="selectedCourse"
       :label-tones="labelToneMap"
-      @updated="loadAll"
-      @deleted="loadAll"
+      @updated="onCoursesUpdated"
+      @deleted="onCourseDeleted"
       @edit="openEditWizard"
       @template-saved="loadAll"
       @request-change="openChangeRequest"

@@ -6,7 +6,6 @@ export const loginSchema = z.object({
   password: z.string().min(1, 'Password is required'),
   rememberMe: z.boolean().optional().default(true),
 })
-export type LoginInput = z.input<typeof loginSchema>
 
 export const createUserSchema = z
   .object({
@@ -23,8 +22,15 @@ export const createUserSchema = z
     headline: z.string().trim().max(200).optional(),
     phone: z.string().trim().max(60).optional(),
     payoutMode: payoutModeSchema.optional(),
-    payoutValue: z.number().int().min(0).optional(),
+    payoutValue: z.number().int().min(0).max(100_000_000).optional(),
   })
+  .refine(
+    (data) =>
+      data.payoutValue === undefined ||
+      (data.payoutMode ?? 'percent') !== 'percent' ||
+      data.payoutValue <= 10000,
+    { message: 'Percent payout cannot exceed 10000 bps (100%)', path: ['payoutValue'] },
+  )
   .transform((data) => ({
     ...data,
     sendInvite: data.sendInvite ?? !data.password,
@@ -46,7 +52,6 @@ export type UpdateAdminUserInput = z.infer<typeof updateAdminUserSchema>
 export const updateAccountStatusSchema = z.object({
   isActive: z.boolean(),
 })
-export type UpdateAccountStatusInput = z.infer<typeof updateAccountStatusSchema>
 
 export const updateBasicProfileSchema = z.object({
   name: z.string().trim().min(2).max(120).optional(),
@@ -56,31 +61,38 @@ export type UpdateBasicProfileInput = z.infer<typeof updateBasicProfileSchema>
 
 export const updateLecturerProfileSchema = z.object({
   name: z.string().trim().min(2).max(120).optional(),
-  headline: z.string().trim().max(200).default(''),
-  bio: z.string().trim().max(4000).default(''),
-  qualificationsText: z.string().trim().max(4000).default(''),
-  skills: z.array(z.string().trim().min(1).max(60)).max(40).default([]),
-  phone: z.string().trim().max(60).default(''),
-  city: z.string().trim().max(120).default(''),
-  website: z.string().trim().max(300).default(''),
+  headline: z.string().trim().max(200).optional(),
+  bio: z.string().trim().max(4000).optional(),
+  qualificationsText: z.string().trim().max(4000).optional(),
+  skills: z.array(z.string().trim().min(1).max(60)).max(40).optional(),
+  phone: z.string().trim().max(60).optional(),
+  city: z.string().trim().max(120).optional(),
+  website: z.string().trim().max(300).optional(),
   canBookCourses: z.boolean().optional(),
 })
 export type UpdateLecturerProfileInput = z.infer<typeof updateLecturerProfileSchema>
 
-export const updateLecturerPayoutSchema = z.object({
-  payoutMode: payoutModeSchema,
-  payoutValue: z.number().int().min(0).max(100_000_000),
-  canBookCourses: z.boolean().optional(),
-})
+export const updateLecturerPayoutSchema = z
+  .object({
+    payoutMode: payoutModeSchema,
+    payoutValue: z.number().int().min(0).max(100_000_000),
+    canBookCourses: z.boolean().optional(),
+  })
+  .refine((data) => data.payoutMode !== 'percent' || data.payoutValue <= 10000, {
+    message: 'Percent payout cannot exceed 10000 bps (100%)',
+    path: ['payoutValue'],
+  })
 export type UpdateLecturerPayoutInput = z.infer<typeof updateLecturerPayoutSchema>
 
+const companyCodeSchema = z
+  .string()
+  .trim()
+  .min(2)
+  .max(24)
+  .regex(/^[A-Za-z0-9-]+$/, 'Code may only contain letters, digits, and hyphens')
+
 export const createCompanySchema = z.object({
-  code: z
-    .string()
-    .trim()
-    .min(2)
-    .max(24)
-    .regex(/^[A-Za-z0-9-]+$/, 'Code may only contain letters, digits, and hyphens'),
+  code: companyCodeSchema,
   name: z.string().trim().min(2).max(160),
   labelTone: luminoviaToneSchema.optional(),
   contactPerson: z.string().trim().min(2).max(120),
@@ -93,7 +105,18 @@ export const createCompanySchema = z.object({
 })
 export type CreateCompanyInput = z.infer<typeof createCompanySchema>
 
-export const updateCompanySchema = createCompanySchema.partial()
+export const updateCompanySchema = z.object({
+  code: companyCodeSchema.optional(),
+  name: z.string().trim().min(2).max(160).optional(),
+  labelTone: luminoviaToneSchema.optional(),
+  contactPerson: z.string().trim().min(2).max(120).optional(),
+  contactEmail: z.string().trim().email().optional(),
+  phone: z.string().trim().max(60).optional(),
+  website: z.string().trim().max(300).nullable().optional(),
+  address: z.string().trim().max(300).nullable().optional(),
+  description: z.string().trim().max(2000).optional(),
+  defaultHasCredentials: z.boolean().optional(),
+})
 export type UpdateCompanyInput = z.infer<typeof updateCompanySchema>
 
 export const blockLecturerSchema = z.object({

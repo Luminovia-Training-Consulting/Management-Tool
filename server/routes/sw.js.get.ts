@@ -5,6 +5,7 @@ const STATIC_ASSETS = [
   '/favicon.svg',
   '/pwa-192x192.png',
   '/pwa-512x512.png',
+  '/pwa-maskable-512x512.png',
   '/apple-touch-icon.png',
 ];
 
@@ -25,16 +26,23 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))),
-    ),
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((k) => k.startsWith('luminovia-pwa-') && k !== CACHE_NAME)
+            .map((k) => caches.delete(k)),
+        ),
+      )
+      .then(() => self.clients.claim()),
   );
-  self.clients.claim();
 });
 
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
+  if (req.cache === 'only-if-cached' && req.mode !== 'same-origin') return;
 
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
@@ -55,15 +63,22 @@ self.addEventListener('fetch', (event) => {
 
   if (url.pathname.startsWith('/_nuxt/')) {
     event.respondWith(
-      caches.open(CACHE_NAME).then(async (cache) => {
-        const cached = await cache.match(req);
-        if (cached) return cached;
-        const res = await fetch(req);
-        if (res && res.ok && res.type === 'basic') {
-          cache.put(req, res.clone()).catch(() => undefined);
-        }
-        return res;
-      }),
+      caches
+        .open(CACHE_NAME)
+        .then(async (cache) => {
+          const cached = await cache.match(req);
+          if (cached) return cached;
+          try {
+            const res = await fetch(req);
+            if (res && res.ok && res.type === 'basic') {
+              cache.put(req, res.clone()).catch(() => undefined);
+            }
+            return res;
+          } catch {
+            return new Response('', { status: 504 });
+          }
+        })
+        .catch(() => fetch(req).catch(() => new Response('', { status: 504 }))),
     );
     return;
   }
@@ -75,19 +90,22 @@ self.addEventListener('fetch', (event) => {
 
   if (isBrandAsset) {
     event.respondWith(
-      caches.open(CACHE_NAME).then(async (cache) => {
-        try {
-          const res = await fetch(req);
-          if (res && res.ok && res.type === 'basic') {
-            cache.put(req, res.clone()).catch(() => undefined);
+      caches
+        .open(CACHE_NAME)
+        .then(async (cache) => {
+          try {
+            const res = await fetch(req);
+            if (res && res.ok && res.type === 'basic') {
+              cache.put(req, res.clone()).catch(() => undefined);
+            }
+            return res;
+          } catch {
+            const cached = await cache.match(req);
+            if (cached) return cached;
+            return new Response('', { status: 504 });
           }
-          return res;
-        } catch {
-          const cached = await cache.match(req);
-          if (cached) return cached;
-          return new Response('', { status: 504 });
-        }
-      }),
+        })
+        .catch(() => fetch(req).catch(() => new Response('', { status: 504 }))),
     );
   }
 });
@@ -96,7 +114,10 @@ self.addEventListener('fetch', (event) => {
 
 export default defineEventHandler((event) => {
   const commitHash =
-    String(useRuntimeConfig().public.commitHash || 'v1').replace(/[^a-z0-9_-]/gi, '') || 'v1'
+    String(useRuntimeConfig().public.commitHash || 'dev000')
+      .replace(/[^a-z0-9_-]/gi, '')
+      .slice(0, 6)
+      .toLowerCase() || 'dev000'
   setResponseHeader(event, 'Content-Type', 'application/javascript; charset=utf-8')
   setResponseHeader(event, 'Service-Worker-Allowed', '/')
   setResponseHeader(event, 'Cache-Control', 'no-cache, no-store, must-revalidate')

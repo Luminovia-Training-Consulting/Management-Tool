@@ -77,12 +77,20 @@ interface TicketLite {
   status?: string
 }
 
-const INDEX_TTL_MS = 20_000
+const INDEX_TTL_MS = 60_000
 
 const cachedItems = ref<GlobalSearchItem[]>([])
 const cachedForKey = ref('')
 const cachedAt = ref(0)
 const isLoading = ref(false)
+let inFlight: Promise<void> | null = null
+
+export function clearGlobalSearchCache() {
+  cachedItems.value = []
+  cachedForKey.value = ''
+  cachedAt.value = 0
+  inFlight = null
+}
 
 export function useGlobalSearch() {
   const { user, isManagement, isLecturer } = useAuthSession()
@@ -117,8 +125,7 @@ export function useGlobalSearch() {
   async function ensureIndex(force = false) {
     const currentUser = user.value
     if (!currentUser) {
-      cachedItems.value = []
-      cachedForKey.value = ''
+      clearGlobalSearchCache()
       return
     }
     const key = `${currentUser.id}:${currentUser.role}:${locale.value}`
@@ -126,152 +133,152 @@ export function useGlobalSearch() {
     if (!force && cachedForKey.value === key && now - cachedAt.value < INDEX_TTL_MS) {
       return
     }
+    if (inFlight && !force) return inFlight
+
     isLoading.value = true
-    try {
-      const isMgmt = isManagement.value
-      const isLec = isLecturer.value
-      const isCompany = currentUser.role === 'company'
+    const run = (async () => {
+      try {
+        const isMgmt = isManagement.value
+        const isLec = isLecturer.value
+        const isCompany = currentUser.role === 'company'
 
-      const [coursesRes, boardRes, lecturersRes, companiesRes, invoicesRes, wikiRes, ticketsRes] =
-        await Promise.all([
-          $fetch<CourseLite[]>('/api/courses').catch(() => []),
-          isLec || isMgmt
-            ? $fetch<CourseLite[]>('/api/courses', {
-                query: { scope: 'job_board', status: 'published' },
-              }).catch(() => [])
-            : Promise.resolve([]),
-          isMgmt || isCompany
-            ? $fetch<LecturerLite[]>('/api/lecturers').catch(() => [])
-            : Promise.resolve([]),
-          isMgmt || isCompany
-            ? $fetch<CompanyLite[]>('/api/companies').catch(() => [])
-            : Promise.resolve([]),
-          $fetch<InvoiceLite[]>('/api/invoices').catch(() => []),
-          $fetch<WikiLite[]>('/api/wiki').catch(() => []),
-          $fetch<TicketLite[]>('/api/support/tickets').catch(() => []),
-        ])
+        const [coursesRes, lecturersRes, companiesRes, invoicesRes, wikiRes, ticketsRes] =
+          await Promise.all([
+            $fetch<CourseLite[]>('/api/courses').catch(() => []),
+            isMgmt || isCompany
+              ? $fetch<LecturerLite[]>('/api/lecturers').catch(() => [])
+              : Promise.resolve([]),
+            isMgmt || isCompany
+              ? $fetch<CompanyLite[]>('/api/companies').catch(() => [])
+              : Promise.resolve([]),
+            !isCompany
+              ? $fetch<InvoiceLite[]>('/api/invoices').catch(() => [])
+              : Promise.resolve([]),
+            $fetch<WikiLite[]>('/api/wiki').catch(() => []),
+            $fetch<TicketLite[]>('/api/support/tickets').catch(() => []),
+          ])
 
-      const next: GlobalSearchItem[] = []
-      const seenCourseIds = new Set<string>()
+        const next: GlobalSearchItem[] = []
 
-      for (const c of Array.isArray(coursesRes) ? coursesRes : []) {
-        seenCourseIds.add(c.id)
-        const subtitle = [c.companyName, c.className, ...(c.labels ?? [])]
-          .filter(Boolean)
-          .join(' · ')
-        next.push({
-          id: `course:${c.id}`,
-          kind: 'course',
-          title: c.title,
-          subtitle: subtitle || c.status || '',
-          code: c.courseCode,
-          icon: 'i-lucide-book-open',
-          tone: 'blue',
-          to: `/courses?search=${encodeURIComponent(c.courseCode || c.title)}`,
-          searchText:
-            `${c.title} ${c.courseCode} ${c.companyName ?? ''} ${c.className ?? ''} ${(c.labels ?? []).join(' ')} ${c.status ?? ''}`.toLowerCase(),
-        })
+        for (const c of Array.isArray(coursesRes) ? coursesRes : []) {
+          const isOpenBoard = c.status === 'published' && (isLec || isMgmt)
+          const subtitle = [c.companyName, c.className, ...(c.labels ?? [])]
+            .filter(Boolean)
+            .join(' · ')
+          next.push({
+            id: `course:${c.id}`,
+            kind: 'course',
+            title: c.title,
+            subtitle: subtitle || c.status || '',
+            code: c.courseCode,
+            icon: 'i-lucide-book-open',
+            tone: 'blue',
+            to: `/courses?search=${encodeURIComponent(c.courseCode || c.title)}`,
+            searchText:
+              `${c.title} ${c.courseCode} ${c.companyName ?? ''} ${c.className ?? ''} ${(c.labels ?? []).join(' ')} ${c.status ?? ''}`.toLowerCase(),
+          })
+          if (isOpenBoard) {
+            next.push({
+              id: `board:${c.id}`,
+              kind: 'board',
+              title: c.title,
+              subtitle: [c.companyName, ...(c.labels ?? [])].filter(Boolean).join(' · '),
+              code: c.courseCode,
+              icon: 'i-lucide-briefcase-business',
+              tone: 'sky',
+              to: `/board?search=${encodeURIComponent(c.courseCode || c.title)}`,
+              searchText:
+                `${c.title} ${c.courseCode} ${c.companyName ?? ''} ${(c.labels ?? []).join(' ')} stellenbörse board`.toLowerCase(),
+            })
+          }
+        }
+
+        for (const lec of Array.isArray(lecturersRes) ? lecturersRes : []) {
+          next.push({
+            id: `lecturer:${lec.id}`,
+            kind: 'lecturer',
+            title: lec.name,
+            subtitle: [lec.headline, lec.city, lec.email].filter(Boolean).join(' · '),
+            icon: 'i-lucide-graduation-cap',
+            tone: 'mint',
+            to: `/directory?tab=lecturers&search=${encodeURIComponent(lec.name)}`,
+            searchText:
+              `${lec.name} ${lec.email} ${lec.headline ?? ''} ${lec.city ?? ''}`.toLowerCase(),
+          })
+        }
+
+        for (const comp of Array.isArray(companiesRes) ? companiesRes : []) {
+          next.push({
+            id: `company:${comp.id}`,
+            kind: 'company',
+            title: comp.name,
+            subtitle: [comp.contactPerson, comp.contactEmail].filter(Boolean).join(' · '),
+            code: comp.code,
+            icon: 'i-lucide-building-2',
+            tone: comp.labelTone ?? 'lilac',
+            to: `/directory?tab=companies&search=${encodeURIComponent(comp.code || comp.name)}`,
+            searchText:
+              `${comp.name} ${comp.code} ${comp.contactPerson ?? ''} ${comp.contactEmail ?? ''}`.toLowerCase(),
+          })
+        }
+
+        for (const inv of Array.isArray(invoicesRes) ? invoicesRes : []) {
+          next.push({
+            id: `invoice:${inv.id}`,
+            kind: 'invoice',
+            title: inv.invoiceNumber,
+            subtitle: [inv.courseTitle, inv.lecturerName, inv.status].filter(Boolean).join(' · '),
+            code: inv.courseCode ?? undefined,
+            icon: 'i-lucide-receipt-euro',
+            tone: 'yellow',
+            to: `/finance?search=${encodeURIComponent(inv.invoiceNumber)}`,
+            searchText:
+              `${inv.invoiceNumber} ${inv.courseCode ?? ''} ${inv.courseTitle ?? ''} ${inv.lecturerName ?? ''} ${inv.status ?? ''}`.toLowerCase(),
+          })
+        }
+
+        for (const w of Array.isArray(wikiRes) ? wikiRes : []) {
+          const title =
+            (locale.value === 'en' ? w.titleEn || w.titleDe : w.titleDe || w.titleEn) ?? ''
+          const summary =
+            (locale.value === 'en' ? w.summaryEn || w.summaryDe : w.summaryDe || w.summaryEn) ?? ''
+          if (!title) continue
+          next.push({
+            id: `wiki:${w.id}`,
+            kind: 'wiki',
+            title,
+            subtitle: summary,
+            code: w.category,
+            icon: 'i-lucide-book-marked',
+            tone: w.tone ?? 'lilac',
+            to: `/support?tab=wiki&search=${encodeURIComponent(title)}`,
+            searchText: `${title} ${summary} ${w.category ?? ''} ${w.slug ?? ''}`.toLowerCase(),
+          })
+        }
+
+        for (const tk of Array.isArray(ticketsRes) ? ticketsRes : []) {
+          next.push({
+            id: `ticket:${tk.id}`,
+            kind: 'ticket',
+            title: tk.subject,
+            subtitle: [tk.category, tk.status].filter(Boolean).join(' · '),
+            icon: 'i-lucide-life-buoy',
+            tone: 'peach',
+            to: `/support?tab=tickets&search=${encodeURIComponent(tk.subject)}`,
+            searchText: `${tk.subject} ${tk.category ?? ''} ${tk.status ?? ''}`.toLowerCase(),
+          })
+        }
+
+        cachedItems.value = next
+        cachedForKey.value = key
+        cachedAt.value = now
+      } finally {
+        isLoading.value = false
+        inFlight = null
       }
-
-      for (const b of Array.isArray(boardRes) ? boardRes : []) {
-        if (seenCourseIds.has(b.id) && !isLec) continue
-        const subtitle = [b.companyName, ...(b.labels ?? [])].filter(Boolean).join(' · ')
-        next.push({
-          id: `board:${b.id}`,
-          kind: 'board',
-          title: b.title,
-          subtitle,
-          code: b.courseCode,
-          icon: 'i-lucide-briefcase-business',
-          tone: 'sky',
-          to: `/board?search=${encodeURIComponent(b.courseCode || b.title)}`,
-          searchText:
-            `${b.title} ${b.courseCode} ${b.companyName ?? ''} ${(b.labels ?? []).join(' ')} stellenbörse board`.toLowerCase(),
-        })
-      }
-
-      for (const lec of Array.isArray(lecturersRes) ? lecturersRes : []) {
-        next.push({
-          id: `lecturer:${lec.id}`,
-          kind: 'lecturer',
-          title: lec.name,
-          subtitle: [lec.headline, lec.city, lec.email].filter(Boolean).join(' · '),
-          icon: 'i-lucide-graduation-cap',
-          tone: 'mint',
-          to: `/directory?tab=lecturers&search=${encodeURIComponent(lec.name)}`,
-          searchText:
-            `${lec.name} ${lec.email} ${lec.headline ?? ''} ${lec.city ?? ''}`.toLowerCase(),
-        })
-      }
-
-      for (const comp of Array.isArray(companiesRes) ? companiesRes : []) {
-        next.push({
-          id: `company:${comp.id}`,
-          kind: 'company',
-          title: comp.name,
-          subtitle: [comp.contactPerson, comp.contactEmail].filter(Boolean).join(' · '),
-          code: comp.code,
-          icon: 'i-lucide-building-2',
-          tone: comp.labelTone ?? 'lilac',
-          to: `/directory?tab=companies&search=${encodeURIComponent(comp.code || comp.name)}`,
-          searchText:
-            `${comp.name} ${comp.code} ${comp.contactPerson ?? ''} ${comp.contactEmail ?? ''}`.toLowerCase(),
-        })
-      }
-
-      for (const inv of Array.isArray(invoicesRes) ? invoicesRes : []) {
-        next.push({
-          id: `invoice:${inv.id}`,
-          kind: 'invoice',
-          title: inv.invoiceNumber,
-          subtitle: [inv.courseTitle, inv.lecturerName, inv.status].filter(Boolean).join(' · '),
-          code: inv.courseCode ?? undefined,
-          icon: 'i-lucide-receipt-euro',
-          tone: 'yellow',
-          to: `/finance?search=${encodeURIComponent(inv.invoiceNumber)}`,
-          searchText:
-            `${inv.invoiceNumber} ${inv.courseCode ?? ''} ${inv.courseTitle ?? ''} ${inv.lecturerName ?? ''} ${inv.status ?? ''}`.toLowerCase(),
-        })
-      }
-
-      for (const w of Array.isArray(wikiRes) ? wikiRes : []) {
-        const title =
-          (locale.value === 'en' ? w.titleEn || w.titleDe : w.titleDe || w.titleEn) ?? ''
-        const summary =
-          (locale.value === 'en' ? w.summaryEn || w.summaryDe : w.summaryDe || w.summaryEn) ?? ''
-        if (!title) continue
-        next.push({
-          id: `wiki:${w.id}`,
-          kind: 'wiki',
-          title,
-          subtitle: summary,
-          code: w.category,
-          icon: 'i-lucide-book-marked',
-          tone: w.tone ?? 'lilac',
-          to: `/support?tab=wiki&search=${encodeURIComponent(title)}`,
-          searchText: `${title} ${summary} ${w.category ?? ''} ${w.slug ?? ''}`.toLowerCase(),
-        })
-      }
-
-      for (const tk of Array.isArray(ticketsRes) ? ticketsRes : []) {
-        next.push({
-          id: `ticket:${tk.id}`,
-          kind: 'ticket',
-          title: tk.subject,
-          subtitle: [tk.category, tk.status].filter(Boolean).join(' · '),
-          icon: 'i-lucide-life-buoy',
-          tone: 'peach',
-          to: `/support?tab=tickets&search=${encodeURIComponent(tk.subject)}`,
-          searchText: `${tk.subject} ${tk.category ?? ''} ${tk.status ?? ''}`.toLowerCase(),
-        })
-      }
-
-      cachedItems.value = next
-      cachedForKey.value = key
-      cachedAt.value = now
-    } finally {
-      isLoading.value = false
-    }
+    })()
+    inFlight = run
+    return run
   }
 
   function search(rawQuery: string, limit = 24): GlobalSearchItem[] {

@@ -27,7 +27,9 @@ async function loadOptions() {
   }
   try {
     const [coRes, lRes] = await Promise.all([
-      $fetch<CompanyOpt[]>('/api/companies').catch(() => []),
+      isManagement.value
+        ? $fetch<CompanyOpt[]>('/api/companies').catch(() => [])
+        : Promise.resolve([] as CompanyOpt[]),
       $fetch<LecturerOpt[]>('/api/lecturers').catch(() => []),
     ])
     companies.value = Array.isArray(coRes) ? coRes : []
@@ -168,7 +170,7 @@ const exportCards = computed(() => {
       :subtitle="t('importExport.subtitle')"
       tone="lilac"
     >
-      <template #actions>
+      <template v-if="isManagement" #actions>
         <span
           class="lum-glass-pill font-mono-num inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold text-[var(--lum-muted)]"
         >

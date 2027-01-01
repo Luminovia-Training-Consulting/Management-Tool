@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, desc, eq, inArray, like, ne } from 'drizzle-orm'
+import { and, desc, eq, gte, inArray, lte, ne } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import { companies, courses, files, invoices, ratings, users } from '../db/schema'
@@ -182,8 +182,8 @@ function utilizationPct(taughtDays: number, yearSpan = 1): number {
 
 function buildInvoiceDto(
   row: InvoiceRow,
-  lecturer: { name: string; email: string; avatarFileId: string | null } | undefined,
-  course: { courseCode: string; title: string } | undefined,
+  lecturer: { name: string; email: string; avatarFileId: string | null } | null | undefined,
+  course: { courseCode: string; title: string } | null | undefined,
   fileName: string | null,
   todayBerlin: string,
 ): InvoiceDto {
@@ -212,34 +212,27 @@ function buildInvoiceDto(
   }
 }
 
+const INVOICE_WITH = {
+  lecturer: { columns: { name: true, email: true, avatarFileId: true } },
+  course: { columns: { courseCode: true, title: true } },
+  file: { columns: { originalName: true } },
+} as const
+
 function loadInvoiceDtoInTx(tx: DbOrTx, row: InvoiceRow): InvoiceDto {
-  const lecturer = tx
-    .select({ name: users.name, email: users.email, avatarFileId: users.avatarFileId })
-    .from(users)
-    .where(eq(users.id, row.lecturerId))
-    .get()
-  const course = row.courseId
-    ? tx
-        .select({ courseCode: courses.courseCode, title: courses.title })
-        .from(courses)
-        .where(eq(courses.id, row.courseId))
-        .get()
-    : undefined
-  const file = row.fileId
-    ? tx
-        .select({ originalName: files.originalName })
-        .from(files)
-        .where(eq(files.id, row.fileId))
-        .get()
-    : undefined
+  const full = tx.query.invoices
+    .findFirst({ where: eq(invoices.id, row.id), with: INVOICE_WITH })
+    .sync()
   return buildInvoiceDto(
-    row,
-    lecturer ? { ...lecturer, avatarFileId: lecturer.avatarFileId ?? null } : undefined,
-    course,
-    file?.originalName ?? null,
+    full ?? row,
+    full?.lecturer,
+    full?.course,
+    full?.file?.originalName ?? null,
     formatBerlinDate(),
   )
 }
+
+const MONTHS = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'] as const
+const sumBy = <T>(items: T[], fn: (item: T) => number) => items.reduce((acc, it) => acc + fn(it), 0)
 
 export function listInvoices(
   actor: SessionActor,
@@ -250,68 +243,20 @@ export function listInvoices(
     throw new DaoError(403, 'FORBIDDEN', 'Companies cannot access lecturer payout invoices')
   }
 
-  const rows =
-    isManagementRole(actor.role) && scope !== 'personal'
-      ? db.select().from(invoices).orderBy(desc(invoices.createdAt)).all()
-      : db
-          .select()
-          .from(invoices)
-          .where(eq(invoices.lecturerId, actor.id))
-          .orderBy(desc(invoices.createdAt))
-          .all()
-
-  if (rows.length === 0) return []
-  const lecturerIds = [...new Set(rows.map((r) => r.lecturerId))]
-  const courseIds = [
-    ...new Set(rows.map((r) => r.courseId).filter((id): id is string => Boolean(id))),
-  ]
-  const fileIds = [...new Set(rows.map((r) => r.fileId).filter((id): id is string => Boolean(id)))]
-
-  const userMap = new Map(
-    db
-      .select({
-        id: users.id,
-        name: users.name,
-        email: users.email,
-        avatarFileId: users.avatarFileId,
-      })
-      .from(users)
-      .where(inArray(users.id, lecturerIds))
-      .all()
-      .map((u) => [u.id, { name: u.name, email: u.email, avatarFileId: u.avatarFileId ?? null }]),
-  )
-  const courseMap =
-    courseIds.length > 0
-      ? new Map(
-          db
-            .select({ id: courses.id, courseCode: courses.courseCode, title: courses.title })
-            .from(courses)
-            .where(inArray(courses.id, courseIds))
-            .all()
-            .map((c) => [c.id, { courseCode: c.courseCode, title: c.title }]),
-        )
-      : new Map<string, { courseCode: string; title: string }>()
-  const fileMap =
-    fileIds.length > 0
-      ? new Map(
-          db
-            .select({ id: files.id, originalName: files.originalName })
-            .from(files)
-            .where(inArray(files.id, fileIds))
-            .all()
-            .map((f) => [f.id, f.originalName]),
-        )
-      : new Map<string, string>()
+  const rows = db.query.invoices
+    .findMany({
+      where:
+        isManagementRole(actor.role) && scope !== 'personal'
+          ? undefined
+          : eq(invoices.lecturerId, actor.id),
+      orderBy: [desc(invoices.createdAt)],
+      with: INVOICE_WITH,
+    })
+    .sync()
 
   const todayBerlin = formatBerlinDate()
   return rows.map((row) =>
-    buildInvoiceDto(
-      row,
-      userMap.get(row.lecturerId),
-      row.courseId ? courseMap.get(row.courseId) : undefined,
-      row.fileId ? (fileMap.get(row.fileId) ?? null) : null,
-      todayBerlin,
-    ),
+    buildInvoiceDto(row, row.lecturer, row.course, row.file?.originalName ?? null, todayBerlin),
   )
 }
 
@@ -368,12 +313,19 @@ export function createInvoice(
 
       if (input.fileId) {
         const file = tx
-          .select({ id: files.id, ownerUserId: files.ownerUserId })
+          .select({ id: files.id, ownerUserId: files.ownerUserId, category: files.category })
           .from(files)
           .where(eq(files.id, input.fileId))
           .get()
         if (!file) {
           throw new DaoError(404, 'FILE_NOT_FOUND', 'Attached invoice file not found')
+        }
+        if (file.category !== 'invoice') {
+          throw new DaoError(
+            400,
+            'INVALID_FILE_CATEGORY',
+            'Attached file must have category "invoice"',
+          )
         }
         if (!isMgmt && file.ownerUserId !== actor.id) {
           throw new DaoError(403, 'FORBIDDEN', 'You can only attach your own invoice file')
@@ -454,9 +406,36 @@ export function updateInvoiceStatus(
         throw new DaoError(404, 'INVOICE_NOT_FOUND', 'Invoice not found')
       }
 
+      if (existing.courseId && input.status !== 'rejected') {
+        const duplicateForCourse = tx
+          .select({ id: invoices.id })
+          .from(invoices)
+          .where(
+            and(
+              eq(invoices.courseId, existing.courseId),
+              ne(invoices.id, invoiceId),
+              ne(invoices.status, 'rejected'),
+            ),
+          )
+          .get()
+        if (duplicateForCourse) {
+          throw new DaoError(409, 'COURSE_ALREADY_INVOICED', ALREADY_INVOICED_MSG)
+        }
+      }
+
       const nowIso = nowUtcIso()
-      const paidAt = input.status === 'paid' ? nowIso : null
-      const paidByUserId = input.status === 'paid' ? actor.id : null
+      const paidAt =
+        input.status === 'paid'
+          ? existing.status === 'paid' && existing.paidAt
+            ? existing.paidAt
+            : nowIso
+          : null
+      const paidByUserId =
+        input.status === 'paid'
+          ? existing.status === 'paid' && existing.paidByUserId
+            ? existing.paidByUserId
+            : actor.id
+          : null
 
       const updated = tx
         .update(invoices)
@@ -518,6 +497,7 @@ export function updateInvoiceByAdmin(
         throw new DaoError(404, 'INVOICE_NOT_FOUND', 'Invoice not found')
       }
 
+      const nextStatus: InvoiceStatus = input.status ?? existing.status
       const nextCourseId = input.courseId !== undefined ? input.courseId : existing.courseId
       if (nextCourseId) {
         const course = tx
@@ -528,24 +508,25 @@ export function updateInvoiceByAdmin(
         if (!course) {
           throw new DaoError(404, 'COURSE_NOT_FOUND', 'Linked course not found')
         }
-        const duplicateForCourse = tx
-          .select({ id: invoices.id })
-          .from(invoices)
-          .where(
-            and(
-              eq(invoices.courseId, nextCourseId),
-              ne(invoices.id, invoiceId),
-              ne(invoices.status, 'rejected'),
-            ),
-          )
-          .get()
-        if (duplicateForCourse) {
-          throw new DaoError(409, 'COURSE_ALREADY_INVOICED', ALREADY_INVOICED_MSG)
+        if (nextStatus !== 'rejected') {
+          const duplicateForCourse = tx
+            .select({ id: invoices.id })
+            .from(invoices)
+            .where(
+              and(
+                eq(invoices.courseId, nextCourseId),
+                ne(invoices.id, invoiceId),
+                ne(invoices.status, 'rejected'),
+              ),
+            )
+            .get()
+          if (duplicateForCourse) {
+            throw new DaoError(409, 'COURSE_ALREADY_INVOICED', ALREADY_INVOICED_MSG)
+          }
         }
       }
 
       const nowIso = nowUtcIso()
-      const nextStatus: InvoiceStatus = input.status ?? existing.status
       let paidAt = existing.paidAt
       let paidByUserId = existing.paidByUserId
       if (input.status !== undefined) {
@@ -692,68 +673,82 @@ export function deleteInvoice(
   )
 }
 
-function emptyMonths(): string[] {
-  return ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12']
-}
-
 export function getFinanceSummary(
   actor: SessionActor,
   year?: number,
   db: AppDatabase = getDb().db,
   scope?: 'platform' | 'personal',
 ): FinanceSummaryDto {
-  const yearPattern = year ? `${year}-%` : null
+  const courseYear = year
+    ? and(
+        gte(courses.firstStartDate, `${year}-01-01`),
+        lte(courses.firstStartDate, `${year}-12-31`),
+      )
+    : undefined
+  const invYear = year
+    ? and(
+        gte(invoices.createdAt, `${year}-01-01T00:00:00.000Z`),
+        lte(invoices.createdAt, `${year}-12-31T23:59:59.999Z`),
+      )
+    : undefined
+  const ratingYear = year
+    ? and(
+        gte(ratings.createdAt, `${year}-01-01T00:00:00.000Z`),
+        lte(ratings.createdAt, `${year}-12-31T23:59:59.999Z`),
+      )
+    : undefined
   const whereAll = (
-    ...conds: Array<ReturnType<typeof eq> | ReturnType<typeof like> | undefined>
+    ...conds: Array<ReturnType<typeof eq> | ReturnType<typeof and> | undefined>
   ) => {
     const active = conds.filter((c): c is NonNullable<typeof c> => Boolean(c))
     return active.length > 0 ? and(...active) : undefined
   }
-  const courseYear = yearPattern ? like(courses.firstStartDate, yearPattern) : undefined
-  const invYear = yearPattern ? like(invoices.createdAt, yearPattern) : undefined
-  const ratingYear = yearPattern ? like(ratings.createdAt, yearPattern) : undefined
+  const yearSpanFor = (list: Array<{ firstStartDate: string }>) =>
+    year === undefined
+      ? Math.max(1, new Set(list.map((c) => c.firstStartDate.slice(0, 4))).size)
+      : 1
 
   if (isManagementRole(actor.role) && scope !== 'personal') {
     const allCourses = db.select().from(courses).where(courseYear).all()
     const allInvoices = db.select().from(invoices).where(invYear).all()
     const allRatings = db.select().from(ratings).where(ratingYear).all()
     const billable = allCourses.filter((c) => c.status === 'assigned' || c.status === 'completed')
-    const nonCancelled = allCourses.filter((c) => c.status !== 'cancelled')
-    const totalRevenueCents = billable.reduce((s, c) => s + c.companyPriceCents, 0)
-    const totalLecturerFeesCents = billable.reduce((s, c) => s + c.lecturerFeeCents, 0)
+    const totalRevenueCents = sumBy(billable, (c) => c.companyPriceCents)
+    const totalLecturerFeesCents = sumBy(billable, (c) => c.lecturerFeeCents)
     const openInvs = allInvoices.filter((i) => i.status === 'open')
     const paidInvs = allInvoices.filter((i) => i.status === 'paid')
 
-    const lecturers = db.select().from(users).where(isLecturerUserSql()).all()
-    const perLecturer = lecturers.map((lec) => {
-      const lecCourses = billable.filter((c) => c.lecturerId === lec.id)
-      const taughtDays = lecCourses.reduce((s, c) => s + c.totalDays, 0)
-      const lecInvs = allInvoices.filter((i) => i.lecturerId === lec.id)
-      const stars = allRatings.filter((r) => r.lecturerId === lec.id).map((r) => r.stars)
-      return {
-        lecturerId: lec.id,
-        lecturerName: lec.name,
-        lecturerEmail: lec.email,
-        lecturerAvatarFileId: lec.avatarFileId ?? null,
-        coursesCount: lecCourses.length,
-        taughtDays,
-        totalFeeCents: lecCourses.reduce((s, c) => s + c.lecturerFeeCents, 0),
-        paidCents: lecInvs
-          .filter((i) => i.status === 'paid')
-          .reduce((s, i) => s + i.amountCents, 0),
-        openInvoicesCents: lecInvs
-          .filter((i) => i.status === 'open')
-          .reduce((s, i) => s + i.amountCents, 0),
-        utilizationPercent: utilizationPct(
+    const perLecturer = db
+      .select()
+      .from(users)
+      .where(isLecturerUserSql())
+      .all()
+      .map((lec) => {
+        const lecCourses = billable.filter((c) => c.lecturerId === lec.id)
+        const taughtDays = sumBy(lecCourses, (c) => c.totalDays)
+        const lecInvs = allInvoices.filter((i) => i.lecturerId === lec.id)
+        const stars = allRatings.filter((r) => r.lecturerId === lec.id).map((r) => r.stars)
+        return {
+          lecturerId: lec.id,
+          lecturerName: lec.name,
+          lecturerEmail: lec.email,
+          lecturerAvatarFileId: lec.avatarFileId ?? null,
+          coursesCount: lecCourses.length,
           taughtDays,
-          year === undefined
-            ? Math.max(1, new Set(lecCourses.map((c) => c.firstStartDate.slice(0, 4))).size)
-            : 1,
-        ),
-        avgRating: avgStars(stars),
-        ratingCount: stars.length,
-      }
-    })
+          totalFeeCents: sumBy(lecCourses, (c) => c.lecturerFeeCents),
+          paidCents: sumBy(
+            lecInvs.filter((i) => i.status === 'paid'),
+            (i) => i.amountCents,
+          ),
+          openInvoicesCents: sumBy(
+            lecInvs.filter((i) => i.status === 'open'),
+            (i) => i.amountCents,
+          ),
+          utilizationPercent: utilizationPct(taughtDays, yearSpanFor(lecCourses)),
+          avgRating: avgStars(stars),
+          ratingCount: stars.length,
+        }
+      })
 
     const perCompany = db
       .select()
@@ -761,8 +756,7 @@ export function getFinanceSummary(
       .all()
       .map((comp) => {
         const compCourses = billable.filter((c) => c.companyId === comp.id)
-        const totalSpendCents = compCourses.reduce((s, c) => s + c.companyPriceCents, 0)
-        const totalFees = compCourses.reduce((s, c) => s + c.lecturerFeeCents, 0)
+        const totalSpendCents = sumBy(compCourses, (c) => c.companyPriceCents)
         return {
           companyId: comp.id,
           companyName: comp.name,
@@ -771,14 +765,14 @@ export function getFinanceSummary(
           labelTone: comp.labelTone,
           coursesCount: compCourses.length,
           totalSpendCents,
-          totalProfitCents: totalSpendCents - totalFees,
+          totalProfitCents: totalSpendCents - sumBy(compCourses, (c) => c.lecturerFeeCents),
         }
       })
 
-    const monthlySeries = emptyMonths().map((month) => {
+    const monthlySeries = MONTHS.map((month) => {
       const mCourses = billable.filter((c) => c.firstStartDate.slice(5, 7) === month)
-      const revenueCents = mCourses.reduce((s, c) => s + c.companyPriceCents, 0)
-      const feesCents = mCourses.reduce((s, c) => s + c.lecturerFeeCents, 0)
+      const revenueCents = sumBy(mCourses, (c) => c.companyPriceCents)
+      const feesCents = sumBy(mCourses, (c) => c.lecturerFeeCents)
       return {
         month,
         revenueCents,
@@ -794,10 +788,10 @@ export function getFinanceSummary(
       totalRevenueCents,
       totalLecturerFeesCents,
       totalProfitCents: totalRevenueCents - totalLecturerFeesCents,
-      totalCourses: nonCancelled.length,
+      totalCourses: allCourses.filter((c) => c.status !== 'cancelled').length,
       openInvoicesCount: openInvs.length,
-      openInvoicesCents: openInvs.reduce((s, i) => s + i.amountCents, 0),
-      paidInvoicesCents: paidInvs.reduce((s, i) => s + i.amountCents, 0),
+      openInvoicesCents: sumBy(openInvs, (i) => i.amountCents),
+      paidInvoicesCents: sumBy(paidInvs, (i) => i.amountCents),
       avgRating: avgStars(allRatings.map((r) => r.stars)),
       perLecturer,
       perCompany,
@@ -825,69 +819,52 @@ export function getFinanceSummary(
     const billable = ownCourses.filter((c) => c.status === 'assigned' || c.status === 'completed')
     const openInvs = ownInvs.filter((i) => i.status === 'open')
     const paidInvs = ownInvs.filter((i) => i.status === 'paid')
-    const taughtDays = billable.reduce((s, c) => s + c.totalDays, 0)
-
+    const taughtDays = sumBy(billable, (c) => c.totalDays)
     const coursesByStatus = { draft: 0, published: 0, assigned: 0, completed: 0, cancelled: 0 }
     for (const c of ownCourses) coursesByStatus[c.status] += 1
-
-    const monthlyEarnings = emptyMonths().map((month) => {
-      const mCourses = billable.filter((c) => c.firstStartDate.slice(5, 7) === month)
-      return {
-        month,
-        earnedCents: mCourses.reduce((s, c) => s + c.lecturerFeeCents, 0),
-        coursesCount: mCourses.length,
-      }
-    })
 
     return {
       role: 'lecturer',
       year: year ?? null,
-      totalEarnedCents: billable.reduce((s, c) => s + c.lecturerFeeCents, 0),
-      paidCents: paidInvs.reduce((s, i) => s + i.amountCents, 0),
-      openInvoicesCents: openInvs.reduce((s, i) => s + i.amountCents, 0),
+      totalEarnedCents: sumBy(billable, (c) => c.lecturerFeeCents),
+      paidCents: sumBy(paidInvs, (i) => i.amountCents),
+      openInvoicesCents: sumBy(openInvs, (i) => i.amountCents),
       openInvoicesCount: openInvs.length,
       totalCourses: billable.length,
       taughtDays,
-      utilizationPercent: utilizationPct(
-        taughtDays,
-        year === undefined
-          ? Math.max(1, new Set(billable.map((c) => c.firstStartDate.slice(0, 4))).size)
-          : 1,
-      ),
+      utilizationPercent: utilizationPct(taughtDays, yearSpanFor(billable)),
       avgRating: avgStars(ownStars),
       ratingCount: ownStars.length,
       coursesByStatus,
-      monthlyEarnings,
+      monthlyEarnings: MONTHS.map((month) => {
+        const mCourses = billable.filter((c) => c.firstStartDate.slice(5, 7) === month)
+        return {
+          month,
+          earnedCents: sumBy(mCourses, (c) => c.lecturerFeeCents),
+          coursesCount: mCourses.length,
+        }
+      }),
     }
   }
 
   // Company role: NEVER return lecturer fees, invoices, or profit margins!
-  if (!actor.companyId) {
-    return {
-      role: 'company',
-      year: year ?? null,
-      totalSpendCents: 0,
-      totalCourses: 0,
-      upcomingCourses: 0,
-      avgRating: null,
-      perLecturer: [],
-      monthlySpend: emptyMonths().map((month) => ({ month, spendCents: 0, coursesCount: 0 })),
-    }
-  }
   const todayBerlin = formatBerlinDate()
-  const compCourses = db
-    .select()
-    .from(courses)
-    .where(whereAll(eq(courses.companyId, actor.companyId), courseYear))
-    .all()
-  const compRatings = db
-    .select({ lecturerId: ratings.lecturerId, stars: ratings.stars })
-    .from(ratings)
-    .where(whereAll(eq(ratings.companyId, actor.companyId), ratingYear))
-    .all()
+  const compCourses = actor.companyId
+    ? db
+        .select()
+        .from(courses)
+        .where(whereAll(eq(courses.companyId, actor.companyId), courseYear))
+        .all()
+    : []
+  const compRatings = actor.companyId
+    ? db
+        .select({ lecturerId: ratings.lecturerId, stars: ratings.stars })
+        .from(ratings)
+        .where(whereAll(eq(ratings.companyId, actor.companyId), ratingYear))
+        .all()
+    : []
   const nonCancelled = compCourses.filter((c) => c.status !== 'cancelled')
   const billable = compCourses.filter((c) => c.status === 'assigned' || c.status === 'completed')
-  const upcomingCourses = nonCancelled.filter((c) => c.firstStartDate > todayBerlin).length
   const assignedIds = [
     ...new Set(billable.map((c) => c.lecturerId).filter((id): id is string => Boolean(id))),
   ]
@@ -901,7 +878,6 @@ export function getFinanceSummary(
           .map((u) => [u.id, { name: u.name, avatarFileId: u.avatarFileId ?? null }])
       : [],
   )
-
   const perLecturerMap = new Map<
     string,
     {
@@ -915,34 +891,34 @@ export function getFinanceSummary(
   for (const c of billable) {
     if (!c.lecturerId) continue
     const lec = lecturerUsers.get(c.lecturerId)
-    const existing = perLecturerMap.get(c.lecturerId) ?? {
+    const entry = perLecturerMap.get(c.lecturerId) ?? {
       lecturerId: c.lecturerId,
       lecturerName: lec?.name ?? 'Unknown',
       lecturerAvatarFileId: lec?.avatarFileId ?? null,
       coursesCount: 0,
       taughtDays: 0,
     }
-    existing.coursesCount += 1
-    existing.taughtDays += c.totalDays
-    perLecturerMap.set(c.lecturerId, existing)
+    entry.coursesCount += 1
+    entry.taughtDays += c.totalDays
+    perLecturerMap.set(c.lecturerId, entry)
   }
 
   return {
     role: 'company',
     year: year ?? null,
-    totalSpendCents: billable.reduce((s, c) => s + c.companyPriceCents, 0),
+    totalSpendCents: sumBy(billable, (c) => c.companyPriceCents),
     totalCourses: nonCancelled.length,
-    upcomingCourses,
+    upcomingCourses: nonCancelled.filter((c) => c.firstStartDate > todayBerlin).length,
     avgRating: avgStars(compRatings.map((r) => r.stars)),
     perLecturer: Array.from(perLecturerMap.values()).map((item) => {
       const stars = compRatings.filter((r) => r.lecturerId === item.lecturerId).map((r) => r.stars)
       return { ...item, avgRating: avgStars(stars), ratingCount: stars.length }
     }),
-    monthlySpend: emptyMonths().map((month) => {
+    monthlySpend: MONTHS.map((month) => {
       const mCourses = billable.filter((c) => c.firstStartDate.slice(5, 7) === month)
       return {
         month,
-        spendCents: mCourses.reduce((s, c) => s + c.companyPriceCents, 0),
+        spendCents: sumBy(mCourses, (c) => c.companyPriceCents),
         coursesCount: mCourses.length,
       }
     }),

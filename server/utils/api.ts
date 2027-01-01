@@ -1,5 +1,3 @@
-import { mkdirSync } from 'node:fs'
-import { resolve } from 'node:path'
 import type { H3Event } from 'h3'
 import type { ZodType } from 'zod'
 import { formatZodIssue, isManagementRole } from '../../shared/schemas/common'
@@ -7,14 +5,12 @@ import { DaoError } from '../dao/audit.dao'
 import type { SessionActor } from '../dao/audit.dao'
 import { verifySessionUser } from '../dao/users.dao'
 import type { VerifiedSessionUser } from '../dao/users.dao'
-import {
-  ensurePathInsideDir as assertPathInsideBaseDir,
-  ensureFilesDir as getStorageSafeFilesDir,
-} from './file-storage'
+import { ensureFilesDir as getStorageSafeFilesDir } from './file-storage'
 
 const SLIDING_SESSION_REFRESH_MS = 60 * 60 * 1000
 const PERSISTENT_SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30
 const SHORT_SESSION_MAX_AGE_SECONDS = 60 * 60 * 12
+const USER_SESSION_COOKIE_NAME = 'nuxt-auth-session'
 
 export interface SessionStateLike {
   user?: {
@@ -25,7 +21,6 @@ export interface SessionStateLike {
     companyId: string | null
     isLecturer?: boolean
     canBookCourses?: boolean
-    bio?: string
     avatarFileId?: string | null
     sessionVersion: number
   }
@@ -49,16 +44,12 @@ export function buildSessionUserPayload(verified: VerifiedSessionUser) {
     companyId: verified.companyId ?? null,
     isLecturer: Boolean(verified.role === 'lecturer' || verified.isLecturer),
     canBookCourses: Boolean(verified.canBookCourses),
-    bio: verified.bio,
     avatarFileId: verified.avatarFileId,
     sessionVersion: verified.sessionVersion,
   }
 }
 
-export function shouldResealSession(
-  session: SessionStateLike,
-  verified: VerifiedSessionUser,
-): boolean {
+function shouldResealSession(session: SessionStateLike, verified: VerifiedSessionUser): boolean {
   const user = session.user
   const fresh = buildSessionUserPayload(verified)
 
@@ -73,7 +64,6 @@ export function shouldResealSession(
     (user.companyId ?? null) !== fresh.companyId ||
     Boolean(user.isLecturer) !== fresh.isLecturer ||
     Boolean(user.canBookCourses) !== fresh.canBookCourses ||
-    user.bio !== fresh.bio ||
     (user.avatarFileId ?? null) !== (fresh.avatarFileId ?? null) ||
     user.sessionVersion !== fresh.sessionVersion
 
@@ -111,7 +101,7 @@ export function toHttpStatusMessage(raw: string, fallback = 'Request Error'): st
 }
 
 export async function resealSessionIfNeeded(
-  event: Parameters<typeof setUserSession>[0],
+  event: Parameters<typeof replaceUserSession>[0],
   sessionState: SessionStateLike,
   verified: VerifiedSessionUser,
 ): Promise<boolean> {
@@ -120,21 +110,30 @@ export async function resealSessionIfNeeded(
   const nowIso = new Date().toISOString()
   const rememberMe = sessionState.rememberMe !== false
   const freshUser = buildSessionUserPayload(verified)
-  // refreshedAt/rememberMe extend UserSession beyond the base #auth-utils declaration.
-  await setUserSession(
+  await replaceUserSession(
     event,
     {
       user: freshUser,
       loggedInAt: sessionState.loggedInAt || nowIso,
       refreshedAt: nowIso,
       rememberMe,
-    } as Parameters<typeof setUserSession>[1],
+    } as Parameters<typeof replaceUserSession>[1],
     sessionConfigFor(rememberMe),
   )
+  sessionState.user = freshUser
+  sessionState.refreshedAt = nowIso
+  sessionState.rememberMe = rememberMe
   return true
 }
 
 export async function requireActor(event: H3Event): Promise<SessionActor> {
+  if (!getCookie(event, USER_SESSION_COOKIE_NAME)) {
+    throw createError({
+      statusCode: 401,
+      statusMessage: 'Authentication required',
+      message: 'Authentication required',
+    })
+  }
   const session = await requireUserSession(event)
   const user = session.user
   if (!user) {
@@ -277,24 +276,7 @@ export function requireRouteParam(event: H3Event, name: string): string {
 }
 
 export function getSafeFilesDir(): string {
-  const config = useRuntimeConfig()
-  if (config.filesDir) {
-    mkdirSync(resolve(config.filesDir), { recursive: true })
-    return resolve(config.filesDir)
-  }
   return getStorageSafeFilesDir()
-}
-
-export function assertPathInsideDir(baseDir: string, targetPath: string): string {
-  try {
-    return assertPathInsideBaseDir(baseDir, targetPath)
-  } catch {
-    throw createError({
-      statusCode: 403,
-      statusMessage: 'Invalid file path',
-      message: 'Invalid file path',
-    })
-  }
 }
 
 export function safeFilename(raw: string): string {

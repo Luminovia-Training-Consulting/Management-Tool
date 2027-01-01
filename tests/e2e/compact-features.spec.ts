@@ -38,10 +38,17 @@ test.describe('Compact storage, audit.jsonl, change-requests & template material
     })
     expect(compLogin.ok()).toBe(true)
 
+    const compCoursesRes = await page.request.get('/api/courses')
+    expect(compCoursesRes.ok()).toBe(true)
+    const compCourses = (await compCoursesRes.json()) as Array<{ id: string }>
+    expect(compCourses.length).toBeGreaterThan(0)
+
     const createReq = await page.request.post('/api/change-requests', {
       data: {
+        courseId: compCourses[0]!.id,
         requestType: 'update_course',
         reason: 'E2E Test Änderungsantrag für kompakten Workflow',
+        patch: { className: 'E2E-CR' },
       },
     })
     expect(createReq.status()).toBe(201)
@@ -96,5 +103,78 @@ test.describe('Compact storage, audit.jsonl, change-requests & template material
     expect(logsRes.ok()).toBe(true)
     const logsBody = (await logsRes.json()) as { logs: Array<{ action: string }> }
     expect(logsBody.logs.some((l) => l.action === 'change_request.rejected')).toBe(true)
+  })
+
+  test('courses multi-select exports selected JSON and bulk-deletes selected draft courses', async ({
+    page,
+  }) => {
+    await page.goto('/login')
+    await page.getByLabel(/E-Mail|Email/i).fill('admin@luminovia.de')
+    await page.getByRole('textbox', { name: /Passwort|Password/i }).fill('Luminovia2027!')
+    await page.getByRole('button', { name: /Anmelden|Sign in/i }).click()
+    await page.waitForURL('/')
+
+    const companiesRes = await page.request.get('/api/companies')
+    expect(companiesRes.ok()).toBe(true)
+    const companies = (await companiesRes.json()) as Array<{ id: string }>
+    expect(companies.length).toBeGreaterThan(0)
+    const companyId = companies[0]!.id
+
+    const makeDraft = async (title: string) => {
+      const res = await page.request.post('/api/courses', {
+        data: {
+          companyId,
+          title,
+          description: 'E2E Bulk Test Draft',
+          status: 'draft',
+          companyPriceCents: 150000,
+          sessions: [
+            {
+              startDate: '2027-11-10',
+              endDate: '2027-11-10',
+              startTime: '09:00',
+              endTime: '17:00',
+              label: 'Tag 1',
+            },
+          ],
+        },
+      })
+      expect(res.status()).toBe(201)
+      return (await res.json()) as { id: string; courseCode: string; title: string }
+    }
+
+    const d1 = await makeDraft('E2E Bulk Draft Alpha')
+    const d2 = await makeDraft('E2E Bulk Draft Beta')
+
+    await page.goto('/courses')
+    await expect(page.getByText(d1.courseCode)).toBeVisible()
+    await expect(page.getByText(d2.courseCode)).toBeVisible()
+
+    // Select both draft cards via their checkboxes
+    const card1 = page.locator('article').filter({ hasText: d1.courseCode })
+    const card2 = page.locator('article').filter({ hasText: d2.courseCode })
+    await card1.getByRole('checkbox').click()
+    await card2.getByRole('checkbox').click()
+
+    const bulkBar = page.getByRole('region', { name: /Mehrfachauswahl Kurse|Bulk course actions/i })
+    await expect(bulkBar).toBeVisible()
+    await expect(bulkBar.getByText(/2 ausgewählt|2 selected/i)).toBeVisible()
+
+    // Verify filtered JSON export endpoint returns exactly the two selected courses
+    const expRes = await page.request.get(`/api/export/courses?ids=${d1.id},${d2.id}`)
+    expect(expRes.ok()).toBe(true)
+    const expBody = (await expRes.json()) as { items: Array<{ id: string }> }
+    expect(expBody.items.map((i) => i.id).sort()).toEqual([d1.id, d2.id].sort())
+
+    // Bulk-delete both draft courses via the bulk action bar
+    await bulkBar.getByRole('button', { name: /Löschen \(2\)|Delete \(2\)/i }).click()
+    await page
+      .getByRole('dialog')
+      .getByRole('button', { name: /Bestätigen|Confirm|Löschen|Delete/i })
+      .last()
+      .click()
+
+    await expect(page.getByText(d1.courseCode)).toHaveCount(0)
+    await expect(page.getByText(d2.courseCode)).toHaveCount(0)
   })
 })

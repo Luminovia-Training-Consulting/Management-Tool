@@ -25,7 +25,7 @@ const emit = defineEmits<{
 }>()
 
 const { locale, t } = useLocale()
-const { isAdmin, isCompany } = useAuthSession()
+const { isManagement, isCompany } = useAuthSession()
 const toast = useToast()
 
 const rawText = ref('')
@@ -320,7 +320,7 @@ async function runUniversalImport() {
             {{ t('common.upload') }}
           </UButton>
           <UButton
-            v-if="isAdmin"
+            v-if="isManagement"
             color="neutral"
             variant="outline"
             icon="i-lucide-book-text"
@@ -331,7 +331,7 @@ async function runUniversalImport() {
             {{ locale === 'en' ? 'Wiki sample' : 'Wiki-Beispiel' }}
           </UButton>
           <UButton
-            v-if="isAdmin || isCompany"
+            v-if="isManagement || isCompany"
             color="neutral"
             variant="outline"
             icon="i-lucide-bookmark-plus"

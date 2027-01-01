@@ -195,15 +195,28 @@ const selectedArticleBlocks = computed<WikiBlock[]>(() =>
     : [],
 )
 
+async function loadWiki() {
+  try {
+    const wRes = await $fetch<WikiArticle[]>('/api/wiki')
+    articles.value = Array.isArray(wRes) ? wRes : []
+  } catch {
+    articles.value = []
+  }
+}
+
+async function loadTickets() {
+  try {
+    const tRes = await $fetch<TicketRow[]>('/api/support/tickets')
+    tickets.value = Array.isArray(tRes) ? tRes : []
+  } catch {
+    tickets.value = []
+  }
+}
+
 async function loadData() {
   loading.value = true
   try {
-    const [wRes, tRes] = await Promise.all([
-      $fetch<WikiArticle[]>('/api/wiki').catch(() => []),
-      $fetch<TicketRow[]>('/api/support/tickets').catch(() => []),
-    ])
-    articles.value = Array.isArray(wRes) ? wRes : []
-    tickets.value = Array.isArray(tRes) ? tRes : []
+    await Promise.all([loadWiki(), loadTickets()])
   } finally {
     loading.value = false
   }
@@ -325,7 +338,7 @@ async function saveArticle() {
     await $fetch(url, { method: editingArticle.value ? 'PUT' : 'POST', body: payload })
     toast.add({ color: 'success', title: tr('Wiki-Artikel gespeichert.', 'Wiki article saved.') })
     articleFormOpen.value = false
-    await loadData()
+    await loadWiki()
   } catch (err) {
     toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   } finally {
@@ -346,7 +359,7 @@ async function confirmDeleteArticle() {
     toast.add({ color: 'success', title: tr('Artikel gelöscht.', 'Article deleted.') })
     deleteArticleOpen.value = false
     articleModalOpen.value = false
-    await loadData()
+    await loadWiki()
   } catch (err) {
     toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   } finally {
@@ -378,7 +391,7 @@ async function submitTicket() {
     })
     toast.add({ color: 'success', title: tr('Support-Ticket eröffnet.', 'Support ticket opened.') })
     newTicketOpen.value = false
-    await loadData()
+    await loadTickets()
     openTicket(created.id)
   } catch (err) {
     toast.add({ color: 'error', title: formatApiError(err, locale.value) })
@@ -690,7 +703,15 @@ async function submitTicket() {
               </li>
             </component>
             <component
-              :is="block.kind === 'heading' ? 'h3' : block.kind === 'callout' ? 'div' : 'p'"
+              :is="
+                block.kind === 'heading'
+                  ? block.level === 2
+                    ? 'h3'
+                    : 'h4'
+                  : block.kind === 'callout'
+                    ? 'div'
+                    : 'p'
+              "
               v-else
               :class="
                 block.kind === 'heading'
@@ -846,7 +867,7 @@ async function submitTicket() {
     <SupportTicketSlideover
       v-model:open="ticketSlideoverOpen"
       :ticket-id="selectedTicketId"
-      @updated="loadData"
+      @updated="loadTickets"
     />
 
     <ConfirmActionModal

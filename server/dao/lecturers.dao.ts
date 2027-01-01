@@ -54,7 +54,9 @@ export interface LecturerDetailRatingDto {
   id: string
   companyId: string | null
   courseId: string | null
+  courseTitle: string | null
   authorName: string
+  authorAvatarFileId: string | null
   stars: number
   comment: string
   createdAt: string
@@ -68,6 +70,7 @@ export interface LecturerDetailFileDto {
   mimeType: string
   sizeBytes: number
   courseId: string | null
+  canDelete: boolean
   createdAt: string
 }
 
@@ -303,6 +306,33 @@ export function getLecturerDetail(
           .orderBy(desc(files.createdAt))
           .all()
 
+  const courseIds = [
+    ...new Set(ratingRows.map((r) => r.courseId).filter((id): id is string => Boolean(id))),
+  ]
+  const courseTitleMap = new Map(
+    courseIds.length > 0
+      ? db
+          .select({ id: courses.id, title: courses.title })
+          .from(courses)
+          .where(inArray(courses.id, courseIds))
+          .all()
+          .map((c) => [c.id, c.title])
+      : [],
+  )
+  const authorIds = [
+    ...new Set(ratingRows.map((r) => r.authorUserId).filter((id): id is string => Boolean(id))),
+  ]
+  const authorAvatarMap = new Map(
+    authorIds.length > 0
+      ? db
+          .select({ id: users.id, avatarFileId: users.avatarFileId })
+          .from(users)
+          .where(inArray(users.id, authorIds))
+          .all()
+          .map((u) => [u.id, u.avatarFileId])
+      : [],
+  )
+
   const detail: LecturerDetailDto = {
     ...item,
     ratings: ratingRows.map((r) => {
@@ -312,7 +342,13 @@ export function getLecturerDetail(
         id: r.id,
         companyId: redactForCompany ? null : r.companyId,
         courseId: redactForCompany ? null : r.courseId,
+        courseTitle:
+          redactForCompany || !r.courseId ? null : (courseTitleMap.get(r.courseId) ?? null),
         authorName: redactForCompany ? 'Verifiziertes Unternehmen' : r.authorName,
+        authorAvatarFileId:
+          redactForCompany || !r.authorUserId
+            ? null
+            : (authorAvatarMap.get(r.authorUserId) ?? null),
         stars: r.stars,
         comment: r.comment,
         createdAt: r.createdAt,
@@ -326,6 +362,10 @@ export function getLecturerDetail(
       mimeType: f.mimeType,
       sizeBytes: f.sizeBytes,
       courseId: f.courseId,
+      canDelete:
+        actor.role === 'admin' ||
+        f.ownerUserId === actor.id ||
+        (actor.role === 'manager' && f.category === 'material'),
       createdAt: f.createdAt,
     })),
   }
@@ -382,6 +422,37 @@ export function updateLecturerProfile(
       if (!user) {
         throw new DaoError(404, 'LECTURER_NOT_FOUND', 'Lecturer not found')
       }
+      if (
+        actor.role === 'manager' &&
+        (user.role === 'admin' || (user.role === 'manager' && user.id !== actor.id))
+      ) {
+        throw new DaoError(
+          403,
+          'FORBIDDEN',
+          'Management cannot modify admin or peer manager accounts',
+        )
+      }
+      const existingProfile = tx
+        .select()
+        .from(lecturerProfiles)
+        .where(eq(lecturerProfiles.userId, lecturerId))
+        .get()
+      const nextHeadline =
+        input.headline !== undefined ? input.headline : (existingProfile?.headline ?? '')
+      const nextBio = input.bio !== undefined ? input.bio : (existingProfile?.bio ?? user.bio ?? '')
+      const nextQualifications =
+        input.qualificationsText !== undefined
+          ? input.qualificationsText
+          : (existingProfile?.qualificationsText ?? '')
+      const nextSkills =
+        input.skills !== undefined
+          ? input.skills
+          : safeJsonParse<string[]>(existingProfile?.skillsJson ?? '[]', [])
+      const nextPhone = input.phone !== undefined ? input.phone : (existingProfile?.phone ?? '')
+      const nextCity = input.city !== undefined ? input.city : (existingProfile?.city ?? '')
+      const nextWebsite =
+        input.website !== undefined ? input.website : (existingProfile?.website ?? '')
+
       const nowIso = nowUtcIso()
       const canUpdateBooking = isManagementRole(actor.role) && input.canBookCourses !== undefined
       const nextCanBook = canUpdateBooking ? input.canBookCourses : user.canBookCourses
@@ -390,7 +461,7 @@ export function updateLecturerProfile(
       tx.update(users)
         .set({
           name: input.name && input.name.trim() ? input.name.trim() : user.name,
-          bio: input.bio.trim().slice(0, 1000),
+          bio: nextBio.trim().slice(0, 1000),
           ...(canUpdateBooking ? { canBookCourses: nextCanBook } : {}),
           ...(bumpSession ? { sessionVersion: user.sessionVersion + 1 } : {}),
           updatedAt: nowIso,
@@ -398,22 +469,16 @@ export function updateLecturerProfile(
         .where(eq(users.id, lecturerId))
         .run()
 
-      const existingProfile = tx
-        .select()
-        .from(lecturerProfiles)
-        .where(eq(lecturerProfiles.userId, lecturerId))
-        .get()
-
       if (existingProfile) {
         tx.update(lecturerProfiles)
           .set({
-            headline: input.headline,
-            bio: input.bio,
-            qualificationsText: input.qualificationsText,
-            skillsJson: JSON.stringify(input.skills),
-            phone: input.phone,
-            city: input.city,
-            website: input.website,
+            headline: nextHeadline,
+            bio: nextBio,
+            qualificationsText: nextQualifications,
+            skillsJson: JSON.stringify(nextSkills),
+            phone: nextPhone,
+            city: nextCity,
+            website: nextWebsite,
             updatedAt: nowIso,
           })
           .where(eq(lecturerProfiles.userId, lecturerId))
@@ -423,13 +488,13 @@ export function updateLecturerProfile(
         tx.insert(lecturerProfiles)
           .values({
             userId: lecturerId,
-            headline: input.headline,
-            bio: input.bio,
-            qualificationsText: input.qualificationsText,
-            skillsJson: JSON.stringify(input.skills),
-            phone: input.phone,
-            city: input.city,
-            website: input.website,
+            headline: nextHeadline,
+            bio: nextBio,
+            qualificationsText: nextQualifications,
+            skillsJson: JSON.stringify(nextSkills),
+            phone: nextPhone,
+            city: nextCity,
+            website: nextWebsite,
             payoutMode: defaults.mode,
             payoutValue: defaults.value,
             createdAt: nowIso,
@@ -445,7 +510,7 @@ export function updateLecturerProfile(
         entityId: lecturerId,
         summary: `Updated profile for ${user.email}`,
         details: {
-          skillsCount: input.skills.length,
+          skillsCount: nextSkills.length,
           ...(canUpdateBooking ? { canBookCourses: nextCanBook } : {}),
         },
         nowIso,
@@ -477,6 +542,16 @@ export function updateLecturerPayout(
         .get()
       if (!user) {
         throw new DaoError(404, 'LECTURER_NOT_FOUND', 'Lecturer not found')
+      }
+      if (
+        actor.role === 'manager' &&
+        (user.role === 'admin' || (user.role === 'manager' && user.id !== actor.id))
+      ) {
+        throw new DaoError(
+          403,
+          'FORBIDDEN',
+          'Management cannot modify admin or peer manager accounts',
+        )
       }
       const nowIso = nowUtcIso()
 

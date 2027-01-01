@@ -53,13 +53,9 @@ async function loadDashboard() {
   loading.value = true
   try {
     const isPureLecturer = !isManagement.value && isLecturer.value
-    const courseQuery = isPureLecturer ? { scope: 'mine' } : undefined
-    const [courseRes, summaryRes, boardRes, invRes, crRes] = await Promise.all([
-      $fetch<CourseItem[]>('/api/courses', { query: courseQuery }),
+    const [courseRes, summaryRes, invRes, crRes] = await Promise.all([
+      $fetch<CourseItem[]>('/api/courses'),
       $fetch<FinanceSummary>('/api/finance/summary'),
-      isPureLecturer
-        ? $fetch<CourseItem[]>('/api/courses', { query: { scope: 'job_board' } }).catch(() => [])
-        : Promise.resolve([] as CourseItem[]),
       isLecturer.value || isDualLecturer.value
         ? $fetch<InvoiceMini[]>('/api/invoices').catch(() => [])
         : Promise.resolve([] as InvoiceMini[]),
@@ -67,9 +63,21 @@ async function loadDashboard() {
         ? $fetch<PendingChangeRequest[]>('/api/change-requests').catch(() => [])
         : Promise.resolve([] as PendingChangeRequest[]),
     ])
-    courses.value = Array.isArray(courseRes) ? courseRes : []
+    const allCourses = Array.isArray(courseRes) ? courseRes : []
+    if (isPureLecturer) {
+      courses.value = allCourses.filter(
+        (c) => c.lecturerId === user.value?.id && c.status !== 'draft',
+      )
+      openBoardCount.value = allCourses.filter(
+        (c) => c.status === 'published' && !c.lecturerId,
+      ).length
+    } else {
+      courses.value = allCourses
+      openBoardCount.value = allCourses.filter(
+        (c) => c.status === 'published' && !c.lecturerId,
+      ).length
+    }
     summary.value = summaryRes
-    openBoardCount.value = Array.isArray(boardRes) ? boardRes.length : 0
     invoicedCourseIds.value = new Set(
       (Array.isArray(invRes) ? invRes : [])
         .filter((inv) => inv.status !== 'rejected' && inv.courseId)
@@ -94,14 +102,20 @@ onMounted(loadDashboard)
 const activeCount = computed(
   () =>
     courses.value.filter(
-      (c) => c.status !== 'cancelled' && (c.timeline === 'current' || c.timeline === 'upcoming'),
+      (c) =>
+        c.status !== 'cancelled' &&
+        (!isLecturer.value || c.status !== 'draft') &&
+        (c.timeline === 'current' || c.timeline === 'upcoming'),
     ).length,
 )
 
 const upcomingCourses = computed(() =>
   courses.value
     .filter(
-      (c) => c.status !== 'cancelled' && (c.timeline === 'current' || c.timeline === 'upcoming'),
+      (c) =>
+        c.status !== 'cancelled' &&
+        (!isLecturer.value || c.status !== 'draft') &&
+        (c.timeline === 'current' || c.timeline === 'upcoming'),
     )
     .slice()
     .sort((a, b) => a.firstStartDate.localeCompare(b.firstStartDate))
@@ -768,6 +782,13 @@ function handleEditFromDetail() {
       @updated="handleCourseUpdated"
       @deleted="loadDashboard"
       @edit="handleEditFromDetail"
+      @request-change="
+        (p) =>
+          navigateTo({
+            path: '/courses',
+            query: { requestChangeCourseId: p.courseId, requestType: p.requestType },
+          })
+      "
     />
   </div>
 </template>

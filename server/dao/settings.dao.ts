@@ -14,7 +14,7 @@ import {
 } from './audit.dao'
 import type { SessionActor } from './audit.dao'
 import { ensureDefaultWikiArticlesInTx } from './schema-sync.dao'
-import { clearChangeRequestsStore } from '../utils/audit-file'
+import { clearAccessRemindersStore, clearChangeRequestsStore } from '../utils/audit-file'
 
 const SETTINGS_KEY = 'platform'
 const DEFAULT_FROM = 'noreply@luminovia.org'
@@ -88,13 +88,23 @@ function normalize(raw: Partial<StoredPlatformSettings>): StoredPlatformSettings
   }
 }
 
+const settingsCache = new WeakMap<
+  AppDatabase,
+  { stored: StoredPlatformSettings; updatedAt: string | null }
+>()
+
 function readStored(db: AppDatabase): { stored: StoredPlatformSettings; updatedAt: string | null } {
+  const cached = settingsCache.get(db)
+  if (cached) return cached
   const row = db.select().from(s.systemSettings).where(eq(s.systemSettings.key, SETTINGS_KEY)).get()
-  if (!row) return { stored: { ...DEFAULTS }, updatedAt: null }
-  return {
-    stored: normalize(safeJsonParse<Partial<StoredPlatformSettings>>(row.valueJson, {})),
-    updatedAt: row.updatedAt,
-  }
+  const entry = !row
+    ? { stored: { ...DEFAULTS }, updatedAt: null }
+    : {
+        stored: normalize(safeJsonParse<Partial<StoredPlatformSettings>>(row.valueJson, {})),
+        updatedAt: row.updatedAt,
+      }
+  settingsCache.set(db, entry)
+  return entry
 }
 
 function resolveEffectiveSmtp(stored: StoredPlatformSettings): EffectiveSmtpConfig | null {
@@ -166,7 +176,7 @@ export function updateSystemSettings(
   db: AppDatabase = getDb().db,
 ): SystemSettingsDto {
   requireAdmin(actor)
-  return db.transaction(
+  const result = db.transaction(
     (tx) => {
       const existingRow = tx
         .select()
@@ -183,16 +193,17 @@ export function updateSystemSettings(
         nextPass = input.smtpPass
 
       const next = normalize({
-        smtpHost: input.smtpHost,
-        smtpPort: input.smtpPort,
-        smtpSecure: input.smtpSecure,
-        smtpUser: input.smtpUser,
+        smtpHost: input.smtpHost ?? existing.smtpHost,
+        smtpPort: input.smtpPort ?? existing.smtpPort,
+        smtpSecure: input.smtpSecure ?? existing.smtpSecure,
+        smtpUser: input.smtpUser ?? existing.smtpUser,
         smtpPass: nextPass,
-        smtpFrom: input.smtpFrom,
-        defaultLocale: input.defaultLocale,
-        defaultColorMode: input.defaultColorMode,
-        defaultOnboardingPassword: input.defaultOnboardingPassword,
-        defaultPlatformShareBps: input.defaultPlatformShareBps,
+        smtpFrom: input.smtpFrom ?? existing.smtpFrom,
+        defaultLocale: input.defaultLocale ?? existing.defaultLocale,
+        defaultColorMode: input.defaultColorMode ?? existing.defaultColorMode,
+        defaultOnboardingPassword:
+          input.defaultOnboardingPassword ?? existing.defaultOnboardingPassword,
+        defaultPlatformShareBps: input.defaultPlatformShareBps ?? existing.defaultPlatformShareBps,
       })
 
       const nowIso = nowUtcIso()
@@ -229,10 +240,12 @@ export function updateSystemSettings(
         },
         nowIso,
       })
-      return toDto(next, nowIso)
+      return { stored: next, updatedAt: nowIso }
     },
     { behavior: 'immediate' },
   )
+  settingsCache.set(db, result)
+  return toDto(result.stored, result.updatedAt)
 }
 
 export function recordSmtpTestAudit(
@@ -333,6 +346,8 @@ export function resetPlatformDataset(
   )
 
   clearChangeRequestsStore(db)
+  clearAccessRemindersStore(db)
+  if (!input.keepSettings) settingsCache.delete(db)
   getDbSchemaSyncAdapter(db)?.compactDatabase()
   return result
 }

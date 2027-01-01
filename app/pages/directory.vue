@@ -62,10 +62,11 @@ const { user, isAdmin, isManagement } = useAuthSession()
 const toast = useToast()
 
 const validDirectoryTabs: DirectoryTabKey[] = ['lecturers', 'companies', 'users', 'files']
-const initialTab =
-  typeof route.query.tab === 'string' &&
-  validDirectoryTabs.includes(route.query.tab as DirectoryTabKey)
-    ? (route.query.tab as DirectoryTabKey)
+const rawTab = typeof route.query.tab === 'string' ? route.query.tab : ''
+const initialTab: DirectoryTabKey =
+  validDirectoryTabs.includes(rawTab as DirectoryTabKey) &&
+  (rawTab === 'lecturers' || rawTab === 'companies' || isManagement.value)
+    ? (rawTab as DirectoryTabKey)
     : 'lecturers'
 const activeTab = ref<DirectoryTabKey>(initialTab)
 const search = ref(typeof route.query.search === 'string' ? route.query.search : '')

@@ -83,8 +83,15 @@ export function writeStoredFile(filesDir: string, storedName: string, data: Uint
 
 function pruneEmptyParents(baseDir: string, startDir: string): void {
   const resolvedBase = resolve(baseDir)
+  const protectedRoots = new Set(
+    CANONICAL_FILE_ROOTS.map((root) => resolve(join(resolvedBase, root))),
+  )
   let current = resolve(startDir)
-  while (current !== resolvedBase && current.startsWith(`${resolvedBase}${sep}`)) {
+  while (
+    current !== resolvedBase &&
+    !protectedRoots.has(current) &&
+    current.startsWith(`${resolvedBase}${sep}`)
+  ) {
     try {
       if (readdirSync(current).length > 0) break
       rmSync(current, { recursive: true, force: true })
@@ -200,5 +207,8 @@ export function clearFilesDirectory(filesDir: string): void {
     } catch {
       // Ignore cleanup errors during dataset reset.
     }
+  }
+  for (const sub of CANONICAL_FILE_ROOTS) {
+    mkdirSync(join(filesDir, sub), { recursive: true })
   }
 }

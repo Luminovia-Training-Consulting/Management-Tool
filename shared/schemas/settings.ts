@@ -1,17 +1,23 @@
 import { z } from 'zod'
 
 export const updateSystemSettingsSchema = z.object({
-  smtpHost: z.string().trim().max(255).default(''),
-  smtpPort: z.coerce.number().int().min(1).max(65535).default(587),
-  smtpSecure: z.boolean().default(false),
-  smtpUser: z.string().trim().max(255).default(''),
+  smtpHost: z.string().trim().max(255).optional(),
+  smtpPort: z.coerce.number().int().min(1).max(65535).optional(),
+  smtpSecure: z.boolean().optional(),
+  smtpUser: z.string().trim().max(255).optional(),
   smtpPass: z.string().max(500).optional(),
   clearSmtpPass: z.boolean().optional(),
-  smtpFrom: z.string().trim().max(255).default('noreply@luminovia.org'),
-  defaultLocale: z.enum(['de', 'en']).default('de'),
-  defaultColorMode: z.enum(['light', 'dark', 'system']).default('system'),
-  defaultOnboardingPassword: z.string().max(200).default(''),
-  defaultPlatformShareBps: z.coerce.number().int().min(0).max(10000).default(5000),
+  smtpFrom: z.string().trim().max(255).optional(),
+  defaultLocale: z.enum(['de', 'en']).optional(),
+  defaultColorMode: z.enum(['light', 'dark', 'system']).optional(),
+  defaultOnboardingPassword: z
+    .string()
+    .max(200)
+    .refine((v) => v === '' || v.trim().length >= 8, {
+      message: 'Das Standard-Passwort muss leer sein oder mindestens 8 Zeichen haben.',
+    })
+    .optional(),
+  defaultPlatformShareBps: z.coerce.number().int().min(0).max(10000).optional(),
 })
 export type UpdateSystemSettingsInput = z.infer<typeof updateSystemSettingsSchema>
 

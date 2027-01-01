@@ -75,6 +75,7 @@ async function load() {
 }
 
 onMounted(load)
+defineExpose({ reload: load })
 
 watch(
   () => props.prefill,
@@ -170,8 +171,6 @@ async function withdrawRequest(req: ChangeRequestDto) {
     busyId.value = null
   }
 }
-
-defineExpose({ reload: load })
 </script>
 
 <template>

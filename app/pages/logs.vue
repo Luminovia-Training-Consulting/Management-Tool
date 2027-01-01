@@ -34,7 +34,7 @@ interface JobCounts {
 }
 
 const { locale, t } = useLocale()
-const { isManagement } = useAuthSession()
+const { isAdmin, isManagement } = useAuthSession()
 const toast = useToast()
 
 const activeTab = ref<'audit' | 'jobs'>('audit')
@@ -345,6 +345,7 @@ async function deleteJob(job: JobRow) {
                   entry.actorRole === 'system'
                     ? 'System'
                     : entry.actorRole === 'admin' ||
+                        entry.actorRole === 'manager' ||
                         entry.actorRole === 'lecturer' ||
                         entry.actorRole === 'company'
                       ? t(`roles.${entry.actorRole}`)
@@ -454,6 +455,7 @@ async function deleteJob(job: JobRow) {
                         @click="retryJob(job)"
                       />
                       <UButton
+                        v-if="isAdmin"
                         color="error"
                         variant="soft"
                         size="xs"

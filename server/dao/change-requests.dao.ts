@@ -3,11 +3,7 @@ import { and, eq, gte } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import { companies, companyLecturerBlocks, courses, users } from '../db/schema'
-import {
-  clearChangeRequestsStore,
-  readChangeRequestsFile,
-  writeChangeRequestsFile,
-} from '../utils/audit-file'
+import { readChangeRequestsFile, writeChangeRequestsFile } from '../utils/audit-file'
 import { isManagementRole } from '../../shared/schemas/common'
 import type {
   ChangeRequestDto,
@@ -21,6 +17,7 @@ import {
   enqueueEmailsInTx,
   getActiveManagementEmailsInTx,
   insertAuditLogInTx,
+  isLecturerUserSql,
   requireManagement,
 } from './audit.dao'
 import type { SessionActor } from './audit.dao'
@@ -30,20 +27,26 @@ const readAll = (db: AppDatabase) => readChangeRequestsFile<ChangeRequestDto>(db
 const writeAll = (db: AppDatabase, items: ChangeRequestDto[]) =>
   writeChangeRequestsFile<ChangeRequestDto>(db, items)
 
-export function clearChangeRequests(db: AppDatabase = getDb().db): void {
-  clearChangeRequestsStore(db)
-}
-
 export function purgeChangeRequestsForScope(
-  scope: { companyId?: string; courseId?: string },
+  scope: {
+    companyId?: string
+    courseId?: string
+    courseIds?: readonly string[]
+    userId?: string
+  },
   db: AppDatabase = getDb().db,
 ): number {
-  if (!scope.companyId && !scope.courseId) return 0
+  const courseIdSet = scope.courseIds?.length ? new Set(scope.courseIds) : null
+  if (!scope.companyId && !scope.courseId && !courseIdSet && !scope.userId) return 0
   const items = readAll(db)
   if (items.length === 0) return 0
   const remaining = items.filter((r) => {
     if (scope.companyId && r.companyId === scope.companyId) return false
     if (scope.courseId && r.courseId === scope.courseId) return false
+    if (courseIdSet && r.courseId && courseIdSet.has(r.courseId)) return false
+    if (scope.userId && (r.requestedByUserId === scope.userId || r.lecturerId === scope.userId)) {
+      return false
+    }
     return true
   })
   const removed = items.length - remaining.length
@@ -81,22 +84,8 @@ export function createChangeRequest(
     )
   }
   const companyId = actor.companyId
-  const existing = readAll(db)
-  const duplicate = existing.some(
-    (r) =>
-      r.companyId === companyId &&
-      r.courseId === (input.courseId ?? null) &&
-      r.lecturerId === (input.lecturerId ?? null) &&
-      r.requestType === input.requestType,
-  )
-  if (duplicate) {
-    throw new DaoError(
-      409,
-      'CHANGE_REQUEST_EXISTS',
-      'Ein identischer Änderungsantrag liegt bereits beim Management zur Prüfung vor.',
-    )
-  }
 
+  let snapshot: ChangeRequestDto[] = []
   const created = db.transaction(
     (tx) => {
       const company = tx.select().from(companies).where(eq(companies.id, companyId)).get()
@@ -109,6 +98,7 @@ export function createChangeRequest(
             title: string
             companyId: string
             lecturerId: string | null
+            status: string
           }
         | undefined
       if (input.courseId) {
@@ -119,6 +109,7 @@ export function createChangeRequest(
             title: courses.title,
             companyId: courses.companyId,
             lecturerId: courses.lecturerId,
+            status: courses.status,
           })
           .from(courses)
           .where(eq(courses.id, input.courseId))
@@ -126,6 +117,13 @@ export function createChangeRequest(
         if (!courseRow) throw new DaoError(404, 'COURSE_NOT_FOUND', 'Course not found')
         if (courseRow.companyId !== companyId) {
           throw new DaoError(403, 'FORBIDDEN', 'You can only request changes for your own courses')
+        }
+        if (courseRow.status === 'completed' || courseRow.status === 'cancelled') {
+          throw new DaoError(
+            409,
+            'INVALID_STATUS',
+            'Für abgeschlossene oder stornierte Kurse können keine Änderungsanträge gestellt werden.',
+          )
         }
       }
 
@@ -135,10 +133,26 @@ export function createChangeRequest(
         const lec = tx
           .select({ name: users.name })
           .from(users)
-          .where(eq(users.id, targetLecturerId))
+          .where(and(eq(users.id, targetLecturerId), isLecturerUserSql()))
           .get()
         if (!lec) throw new DaoError(404, 'LECTURER_NOT_FOUND', 'Lecturer not found')
         lecturerName = lec.name
+      }
+
+      snapshot = readAll(db)
+      const duplicate = snapshot.some(
+        (r) =>
+          r.companyId === companyId &&
+          r.courseId === (courseRow?.id ?? null) &&
+          r.lecturerId === targetLecturerId &&
+          r.requestType === input.requestType,
+      )
+      if (duplicate) {
+        throw new DaoError(
+          409,
+          'CHANGE_REQUEST_EXISTS',
+          'Ein identischer Änderungsantrag liegt bereits beim Management zur Prüfung vor.',
+        )
       }
 
       const nowIso = nowUtcIso()
@@ -202,7 +216,7 @@ export function createChangeRequest(
     { behavior: 'immediate' },
   )
 
-  writeAll(db, [created, ...existing])
+  writeAll(db, [created, ...snapshot])
   return created
 }
 
@@ -305,6 +319,7 @@ export function resolveChangeRequest(
               .set({
                 status: 'cancelled',
                 lecturerId: null,
+                lecturerFeeCents: 0,
                 termsConfirmedAt: null,
                 reminderSentAt: null,
                 startNotificationSentAt: null,

@@ -20,6 +20,7 @@ ENV BUILD_COMMIT=${BUILD_COMMIT} \
     NODE_ENV=production \
     DATABASE_PATH=/data/luminovia.db \
     FILES_DIR=/data/files \
+    NUXT_FILES_DIR=/data/files \
     TZ=Europe/Berlin \
     PORT=3000 \
     HOST=0.0.0.0

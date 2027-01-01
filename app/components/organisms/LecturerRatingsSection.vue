@@ -22,7 +22,7 @@ const emit = defineEmits<{
 }>()
 
 const { locale, t } = useLocale()
-const { user, isAdmin, isCompany } = useAuthSession()
+const { user, isManagement, isCompany } = useAuthSession()
 const toast = useToast()
 
 const ratingStars = ref(5)
@@ -36,7 +36,7 @@ const savingEdit = ref(false)
 
 function canMutate(r: LecturerRatingItem): boolean {
   return (
-    isAdmin.value ||
+    isManagement.value ||
     (isCompany.value && Boolean(r.companyId && r.companyId === user.value?.companyId))
   )
 }
@@ -115,7 +115,7 @@ async function removeRating(ratingId: string) {
     </h3>
 
     <div
-      v-if="isAdmin || isCompany"
+      v-if="isManagement || isCompany"
       class="space-y-2.5 rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)] p-3.5"
     >
       <div class="text-xs font-semibold text-[var(--lum-fg)]">

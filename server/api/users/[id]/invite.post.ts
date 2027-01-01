@@ -11,8 +11,8 @@ export default defineEventHandler(async (event) => {
     const config = useRuntimeConfig()
     const baseUrl = String(
       process.env.APP_URL ||
-        getRequestURL(event).origin ||
         config.public.appUrl ||
+        getRequestURL(event).origin ||
         'http://localhost:3000',
     ).replace(/\/+$/, '')
     const inviteUrl = `${baseUrl}/activate?token=${entry.token}`

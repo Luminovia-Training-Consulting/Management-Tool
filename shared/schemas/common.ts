@@ -214,7 +214,7 @@ function hashToneSeed(input: string): number {
   return hash
 }
 
-export function resolveSemanticTone(text: string): ChromaticTone | null {
+function resolveSemanticTone(text: string): ChromaticTone | null {
   const normalized = text.trim()
   if (!normalized) return null
   for (const rule of SEMANTIC_TONE_RULES) {

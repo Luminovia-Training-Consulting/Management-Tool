@@ -11,11 +11,15 @@ export interface EffectiveSmtpConfig {
   from: string
 }
 
-export function createSmtpTransport(cfg: EffectiveSmtpConfig): Transporter {
+export function createSmtpTransport(
+  cfg: EffectiveSmtpConfig,
+  options?: { pool?: boolean },
+): Transporter {
   return nodemailer.createTransport({
     host: cfg.host,
     port: cfg.port,
     secure: cfg.secure,
+    ...(options?.pool ? { pool: true, maxConnections: 2, maxMessages: 50 } : {}),
     connectionTimeout: 10_000,
     greetingTimeout: 10_000,
     socketTimeout: 15_000,
@@ -26,6 +30,11 @@ export function createSmtpTransport(cfg: EffectiveSmtpConfig): Transporter {
         }
       : undefined,
   })
+}
+
+export function sanitizeSmtpError(error: unknown, cfg?: Pick<EffectiveSmtpConfig, 'pass'>): string {
+  const rawMessage = error instanceof Error ? error.message : String(error)
+  return cfg?.pass ? rawMessage.replaceAll(cfg.pass, '***').slice(0, 300) : rawMessage.slice(0, 300)
 }
 
 function diagnoseSmtpError(error: unknown, cfg: EffectiveSmtpConfig): string {
@@ -39,9 +48,7 @@ function diagnoseSmtpError(error: unknown, cfg: EffectiveSmtpConfig): string {
       ? Number((error as { responseCode?: unknown }).responseCode ?? 0)
       : 0
 
-  const sanitizedReason = cfg.pass
-    ? rawMessage.replaceAll(cfg.pass, '***').slice(0, 300)
-    : rawMessage.slice(0, 300)
+  const sanitizedReason = sanitizeSmtpError(error, cfg)
   const lower = rawMessage.toLowerCase()
 
   if (
@@ -49,8 +56,7 @@ function diagnoseSmtpError(error: unknown, cfg: EffectiveSmtpConfig): string {
     responseCode === 535 ||
     responseCode === 534 ||
     lower.includes('invalid login') ||
-    lower.includes('authentication failed') ||
-    lower.includes('auth')
+    lower.includes('authentication failed')
   ) {
     return `SMTP-Authentifizierung fehlgeschlagen (Benutzername oder Passwort prüfen): ${sanitizedReason}`
   }
@@ -77,6 +83,10 @@ function diagnoseSmtpError(error: unknown, cfg: EffectiveSmtpConfig): string {
     lower.includes('timed out')
   ) {
     return `Verbindung zum SMTP-Server ${cfg.host}:${cfg.port} verweigert oder fehlgeschlagen (Host, Port und Firewall prüfen): ${sanitizedReason}`
+  }
+
+  if (lower.includes('auth')) {
+    return `SMTP-Authentifizierung fehlgeschlagen (Benutzername oder Passwort prüfen): ${sanitizedReason}`
   }
 
   return `SMTP-Versand fehlgeschlagen: ${sanitizedReason}`

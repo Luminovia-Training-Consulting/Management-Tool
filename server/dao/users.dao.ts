@@ -33,8 +33,10 @@ import {
   safeJsonParse,
 } from './audit.dao'
 import type { DbOrTx, SessionActor } from './audit.dao'
+import { revokeInviteTokensForUsers } from '../utils/invite-tokens'
 import { mapCompanyDto } from './companies.dao'
 import type { CompanyDto } from './companies.dao'
+import { purgeChangeRequestsForScope } from './change-requests.dao'
 
 interface AuthUserRecord {
   id: string
@@ -188,13 +190,18 @@ export function findUserForLogin(
   email: string,
   db: AppDatabase = getDb().db,
 ): AuthUserRecord | null {
-  const row = db.select().from(users).where(eq(users.email, email.trim().toLowerCase())).get()
-  if (!row) return null
+  const joined = db
+    .select({ user: users, companyIsActive: companies.isActive })
+    .from(users)
+    .leftJoin(companies, eq(users.companyId, companies.id))
+    .where(eq(users.email, email.trim().toLowerCase()))
+    .get()
+  if (!joined) return null
   return {
-    ...mapSessionUser(row),
-    passwordHash: row.passwordHash,
-    isActive: row.isActive,
-    companyIsActive: isCompanyActive(db, row.companyId),
+    ...mapSessionUser(joined.user),
+    passwordHash: joined.user.passwordHash,
+    isActive: joined.user.isActive,
+    companyIsActive: joined.user.companyId ? Boolean(joined.companyIsActive) : true,
   }
 }
 
@@ -203,10 +210,15 @@ export function verifySessionUser(
   sessionVersion: number,
   db: AppDatabase = getDb().db,
 ): VerifiedSessionUser | null {
-  const row = db.select().from(users).where(eq(users.id, userId)).get()
-  if (!row || !row.isActive || row.sessionVersion !== sessionVersion) return null
-  if (!isCompanyActive(db, row.companyId)) return null
-  return mapSessionUser(row)
+  const joined = db
+    .select({ user: users, companyIsActive: companies.isActive })
+    .from(users)
+    .leftJoin(companies, eq(users.companyId, companies.id))
+    .where(eq(users.id, userId))
+    .get()
+  if (!joined || !joined.user.isActive || joined.user.sessionVersion !== sessionVersion) return null
+  if (joined.user.companyId && !joined.companyIsActive) return null
+  return mapSessionUser(joined.user)
 }
 
 export function getUserProfile(
@@ -357,7 +369,11 @@ export function listUsers(actor: SessionActor, db: AppDatabase = getDb().db): Sa
   )
   const profileMap = new Map(
     db
-      .select()
+      .select({
+        userId: lecturerProfiles.userId,
+        payoutMode: lecturerProfiles.payoutMode,
+        payoutValue: lecturerProfiles.payoutValue,
+      })
       .from(lecturerProfiles)
       .all()
       .map((p) => [p.userId, p]),
@@ -551,6 +567,7 @@ export function updateUserByAdmin(
 
         const shouldBumpSession =
           Boolean(passwordHash) ||
+          nextEmail !== existing.email ||
           nextRole !== existing.role ||
           nextCompanyId !== existing.companyId ||
           nextIsLecturer !== existing.isLecturer ||
@@ -722,7 +739,7 @@ export function deleteUserCascading(
   requireAdmin(actor)
   if (actor.id === userId)
     throw new DaoError(409, 'CANNOT_DELETE_SELF', 'You cannot delete your own account')
-  return db.transaction(
+  const result = db.transaction(
     (tx) => {
       const existing = tx.select().from(users).where(eq(users.id, userId)).get()
       if (!existing) throw new DaoError(404, 'USER_NOT_FOUND', 'User not found')
@@ -731,6 +748,10 @@ export function deleteUserCascading(
       const fileIds = ownedFiles.map((f) => f.id)
       const storedFileNames = ownedFiles.map((f) => f.storedName)
       if (fileIds.length > 0) {
+        tx.update(users)
+          .set({ avatarFileId: null })
+          .where(inArray(users.avatarFileId, fileIds))
+          .run()
         tx.update(companies)
           .set({ logoFileId: null })
           .where(inArray(companies.logoFileId, fileIds))
@@ -777,6 +798,9 @@ export function deleteUserCascading(
     },
     { behavior: 'immediate' },
   )
+  purgeChangeRequestsForScope({ userId }, db)
+  revokeInviteTokensForUsers([userId])
+  return result
 }
 
 export function rotateIcsToken(

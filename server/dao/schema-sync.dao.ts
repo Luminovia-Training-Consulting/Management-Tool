@@ -88,7 +88,7 @@ export async function syncDatabaseSchema(
     totalApplied += plan.statementsToExecute.length
   }
 
-  if ((totalApplied > 0 || droppedTables.length > 0) && adapter) {
+  if ((totalApplied > 0 || droppedTables.length > 0) && existingTables.length > 0 && adapter) {
     adapter.compactDatabase()
   }
 
@@ -172,33 +172,27 @@ export function syncStorageDirectoryLayout(
 }
 
 export function ensureDefaultWikiArticlesInTx(tx: DbOrTx, nowIso = nowUtcIso()): number {
-  let inserted = 0
-  for (const article of DEFAULT_WIKI_ARTICLES) {
-    const existing = tx
-      .select({ id: wikiArticles.id })
-      .from(wikiArticles)
-      .where(eq(wikiArticles.slug, article.slug))
-      .get()
-    if (!existing) {
-      const idTaken = tx
-        .select({ id: wikiArticles.id })
-        .from(wikiArticles)
-        .where(eq(wikiArticles.id, article.id))
-        .get()
-      tx.insert(wikiArticles)
-        .values({
-          ...article,
-          id: idTaken ? randomUUID() : article.id,
-          updatedAt: nowIso,
-        })
-        .run()
-      inserted += 1
-    }
-  }
-  return inserted
+  const existingRows = tx
+    .select({ id: wikiArticles.id, slug: wikiArticles.slug })
+    .from(wikiArticles)
+    .all()
+  const existingSlugs = new Set(existingRows.map((r) => r.slug))
+  const existingIds = new Set(existingRows.map((r) => r.id))
+  const toInsert = DEFAULT_WIKI_ARTICLES.filter((article) => !existingSlugs.has(article.slug)).map(
+    (article) => {
+      const id = existingIds.has(article.id) ? randomUUID() : article.id
+      existingIds.add(id)
+      return { ...article, id, updatedAt: nowIso }
+    },
+  )
+  if (toInsert.length === 0) return 0
+  tx.insert(wikiArticles).values(toInsert).run()
+  return toInsert.length
 }
 
 export function ensureDefaultWikiArticles(db: AppDatabase = getDb().db): { inserted: number } {
+  const anyExisting = db.select({ id: wikiArticles.id }).from(wikiArticles).limit(1).get()
+  if (anyExisting) return { inserted: 0 }
   return db.transaction((tx) => ({ inserted: ensureDefaultWikiArticlesInTx(tx) }), {
     behavior: 'immediate',
   })

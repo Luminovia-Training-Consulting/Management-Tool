@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { createUserSchema } from '../shared/schemas/auth'
 import { courseStatusSchema } from '../shared/schemas/common'
 import { EXPORT_ENTITIES, type ExportEntity } from '../shared/schemas/import-export'
@@ -31,8 +31,8 @@ import { listTickets } from '../server/dao/support.dao'
 import { importEntityEnvelope } from '../server/dao/universal-import.dao'
 import { enqueueInviteEmail, getInviteTargetUser } from '../server/dao/user-onboarding.dao'
 import { createUser, findUserForLogin, listUsers } from '../server/dao/users.dao'
-import { assertPathInsideDir, getSafeFilesDir } from '../server/utils/api'
-import { issueInviteToken } from '../server/utils/invite-tokens'
+import { clearFilesDirectory, ensureFilesDir } from '../server/utils/file-storage'
+import { clearAllInviteTokens, issueInviteToken } from '../server/utils/invite-tokens'
 import { verifyAndSendTestEmail } from '../server/utils/mailer'
 
 type Flags = Record<string, string | boolean>
@@ -268,13 +268,16 @@ function queueLocalInvite(
 async function runLocal(pos: string[], f: Flags): Promise<unknown> {
   const [cmd, sub, arg3] = pos
   await syncSchemaQuiet()
-  if (cmd === 'health')
+  if (cmd === 'health') {
+    const database = getDatabaseHealth()
     return {
-      ok: true,
-      database: getDatabaseHealth(),
+      ok: database.journalMode === 'wal' && database.foreignKeys === 1,
+      version: process.env.BUILD_COMMIT?.slice(0, 6) || 'dev000',
+      database,
       timezone: 'Europe/Berlin',
       timestamp: new Date().toISOString(),
     }
+  }
   const actor = await resolveLocalActor()
   if (cmd === 'stats')
     return summarizeStats(
@@ -334,15 +337,8 @@ async function runLocal(pos: string[], f: Flags): Promise<unknown> {
     return importEntityEnvelope(actor, JSON.parse(readFileSync(resolve(sub), 'utf8')))
   if (cmd === 'dataset' && sub === 'reset') {
     const res = resetPlatformDataset(actor, parseReset(f))
-    const dir = getSafeFilesDir()
-    for (const name of res.deletedFiles) {
-      try {
-        const full = assertPathInsideDir(dir, join(dir, name))
-        if (existsSync(full)) unlinkSync(full)
-      } catch {
-        // Ignore individual disk cleanup errors after committed DB reset.
-      }
-    }
+    clearAllInviteTokens()
+    clearFilesDirectory(ensureFilesDir())
     return { reset: true, deletedFiles: res.deletedFiles.length }
   }
   throw new Error(`Unbekannter Befehl: ${pos.join(' ')}`)

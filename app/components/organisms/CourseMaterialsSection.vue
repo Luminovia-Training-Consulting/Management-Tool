@@ -29,7 +29,6 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  preview: [file: PreviewableFile]
   navigateOverview: []
 }>()
 
@@ -42,6 +41,13 @@ const materialLabel = ref('')
 const materialFileObj = ref<File | null>(null)
 const materialInputRef = ref<HTMLInputElement | null>(null)
 const uploadingMaterial = ref(false)
+const previewOpen = ref(false)
+const previewFile = ref<PreviewableFile | null>(null)
+
+function openPreview(file: PreviewableFile) {
+  previewFile.value = file
+  previewOpen.value = true
+}
 
 async function loadCourseMaterials() {
   if ((!props.courseId && !props.templateId) || !props.active) {
@@ -89,12 +95,19 @@ async function uploadCourseMaterial() {
     if (props.courseId) fd.append('courseId', props.courseId)
     else if (props.templateId) fd.append('templateId', props.templateId)
     if (materialLabel.value.trim()) fd.append('label', materialLabel.value.trim())
-    await $fetch('/api/files/upload', { method: 'POST', body: fd })
+    const uploaded = await $fetch<CourseMaterialFile>('/api/files/upload', {
+      method: 'POST',
+      body: fd,
+    })
     materialLabel.value = ''
     materialFileObj.value = null
     if (materialInputRef.value) materialInputRef.value.value = ''
     toast.add({ color: 'success', title: t('materials.uploaded') })
-    await loadCourseMaterials()
+    if (uploaded?.id) {
+      courseMaterials.value = [uploaded, ...courseMaterials.value]
+    } else {
+      await loadCourseMaterials()
+    }
   } catch (err) {
     toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   } finally {
@@ -106,7 +119,7 @@ async function deleteCourseMaterial(fileId: string) {
   try {
     await $fetch(`/api/files/${fileId}`, { method: 'DELETE' })
     toast.add({ color: 'success', title: t('materials.deleted') })
-    await loadCourseMaterials()
+    courseMaterials.value = courseMaterials.value.filter((f) => f.id !== fileId)
   } catch (err) {
     toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   }
@@ -212,7 +225,7 @@ async function deleteCourseMaterial(fileId: string) {
             size="xs"
             icon="i-lucide-eye"
             :aria-label="t('materials.preview')"
-            @click="emit('preview', file)"
+            @click="openPreview(file)"
           />
           <UButton
             :to="`/api/files/${file.id}`"
@@ -235,5 +248,7 @@ async function deleteCourseMaterial(fileId: string) {
         </div>
       </div>
     </div>
+
+    <FilePreviewModal v-model:open="previewOpen" :file="previewFile" />
   </div>
 </template>

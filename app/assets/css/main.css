@@ -10,12 +10,9 @@
   --lum-canvas: #f3f5f9;
   --lum-surface: #ffffff;
   --lum-surface-glass: rgba(255, 255, 255, 0.92);
-  --lum-surface-glass-strong: #ffffff;
   --lum-surface-muted: #eef2f7;
   --lum-elevated: #ffffff;
   --lum-hairline: #d5ddea;
-  --lum-glass-border: #d5ddea;
-  --lum-glass-edge: rgba(20, 35, 59, 0.06);
   --lum-glass-highlight: rgba(255, 255, 255, 0.88);
   --lum-wash: 13.5%;
   --lum-wash-strong: 19%;
@@ -82,12 +79,9 @@ html:not(.dark) {
   --lum-canvas: #161b26;
   --lum-surface: #212838;
   --lum-surface-glass: rgba(33, 40, 56, 0.92);
-  --lum-surface-glass-strong: #262e40;
   --lum-surface-muted: #262e40;
   --lum-elevated: #2c3548;
   --lum-hairline: #3a4660;
-  --lum-glass-border: #3a4660;
-  --lum-glass-edge: rgba(0, 0, 0, 0.35);
   --lum-glass-highlight: rgba(255, 255, 255, 0.06);
   --lum-wash: 18%;
   --lum-wash-strong: 25%;
@@ -317,7 +311,6 @@ h3,
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  [data-radix-popper-content-wrapper] .lum-glass-popover,
   [data-reka-popper-content-wrapper] .lum-glass-popover {
     animation: lum-popover-pop 160ms var(--ease-spring) both;
   }
@@ -672,10 +665,10 @@ h3,
 }
 
 /* Scroll-state edge shadow hints (progressive enhancement) */
-.lum-scrollbar::before,
-.lum-scrollbar::after,
-.lum-scrollbar-dark::before,
-.lum-scrollbar-dark::after {
+.lum-scrollbar:not(.flex):not(.inline-flex)::before,
+.lum-scrollbar:not(.flex):not(.inline-flex)::after,
+.lum-scrollbar-dark:not(.flex):not(.inline-flex)::before,
+.lum-scrollbar-dark:not(.flex):not(.inline-flex)::after {
   content: '';
   display: block;
   position: sticky;
@@ -686,50 +679,50 @@ h3,
   transition: opacity 180ms ease;
 }
 
-.lum-scrollbar::before,
-.lum-scrollbar-dark::before {
+.lum-scrollbar:not(.flex):not(.inline-flex)::before,
+.lum-scrollbar-dark:not(.flex):not(.inline-flex)::before {
   inset-block-start: 0;
   margin-block-end: -0.75rem;
   background: radial-gradient(farthest-side at 50% 0, var(--scroll-shadow), transparent);
 }
 
-.lum-scrollbar::after,
-.lum-scrollbar-dark::after {
+.lum-scrollbar:not(.flex):not(.inline-flex)::after,
+.lum-scrollbar-dark:not(.flex):not(.inline-flex)::after {
   inset-block-end: 0;
   margin-block-start: -0.75rem;
   background: radial-gradient(farthest-side at 50% 100%, var(--scroll-shadow), transparent);
 }
 
 @container scroll-state(scrollable: block-start) {
-  .lum-scrollbar::before,
-  .lum-scrollbar-dark::before {
+  .lum-scrollbar:not(.flex):not(.inline-flex)::before,
+  .lum-scrollbar-dark:not(.flex):not(.inline-flex)::before {
     opacity: 1;
   }
 }
 
 @container scroll-state(scrollable: block-end) {
-  .lum-scrollbar::after,
-  .lum-scrollbar-dark::after {
+  .lum-scrollbar:not(.flex):not(.inline-flex)::after,
+  .lum-scrollbar-dark:not(.flex):not(.inline-flex)::after {
     opacity: 1;
   }
 }
 
 @supports not (container-type: scroll-state) {
-  .lum-scrollbar::before,
-  .lum-scrollbar::after,
-  .lum-scrollbar-dark::before,
-  .lum-scrollbar-dark::after {
+  .lum-scrollbar:not(.flex):not(.inline-flex)::before,
+  .lum-scrollbar:not(.flex):not(.inline-flex)::after,
+  .lum-scrollbar-dark:not(.flex):not(.inline-flex)::before,
+  .lum-scrollbar-dark:not(.flex):not(.inline-flex)::after {
     animation: lum-scroll-shadow linear both;
     animation-timeline: scroll();
   }
 
-  .lum-scrollbar::before,
-  .lum-scrollbar-dark::before {
+  .lum-scrollbar:not(.flex):not(.inline-flex)::before,
+  .lum-scrollbar-dark:not(.flex):not(.inline-flex)::before {
     animation-range: 0 2rem;
   }
 
-  .lum-scrollbar::after,
-  .lum-scrollbar-dark::after {
+  .lum-scrollbar:not(.flex):not(.inline-flex)::after,
+  .lum-scrollbar-dark:not(.flex):not(.inline-flex)::after {
     animation-direction: reverse;
     animation-range: calc(100% - 2rem) 100%;
   }
@@ -811,15 +804,6 @@ h3,
 
 .anim-page {
   animation: lum-page-in 180ms var(--ease-spring);
-}
-
-dialog:modal {
-  overscroll-behavior: contain;
-}
-
-dialog::backdrop {
-  overflow: hidden;
-  overscroll-behavior: contain;
 }
 
 @media (prefers-reduced-motion: reduce) {

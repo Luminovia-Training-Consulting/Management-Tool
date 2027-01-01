@@ -30,6 +30,10 @@ export default defineNuxtRouteMiddleware(async (to) => {
     return navigateTo('/')
   }
 
+  if (role === 'company' && (to.path === '/board' || to.path.startsWith('/board/'))) {
+    return navigateTo('/')
+  }
+
   if (
     role === 'lecturer' &&
     (to.path === '/directory' ||

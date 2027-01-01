@@ -100,6 +100,20 @@ export function consumeInviteToken(token: string): InviteTokenEntry | null {
   return entry
 }
 
+export function revokeInviteTokensForUsers(userIds: readonly string[]): number {
+  if (userIds.length === 0) return 0
+  const idSet = new Set(userIds)
+  const store = getStore()
+  let removed = 0
+  for (const [token, entry] of store.entries()) {
+    if (idSet.has(entry.userId)) {
+      store.delete(token)
+      removed += 1
+    }
+  }
+  return removed
+}
+
 export function clearAllInviteTokens(): void {
   getStore().clear()
 }

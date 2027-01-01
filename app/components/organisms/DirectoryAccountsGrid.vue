@@ -47,7 +47,7 @@ function roleColor(role: UserRole): 'primary' | 'info' | 'success' | 'warning' {
 
 function canModifyTarget(acc: AccountUserRow): boolean {
   if (isAdmin.value) return true
-  return acc.role !== 'admin'
+  return acc.role !== 'admin' && acc.role !== 'manager'
 }
 </script>
 

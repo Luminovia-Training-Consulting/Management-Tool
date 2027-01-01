@@ -84,6 +84,13 @@ export function body(
   }
 }
 
+export function refBody(name: string, optional = false): JsonObj {
+  return {
+    required: !optional,
+    content: JSON_CONTENT(ref(name)),
+  }
+}
+
 export function op(
   tag: string,
   summary: string,

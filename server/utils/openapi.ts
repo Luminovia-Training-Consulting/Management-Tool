@@ -327,17 +327,24 @@ export function buildOpenApiSpec(): JsonObj {
           ok: ok200('Course', ref('CourseDto')),
           errs: [401, 403, 404],
         }),
-        put: op('Courses', 'Update course (management or owning company)', {
+        put: op('Courses', 'Update course or bulk publish draft courses (id="bulk")', {
           params: [ID_PARAM],
-          req: body({}),
-          ok: ok200('Updated course', ref('CourseDto')),
+          req: body({ ids: { type: 'array', items: S, minItems: 1 } }, { optional: true }),
+          ok: ok200('Updated course or bulk publish summary', {
+            oneOf: [ref('CourseDto'), obj({ published: I, courses: arrOf('CourseDto') })],
+          }),
           errs: [400, 401, 403, 404, 409],
         }),
-        delete: op('Courses', 'Delete course (>= 7d notice for company)', {
-          params: [ID_PARAM],
-          ok: ok200('Deleted'),
-          errs: [401, 403, 404, 409],
-        }),
+        delete: op(
+          'Courses',
+          'Delete course or bulk delete courses (id="bulk", >= 7d notice for company)',
+          {
+            params: [ID_PARAM],
+            req: body({ ids: { type: 'array', items: S, minItems: 1 } }, { optional: true }),
+            ok: ok200('Deleted'),
+            errs: [400, 401, 403, 404, 409],
+          },
+        ),
       },
       '/api/courses/{id}/claim': {
         post: op('Courses', 'Claim published course (approved lecturer)', {
@@ -729,6 +736,7 @@ export function buildOpenApiSpec(): JsonObj {
           params: [
             q('entity', E(oa.EXPORT_ENTITIES), true, 'path'),
             q('format', E(['json', 'zip'])),
+            q('ids', S),
           ],
           ok: ok200('JSON envelope or ZIP archive'),
           errs: [400, 401, 403],
@@ -892,7 +900,7 @@ export function buildOpenApiSpec(): JsonObj {
           errs: [401],
         }),
         post: op('Courses', 'Submit a company change request for Management approval', {
-          req: ref('CreateChangeRequestInput'),
+          req: oa.refBody('CreateChangeRequestInput'),
           ok: ok201('Created change request', ref('ChangeRequestDto')),
           errs: [400, 401, 403, 404, 409],
         }),
@@ -900,7 +908,7 @@ export function buildOpenApiSpec(): JsonObj {
       '/api/change-requests/{id}/resolve': {
         post: op('Courses', 'Approve or reject a pending change request (management)', {
           params: [ID_PARAM],
-          req: ref('ResolveChangeRequestInput'),
+          req: oa.refBody('ResolveChangeRequestInput'),
           ok: ok200(
             'Resolved and removed from pending queue',
             obj({

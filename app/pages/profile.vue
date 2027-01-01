@@ -175,25 +175,17 @@ async function loadProfile() {
       uploadCategory.value = 'material'
     }
     myFiles.value = Array.isArray(res.files) ? res.files.filter((f) => f.category !== 'avatar') : []
+    courseTitleById.value = {}
     if (isLecturer.value || isDualLecturer.value || res.user.isLecturer) {
       const ratingsRes = await $fetch<ReceivedRating[]>('/api/ratings', {
         query: { lecturerId: res.user.id },
       }).catch(() => [])
       myRatings.value = Array.isArray(ratingsRes) ? ratingsRes : []
-      if (myRatings.value.some((r) => r.courseId && !r.courseTitle)) {
-        const coursesRes = await $fetch<Array<{ id: string; title: string }>>('/api/courses', {
-          query: !isManagement.value && isLecturer.value ? { scope: 'mine' } : undefined,
-        }).catch(() => [])
-        courseTitleById.value = Object.fromEntries(
-          (Array.isArray(coursesRes) ? coursesRes : []).map((c) => [c.id, c.title]),
-        )
-      } else {
-        courseTitleById.value = {}
-      }
     } else {
       myRatings.value = []
-      courseTitleById.value = {}
     }
+  } catch (err) {
+    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   } finally {
     loading.value = false
   }
@@ -205,11 +197,12 @@ const trimFields = <T extends Record<string, string>>(o: T): T =>
   Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v.trim()])) as T
 
 async function saveProfile() {
+  if (!profileData.value) return
   saving.value = true
   try {
     const { skillsCsv: _s, ...lecRest } = lecForm
     const { defaultHasCredentials, website, address, ...compStr } = compForm
-    const body = isLecturer.value
+    const body = hasLecturerRole.value
       ? { ...trimFields(lecRest), skills: parsedSkills.value }
       : isCompany.value
         ? {
@@ -239,10 +232,15 @@ async function onAvatarSelected(event: Event) {
     fd.append('file', file)
     fd.append('category', 'avatar')
     fd.append('label', tr('Profilbild', 'Profile picture'))
-    await $fetch('/api/files/upload', { method: 'POST', body: fd })
+    const uploaded = await $fetch<UserFile>('/api/files/upload', { method: 'POST', body: fd })
+    if (profileData.value && uploaded?.id) {
+      profileData.value = {
+        ...profileData.value,
+        user: { ...profileData.value.user, avatarFileId: uploaded.id },
+      }
+    }
     await refreshSession()
     toast.add({ color: 'success', title: tr('Profilbild aktualisiert.', 'Avatar updated.') })
-    await loadProfile()
   } catch (err) {
     toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   } finally {
@@ -257,9 +255,14 @@ async function removeAvatar() {
   uploadingAvatar.value = true
   try {
     await $fetch(`/api/files/${avatarId}`, { method: 'DELETE' })
+    if (profileData.value) {
+      profileData.value = {
+        ...profileData.value,
+        user: { ...profileData.value.user, avatarFileId: null },
+      }
+    }
     await refreshSession()
     toast.add({ color: 'success', title: tr('Profilbild entfernt.', 'Avatar removed.') })
-    await loadProfile()
   } catch (err) {
     toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   } finally {
@@ -284,12 +287,13 @@ async function uploadDocument() {
     fd.append('file', uploadFileObj.value)
     fd.append('category', isCompany.value ? 'material' : uploadCategory.value)
     fd.append('label', uploadLabel.value.trim())
-    await $fetch('/api/files/upload', { method: 'POST', body: fd })
+    const uploaded = await $fetch<UserFile>('/api/files/upload', { method: 'POST', body: fd })
     uploadLabel.value = ''
     uploadFileObj.value = null
     if (docFileInputRef.value) docFileInputRef.value.value = ''
+    if (uploaded?.id) myFiles.value = [uploaded, ...myFiles.value]
+    else await loadProfile()
     toast.add({ color: 'success', title: t('profile.fileUploaded') })
-    await loadProfile()
   } catch (err) {
     toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   } finally {
@@ -300,8 +304,8 @@ async function uploadDocument() {
 async function removeFile(id: string) {
   try {
     await $fetch(`/api/files/${id}`, { method: 'DELETE' })
+    myFiles.value = myFiles.value.filter((f) => f.id !== id)
     toast.add({ color: 'success', title: t('profile.fileDeleted') })
-    await loadProfile()
   } catch (err) {
     toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   }
@@ -323,9 +327,16 @@ async function copyIcsUrl() {
 async function rotateIcs() {
   rotatingIcs.value = true
   try {
-    await $fetch('/api/calendar/ics-token', { method: 'POST' })
+    const res = await $fetch<{ icsToken?: string }>('/api/calendar/ics-token', { method: 'POST' })
+    if (profileData.value && res?.icsToken) {
+      profileData.value = {
+        ...profileData.value,
+        user: { ...profileData.value.user, icsToken: res.icsToken },
+      }
+    } else {
+      await loadProfile()
+    }
     toast.add({ color: 'success', title: tr('ICS-Token erneuert.', 'ICS token rotated.') })
-    await loadProfile()
   } catch (err) {
     toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   } finally {
@@ -379,6 +390,7 @@ const fileActions = (file: UserFile) => [
         <UButton
           class="btn-brand-gradient"
           icon="i-lucide-check"
+          :disabled="loading || !profileData"
           :loading="saving"
           @click="saveProfile"
         >
@@ -495,7 +507,10 @@ const fileActions = (file: UserFile) => [
         </div>
 
         <!-- Management Profile Form -->
-        <div v-if="isManagement" class="tone-blue surface-bento space-y-4 rounded-3xl p-6">
+        <div
+          v-if="isManagement && !hasLecturerRole"
+          class="tone-blue surface-bento space-y-4 rounded-3xl p-6"
+        >
           <h2 class="font-display text-lg font-bold text-[var(--lum-fg)]">
             {{ tr('Management-Profil', 'Management Profile') }}
           </h2>
@@ -508,7 +523,7 @@ const fileActions = (file: UserFile) => [
         </div>
 
         <!-- Lecturer Profile Form -->
-        <div v-if="isLecturer" class="tone-mint surface-bento space-y-4 rounded-3xl p-6">
+        <div v-if="hasLecturerRole" class="tone-mint surface-bento space-y-4 rounded-3xl p-6">
           <h2 class="font-display text-lg font-bold text-[var(--lum-fg)]">
             {{ t('directory.tabLecturers') }}
           </h2>

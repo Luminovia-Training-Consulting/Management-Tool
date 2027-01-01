@@ -106,62 +106,28 @@ export function listCoursesForIcs(
   user: SessionActor,
   db: AppDatabase = getDb().db,
 ): IcsCourseDto[] {
-  let courseRows: (typeof courses.$inferSelect)[] = []
+  const whereClause = isManagementRole(user.role)
+    ? inArray(courses.status, ['published', 'assigned', 'completed'])
+    : user.role === 'lecturer'
+      ? and(eq(courses.lecturerId, user.id), inArray(courses.status, ['assigned', 'completed']))
+      : user.role === 'company' && user.companyId
+        ? and(
+            eq(courses.companyId, user.companyId),
+            inArray(courses.status, ['published', 'assigned', 'completed']),
+          )
+        : null
+  if (!whereClause) return []
 
-  if (isManagementRole(user.role)) {
-    courseRows = db
-      .select()
-      .from(courses)
-      .where(inArray(courses.status, ['published', 'assigned', 'completed']))
-      .orderBy(desc(courses.firstStartDate))
-      .all()
-  } else if (user.role === 'lecturer') {
-    courseRows = db
-      .select()
-      .from(courses)
-      .where(
-        and(eq(courses.lecturerId, user.id), inArray(courses.status, ['assigned', 'completed'])),
-      )
-      .orderBy(desc(courses.firstStartDate))
-      .all()
-  } else if (user.role === 'company' && user.companyId) {
-    courseRows = db
-      .select()
-      .from(courses)
-      .where(
-        and(
-          eq(courses.companyId, user.companyId),
-          inArray(courses.status, ['published', 'assigned', 'completed']),
-        ),
-      )
-      .orderBy(desc(courses.firstStartDate))
-      .all()
-  }
-
-  if (courseRows.length === 0) return []
-
-  const companyMap = new Map(
-    db
-      .select({ id: companies.id, name: companies.name })
-      .from(companies)
-      .all()
-      .map((c) => [c.id, c.name]),
-  )
-
-  const courseIds = courseRows.map((c) => c.id)
-  const sessions = db
-    .select()
-    .from(courseSessions)
-    .where(inArray(courseSessions.courseId, courseIds))
-    .orderBy(asc(courseSessions.sortOrder), asc(courseSessions.startDate))
-    .all()
-
-  const sessionsByCourse = new Map<string, CourseSessionRow[]>()
-  for (const s of sessions) {
-    const arr = sessionsByCourse.get(s.courseId) ?? []
-    arr.push(s)
-    sessionsByCourse.set(s.courseId, arr)
-  }
+  const courseRows = db.query.courses
+    .findMany({
+      where: whereClause,
+      orderBy: [desc(courses.firstStartDate)],
+      with: {
+        company: { columns: { name: true } },
+        sessions: { orderBy: [asc(courseSessions.sortOrder), asc(courseSessions.startDate)] },
+      },
+    })
+    .sync()
 
   return courseRows.map((c) => ({
     id: c.id,
@@ -169,10 +135,10 @@ export function listCoursesForIcs(
     title: c.title,
     description: c.description,
     status: c.status,
-    companyName: companyMap.get(c.companyId) ?? 'Luminovia',
+    companyName: c.company?.name ?? 'Luminovia',
     accessType: c.accessType,
     meetingLink: c.meetingLink,
-    sessions: sessionsByCourse.get(c.id) ?? [],
+    sessions: c.sessions,
   }))
 }
 

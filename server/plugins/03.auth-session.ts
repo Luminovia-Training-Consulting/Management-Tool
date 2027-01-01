@@ -20,11 +20,11 @@ export default defineNitroPlugin(() => {
       return
     }
 
-    session.user = buildSessionUserPayload(verified)
     if (event) {
+      await resealSessionIfNeeded(event, session as SessionStateLike, verified)
       ;(event.context as { _verifiedSessionUser?: VerifiedSessionUser })._verifiedSessionUser =
         verified
-      await resealSessionIfNeeded(event, session as SessionStateLike, verified)
     }
+    session.user = buildSessionUserPayload(verified)
   })
 })

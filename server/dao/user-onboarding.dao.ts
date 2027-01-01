@@ -72,6 +72,7 @@ export function enqueueInviteEmail(
         text,
         html,
         nowIso,
+        skipInApp: true,
       })
       insertAuditLogInTx(tx, {
         actor,

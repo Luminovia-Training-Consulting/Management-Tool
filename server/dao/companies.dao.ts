@@ -35,6 +35,9 @@ import {
   requireManagement,
 } from './audit.dao'
 import type { SessionActor } from './audit.dao'
+import { purgeAccessRemindersForCourses } from '../utils/audit-file'
+import { purgeChangeRequestsForScope } from './change-requests.dao'
+import { reopenAssignedCourseInTx } from './course-rules.dao'
 
 export interface CompanyDto {
   id: string
@@ -494,7 +497,7 @@ export function deleteCompanyCascading(
 ): { deletedCompanyId: string; storedFileNames: string[] } {
   requireAdmin(actor)
 
-  return db.transaction(
+  const result = db.transaction(
     (tx) => {
       const company = tx.select().from(companies).where(eq(companies.id, companyId)).get()
       if (!company) {
@@ -571,10 +574,13 @@ export function deleteCompanyCascading(
         { category: 'system', link: '/directory' },
       )
 
-      return { deletedCompanyId: companyId, storedFileNames }
+      return { deletedCompanyId: companyId, storedFileNames, companyCourseIds }
     },
     { behavior: 'immediate' },
   )
+  purgeChangeRequestsForScope({ companyId, courseIds: result.companyCourseIds }, db)
+  purgeAccessRemindersForCourses(result.companyCourseIds, db)
+  return { deletedCompanyId: result.deletedCompanyId, storedFileNames: result.storedFileNames }
 }
 
 export function blockLecturerForCompany(
@@ -682,13 +688,35 @@ export function blockLecturerForCompany(
         .onConflictDoNothing()
         .run()
 
+      const todayBerlin = formatBerlinDate()
+      const affectedCourses = tx
+        .select()
+        .from(courses)
+        .where(
+          and(
+            eq(courses.companyId, companyId),
+            eq(courses.lecturerId, input.lecturerId),
+            eq(courses.status, 'assigned'),
+          ),
+        )
+        .all()
+        .filter((c) => c.lastEndDate >= todayBerlin)
+      for (const c of affectedCourses) {
+        reopenAssignedCourseInTx(tx, c, company, nowIso, input.lecturerId)
+      }
+
       insertAuditLogInTx(tx, {
         actor,
         action: 'company.lecturer_blocked',
         entityType: 'company_lecturer_block',
         entityId: blockId,
         summary: `Blocked lecturer ${lecturer.name} for ${company.name}`,
-        details: { companyId, lecturerId: input.lecturerId, reason },
+        details: {
+          companyId,
+          lecturerId: input.lecturerId,
+          reason,
+          reopenedCourses: affectedCourses.length,
+        },
         nowIso,
       })
 

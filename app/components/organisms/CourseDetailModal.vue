@@ -14,7 +14,6 @@ import {
   resolvePlatformSharePercent as sharedResolvePlatformSharePercent,
 } from '#shared/utils/money'
 import type { CourseItem } from '~/components/organisms/CourseCardGrid.vue'
-import type { PreviewableFile } from '~/components/molecules/FilePreviewModal.vue'
 import { extractApiErrorCode, formatApiError } from '~/utils/error'
 
 const open = defineModel<boolean>('open', { default: false })
@@ -69,14 +68,7 @@ const ui = reactive({
   ratingStars: 5,
   ratingComment: '',
   savingRating: false,
-  previewOpen: false,
-  previewFile: null as PreviewableFile | null,
 })
-
-function openMaterialPreview(file: PreviewableFile) {
-  ui.previewFile = file
-  ui.previewOpen = true
-}
 
 watch(
   () => [open.value, props.course?.id],
@@ -98,63 +90,52 @@ watch(
 )
 
 const isOwnCompanyCourse = computed(
-  () =>
-    isCompany.value && Boolean(props.course && props.course.companyId === user.value?.companyId),
+  () => isCompany.value && Boolean(props.course?.companyId === user.value?.companyId),
+)
+const isTerminalStatus = computed(
+  () => props.course?.status === 'completed' || props.course?.status === 'cancelled',
 )
 const canManageCourse = computed(() => isManagement.value || isOwnCompanyCourse.value)
-const isUnder7DaysForCompany = computed(() => {
-  if (!isOwnCompanyCourse.value || !props.course || props.course.status === 'draft') return false
-  return (
-    daysBetweenBerlinDates(formatBerlinDate(), props.course.firstStartDate) <
-    COMPANY_DELETE_MIN_DAYS_BEFORE
-  )
-})
+const isUnder7DaysForCompany = computed(
+  () =>
+    isOwnCompanyCourse.value &&
+    Boolean(props.course && props.course.status !== 'draft' && !isTerminalStatus.value) &&
+    daysBetweenBerlinDates(formatBerlinDate(), props.course!.firstStartDate) <
+      COMPANY_DELETE_MIN_DAYS_BEFORE,
+)
 const canDeleteCourse = computed(() => {
   if (!props.course) return false
   if (isAdmin.value) return true
   if (isManager.value) return props.course.status === 'draft'
-  return isOwnCompanyCourse.value && !isUnder7DaysForCompany.value
+  return isOwnCompanyCourse.value && !isTerminalStatus.value && !isUnder7DaysForCompany.value
 })
-
 const canActAsLecturer = computed(() => isLecturer.value || isDualLecturer.value)
 const isOpenJobForLecturer = computed(
-  () =>
-    canActAsLecturer.value &&
-    Boolean(props.course && props.course.status === 'published' && !props.course.lecturerId),
+  () => canActAsLecturer.value && props.course?.status === 'published' && !props.course.lecturerId,
 )
 const isOwnAssignedCourseForLecturer = computed(
   () =>
     canActAsLecturer.value &&
-    Boolean(
-      props.course &&
-      props.course.lecturerId === user.value?.id &&
-      props.course.status === 'assigned',
-    ),
+    props.course?.lecturerId === user.value?.id &&
+    props.course?.status === 'assigned',
 )
-const canMarkCompleted = computed(() =>
-  Boolean(
-    props.course &&
-    props.course.status === 'assigned' &&
-    (isOwnAssignedCourseForLecturer.value || canManageCourse.value),
-  ),
-)
-const canCreateCourseInvoice = computed(
+const isOwnLecturerCourseWithMaterials = computed(
   () =>
     canActAsLecturer.value &&
-    Boolean(
-      props.course &&
-      props.course.lecturerId === user.value?.id &&
-      (props.course.status === 'assigned' || props.course.status === 'completed'),
-    ),
+    props.course?.lecturerId === user.value?.id &&
+    (props.course?.status === 'assigned' || props.course?.status === 'completed'),
 )
+const canMarkCompleted = computed(
+  () =>
+    props.course?.status === 'assigned' &&
+    (isOwnAssignedCourseForLecturer.value || canManageCourse.value),
+)
+const canCreateCourseInvoice = computed(() => isOwnLecturerCourseWithMaterials.value)
 const canRateCourseLecturer = computed(
   () =>
     canManageCourse.value &&
-    Boolean(
-      props.course &&
-      props.course.lecturerId &&
-      (props.course.status === 'assigned' || props.course.status === 'completed'),
-    ),
+    Boolean(props.course?.lecturerId) &&
+    (props.course?.status === 'assigned' || props.course?.status === 'completed'),
 )
 
 const daysUntilStart = computed(() =>
@@ -654,7 +635,10 @@ async function handleSubmitCourseRating() {
                   </span>
                 </div>
                 <UButton
-                  v-if="isManagement || (isOwnCompanyCourse && !isUnder7DaysForCompany)"
+                  v-if="
+                    !isTerminalStatus &&
+                    (isManagement || (isOwnCompanyCourse && !isUnder7DaysForCompany))
+                  "
                   size="xs"
                   variant="soft"
                   :color="course.credentialsProvided ? 'neutral' : 'success'"
@@ -678,8 +662,7 @@ async function handleSubmitCourseRating() {
         <CourseMaterialsSection
           :course-id="course.id"
           :active="open"
-          :can-upload="isManagement || isOwnCompanyCourse || isOwnAssignedCourseForLecturer"
-          @preview="openMaterialPreview"
+          :can-upload="isManagement || isOwnCompanyCourse || isOwnLecturerCourseWithMaterials"
           @navigate-overview="open = false"
         />
 
@@ -768,7 +751,9 @@ async function handleSubmitCourseRating() {
 
         <!-- Management / Company Reject Lecturer Panel -->
         <div
-          v-if="canManageCourse && course.lecturerId && ui.rejectOpen"
+          v-if="
+            canManageCourse && course.status === 'assigned' && course.lecturerId && ui.rejectOpen
+          "
           class="space-y-3 rounded-2xl border border-rose-500/30 bg-rose-500/6 p-4"
         >
           <h4 class="font-display text-sm font-bold text-[var(--lum-danger)]">
@@ -868,7 +853,7 @@ async function handleSubmitCourseRating() {
           </UButton>
           <template v-if="canManageCourse">
             <UButton
-              v-if="!isUnder7DaysForCompany"
+              v-if="!isUnder7DaysForCompany && !(isOwnCompanyCourse && isTerminalStatus)"
               color="primary"
               variant="soft"
               size="sm"
@@ -903,7 +888,7 @@ async function handleSubmitCourseRating() {
               {{ tr('Änderungsantrag stellen', 'Request change') }}
             </UButton>
             <UButton
-              v-else-if="course.lecturerId"
+              v-else-if="course.status === 'assigned' && course.lecturerId"
               color="warning"
               variant="soft"
               size="sm"
@@ -940,5 +925,4 @@ async function handleSubmitCourseRating() {
     :loading="ui.deleting"
     @confirm="handleDelete"
   />
-  <FilePreviewModal v-model:open="ui.previewOpen" :file="ui.previewFile" />
 </template>

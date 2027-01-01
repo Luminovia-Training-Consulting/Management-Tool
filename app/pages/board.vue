@@ -95,6 +95,18 @@ const labelSelectItems = computed(() => [
   ...labelFilters.value.map((name) => ({ label: name, value: name })),
 ])
 
+watch(companyFilters, (list) => {
+  if (selectedCompanyId.value !== 'all' && !list.some((c) => c.id === selectedCompanyId.value)) {
+    selectedCompanyId.value = 'all'
+  }
+})
+
+watch(labelFilters, (list) => {
+  if (selectedLabel.value !== 'all' && !list.some((l) => l === selectedLabel.value)) {
+    selectedLabel.value = 'all'
+  }
+})
+
 const activeChips = computed<FilterChipItem[]>(() => {
   const list: FilterChipItem[] = []
   if (selectedCompanyId.value !== 'all') {
@@ -185,6 +197,20 @@ const filteredCourses = computed(() => {
 function openCourse(course: CourseItem) {
   selectedCourse.value = course
   detailOpen.value = true
+}
+
+function handleCourseUpdated(updated: CourseItem) {
+  selectedCourse.value = updated
+  if (updated.status !== 'published' || updated.lecturerId) {
+    courses.value = courses.value.filter((c) => c.id !== updated.id)
+  } else {
+    const idx = courses.value.findIndex((c) => c.id === updated.id)
+    if (idx >= 0) courses.value[idx] = updated
+  }
+}
+
+function handleCourseDeleted(id: string) {
+  courses.value = courses.value.filter((c) => c.id !== id)
 }
 
 function handleEdit() {
@@ -344,8 +370,8 @@ function handleEdit() {
         v-model:open="detailOpen"
         :course="selectedCourse"
         :label-tones="labelToneMap"
-        @updated="loadBoard"
-        @deleted="loadBoard"
+        @updated="handleCourseUpdated"
+        @deleted="handleCourseDeleted"
         @edit="handleEdit"
       />
     </template>

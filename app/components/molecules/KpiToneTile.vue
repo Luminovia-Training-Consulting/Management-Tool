@@ -23,7 +23,7 @@ const safeTone = computed<LuminoviaTone>(() => normalizeTone(props.tone, 'blue')
 <template>
   <div
     :class="`tone-${safeTone}`"
-    class="surface-tile surface-tile-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden p-5 sm:p-6"
+    class="surface-tile relative flex h-full flex-col justify-between gap-4 overflow-hidden p-5 sm:p-6"
   >
     <div class="relative flex items-start justify-between gap-3">
       <p class="text-sm font-semibold text-[var(--lum-muted)]">{{ label }}</p>

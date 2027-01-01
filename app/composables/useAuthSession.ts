@@ -1,4 +1,5 @@
 import type { UserRole } from '#shared/schemas/common'
+import { clearGlobalSearchCache } from '~/composables/useGlobalSearch'
 
 interface SessionUserExtended {
   role?: UserRole
@@ -7,7 +8,7 @@ interface SessionUserExtended {
 }
 
 export function useAuthSession() {
-  const { user, loggedIn, fetch, clear } = useUserSession()
+  const { user, loggedIn, session, fetch, clear } = useUserSession()
   const { locale, t } = useLocale()
 
   const extUser = computed(() => user.value as (typeof user.value & SessionUserExtended) | null)
@@ -20,7 +21,7 @@ export function useAuthSession() {
   )
   const isLecturer = computed(() => effectiveRole.value === 'lecturer')
   const isCompany = computed(() => effectiveRole.value === 'company')
-  const isDualLecturer = computed(() => Boolean(extUser.value?.isLecturer))
+  const isDualLecturer = computed(() => isManagement.value && Boolean(extUser.value?.isLecturer))
   const canBookCourses = computed(() => Boolean(extUser.value?.canBookCourses))
 
   const roleLabel = computed(() => {
@@ -31,13 +32,16 @@ export function useAuthSession() {
     return t(`roles.${role}`)
   })
 
+  function setSessionUser(nextUser: Record<string, unknown> | null) {
+    session.value = nextUser ? { ...session.value, user: nextUser as never } : {}
+  }
+
   async function logout() {
-    try {
-      await $fetch('/api/auth/logout', { method: 'POST' })
-    } finally {
-      await clear()
-      await navigateTo('/login')
-    }
+    await $fetch('/api/auth/logout', { method: 'POST' }).catch(() => undefined)
+    clearGlobalSearchCache()
+    setSessionUser(null)
+    await clear().catch(() => undefined)
+    await navigateTo('/login')
   }
 
   return {
@@ -51,6 +55,7 @@ export function useAuthSession() {
     isDualLecturer,
     canBookCourses,
     roleLabel,
+    setSessionUser,
     refreshSession: fetch,
     logout,
   }

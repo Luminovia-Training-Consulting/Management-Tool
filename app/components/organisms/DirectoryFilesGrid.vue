@@ -14,6 +14,7 @@ export interface DirectoryFileRow {
   originalName: string
   mimeType: string
   sizeBytes: number
+  canDelete?: boolean
   createdAt: string
 }
 
@@ -164,6 +165,7 @@ function fileCategoryLabel(category: FileCategory): string {
           @click="emit('preview', file)"
         />
         <UButton
+          v-if="file.canDelete !== false"
           color="neutral"
           variant="soft"
           size="sm"
@@ -183,6 +185,7 @@ function fileCategoryLabel(category: FileCategory): string {
           :aria-label="t('common.download')"
         />
         <UButton
+          v-if="file.canDelete !== false"
           color="error"
           variant="soft"
           size="sm"

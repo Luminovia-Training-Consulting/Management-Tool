@@ -8,11 +8,31 @@ export default defineEventHandler(async (event) => {
     const entity = parseWithSchema(exportEntitySchema, getRouterParam(event, 'entity'))
     const query = getQuery(event)
     const format = typeof query.format === 'string' ? query.format.trim().toLowerCase() : ''
+    const rawIds = query.ids
+    const parsedIds =
+      typeof rawIds === 'string'
+        ? rawIds
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : Array.isArray(rawIds)
+          ? rawIds.flatMap((v) =>
+              typeof v === 'string'
+                ? v
+                    .split(',')
+                    .map((s) => s.trim())
+                    .filter(Boolean)
+                : [],
+            )
+          : undefined
+    const ids = parsedIds && parsedIds.length > 0 ? [...new Set(parsedIds)] : undefined
+
+    setResponseHeader(event, 'Cache-Control', 'private, no-store')
+    setResponseHeader(event, 'X-Content-Type-Options', 'nosniff')
 
     if (entity === 'courses' && format === 'zip') {
-      const zipBytes = exportCoursesAsZip(actor)
+      const zipBytes = exportCoursesAsZip(actor, undefined, ids)
       setResponseHeader(event, 'Content-Type', 'application/zip')
-      setResponseHeader(event, 'X-Content-Type-Options', 'nosniff')
       setResponseHeader(
         event,
         'Content-Disposition',
@@ -21,9 +41,8 @@ export default defineEventHandler(async (event) => {
       return zipBytes
     }
 
-    const payload = exportEntityData(actor, entity)
+    const payload = exportEntityData(actor, entity, undefined, ids)
     setResponseHeader(event, 'Content-Type', 'application/json; charset=utf-8')
-    setResponseHeader(event, 'X-Content-Type-Options', 'nosniff')
     setResponseHeader(
       event,
       'Content-Disposition',

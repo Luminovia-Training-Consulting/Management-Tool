@@ -21,7 +21,6 @@ interface NotificationResponse {
 }
 
 const { locale, t } = useLocale()
-const route = useRoute()
 const toast = useToast()
 
 const open = ref(false)
@@ -33,7 +32,8 @@ const unreadCount = ref(0)
 
 let pollTimer: ReturnType<typeof setInterval> | null = null
 let lastFetchedAt = 0
-const SILENT_FETCH_COOLDOWN_MS = 5_000
+let inFlight: Promise<void> | null = null
+const SILENT_FETCH_COOLDOWN_MS = 10_000
 
 const hasReadItems = computed(() => items.value.some((n) => n.isRead))
 const filteredItems = computed(() =>
@@ -92,22 +92,28 @@ function formatTimestamp(iso: string): string {
 
 async function loadNotifications(silent = true) {
   if (silent && Date.now() - lastFetchedAt < SILENT_FETCH_COOLDOWN_MS) return
-  if (!silent) loading.value = true
-  try {
-    const res = await $fetch<NotificationResponse>('/api/notifications', {
-      query: { limit: 50 },
-    })
-    items.value = Array.isArray(res?.items) ? res.items : []
-    unreadCount.value = Number(res?.unreadCount ?? 0)
-    lastFetchedAt = Date.now()
-  } catch {
-    if (!silent) items.value = []
-  } finally {
-    if (!silent) loading.value = false
-  }
+  if (inFlight) return inFlight
+  if (!silent && items.value.length === 0) loading.value = true
+  inFlight = (async () => {
+    try {
+      const res = await $fetch<NotificationResponse>('/api/notifications', {
+        query: { limit: 50 },
+      })
+      items.value = Array.isArray(res?.items) ? res.items : []
+      unreadCount.value = Number(res?.unreadCount ?? 0)
+      lastFetchedAt = Date.now()
+    } catch {
+      if (!silent && items.value.length === 0) items.value = []
+    } finally {
+      if (loading.value) loading.value = false
+      inFlight = null
+    }
+  })()
+  return inFlight
 }
 
 async function toggleRead(item: NotificationItem) {
+  if (busy.value) return
   const nextRead = !item.isRead
   busy.value = true
   try {
@@ -136,7 +142,7 @@ async function openNotification(item: NotificationItem) {
 }
 
 async function markAllRead() {
-  if (unreadCount.value === 0) return
+  if (busy.value || unreadCount.value === 0) return
   busy.value = true
   try {
     await $fetch('/api/notifications/read-all', { method: 'POST' })
@@ -155,6 +161,7 @@ async function markAllRead() {
 }
 
 async function removeOne(item: NotificationItem) {
+  if (busy.value) return
   busy.value = true
   try {
     await $fetch(`/api/notifications/${item.id}`, { method: 'DELETE' })
@@ -168,6 +175,7 @@ async function removeOne(item: NotificationItem) {
 }
 
 async function clearRead() {
+  if (busy.value) return
   busy.value = true
   try {
     await $fetch('/api/notifications/clear-read', { method: 'DELETE' })
@@ -187,20 +195,13 @@ watch(open, (isOpen) => {
   if (isOpen) void loadNotifications(false)
 })
 
-watch(
-  () => route.path,
-  () => {
-    void loadNotifications(true)
-  },
-)
-
 onMounted(() => {
   void loadNotifications(true)
   pollTimer = setInterval(() => {
     if (document.visibilityState === 'visible') {
       void loadNotifications(true)
     }
-  }, 30_000)
+  }, 60_000)
   window.addEventListener('focus', handleWindowFocus)
 })
 

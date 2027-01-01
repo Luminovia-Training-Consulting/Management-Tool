@@ -7,7 +7,7 @@ definePageMeta({
 
 const route = useRoute()
 const { locale, t } = useLocale()
-const { refreshSession } = useAuthSession()
+const { setSessionUser, refreshSession } = useAuthSession()
 
 const email = ref('')
 const password = ref('')
@@ -21,7 +21,7 @@ async function submitLogin() {
   loading.value = true
   errorMsg.value = null
   try {
-    await $fetch('/api/auth/login', {
+    const res = await $fetch<{ user?: Record<string, unknown> }>('/api/auth/login', {
       method: 'POST',
       body: {
         email: email.value.trim(),
@@ -29,7 +29,11 @@ async function submitLogin() {
         rememberMe: rememberMe.value,
       },
     })
-    await refreshSession()
+    if (res?.user) {
+      setSessionUser(res.user)
+    } else {
+      await refreshSession()
+    }
     const rawRedirect = typeof route.query.redirect === 'string' ? route.query.redirect : ''
     const target =
       rawRedirect.startsWith('/') &&

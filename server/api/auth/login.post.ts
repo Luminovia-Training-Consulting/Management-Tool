@@ -38,17 +38,16 @@ export default defineEventHandler(async (event) => {
 
     const user = buildSessionUserPayload(record)
     const nowIso = new Date().toISOString()
-    const rememberMe = (input as { rememberMe?: boolean }).rememberMe !== false
+    const rememberMe = input.rememberMe !== false
 
-    // refreshedAt/rememberMe extend UserSession beyond the base #auth-utils declaration.
-    await setUserSession(
+    await replaceUserSession(
       event,
       {
         user,
         loggedInAt: nowIso,
         refreshedAt: nowIso,
         rememberMe,
-      } as Parameters<typeof setUserSession>[1],
+      } as Parameters<typeof replaceUserSession>[1],
       sessionConfigFor(rememberMe),
     )
 

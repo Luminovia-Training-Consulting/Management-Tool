@@ -15,9 +15,13 @@ interface ApiErrorShape {
     message?: string
     code?: string
     issues?: ApiErrorIssue[]
+    fieldErrors?: Record<string, string[] | undefined>
+    formErrors?: string[]
     data?: {
       code?: string
       issues?: ApiErrorIssue[]
+      fieldErrors?: Record<string, string[] | undefined>
+      formErrors?: string[]
     }
   }
 }
@@ -28,12 +32,40 @@ const CODE_MESSAGES: Record<string, { de: string; en: string }> = {
     en: 'Calendar overlap: You are already assigned to another course during this period.',
   },
   DELETE_DEADLINE_PASSED: {
-    de: 'Löschfrist überschritten: Ein veröffentlichter oder vergebener Kurs kann nur bis 14 Tage vor Start gelöscht werden.',
-    en: 'Delete deadline passed: Published or assigned courses can only be deleted at least 14 days before start.',
+    de: 'Löschfrist überschritten: Ein veröffentlichter oder vergebener Kurs kann nur bis 7 Tage vor Start gelöscht werden.',
+    en: 'Delete deadline passed: Published or assigned courses can only be deleted at least 7 days before start.',
   },
   CANCEL_DEADLINE_PASSED: {
-    de: 'Absagefrist überschritten: Eine Absage ist nur bis 7 Tage vor Kursstart möglich.',
-    en: 'Cancellation deadline passed: Courses can only be cancelled at least 7 days before start.',
+    de: 'Absagefrist überschritten: Eine Absage ist nur bis 14 Tage vor Kursstart möglich.',
+    en: 'Cancellation deadline passed: Courses can only be cancelled at least 14 days before start.',
+  },
+  UPDATE_DEADLINE_PASSED: {
+    de: 'Änderungsfrist überschritten: Änderungen innerhalb von 7 Tagen vor Kursstart erfordern einen Änderungsantrag.',
+    en: 'Update deadline passed: Changes within 7 days before start require a change request.',
+  },
+  LECTURER_REMOVE_DEADLINE_PASSED: {
+    de: 'Weniger als 7 Tage vor Kursstart kann der Dozent nur über einen Änderungsantrag entfernt werden.',
+    en: 'Within 7 days before start, removing a lecturer requires a change request.',
+  },
+  BLOCK_DEADLINE_PASSED: {
+    de: 'Dieser Dozent unterrichtet einen Kurs mit Start in weniger als 7 Tagen. Bitte stelle einen Änderungsantrag.',
+    en: 'This lecturer is assigned to a course starting within 7 days. Please submit a change request.',
+  },
+  CHANGE_REQUEST_EXISTS: {
+    de: 'Ein identischer Änderungsantrag liegt bereits beim Management zur Prüfung vor.',
+    en: 'An identical change request is already pending management review.',
+  },
+  COURSE_ALREADY_INVOICED: {
+    de: 'Für diesen Kurs existiert bereits eine aktive Rechnung.',
+    en: 'An active invoice already exists for this course.',
+  },
+  LECTURER_COURSE_MISMATCH: {
+    de: 'Der ausgewählte Kurs ist nicht diesem Dozenten zugewiesen.',
+    en: 'The selected course is not assigned to this lecturer.',
+  },
+  INVALID_FILE_CATEGORY: {
+    de: 'Die angehängte Datei hat nicht die passende Kategorie (Rechnung).',
+    en: 'The attached file does not have the required category (invoice).',
   },
   EMAIL_EXISTS: {
     de: 'Diese E-Mail-Adresse ist bereits vergeben.',
@@ -176,15 +208,44 @@ function formatIssueList(issues: ApiErrorIssue[], locale: ErrorLocale): string |
   return parts.length > 0 ? parts.join(' · ') : null
 }
 
+function formatFieldErrors(
+  fieldErrors: Record<string, string[] | undefined> | undefined,
+  formErrors: string[] | undefined,
+  locale: ErrorLocale,
+): string | null {
+  const parts: string[] = []
+  if (Array.isArray(formErrors)) {
+    for (const msg of formErrors.slice(0, 2)) {
+      if (msg?.trim()) parts.push(msg.trim())
+    }
+  }
+  if (fieldErrors && typeof fieldErrors === 'object') {
+    for (const [key, errs] of Object.entries(fieldErrors)) {
+      if (parts.length >= 3) break
+      const msg = Array.isArray(errs) ? errs.find((m) => m?.trim())?.trim() : undefined
+      if (!msg) continue
+      const label = FIELD_LABELS[key]?.[locale] ?? key
+      parts.push(`${label}: ${msg}`)
+    }
+  }
+  return parts.length > 0 ? parts.slice(0, 3).join(' · ') : null
+}
+
 export function formatApiError(err: unknown, locale: ErrorLocale = 'de'): string {
   const e = err as ApiErrorShape | null | undefined
   const code = extractApiErrorCode(err)
   const serverMsg = (e?.data?.message ?? e?.data?.statusMessage ?? '').trim()
   const issues = e?.data?.issues ?? e?.data?.data?.issues
+  const fieldErrors = e?.data?.fieldErrors ?? e?.data?.data?.fieldErrors
+  const formErrors = e?.data?.formErrors ?? e?.data?.data?.formErrors
 
-  if (code === 'VALIDATION_ERROR' && Array.isArray(issues) && issues.length > 0) {
-    const formatted = formatIssueList(issues, locale)
-    if (formatted) return formatted
+  if (code === 'VALIDATION_ERROR') {
+    if (Array.isArray(issues) && issues.length > 0) {
+      const formatted = formatIssueList(issues, locale)
+      if (formatted) return formatted
+    }
+    const formattedFields = formatFieldErrors(fieldErrors, formErrors, locale)
+    if (formattedFields) return formattedFields
   }
 
   // Keep detailed SMTP diagnosis from server when present.
@@ -204,6 +265,9 @@ export function formatApiError(err: unknown, locale: ErrorLocale = 'de'): string
     const formatted = formatIssueList(issues, locale)
     if (formatted) return formatted
   }
+
+  const formattedFields = formatFieldErrors(fieldErrors, formErrors, locale)
+  if (formattedFields) return formattedFields
 
   if (serverMsg && !/^fetch failed$/i.test(serverMsg)) {
     return serverMsg

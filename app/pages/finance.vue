@@ -105,7 +105,7 @@ const eligibleCourses = computed(() =>
   selectableCourses.value.filter((c) => {
     if (c.status !== 'assigned' && c.status !== 'completed') return false
     if (isPersonalLecturerView.value && user.value?.id) {
-      return !c.lecturerId || c.lecturerId === user.value.id
+      return c.lecturerId === user.value.id
     }
     return true
   }),
@@ -153,19 +153,33 @@ watch(invoiceCourseId, (courseId) => {
   }
 })
 
+function buildSummaryQuery() {
+  const query: Record<string, string | number> = {}
+  if (selectedYear.value !== 'all') query.year = Number(selectedYear.value)
+  if (isManagement.value && isDualLecturer.value && financeScope.value === 'personal') {
+    query.scope = 'personal'
+  }
+  return Object.keys(query).length > 0 ? query : undefined
+}
+
+async function loadSummary() {
+  loading.value = true
+  try {
+    summary.value = await $fetch<FinanceChartSummary>('/api/finance/summary', {
+      query: buildSummaryQuery(),
+    })
+  } catch {
+    summary.value = null
+  } finally {
+    loading.value = false
+  }
+}
+
 async function loadFinance() {
   loading.value = true
   try {
-    const query: Record<string, string | number> = {}
-    if (selectedYear.value !== 'all') query.year = Number(selectedYear.value)
-    if (isManagement.value && isDualLecturer.value && financeScope.value === 'personal') {
-      query.scope = 'personal'
-    }
-
     const reqs: Promise<unknown>[] = [
-      $fetch<FinanceChartSummary>('/api/finance/summary', {
-        query: Object.keys(query).length > 0 ? query : undefined,
-      }),
+      $fetch<FinanceChartSummary>('/api/finance/summary', { query: buildSummaryQuery() }),
     ]
     if (isManagement.value || isLecturer.value) {
       reqs.push($fetch<InvoiceItem[]>('/api/invoices').catch(() => []))
@@ -215,7 +229,7 @@ onMounted(async () => {
   }
 })
 
-watch([selectedYear, financeScope], loadFinance)
+watch([selectedYear, financeScope], loadSummary)
 
 const kpis = computed(() => {
   const s = summary.value
@@ -360,24 +374,26 @@ async function submitInvoice() {
   uploading.value = true
   try {
     let fileId: string | null = null
+    const effectiveLecturerId = isPersonalLecturerView.value
+      ? user.value?.id
+      : invoiceLecturerId.value !== SENTINEL_NONE
+        ? invoiceLecturerId.value
+        : undefined
     if (invoiceFile.value) {
       const fd = new FormData()
       fd.append('file', invoiceFile.value)
       fd.append('category', 'invoice')
       fd.append('label', invoiceNumber.value.trim())
       if (invoiceCourseId.value !== SENTINEL_NONE) fd.append('courseId', invoiceCourseId.value)
+      if (isPlatformManagementView.value && effectiveLecturerId) {
+        fd.append('ownerUserId', effectiveLecturerId)
+      }
       const uploaded = await $fetch<{ id: string }>('/api/files/upload', {
         method: 'POST',
         body: fd,
       })
       fileId = uploaded.id
     }
-
-    const effectiveLecturerId = isPersonalLecturerView.value
-      ? user.value?.id
-      : invoiceLecturerId.value !== SENTINEL_NONE
-        ? invoiceLecturerId.value
-        : undefined
 
     await $fetch('/api/invoices', {
       method: 'POST',

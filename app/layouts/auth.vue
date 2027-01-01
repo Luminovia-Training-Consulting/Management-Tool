@@ -52,7 +52,7 @@ const colorModeAriaLabel = computed(() =>
     </main>
 
     <footer
-      class="relative z-10 px-4 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] text-center text-xs text-[var(--lum-muted)]/75"
+      class="relative z-10 px-4 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] text-center text-xs text-[var(--lum-muted)]"
     >
       {{ t('brand.version') }}
       <code class="font-mono-num tracking-wider text-[var(--lum-muted)]">{{ commitHash }}</code>

@@ -92,9 +92,11 @@ Die Fristen sind zentral in [`shared/utils/dates.ts`](../shared/utils/dates.ts) 
 
 1. **Persönliche Kalendereinträge (`calendar_events`):** Alle angemeldeten Benutzer können eigene Termine, Blocker oder Vorbereitungszeiten (`title`, `description`, `startDate`, `endDate`, `startTime`, `endTime`, `tone`) über `/api/calendar/events*` direkt im Monats-/Wochenkalender und Tagesinspektor pflegen.
 2. **Token-geschützter ICS-Feed (`/api/calendar/ics`):** Exportiert sowohl die rollensichtbaren Kurstermine als auch die eigenen persönlichen Kalendereinträge in `Europe/Berlin`; der Feed-Token lässt sich jederzeit über `POST /api/calendar/ics-token` rotieren.
-3. **Automatische 7-Tage-Vorab-Erinnerung & Kursstart-Mail (`jobs:flush` / 30s-Scheduler):**
+3. **Automatische 7-Tage-Vorab-Erinnerung, T-3-Zugangsdaten-Erinnerung & Kursstart-Mail (`jobs:flush` / 30s-Scheduler):**
    - **7-Tage-Vorab-Erinnerung (`1–7 Tage` vor Start, `reminderSentAt == null`):** Reiht eine Erinnerungs-E-Mail ausschließlich an den zugewiesenen Dozenten in `jobs` ein und setzt `courses.reminderSentAt`.
+   - **T-3-Zugangsdaten-Erinnerung (RAM + `/data/logs/access-reminders.json`, 0 SQLite-Spalten):** Wenn ein Kurs im Status `assigned` in `<= 3` Tagen startet und noch `credentialsProvided = false` (bei `company_credentials`) oder kein `meetingLink` (bei `meeting_link`) vorliegt, sendet der Scheduler genau eine Erinnerung an das Unternehmen und das Management. Der Status wird ausschließlich im Arbeitsspeicher und in `/data/logs/access-reminders.json` gespeichert und nach Abschluss/Erledigung automatisch bereinigt (bei Terminverschiebung wird erneut erinnert).
    - **Kursstart-E-Mail (`0 Tage`, am `firstStartDate`):** Idempotente Start-Benachrichtigung an den Dozenten (`course.start_notification_enqueued`).
+   - **Mehrfachauswahl auf `/courses`:** Über Checkboxen lassen sich mehrere Kurse gemeinsam als JSON/ZIP exportieren (`GET /api/export/courses?ids=...`), als Entwürfe veröffentlichen (`PUT /api/courses/bulk`) oder löschen (`DELETE /api/courses/bulk`, inkl. 7-Tage-Firmenprüfung).
 
 ---
 

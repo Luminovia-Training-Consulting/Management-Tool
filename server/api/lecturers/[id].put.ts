@@ -22,7 +22,7 @@ export default defineEventHandler(async (event) => {
       const freshUser = getUserProfile(actor).user
       const rememberMe = currentSession.rememberMe !== false
       const nowIso = new Date().toISOString()
-      await setUserSession(
+      await replaceUserSession(
         event,
         {
           user: buildSessionUserPayload(freshUser),

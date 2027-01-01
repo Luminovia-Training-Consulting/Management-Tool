@@ -6,7 +6,7 @@ import {
 import { updateCompany } from '../../dao/companies.dao'
 import { listFiles } from '../../dao/files.dao'
 import { updateLecturerProfile } from '../../dao/lecturers.dao'
-import { getUserProfile, updateOwnBasicProfile, verifySessionUser } from '../../dao/users.dao'
+import { getUserProfile, updateOwnBasicProfile } from '../../dao/users.dao'
 import {
   buildSessionUserPayload,
   handleApiError,
@@ -58,17 +58,15 @@ export default defineEventHandler(async (event) => {
       }
     }
 
+    const profile = getUserProfile(actor)
     const currentSession = await getUserSession(event)
-    const verified = currentSession.user
-      ? verifySessionUser(actor.id, currentSession.user.sessionVersion)
-      : null
-    if (verified) {
+    if (currentSession.user) {
       const rememberMe = currentSession.rememberMe !== false
       const nowIso = new Date().toISOString()
-      await setUserSession(
+      await replaceUserSession(
         event,
         {
-          user: buildSessionUserPayload(verified),
+          user: buildSessionUserPayload(profile.user),
           loggedInAt: currentSession.loggedInAt ?? nowIso,
           refreshedAt: nowIso,
           rememberMe,
@@ -77,7 +75,6 @@ export default defineEventHandler(async (event) => {
       )
     }
 
-    const profile = getUserProfile(actor)
     const files = listFiles(actor, { ownerUserId: actor.id }).filter((f) => f.category !== 'avatar')
     return { ...profile, files }
   } catch (error) {

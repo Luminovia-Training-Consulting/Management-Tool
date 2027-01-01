@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { createReadStream, existsSync, statSync } from 'node:fs'
+import { sendStream } from 'h3'
 import { getFileRecordById } from '../../dao/files.dao'
 import {
   getSafeFilesDir,
@@ -6,6 +7,7 @@ import {
   requireActor,
   requireRouteParam,
   safeFilename,
+  toHttpStatusMessage,
 } from '../../utils/api'
 import { resolveSafeStoredFilePath } from '../../utils/file-storage'
 
@@ -44,11 +46,18 @@ export default defineEventHandler(async (event) => {
     const disposition = wantInline && INLINE_SAFE_MIMES.has(mimeType) ? 'inline' : 'attachment'
 
     const downloadName = safeFilename(record.originalName)
+    const asciiFallback = toHttpStatusMessage(downloadName, 'file').replaceAll('"', '_')
+    const size = statSync(fullPath).size
     setResponseHeader(event, 'Content-Type', mimeType)
+    setResponseHeader(event, 'Content-Length', size)
     setResponseHeader(event, 'X-Content-Type-Options', 'nosniff')
     setResponseHeader(event, 'Cache-Control', 'private, max-age=60')
-    setResponseHeader(event, 'Content-Disposition', `${disposition}; filename="${downloadName}"`)
-    return readFileSync(fullPath)
+    setResponseHeader(
+      event,
+      'Content-Disposition',
+      `${disposition}; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(downloadName)}`,
+    )
+    return sendStream(event, createReadStream(fullPath))
   } catch (error) {
     handleApiError(error)
   }

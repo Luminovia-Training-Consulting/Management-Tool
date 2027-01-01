@@ -2,15 +2,13 @@ import { relations } from 'drizzle-orm'
 import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 import { LUMINOVIA_TONES } from '../../shared/schemas/common'
 
-export const LABEL_TONES = LUMINOVIA_TONES
-
 export const companies = sqliteTable(
   'companies',
   {
     id: text('id').primaryKey(),
     code: text('code').notNull().unique(),
     name: text('name').notNull(),
-    labelTone: text('label_tone', { enum: LABEL_TONES }).notNull().default('blue'),
+    labelTone: text('label_tone', { enum: LUMINOVIA_TONES }).notNull().default('blue'),
     contactPerson: text('contact_person').notNull(),
     contactEmail: text('contact_email').notNull(),
     phone: text('phone').notNull().default(''),
@@ -186,6 +184,7 @@ export const courses = sqliteTable(
     index('courses_company_start_idx').on(table.companyId, table.firstStartDate),
     index('courses_lecturer_start_idx').on(table.lecturerId, table.firstStartDate),
     index('courses_status_start_idx').on(table.status, table.firstStartDate),
+    index('courses_start_created_idx').on(table.firstStartDate, table.createdAt),
     index('courses_template_idx').on(table.templateId),
   ],
 )
@@ -229,6 +228,7 @@ export const files = sqliteTable(
   },
   (table) => [
     index('files_owner_cat_idx').on(table.ownerUserId, table.category),
+    index('files_category_created_idx').on(table.category, table.createdAt),
     index('files_company_idx').on(table.companyId),
     index('files_course_idx').on(table.courseId),
     index('files_template_idx').on(table.templateId),
@@ -259,6 +259,7 @@ export const invoices = sqliteTable(
   (table) => [
     index('invoices_lecturer_idx').on(table.lecturerId),
     index('invoices_course_idx').on(table.courseId),
+    index('invoices_file_idx').on(table.fileId),
     index('invoices_status_idx').on(table.status),
   ],
 )
@@ -281,6 +282,7 @@ export const ratings = sqliteTable(
   (table) => [
     index('ratings_lecturer_idx').on(table.lecturerId),
     index('ratings_company_idx').on(table.companyId),
+    index('ratings_course_idx').on(table.courseId),
   ],
 )
 
@@ -327,7 +329,7 @@ export const supportMessages = sqliteTable(
     body: text('body').notNull(),
     createdAt: text('created_at').notNull(),
   },
-  (table) => [index('support_messages_ticket_idx').on(table.ticketId)],
+  (table) => [index('support_messages_ticket_idx').on(table.ticketId, table.createdAt)],
 )
 
 export const wikiArticles = sqliteTable('wiki_articles', {
@@ -336,7 +338,7 @@ export const wikiArticles = sqliteTable('wiki_articles', {
   category: text('category', {
     enum: ['workflow', 'lecturers', 'companies', 'billing', 'import_export'],
   }).notNull(),
-  tone: text('tone', { enum: LABEL_TONES }).notNull().default('blue'),
+  tone: text('tone', { enum: LUMINOVIA_TONES }).notNull().default('blue'),
   titleDe: text('title_de').notNull(),
   titleEn: text('title_en').notNull(),
   summaryDe: text('summary_de').notNull(),
@@ -365,7 +367,9 @@ export const jobs = sqliteTable(
     updatedAt: text('updated_at').notNull(),
   },
   (table) => [
-    index('jobs_due_idx').on(table.status, table.runAfter, table.lockedUntil),
+    index('jobs_due_idx').on(table.status, table.runAfter),
+    index('jobs_locked_idx').on(table.status, table.lockedUntil),
+    index('jobs_created_idx').on(table.createdAt),
     index('jobs_status_updated_idx').on(table.status, table.updatedAt),
   ],
 )
@@ -397,6 +401,8 @@ export const notifications = sqliteTable(
   },
   (table) => [
     index('notifications_user_read_created_idx').on(table.userId, table.isRead, table.createdAt),
+    index('notifications_user_created_idx').on(table.userId, table.createdAt),
+    index('notifications_read_created_idx').on(table.isRead, table.createdAt),
   ],
 )
 
@@ -405,7 +411,7 @@ export const courseLabels = sqliteTable(
   {
     id: text('id').primaryKey(),
     name: text('name').notNull().unique(),
-    tone: text('tone', { enum: LABEL_TONES }).notNull().default('blue'),
+    tone: text('tone', { enum: LUMINOVIA_TONES }).notNull().default('blue'),
     companyId: text('company_id').references(() => companies.id, { onDelete: 'cascade' }),
     createdByUserId: text('created_by_user_id').references(() => users.id, {
       onDelete: 'set null',
@@ -428,7 +434,7 @@ export const calendarEvents = sqliteTable(
     endDate: text('end_date').notNull(),
     startTime: text('start_time').notNull().default('09:00'),
     endTime: text('end_time').notNull().default('10:00'),
-    tone: text('tone', { enum: LABEL_TONES }).notNull().default('sky'),
+    tone: text('tone', { enum: LUMINOVIA_TONES }).notNull().default('sky'),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },
