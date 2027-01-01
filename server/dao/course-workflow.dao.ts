@@ -12,7 +12,7 @@ import {
   users,
 } from '../db/schema'
 import type { CourseRow, CourseSessionRow } from '../db/schema'
-import { isManagementRole } from '../../shared/schemas/common'
+import { isLecturerRole, isManagementRole } from '../../shared/schemas/common'
 import type {
   ApplyCourseInput,
   ClaimCourseInput,
@@ -74,6 +74,8 @@ function finalizeCourseAssignmentInTx(
     totalDays: course.totalDays,
     lecturerPayoutMode: course.lecturerPayoutMode,
     lecturerPayoutValue: course.lecturerPayoutValue,
+    seniorLecturerPayoutValue: course.seniorLecturerPayoutValue,
+    companyId: course.companyId,
     lecturerId: targetUser.id,
   })
   const existingApplicants = parseApplicants(course.applicantsJson)
@@ -225,7 +227,7 @@ export function claimCourse(
   input: ClaimCourseInput,
   db: AppDatabase = getDb().db,
 ): CourseDto {
-  if (actor.role !== 'lecturer' && !actor.isLecturer) {
+  if (!isLecturerRole(actor.role) && !actor.isLecturer) {
     throw new DaoError(403, 'FORBIDDEN', 'Only lecturers can claim courses from the Job Board')
   }
   if (!input.confirmTerms) {
@@ -242,7 +244,7 @@ export function claimCourse(
       if (
         !lecturerUser ||
         !lecturerUser.isActive ||
-        (lecturerUser.role !== 'lecturer' && !lecturerUser.isLecturer)
+        (!isLecturerRole(lecturerUser.role) && !lecturerUser.isLecturer)
       ) {
         throw new DaoError(403, 'FORBIDDEN', 'Only active lecturers can claim courses')
       }
@@ -315,7 +317,7 @@ export function applyForCourse(
   input: ApplyCourseInput,
   db: AppDatabase = getDb().db,
 ): CourseDto {
-  if (actor.role !== 'lecturer' && !actor.isLecturer) {
+  if (!isLecturerRole(actor.role) && !actor.isLecturer) {
     throw new DaoError(403, 'FORBIDDEN', 'Only lecturers can apply for courses')
   }
   return db.transaction(
@@ -324,7 +326,7 @@ export function applyForCourse(
       if (
         !lecturerUser ||
         !lecturerUser.isActive ||
-        (lecturerUser.role !== 'lecturer' && !lecturerUser.isLecturer)
+        (!isLecturerRole(lecturerUser.role) && !lecturerUser.isLecturer)
       ) {
         throw new DaoError(403, 'FORBIDDEN', 'Only active lecturers can apply for courses')
       }
@@ -333,11 +335,17 @@ export function applyForCourse(
       if (course.archivedAt || course.status !== 'published' || course.lecturerId !== null) {
         throw new DaoError(409, 'APPLICATION_CLOSED', 'Course is not accepting applications')
       }
+      if (isLecturerBlockedInTx(tx, course.companyId, actor.id)) {
+        throw new DaoError(403, 'LECTURER_BLOCKED', 'You are not eligible to apply for this course')
+      }
       const applicants = parseApplicants(course.applicantsJson)
       const nowIso = nowUtcIso()
 
       if (input.withdraw) {
         const next = applicants.filter((a) => a.lecturerId !== actor.id)
+        if (next.length === applicants.length) {
+          return loadCourseDtoInTx(tx, actor, course.id, course)
+        }
         const updated = tx
           .update(courses)
           .set({ applicantsJson: JSON.stringify(next), updatedAt: nowIso })
@@ -361,9 +369,6 @@ export function applyForCourse(
           'BOOKING_NOT_APPROVED',
           'Dein Dozentenkonto muss vor der ersten Bewerbung vom Management freigeschaltet werden.',
         )
-      }
-      if (isLecturerBlockedInTx(tx, course.companyId, actor.id)) {
-        throw new DaoError(403, 'LECTURER_BLOCKED', 'You are not eligible to apply for this course')
       }
       if (applicants.some((a) => a.lecturerId === actor.id && a.status === 'pending')) {
         throw new DaoError(
@@ -702,7 +707,7 @@ export function cancelCourseByLecturer(
   reason = '',
   db: AppDatabase = getDb().db,
 ): CourseDto {
-  if (actor.role !== 'lecturer' && !actor.isLecturer) {
+  if (!isLecturerRole(actor.role) && !actor.isLecturer) {
     throw new DaoError(403, 'FORBIDDEN', 'Only assigned lecturers can cancel their assignment')
   }
 
@@ -800,6 +805,33 @@ export function rejectLecturerFromCourse(
       const reason = input.reason.trim()
       let newlyBlocked = false
       if (input.blockLecturer && !isLecturerBlockedInTx(tx, course.companyId, rejectedLecturerId)) {
+        const todayBerlin = formatBerlinDate()
+        const otherAssigned = tx
+          .select()
+          .from(courses)
+          .where(
+            and(
+              eq(courses.companyId, course.companyId),
+              eq(courses.lecturerId, rejectedLecturerId),
+              eq(courses.status, 'assigned'),
+            ),
+          )
+          .all()
+          .filter((c) => c.id !== course.id && c.lastEndDate >= todayBerlin)
+        if (
+          actor.role === 'company' &&
+          otherAssigned.some(
+            (c) =>
+              daysBetweenBerlinDates(todayBerlin, c.firstStartDate) <
+              COMPANY_DELETE_MIN_DAYS_BEFORE,
+          )
+        ) {
+          throw new DaoError(
+            409,
+            'LOCK_WINDOW_ACTIVE',
+            'Dieser Dozent unterrichtet einen weiteren Kurs Ihres Unternehmens in weniger als 7 Tagen. Bitte stellen Sie einen Änderungsantrag an das Management.',
+          )
+        }
         tx.insert(companyLecturerBlocks)
           .values({
             id: randomUUID(),
@@ -812,6 +844,26 @@ export function rejectLecturerFromCourse(
           .onConflictDoNothing()
           .run()
         newlyBlocked = true
+        for (const other of otherAssigned) {
+          reopenAssignedCourseInTx(tx, other, company, nowIso, rejectedLecturerId)
+        }
+        const compAssignedIds = tx
+          .select({ id: courses.id })
+          .from(courses)
+          .where(and(eq(courses.companyId, course.companyId), eq(courses.status, 'assigned')))
+          .all()
+          .map((c) => c.id)
+        if (compAssignedIds.length > 0) {
+          tx.update(courseSessions)
+            .set({ lecturerId: null })
+            .where(
+              and(
+                inArray(courseSessions.courseId, compAssignedIds),
+                eq(courseSessions.lecturerId, rejectedLecturerId),
+              ),
+            )
+            .run()
+        }
       }
       reopenAssignedCourseInTx(tx, course, company, nowIso, rejectedLecturerId)
       const mgmtRecipients = getActiveManagementEmailsInTx(tx)

@@ -5,7 +5,10 @@ import type { AppDatabase } from '../db/client'
 import {
   companies,
   companyLecturerBlocks,
+  courseLabels,
   courses,
+  courseSessions,
+  courseTemplates,
   files,
   invoices,
   ratings,
@@ -17,8 +20,8 @@ import type {
   CreateCompanyInput,
   UpdateCompanyInput,
 } from '../../shared/schemas/auth'
-import { isManagementRole, resolveAutoTone } from '../../shared/schemas/common'
-import type { LuminoviaTone } from '../../shared/schemas/common'
+import { isLecturerRole, isManagementRole, resolveAutoTone } from '../../shared/schemas/common'
+import type { CoursePayoutMode, LuminoviaTone } from '../../shared/schemas/common'
 import {
   COMPANY_DELETE_MIN_DAYS_BEFORE,
   daysBetweenBerlinDates,
@@ -30,6 +33,7 @@ import {
   enqueueEmailsInTx,
   getActiveManagementEmailsInTx,
   insertAuditLogInTx,
+  isLecturerUserSql,
   isSqliteUniqueError,
   requireAdmin,
   requireManagement,
@@ -37,6 +41,7 @@ import {
 import type { SessionActor } from './audit.dao'
 import { purgeAccessRemindersForCourses } from '../utils/audit-file'
 import { revokeInviteTokensForUsers } from '../utils/invite-tokens'
+import { stripLabelsFromCoursesAndTemplatesInTx } from './cascade-cleanup.dao'
 import { purgeChangeRequestsForScope } from './change-requests.dao'
 import { reopenAssignedCourseInTx } from './course-rules.dao'
 
@@ -56,6 +61,9 @@ export interface CompanyDto {
   defaultHasCredentials: boolean
   courseCount: number
   blockedLecturerIds?: string[]
+  defaultLecturerPayoutMode?: CoursePayoutMode
+  defaultLecturerPayoutValue?: number | null
+  defaultSeniorPayoutValue?: number | null
   createdAt: string
   updatedAt: string
 }
@@ -77,29 +85,50 @@ export function mapCompanyDto(
   row: CompanyRow,
   courseCount: number,
   blockedLecturerIds: string[],
+  stripContactPii = false,
 ): CompanyDto {
   const dto: CompanyDto = {
     id: row.id,
     code: row.code,
     name: row.name,
     labelTone: row.labelTone,
-    contactPerson: row.contactPerson,
-    contactEmail: row.contactEmail,
-    phone: row.phone,
-    website: row.website,
-    address: row.address,
-    description: row.description,
+    contactPerson: stripContactPii ? '' : row.contactPerson,
+    contactEmail: stripContactPii ? '' : row.contactEmail,
+    phone: stripContactPii ? '' : row.phone,
+    website: stripContactPii ? null : row.website,
+    address: stripContactPii ? null : row.address,
+    description: stripContactPii ? '' : row.description,
     logoFileId: row.logoFileId,
     isActive: row.isActive,
-    defaultHasCredentials: row.defaultHasCredentials,
-    courseCount,
+    defaultHasCredentials: stripContactPii ? false : row.defaultHasCredentials,
+    courseCount: stripContactPii ? 0 : courseCount,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   }
   if (isManagementRole(actor.role) || actor.role === 'company') {
     dto.blockedLecturerIds = blockedLecturerIds
   }
+  if (isManagementRole(actor.role)) {
+    dto.defaultLecturerPayoutMode = row.defaultLecturerPayoutMode
+    dto.defaultLecturerPayoutValue = row.defaultLecturerPayoutValue
+    dto.defaultSeniorPayoutValue = row.defaultSeniorPayoutValue
+  }
   return dto
+}
+
+function getAffiliatedCompanyIdsForLecturer(db: AppDatabase, lecturerId: string): Set<string> {
+  const rows = db
+    .selectDistinct({ companyId: courses.companyId })
+    .from(courses)
+    .leftJoin(courseSessions, eq(courseSessions.courseId, courses.id))
+    .where(
+      and(
+        inArray(courses.status, ['assigned', 'completed']),
+        or(eq(courses.lecturerId, lecturerId), eq(courseSessions.lecturerId, lecturerId)),
+      ),
+    )
+    .all()
+  return new Set(rows.map((r) => r.companyId))
 }
 
 export function listCompanies(actor: SessionActor, db: AppDatabase = getDb().db): CompanyDto[] {
@@ -117,21 +146,11 @@ export function listCompanies(actor: SessionActor, db: AppDatabase = getDb().db)
       .where(eq(companyLecturerBlocks.lecturerId, actor.id))
       .all()
       .map((b) => b.companyId)
-
-    rows =
+    const whereClause =
       blockedIds.length > 0
-        ? db
-            .select()
-            .from(companies)
-            .where(and(eq(companies.isActive, true), notInArray(companies.id, blockedIds)))
-            .orderBy(asc(companies.name))
-            .all()
-        : db
-            .select()
-            .from(companies)
-            .where(eq(companies.isActive, true))
-            .orderBy(asc(companies.name))
-            .all()
+        ? and(eq(companies.isActive, true), notInArray(companies.id, blockedIds))
+        : eq(companies.isActive, true)
+    rows = db.select().from(companies).where(whereClause).orderBy(asc(companies.name)).all()
   }
 
   if (rows.length === 0) return []
@@ -161,9 +180,18 @@ export function listCompanies(actor: SessionActor, db: AppDatabase = getDb().db)
       blocksByCompany.set(b.companyId, list)
     }
   }
+  const affiliatedIds = isLecturerRole(actor.role)
+    ? getAffiliatedCompanyIdsForLecturer(db, actor.id)
+    : null
 
   return rows.map((row) =>
-    mapCompanyDto(actor, row, courseCounts.get(row.id) ?? 0, blocksByCompany.get(row.id) ?? []),
+    mapCompanyDto(
+      actor,
+      row,
+      courseCounts.get(row.id) ?? 0,
+      blocksByCompany.get(row.id) ?? [],
+      affiliatedIds ? !affiliatedIds.has(row.id) : false,
+    ),
   )
 }
 
@@ -179,7 +207,8 @@ export function getCompanyById(
   if (actor.role === 'company' && actor.companyId !== companyId) {
     throw new DaoError(403, 'FORBIDDEN', 'You can only view your own company')
   }
-  if (actor.role === 'lecturer') {
+  let stripContactPii = false
+  if (isLecturerRole(actor.role)) {
     const block = db
       .select({ id: companyLecturerBlocks.id })
       .from(companyLecturerBlocks)
@@ -193,6 +222,7 @@ export function getCompanyById(
     if (block || !row.isActive) {
       throw new DaoError(404, 'COMPANY_NOT_FOUND', 'Company not found')
     }
+    stripContactPii = !getAffiliatedCompanyIdsForLecturer(db, actor.id).has(companyId)
   }
 
   const courseCount =
@@ -209,7 +239,7 @@ export function getCompanyById(
           .map((b) => b.lecturerId)
       : []
 
-  return mapCompanyDto(actor, row, Number(courseCount), blockedLecturerIds)
+  return mapCompanyDto(actor, row, Number(courseCount), blockedLecturerIds, stripContactPii)
 }
 
 export function createCompany(
@@ -260,6 +290,9 @@ export function createCompany(
             logoFileId: null,
             isActive: true,
             defaultHasCredentials: input.defaultHasCredentials,
+            defaultLecturerPayoutMode: input.defaultLecturerPayoutMode ?? 'auto',
+            defaultLecturerPayoutValue: input.defaultLecturerPayoutValue ?? null,
+            defaultSeniorPayoutValue: input.defaultSeniorPayoutValue ?? null,
             createdAt: nowIso,
             updatedAt: nowIso,
           })
@@ -308,7 +341,7 @@ export function updateCompany(
   input: UpdateCompanyInput,
   db: AppDatabase = getDb().db,
 ): CompanyDto {
-  if (actor.role === 'lecturer') {
+  if (isLecturerRole(actor.role)) {
     throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot edit companies')
   }
   if (actor.role === 'company' && actor.companyId !== companyId) {
@@ -339,21 +372,34 @@ export function updateCompany(
         }
 
         const nowIso = nowUtcIso()
+        const isMgmt = isManagementRole(actor.role)
+        const nextContactEmail = input.contactEmail
+          ? input.contactEmail.trim().toLowerCase()
+          : existing.contactEmail
+        if (!isMgmt && nextContactEmail !== existing.contactEmail) {
+          const conflictingUser = tx
+            .select({ role: users.role })
+            .from(users)
+            .where(eq(users.email, nextContactEmail))
+            .get()
+          if (conflictingUser && conflictingUser.role !== 'company') {
+            throw new DaoError(
+              409,
+              'EMAIL_CONFLICT',
+              'Contact email belongs to a non-company account',
+            )
+          }
+        }
         const updated = tx
           .update(companies)
           .set({
             code: nextCode,
-            name: isManagementRole(actor.role) && input.name ? input.name.trim() : existing.name,
-            labelTone:
-              isManagementRole(actor.role) && input.labelTone
-                ? input.labelTone
-                : existing.labelTone,
+            name: isMgmt && input.name ? input.name.trim() : existing.name,
+            labelTone: isMgmt && input.labelTone ? input.labelTone : existing.labelTone,
             contactPerson: input.contactPerson
               ? input.contactPerson.trim()
               : existing.contactPerson,
-            contactEmail: input.contactEmail
-              ? input.contactEmail.trim().toLowerCase()
-              : existing.contactEmail,
+            contactEmail: nextContactEmail,
             phone: input.phone !== undefined ? input.phone.trim() : existing.phone,
             website: input.website !== undefined ? input.website?.trim() || null : existing.website,
             address: input.address !== undefined ? input.address?.trim() || null : existing.address,
@@ -363,6 +409,18 @@ export function updateCompany(
               input.defaultHasCredentials !== undefined
                 ? input.defaultHasCredentials
                 : existing.defaultHasCredentials,
+            defaultLecturerPayoutMode:
+              isMgmt && input.defaultLecturerPayoutMode !== undefined
+                ? input.defaultLecturerPayoutMode
+                : existing.defaultLecturerPayoutMode,
+            defaultLecturerPayoutValue:
+              isMgmt && input.defaultLecturerPayoutValue !== undefined
+                ? input.defaultLecturerPayoutValue
+                : existing.defaultLecturerPayoutValue,
+            defaultSeniorPayoutValue:
+              isMgmt && input.defaultSeniorPayoutValue !== undefined
+                ? input.defaultSeniorPayoutValue
+                : existing.defaultSeniorPayoutValue,
             updatedAt: nowIso,
           })
           .where(eq(companies.id, companyId))
@@ -495,15 +553,13 @@ export function deleteCompanyCascading(
   actor: SessionActor,
   companyId: string,
   db: AppDatabase = getDb().db,
-): { deletedCompanyId: string; storedFileNames: string[] } {
+): { deletedCompanyId: string; storedFileNames: string[]; deletedUserIds: string[] } {
   requireAdmin(actor)
 
   const result = db.transaction(
     (tx) => {
       const company = tx.select().from(companies).where(eq(companies.id, companyId)).get()
-      if (!company) {
-        throw new DaoError(404, 'COMPANY_NOT_FOUND', 'Company not found')
-      }
+      if (!company) throw new DaoError(404, 'COMPANY_NOT_FOUND', 'Company not found')
 
       const companyUserIds = tx
         .select({ id: users.id })
@@ -511,17 +567,30 @@ export function deleteCompanyCascading(
         .where(eq(users.companyId, companyId))
         .all()
         .map((u) => u.id)
-
       const companyCourseIds = tx
         .select({ id: courses.id })
         .from(courses)
         .where(eq(courses.companyId, companyId))
         .all()
         .map((c) => c.id)
+      const companyTemplateIds = tx
+        .select({ id: courseTemplates.id })
+        .from(courseTemplates)
+        .where(eq(courseTemplates.companyId, companyId))
+        .all()
+        .map((t) => t.id)
+      const companyLabelNames = tx
+        .select({ name: courseLabels.name })
+        .from(courseLabels)
+        .where(eq(courseLabels.companyId, companyId))
+        .all()
+        .map((l) => l.name)
 
       const fileConditions = [eq(files.companyId, companyId)]
       if (companyCourseIds.length > 0)
         fileConditions.push(inArray(files.courseId, companyCourseIds))
+      if (companyTemplateIds.length > 0)
+        fileConditions.push(inArray(files.templateId, companyTemplateIds))
       if (companyUserIds.length > 0) fileConditions.push(inArray(files.ownerUserId, companyUserIds))
       const filesToDelete = tx
         .select({ id: files.id, storedName: files.storedName })
@@ -543,15 +612,12 @@ export function deleteCompanyCascading(
         tx.delete(ratings).where(inArray(ratings.courseId, companyCourseIds)).run()
       }
       tx.delete(ratings).where(eq(ratings.companyId, companyId)).run()
-      if (fileIds.length > 0) {
-        tx.delete(files).where(inArray(files.id, fileIds)).run()
-      }
-      if (companyUserIds.length > 0) {
-        tx.delete(users).where(inArray(users.id, companyUserIds)).run()
-      }
+      if (fileIds.length > 0) tx.delete(files).where(inArray(files.id, fileIds)).run()
+      if (companyUserIds.length > 0) tx.delete(users).where(inArray(users.id, companyUserIds)).run()
       tx.delete(companies).where(eq(companies.id, companyId)).run()
 
       const nowIso = nowUtcIso()
+      const strippedLabels = stripLabelsFromCoursesAndTemplatesInTx(tx, companyLabelNames, nowIso)
       insertAuditLogInTx(tx, {
         actor,
         action: 'company.deleted',
@@ -561,7 +627,9 @@ export function deleteCompanyCascading(
         details: {
           deletedUsers: companyUserIds.length,
           deletedCourses: companyCourseIds.length,
+          deletedTemplates: companyTemplateIds.length,
           deletedFiles: fileIds.length,
+          strippedLabelRefs: strippedLabels.updatedCourses + strippedLabels.updatedTemplates,
         },
         nowIso,
       })
@@ -574,7 +642,6 @@ export function deleteCompanyCascading(
         nowIso,
         { category: 'system', link: '/directory' },
       )
-
       return { deletedCompanyId: companyId, storedFileNames, companyCourseIds, companyUserIds }
     },
     { behavior: 'immediate' },
@@ -582,7 +649,11 @@ export function deleteCompanyCascading(
   purgeChangeRequestsForScope({ companyId, courseIds: result.companyCourseIds }, db)
   purgeAccessRemindersForCourses(result.companyCourseIds, db)
   revokeInviteTokensForUsers(result.companyUserIds)
-  return { deletedCompanyId: result.deletedCompanyId, storedFileNames: result.storedFileNames }
+  return {
+    deletedCompanyId: result.deletedCompanyId,
+    storedFileNames: result.storedFileNames,
+    deletedUserIds: result.companyUserIds,
+  }
 }
 
 export function blockLecturerForCompany(
@@ -591,7 +662,7 @@ export function blockLecturerForCompany(
   input: BlockLecturerInput,
   db: AppDatabase = getDb().db,
 ): { blocked: true; alreadyBlocked: boolean; block: CompanyBlockDto } {
-  if (actor.role === 'lecturer') {
+  if (isLecturerRole(actor.role)) {
     throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot manage company blocks')
   }
   if (actor.role === 'company' && actor.companyId !== companyId) {
@@ -607,12 +678,7 @@ export function blockLecturerForCompany(
       const lecturer = tx
         .select()
         .from(users)
-        .where(
-          and(
-            eq(users.id, input.lecturerId),
-            or(eq(users.role, 'lecturer'), eq(users.isLecturer, true)),
-          ),
-        )
+        .where(and(eq(users.id, input.lecturerId), isLecturerUserSql()))
         .get()
       if (!lecturer) {
         throw new DaoError(404, 'LECTURER_NOT_FOUND', 'Lecturer not found')
@@ -706,6 +772,24 @@ export function blockLecturerForCompany(
       for (const c of affectedCourses) {
         reopenAssignedCourseInTx(tx, c, company, nowIso, input.lecturerId)
       }
+      const companyAssignedIds = tx
+        .select({ id: courses.id })
+        .from(courses)
+        .where(and(eq(courses.companyId, companyId), eq(courses.status, 'assigned')))
+        .all()
+        .filter((c) => c.id)
+        .map((c) => c.id)
+      if (companyAssignedIds.length > 0) {
+        tx.update(courseSessions)
+          .set({ lecturerId: null })
+          .where(
+            and(
+              inArray(courseSessions.courseId, companyAssignedIds),
+              eq(courseSessions.lecturerId, input.lecturerId),
+            ),
+          )
+          .run()
+      }
 
       insertAuditLogInTx(tx, {
         actor,
@@ -759,7 +843,7 @@ export function unblockLecturerForCompany(
   lecturerId: string,
   db: AppDatabase = getDb().db,
 ): { unblocked: boolean } {
-  if (actor.role === 'lecturer') {
+  if (isLecturerRole(actor.role)) {
     throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot manage company blocks')
   }
   if (actor.role === 'company' && actor.companyId !== companyId) {
@@ -826,7 +910,7 @@ export function listCompanyBlocks(
   companyId?: string,
   db: AppDatabase = getDb().db,
 ): CompanyBlockDto[] {
-  if (actor.role === 'lecturer') {
+  if (isLecturerRole(actor.role)) {
     throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot list company blocks')
   }
   if (actor.role === 'company' && companyId !== undefined && actor.companyId !== companyId) {

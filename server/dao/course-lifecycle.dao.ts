@@ -4,7 +4,7 @@ import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import { companies, courses, courseSessions, courseTemplates, files, users } from '../db/schema'
 import type { CourseRow } from '../db/schema'
-import { isManagementRole } from '../../shared/schemas/common'
+import { isLecturerRole, isManagementRole } from '../../shared/schemas/common'
 import type { CourseStatus } from '../../shared/schemas/common'
 import type { ArchiveCourseInput, CompleteCourseInput } from '../../shared/schemas/courses'
 import {
@@ -81,7 +81,7 @@ export function completeCourse(
         (actor.role === 'company' &&
           Boolean(actor.companyId) &&
           actor.companyId === existing.companyId) ||
-        ((actor.role === 'lecturer' || Boolean(actor.isLecturer)) &&
+        ((isLecturerRole(actor.role) || Boolean(actor.isLecturer)) &&
           actor.id === existing.lecturerId)
       if (!isAllowed) {
         throw new DaoError(
@@ -257,7 +257,7 @@ export function cloneCourse(
   courseId: string,
   db: AppDatabase = getDb().db,
 ): CourseDto {
-  if (actor.role === 'lecturer') {
+  if (isLecturerRole(actor.role)) {
     throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot clone courses')
   }
   return db.transaction(
@@ -302,6 +302,7 @@ export function cloneCourse(
           companyPriceCents: source.companyPriceCents,
           lecturerPayoutMode: source.lecturerPayoutMode,
           lecturerPayoutValue: source.lecturerPayoutValue,
+          seniorLecturerPayoutValue: source.seniorLecturerPayoutValue,
           lecturerFeeCents: 0,
           payoutSplitsJson: '[]',
           clientBillingStatus: 'unbilled',
@@ -364,7 +365,7 @@ export function saveCourseAsTemplate(
   courseId: string,
   db: AppDatabase = getDb().db,
 ): { id: string; title: string } {
-  if (actor.role === 'lecturer') {
+  if (isLecturerRole(actor.role)) {
     throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot save course templates')
   }
   return db.transaction(
@@ -402,6 +403,7 @@ export function saveCourseAsTemplate(
           companyPriceCents: course.companyPriceCents,
           lecturerPayoutOverrideMode: course.lecturerPayoutMode,
           lecturerPayoutOverrideValue: course.lecturerPayoutValue,
+          seniorLecturerPayoutOverrideValue: course.seniorLecturerPayoutValue,
           defaultSessionsJson: JSON.stringify(
             sessions.map((s) => ({
               startDate: s.startDate,
@@ -560,7 +562,7 @@ export function deleteCourse(
   courseId: string,
   db: AppDatabase = getDb().db,
 ): { deleted: true; id: string; storedFileNames: string[] } {
-  if (actor.role === 'lecturer') {
+  if (isLecturerRole(actor.role)) {
     throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot delete courses')
   }
 
@@ -583,7 +585,7 @@ export function deleteCoursesBulk(
   ids: readonly string[],
   db: AppDatabase = getDb().db,
 ): { deleted: true; count: number; ids: string[]; storedFileNames: string[] } {
-  if (actor.role === 'lecturer') {
+  if (isLecturerRole(actor.role)) {
     throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot delete courses')
   }
   const uniqueIds = [...new Set(ids.map((id) => id.trim()).filter(Boolean))]

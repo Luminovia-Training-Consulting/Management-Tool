@@ -11,7 +11,7 @@ import {
   pruneOldJobsAndNotifications,
 } from '../../dao/jobs.dao'
 import { getEffectiveSmtpConfig } from '../../dao/settings.dao'
-import { getDb } from '../../db/client'
+import { getDb, getDbSchemaSyncAdapter } from '../../db/client'
 import { resolveFilesDir, resolveSafeStoredFilePath } from '../../utils/file-storage'
 import { createSmtpTransport, sanitizeSmtpError } from '../../utils/mailer'
 
@@ -78,6 +78,7 @@ async function runFlushOnce(): Promise<{ result: Record<string, unknown> }> {
   if (nowMs - lastPruneAtMs >= PRUNE_INTERVAL_MS) {
     pruneOldJobsAndNotifications(db, nowIso)
     prunedAuditLogs = pruneOldAuditLogs(nowIso, 30, db)
+    getDbSchemaSyncAdapter(db)?.optimizeDatabase()
     lastPruneAtMs = nowMs
   }
   const autoImport = processAutoImportDirectory(nowIso, 30, db)

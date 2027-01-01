@@ -38,6 +38,8 @@ function roleColor(role: UserRole): 'primary' | 'info' | 'success' | 'warning' {
       return 'primary'
     case 'manager':
       return 'warning'
+    case 'senior_lecturer':
+      return 'warning'
     case 'lecturer':
       return 'success'
     case 'company':
@@ -82,7 +84,7 @@ function canModifyTarget(acc: AccountUserRow): boolean {
       v-for="acc in props.users"
       :key="acc.id"
       :class="`tone-${roleTone(acc.role)}`"
-      class="surface-tile surface-tile-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
+      class="surface-bento surface-bento-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
     >
       <div class="relative space-y-3">
         <div class="flex items-start justify-between gap-3">
@@ -127,7 +129,7 @@ function canModifyTarget(acc: AccountUserRow): boolean {
             {{ t(`roles.${acc.role}`) }}
           </UBadge>
           <UBadge
-            v-if="acc.role !== 'lecturer' && acc.isLecturer"
+            v-if="acc.role !== 'lecturer' && acc.role !== 'senior_lecturer' && acc.isLecturer"
             color="success"
             variant="subtle"
             size="xs"
@@ -137,7 +139,7 @@ function canModifyTarget(acc: AccountUserRow): boolean {
             {{ locale === 'en' ? 'Dual Role (Lecturer)' : 'Dual-Account (Dozent)' }}
           </UBadge>
           <UBadge
-            v-if="acc.role === 'lecturer' || acc.isLecturer"
+            v-if="acc.role === 'lecturer' || acc.role === 'senior_lecturer' || acc.isLecturer"
             :color="acc.canBookCourses ? 'success' : 'warning'"
             variant="subtle"
             size="xs"

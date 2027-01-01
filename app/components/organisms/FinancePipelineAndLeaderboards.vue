@@ -139,7 +139,7 @@ const cumChart = computed(() => {
       class="grid gap-4"
       :class="arRows.length > 0 && apRows.length > 0 ? 'lg:grid-cols-2' : ''"
     >
-      <div v-if="arRows.length > 0" class="tone-blue surface-tile rounded-3xl p-5">
+      <div v-if="arRows.length > 0" class="tone-blue surface-bento rounded-3xl p-5">
         <div class="mb-3 flex items-center gap-2.5">
           <ToneAvatarOrb icon="i-lucide-arrow-down-left" tone="blue" size="sm" />
           <div>
@@ -175,7 +175,7 @@ const cumChart = computed(() => {
         </div>
       </div>
 
-      <div v-if="apRows.length > 0" class="tone-mint surface-tile rounded-3xl p-5">
+      <div v-if="apRows.length > 0" class="tone-mint surface-bento rounded-3xl p-5">
         <div class="mb-3 flex items-center gap-2.5">
           <ToneAvatarOrb icon="i-lucide-arrow-up-right" tone="mint" size="sm" />
           <div>
@@ -212,7 +212,7 @@ const cumChart = computed(() => {
     <div class="grid gap-4 lg:grid-cols-3">
       <div
         v-if="cumChart.line"
-        class="tone-lilac surface-tile rounded-3xl p-5"
+        class="tone-lilac surface-bento rounded-3xl p-5"
         :class="
           (props.perCurrency?.length ?? 0) > 0 || props.stornoSummary
             ? 'lg:col-span-2'
@@ -296,7 +296,7 @@ const cumChart = computed(() => {
       <!-- Currency & Storno Snapshot -->
       <div
         v-if="(props.perCurrency?.length ?? 0) > 0 || props.stornoSummary"
-        class="tone-peach surface-tile space-y-4 rounded-3xl p-5"
+        class="tone-peach surface-bento space-y-4 rounded-3xl p-5"
       >
         <div v-if="props.perCurrency && props.perCurrency.length > 0" class="space-y-2">
           <div class="flex items-center gap-2 text-xs font-bold text-[var(--lum-fg)]">

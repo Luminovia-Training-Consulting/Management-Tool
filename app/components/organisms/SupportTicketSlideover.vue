@@ -119,7 +119,7 @@ const priorityOptions = computed(() => [
 
 function formatAuthorRole(role: string): string {
   if (role === 'manager') return locale.value === 'en' ? 'Manager' : 'Management'
-  if (role === 'admin' || role === 'lecturer' || role === 'company') {
+  if (role === 'admin' || role === 'lecturer' || role === 'senior_lecturer' || role === 'company') {
     return t(`roles.${role}`)
   }
   return role

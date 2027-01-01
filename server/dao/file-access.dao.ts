@@ -9,7 +9,7 @@ import {
   users,
 } from '../db/schema'
 import type { FileRow } from '../db/schema'
-import { isManagementRole } from '../../shared/schemas/common'
+import { isLecturerRole, isManagementRole } from '../../shared/schemas/common'
 import type { FileCategory } from '../../shared/schemas/common'
 import { DaoError, enqueueEmailsInTx, getActiveManagementEmailsInTx } from './audit.dao'
 import type { DbOrTx, SessionActor } from './audit.dao'
@@ -96,11 +96,12 @@ export function canActorViewFile(
   fileCourse: CourseRef | undefined,
   fileTemplate: TemplateRef | undefined,
   lecturerContext?: { blockedCompanyIds: Set<string>; takenCourses: CourseRef[] },
+  ownerIsActive = true,
 ): boolean {
   if (isManagementRole(actor.role)) return true
   if (row.category === 'avatar') return true
 
-  if (actor.role === 'lecturer') {
+  if (isLecturerRole(actor.role)) {
     if (row.ownerUserId === actor.id) return true
     if (row.category === 'material' && lecturerContext) {
       if (row.courseId && fileCourse) {
@@ -115,10 +116,10 @@ export function canActorViewFile(
     return false
   }
 
-  // Company role: NEVER invoices, NEVER material of other companies
+  // Company role: NEVER invoices, NEVER material of other companies, NEVER inactive lecturer CVs
   if (row.category === 'invoice') return false
   if (row.category === 'cv' || row.category === 'qualification') {
-    return ownerRole === 'lecturer' || Boolean(ownerIsLecturer)
+    return ownerIsActive !== false && (isLecturerRole(ownerRole) || Boolean(ownerIsLecturer))
   }
   if (row.category === 'material') {
     if (!actor.companyId) return false
@@ -144,7 +145,7 @@ export function resolveLinkedRefsInTx(
   let templateRef: TemplateRef | undefined
   let resolvedCompanyId = params.baseCompanyId
   if (params.templateId) {
-    if (actor.role === 'lecturer' && params.checkTemplateRole) {
+    if (isLecturerRole(actor.role) && params.checkTemplateRole) {
       throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot link files to course templates')
     }
     templateRef = tx
@@ -174,7 +175,7 @@ export function resolveLinkedRefsInTx(
     if (actor.role === 'company' && courseRef.companyId !== actor.companyId) {
       throw new DaoError(403, 'FORBIDDEN', 'Cannot attach file to another company course')
     }
-    if (actor.role === 'lecturer') {
+    if (isLecturerRole(actor.role)) {
       const isSub = tx
         .select({ id: courseSessions.id })
         .from(courseSessions)

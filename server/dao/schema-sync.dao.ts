@@ -133,7 +133,10 @@ export function syncStorageDirectoryLayout(
     const owner = ownerMap.get(row.ownerUserId)
     const canonical = buildCanonicalStoredPath({
       ownerUserId: row.ownerUserId,
-      isLecturerOwner: owner?.role === 'lecturer' || Boolean(owner?.isLecturer),
+      isLecturerOwner:
+        owner?.role === 'lecturer' ||
+        owner?.role === 'senior_lecturer' ||
+        Boolean(owner?.isLecturer),
       companyId: row.companyId,
       category: row.category,
       fileName: row.storedName,

@@ -4,7 +4,7 @@ import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import { companies, companyLecturerBlocks, courses, courseSessions, users } from '../db/schema'
 import { readChangeRequestsFile, writeChangeRequestsFile } from '../utils/audit-file'
-import { isManagementRole } from '../../shared/schemas/common'
+import { isLecturerRole, isManagementRole } from '../../shared/schemas/common'
 import type {
   ChangeRequestDto,
   CreateChangeRequestInput,
@@ -71,7 +71,7 @@ export function listChangeRequests(
   actor: SessionActor,
   db: AppDatabase = getDb().db,
 ): ChangeRequestDto[] {
-  if (actor.role === 'lecturer') return []
+  if (isLecturerRole(actor.role)) return []
   const all = readAll(db).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   if (isManagementRole(actor.role)) return all
   return actor.companyId ? all.filter((r) => r.companyId === actor.companyId) : []
@@ -175,7 +175,16 @@ export function createChangeRequest(
         lecturerName,
         requestType: input.requestType,
         reason: input.reason.trim(),
-        ...(input.patch ? { patch: input.patch } : {}),
+        ...(input.patch
+          ? {
+              patch: {
+                ...input.patch,
+                ...(input.patch.sessions
+                  ? { sessions: input.patch.sessions.map((s) => ({ ...s, lecturerId: null })) }
+                  : {}),
+              },
+            }
+          : {}),
         createdAt: nowIso,
       }
 

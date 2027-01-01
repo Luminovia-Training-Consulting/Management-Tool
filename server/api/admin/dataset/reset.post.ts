@@ -7,7 +7,6 @@ import {
   requireAdminActor,
 } from '../../../utils/api'
 import { clearFilesDirectory, removeStoredFiles } from '../../../utils/file-storage'
-import { clearAllInviteTokens } from '../../../utils/invite-tokens'
 
 export default defineEventHandler(async (event) => {
   try {
@@ -15,7 +14,6 @@ export default defineEventHandler(async (event) => {
     const rawBody = await readBody(event).catch(() => undefined)
     const input = parseWithSchema(resetDatasetSchema, rawBody)
     const res = resetPlatformDataset(actor, input)
-    clearAllInviteTokens()
 
     const filesDir = getSafeFilesDir()
     removeStoredFiles(filesDir, res.deletedFiles)

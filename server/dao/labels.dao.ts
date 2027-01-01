@@ -1,15 +1,16 @@
 import { randomUUID } from 'node:crypto'
-import { and, asc, eq, isNull, notInArray, or } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, or } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
-import { companyLecturerBlocks, courseLabels } from '../db/schema'
+import { companyLecturerBlocks, courseLabels, courses, courseSessions } from '../db/schema'
 import type { CourseLabelRow } from '../db/schema'
 import { isManagementRole, resolveAutoTone } from '../../shared/schemas/common'
 import type { LuminoviaTone } from '../../shared/schemas/common'
 import type { CreateLabelInput } from '../../shared/schemas/courses'
 import { nowUtcIso } from '../../shared/utils/dates'
-import { DaoError, insertAuditLogInTx, isSqliteUniqueError } from './audit.dao'
+import { DaoError, insertAuditLogInTx, isSqliteUniqueError, safeJsonParse } from './audit.dao'
 import type { DbOrTx, SessionActor } from './audit.dao'
+import { stripLabelsFromCoursesAndTemplatesInTx } from './cascade-cleanup.dao'
 
 export interface CourseLabelDto {
   id: string
@@ -51,24 +52,53 @@ export function listLabels(actor: SessionActor, db: AppDatabase = getDb().db): C
           .orderBy(asc(courseLabels.name))
           .all()
   } else {
-    const blockedIds = db
-      .select({ companyId: companyLecturerBlocks.companyId })
-      .from(companyLecturerBlocks)
-      .where(eq(companyLecturerBlocks.lecturerId, actor.id))
+    const blockedIds = new Set(
+      db
+        .select({ companyId: companyLecturerBlocks.companyId })
+        .from(companyLecturerBlocks)
+        .where(eq(companyLecturerBlocks.lecturerId, actor.id))
+        .all()
+        .map((b) => b.companyId),
+    )
+    const subIds = new Set(
+      db
+        .select({ courseId: courseSessions.courseId })
+        .from(courseSessions)
+        .where(eq(courseSessions.lecturerId, actor.id))
+        .all()
+        .map((s) => s.courseId),
+    )
+    const visibleLabelNames = new Set<string>()
+    for (const c of db
+      .select({
+        id: courses.id,
+        companyId: courses.companyId,
+        lecturerId: courses.lecturerId,
+        status: courses.status,
+        labelsJson: courses.labelsJson,
+      })
+      .from(courses)
+      .where(
+        and(
+          isNull(courses.archivedAt),
+          inArray(courses.status, ['published', 'assigned', 'completed']),
+        ),
+      )
+      .all()) {
+      const isMine = c.lecturerId === actor.id || subIds.has(c.id)
+      const isOpen =
+        c.status === 'published' && c.lecturerId === null && !blockedIds.has(c.companyId)
+      if (!isMine && !isOpen) continue
+      for (const name of safeJsonParse<string[]>(c.labelsJson, [])) {
+        visibleLabelNames.add(name.trim().toLowerCase())
+      }
+    }
+    rows = db
+      .select()
+      .from(courseLabels)
+      .orderBy(asc(courseLabels.name))
       .all()
-      .map((b) => b.companyId)
-
-    rows =
-      blockedIds.length > 0
-        ? db
-            .select()
-            .from(courseLabels)
-            .where(
-              or(isNull(courseLabels.companyId), notInArray(courseLabels.companyId, blockedIds)),
-            )
-            .orderBy(asc(courseLabels.name))
-            .all()
-        : db.select().from(courseLabels).orderBy(asc(courseLabels.name)).all()
+      .filter((l) => l.companyId === null || visibleLabelNames.has(l.name.trim().toLowerCase()))
   }
 
   return rows.map(mapLabelDto)
@@ -190,13 +220,26 @@ export function deleteLabel(
         throw new DaoError(404, 'LABEL_NOT_FOUND', 'Label not found')
       }
 
+      const nowIso = nowUtcIso()
+      const { updatedCourses, updatedTemplates } = stripLabelsFromCoursesAndTemplatesInTx(
+        tx,
+        [deleted.name],
+        nowIso,
+      )
+
       insertAuditLogInTx(tx, {
         actor,
         action: 'label.deleted',
         entityType: 'course_label',
         entityId: id,
         summary: `Deleted label "${deleted.name}"`,
-        details: { name: deleted.name, companyId: deleted.companyId },
+        details: {
+          name: deleted.name,
+          companyId: deleted.companyId,
+          updatedCourses,
+          updatedTemplates,
+        },
+        nowIso,
       })
 
       return { deleted: true as const, id }

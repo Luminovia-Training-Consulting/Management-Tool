@@ -245,7 +245,7 @@ async function executeDatasetReset() {
 
     <div v-else class="space-y-6">
       <!-- Card 1: SMTP & E-Mail-Server -->
-      <section class="tone-blue surface-tile space-y-5 rounded-3xl p-6">
+      <section class="tone-blue surface-bento space-y-5 rounded-3xl p-6">
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div class="flex items-start gap-3">
             <ToneAvatarOrb icon="i-lucide-mail" tone="blue" size="lg" />
@@ -404,7 +404,7 @@ async function executeDatasetReset() {
       </section>
 
       <!-- Card 2: Design-System & Onboarding-Standards -->
-      <section class="tone-lilac surface-tile space-y-5 rounded-3xl p-6">
+      <section class="tone-lilac surface-bento space-y-5 rounded-3xl p-6">
         <div class="flex items-start gap-3">
           <ToneAvatarOrb icon="i-lucide-palette" tone="lilac" size="lg" />
           <div>
@@ -493,7 +493,7 @@ async function executeDatasetReset() {
       </section>
 
       <!-- Card 3: Dataset Management & Plattform-Reset -->
-      <section class="tone-pink surface-tile space-y-5 rounded-3xl p-6">
+      <section class="tone-pink surface-bento space-y-5 rounded-3xl p-6">
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div class="flex items-start gap-3">
             <ToneAvatarOrb icon="i-lucide-database-backup" tone="pink" size="lg" />

@@ -312,6 +312,30 @@ async function confirmDelete() {
       tone="sky"
     />
 
+    <section class="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
+      <KpiToneTile
+        :label="locale === 'en' ? 'Documents & scripts' : 'Unterlagen & Skripte'"
+        :value="files.length"
+        icon="i-lucide-files"
+        tone="sky"
+        mono
+      />
+      <KpiToneTile
+        :label="locale === 'en' ? 'Courses & templates' : 'Kurse & Vorlagen'"
+        :value="courses.length + templates.length"
+        icon="i-lucide-book-open"
+        tone="lilac"
+        mono
+      />
+      <KpiToneTile
+        :label="locale === 'en' ? 'Total size' : 'Gesamtvolumen'"
+        :value="formatSize(files.reduce((acc, f) => acc + f.sizeBytes, 0))"
+        icon="i-lucide-hard-drive"
+        tone="mint"
+        mono
+      />
+    </section>
+
     <!-- Upload Card -->
     <section class="tone-sky surface-bento space-y-4 rounded-3xl p-6">
       <div class="flex flex-wrap items-center justify-between gap-2">

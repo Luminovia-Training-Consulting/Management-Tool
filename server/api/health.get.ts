@@ -9,7 +9,10 @@ export default defineEventHandler(() => {
   return healthResponseSchema.parse({
     ok: database.journalMode === 'wal' && database.foreignKeys === 1,
     version,
-    database,
+    database: {
+      journalMode: database.journalMode,
+      foreignKeys: database.foreignKeys,
+    },
     timezone: BERLIN_TIMEZONE,
     timestamp: nowUtcIso(),
   })

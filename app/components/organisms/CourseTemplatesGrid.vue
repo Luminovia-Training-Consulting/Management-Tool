@@ -54,7 +54,7 @@ const resolveLabelTone = (label: string): LuminoviaTone =>
       v-for="tpl in templates"
       :key="tpl.id"
       :class="`tone-${resolveLabelTone(tpl.labels?.[0] || tpl.title)}`"
-      class="surface-tile surface-tile-interactive relative flex flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
+      class="surface-bento surface-bento-interactive relative flex flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
     >
       <div class="relative space-y-3.5">
         <div class="flex items-center justify-between gap-2">

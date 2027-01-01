@@ -1,6 +1,6 @@
 import type { H3Event } from 'h3'
 import type { ZodType } from 'zod'
-import { formatZodIssue, isManagementRole } from '../../shared/schemas/common'
+import { formatZodIssue, isLecturerRole, isManagementRole } from '../../shared/schemas/common'
 import { DaoError } from '../dao/audit.dao'
 import type { SessionActor } from '../dao/audit.dao'
 import { verifySessionUser } from '../dao/users.dao'
@@ -42,7 +42,7 @@ export function buildSessionUserPayload(verified: VerifiedSessionUser) {
     name: verified.name,
     role: verified.role,
     companyId: verified.companyId ?? null,
-    isLecturer: Boolean(verified.role === 'lecturer' || verified.isLecturer),
+    isLecturer: Boolean(isLecturerRole(verified.role) || verified.isLecturer),
     canBookCourses: Boolean(verified.canBookCourses),
     avatarFileId: verified.avatarFileId,
     sessionVersion: verified.sessionVersion,
@@ -169,7 +169,7 @@ export async function requireActor(event: H3Event): Promise<SessionActor> {
     name: verified.name,
     role: verified.role,
     companyId: verified.companyId ?? null,
-    isLecturer: Boolean(verified.role === 'lecturer' || verified.isLecturer),
+    isLecturer: Boolean(isLecturerRole(verified.role) || verified.isLecturer),
     canBookCourses: Boolean(verified.canBookCourses),
   }
 }

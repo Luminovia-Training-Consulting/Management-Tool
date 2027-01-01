@@ -5,8 +5,10 @@ import {
   CANCELLATION_BILLING_MODES,
   CLAIM_MODES,
   CLIENT_BILLING_STATUSES,
+  COURSE_PAYOUT_MODES,
   LUMINOVIA_TONES,
   SUPPORTED_CURRENCIES,
+  USER_ROLES,
 } from '../../shared/schemas/common'
 
 export const companies = sqliteTable(
@@ -27,6 +29,11 @@ export const companies = sqliteTable(
     defaultHasCredentials: integer('default_has_credentials', { mode: 'boolean' })
       .notNull()
       .default(false),
+    defaultLecturerPayoutMode: text('default_lecturer_payout_mode', { enum: COURSE_PAYOUT_MODES })
+      .notNull()
+      .default('auto'),
+    defaultLecturerPayoutValue: integer('default_lecturer_payout_value'),
+    defaultSeniorPayoutValue: integer('default_senior_payout_value'),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },
@@ -39,7 +46,7 @@ export const users = sqliteTable(
     id: text('id').primaryKey(),
     email: text('email').notNull().unique(),
     name: text('name').notNull(),
-    role: text('role', { enum: ['admin', 'manager', 'lecturer', 'company'] }).notNull(),
+    role: text('role', { enum: USER_ROLES }).notNull(),
     companyId: text('company_id').references(() => companies.id, { onDelete: 'set null' }),
     isLecturer: integer('is_lecturer', { mode: 'boolean' }).notNull().default(false),
     canBookCourses: integer('can_book_courses', { mode: 'boolean' }).notNull().default(false),
@@ -133,6 +140,7 @@ export const courseTemplates = sqliteTable(
       .notNull()
       .default('auto'),
     lecturerPayoutOverrideValue: integer('lecturer_payout_override_value'),
+    seniorLecturerPayoutOverrideValue: integer('senior_lecturer_payout_override_value'),
     defaultSessionsJson: text('default_sessions_json').notNull().default('[]'),
     internalNotes: text('internal_notes').notNull().default(''),
     createdAt: text('created_at').notNull(),
@@ -181,6 +189,7 @@ export const courses = sqliteTable(
       .notNull()
       .default('auto'),
     lecturerPayoutValue: integer('lecturer_payout_value'),
+    seniorLecturerPayoutValue: integer('senior_lecturer_payout_value'),
     lecturerFeeCents: integer('lecturer_fee_cents').notNull().default(0),
     payoutSplitsJson: text('payout_splits_json').notNull().default('[]'),
     clientBillingStatus: text('client_billing_status', { enum: CLIENT_BILLING_STATUSES })
@@ -212,6 +221,7 @@ export const courses = sqliteTable(
     index('courses_start_created_idx').on(table.firstStartDate, table.createdAt),
     index('courses_template_idx').on(table.templateId),
     index('courses_billing_status_idx').on(table.clientBillingStatus),
+    index('courses_archived_start_idx').on(table.archivedAt, table.firstStartDate),
   ],
 )
 
@@ -232,7 +242,7 @@ export const courseSessions = sqliteTable(
   },
   (table) => [
     index('course_sessions_course_start_idx').on(table.courseId, table.startDate),
-    index('course_sessions_lecturer_idx').on(table.lecturerId),
+    index('course_sessions_lecturer_start_idx').on(table.lecturerId, table.startDate),
   ],
 )
 
@@ -260,8 +270,8 @@ export const files = sqliteTable(
     index('files_owner_cat_idx').on(table.ownerUserId, table.category),
     index('files_category_created_idx').on(table.category, table.createdAt),
     index('files_company_idx').on(table.companyId),
-    index('files_course_idx').on(table.courseId),
-    index('files_template_idx').on(table.templateId),
+    index('files_course_cat_idx').on(table.courseId, table.category),
+    index('files_template_cat_idx').on(table.templateId, table.category),
   ],
 )
 
@@ -293,7 +303,7 @@ export const invoices = sqliteTable(
   },
   (table) => [
     index('invoices_lecturer_idx').on(table.lecturerId),
-    index('invoices_course_idx').on(table.courseId),
+    index('invoices_course_lecturer_status_idx').on(table.courseId, table.lecturerId, table.status),
     index('invoices_file_idx').on(table.fileId),
     index('invoices_status_idx').on(table.status),
   ],
@@ -318,6 +328,7 @@ export const ratings = sqliteTable(
     index('ratings_lecturer_idx').on(table.lecturerId),
     index('ratings_company_idx').on(table.companyId),
     index('ratings_course_idx').on(table.courseId),
+    index('ratings_author_idx').on(table.authorUserId),
   ],
 )
 
@@ -347,6 +358,7 @@ export const supportTickets = sqliteTable(
   },
   (table) => [
     index('support_tickets_author_idx').on(table.authorUserId),
+    index('support_tickets_assignee_idx').on(table.assignedToUserId),
     index('support_tickets_status_idx').on(table.status),
   ],
 )

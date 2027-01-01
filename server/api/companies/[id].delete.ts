@@ -1,4 +1,3 @@
-import { purgeChangeRequestsForScope } from '../../dao/change-requests.dao'
 import { deleteCompanyCascading } from '../../dao/companies.dao'
 import {
   getSafeFilesDir,
@@ -13,9 +12,13 @@ export default defineEventHandler(async (event) => {
     const actor = await requireAdminActor(event)
     const id = requireRouteParam(event, 'id')
     const res = deleteCompanyCascading(actor, id)
-    purgeChangeRequestsForScope({ companyId: id })
     const safeId = res.deletedCompanyId.replaceAll(/[^a-zA-Z0-9_-]/g, '_')
-    removeStoredFiles(getSafeFilesDir(), res.storedFileNames, [`companies/${safeId}`])
+    const extraDirs = [`companies/${safeId}`]
+    for (const uid of res.deletedUserIds) {
+      const safeUid = uid.replaceAll(/[^a-zA-Z0-9_-]/g, '_')
+      extraDirs.push(`lecturers/${safeUid}`, `users/${safeUid}`)
+    }
+    removeStoredFiles(getSafeFilesDir(), res.storedFileNames, extraDirs)
     return { deleted: true, id: res.deletedCompanyId, deletedFiles: res.storedFileNames.length }
   } catch (error) {
     handleApiError(error)

@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto'
-import { and, desc, eq, or } from 'drizzle-orm'
+import { and, desc, eq } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import { companies, courses, courseSessions, ratings, users } from '../db/schema'
 import type { RatingRow } from '../db/schema'
 import type { CreateRatingInput, UpdateRatingInput } from '../../shared/schemas/finance'
+import { isLecturerRole } from '../../shared/schemas/common'
 import { nowUtcIso } from '../../shared/utils/dates'
-import { DaoError, enqueueEmailInTx, insertAuditLogInTx } from './audit.dao'
+import { DaoError, enqueueEmailInTx, insertAuditLogInTx, isLecturerUserSql } from './audit.dao'
 import type { DbOrTx, SessionActor } from './audit.dao'
 
 export interface RatingDto {
@@ -79,7 +80,7 @@ export function listRatings(
   db: AppDatabase = getDb().db,
 ): RatingDto[] {
   const conditions = []
-  if (actor.role === 'lecturer') {
+  if (isLecturerRole(actor.role)) {
     conditions.push(eq(ratings.lecturerId, actor.id))
   } else if (actor.role === 'company' && !lecturerId) {
     if (!actor.companyId) return []
@@ -130,7 +131,7 @@ export function createRating(
   input: CreateRatingInput,
   db: AppDatabase = getDb().db,
 ): RatingDto {
-  if (actor.role === 'lecturer') {
+  if (isLecturerRole(actor.role)) {
     throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot submit ratings')
   }
   if (actor.id === input.lecturerId) {
@@ -141,12 +142,7 @@ export function createRating(
       const lecturer = tx
         .select({ id: users.id, name: users.name, email: users.email })
         .from(users)
-        .where(
-          and(
-            eq(users.id, input.lecturerId),
-            or(eq(users.role, 'lecturer'), eq(users.isLecturer, true)),
-          ),
-        )
+        .where(and(eq(users.id, input.lecturerId), isLecturerUserSql()))
         .get()
       if (!lecturer) throw new DaoError(404, 'LECTURER_NOT_FOUND', 'Lecturer not found')
 
@@ -234,7 +230,7 @@ export function updateRating(
   input: UpdateRatingInput,
   db: AppDatabase = getDb().db,
 ): RatingDto {
-  if (actor.role === 'lecturer') {
+  if (isLecturerRole(actor.role)) {
     throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot edit ratings')
   }
   return db.transaction(
@@ -295,7 +291,7 @@ export function deleteRating(
   ratingId: string,
   db: AppDatabase = getDb().db,
 ): { deleted: true; id: string } {
-  if (actor.role === 'lecturer' || actor.role === 'manager') {
+  if (isLecturerRole(actor.role) || actor.role === 'manager') {
     throw new DaoError(403, 'FORBIDDEN', 'Only admins or the owning company can delete ratings')
   }
   return db.transaction(

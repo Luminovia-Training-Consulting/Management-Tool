@@ -118,7 +118,12 @@ const headerBadges = computed(() => {
   if (!d) return []
   type BadgeColor = 'primary' | 'success' | 'warning' | 'error' | 'neutral'
   const items: Array<{ label: string; color: BadgeColor; icon?: string } | false> = [
-    Boolean(d.role && d.role !== 'lecturer') && {
+    d.role === 'senior_lecturer' && {
+      label: t('roles.senior_lecturer'),
+      color: 'warning',
+      icon: 'i-lucide-award',
+    },
+    Boolean(d.role && d.role !== 'lecturer' && d.role !== 'senior_lecturer') && {
       label: tr('Dual-Account (Dozent)', 'Dual Role (Lecturer)'),
       color: 'primary',
       icon: 'i-lucide-graduation-cap',

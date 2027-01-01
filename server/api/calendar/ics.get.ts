@@ -70,6 +70,8 @@ export default defineEventHandler(async (event) => {
 
     setResponseHeader(event, 'Content-Type', 'text/calendar; charset=utf-8')
     setResponseHeader(event, 'Content-Disposition', 'attachment; filename="luminovia-schedule.ics"')
+    setResponseHeader(event, 'Cache-Control', 'private, no-store, max-age=0')
+    setResponseHeader(event, 'X-Robots-Tag', 'noindex, nofollow')
     setResponseHeader(event, 'X-Content-Type-Options', 'nosniff')
     return calendar.toString()
   } catch (error) {

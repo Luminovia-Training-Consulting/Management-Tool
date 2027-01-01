@@ -13,7 +13,7 @@ interface ProfileResponse {
     id: string
     email: string
     name: string
-    role: 'admin' | 'manager' | 'lecturer' | 'company'
+    role: 'admin' | 'manager' | 'lecturer' | 'senior_lecturer' | 'company'
     isLecturer?: boolean
     companyId: string | null
     companyName: string | null

@@ -63,6 +63,16 @@ export interface FinanceChartSummary {
   totalRevenueCents?: number
   totalLecturerFeesCents?: number
   totalProfitCents?: number
+  marginRatePercent?: number
+  avgRevenuePerCourseCents?: number
+  avgRevenuePerDayCents?: number
+  avgMarginPerDayCents?: number
+  collectionRatePercent?: number
+  netCashPositionCents?: number
+  realizedRevenueCents?: number
+  realizedMarginCents?: number
+  scheduledRevenueCents?: number
+  scheduledMarginCents?: number
   openInvoicesCount?: number
   openInvoicesCents?: number
   checkedInvoicesCount?: number
@@ -109,10 +119,22 @@ export interface FinanceChartSummary {
     cumulativeProfitCents?: number
     coursesCount: number
   }>
+  quarterlySeries?: Array<{
+    quarter: string
+    revenueCents: number
+    lecturerCostCents: number
+    marginCents: number
+    coursesCount: number
+  }>
   totalEarnedCents?: number
   paidCents?: number
   taughtDays?: number
   avgDayRateCents?: number
+  avgDailyRateCents?: number
+  avgFeePerCourseCents?: number
+  realizedEarningsCents?: number
+  scheduledEarningsCents?: number
+  invoicedRatePercent?: number
   utilizationPercent?: number
   coursesByStatus?: Partial<
     Record<'draft' | 'published' | 'assigned' | 'completed' | 'cancelled', number>
@@ -129,8 +151,19 @@ export interface FinanceChartSummary {
     cumulativeEarnedCents?: number
     coursesCount: number
   }>
+  quarterlyEarnings?: Array<{
+    quarter: string
+    earningsCents: number
+    taughtDays: number
+    coursesCount: number
+  }>
   totalSpendCents?: number
   costPerDayCents?: number
+  avgCostPerDayCents?: number
+  avgCostPerCourseCents?: number
+  completedSpendCents?: number
+  scheduledSpendCents?: number
+  paidRatePercent?: number
   upcomingCourses?: number | OperationalCourseItem[]
   billedSummary?: { unbilled: PipelineBucket; invoiced: PipelineBucket; paid: PipelineBucket }
   topTopics?: Array<{ label: string; coursesCount: number; spendCents: number }>
@@ -138,6 +171,12 @@ export interface FinanceChartSummary {
     month: string
     spendCents: number
     cumulativeSpendCents?: number
+    coursesCount: number
+  }>
+  quarterlySpend?: Array<{
+    quarter: string
+    spendCents: number
+    bookedDays: number
     coursesCount: number
   }>
 }

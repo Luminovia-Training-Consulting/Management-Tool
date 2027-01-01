@@ -54,6 +54,7 @@ export const createCourseSchema = z.object({
   companyPriceCents: z.number().int().min(0).max(500_000_000).default(0),
   lecturerPayoutMode: coursePayoutModeSchema.default('auto'),
   lecturerPayoutValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
+  seniorLecturerPayoutValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
   clientBillingStatus: clientBillingStatusSchema.optional(),
   freeCancellationUntil: isoDateSchema.nullable().optional(),
   cancellationBilling: cancellationBillingModeSchema.optional(),
@@ -82,6 +83,7 @@ export const updateCourseSchema = z.object({
   companyPriceCents: z.number().int().min(0).max(500_000_000).optional(),
   lecturerPayoutMode: coursePayoutModeSchema.optional(),
   lecturerPayoutValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
+  seniorLecturerPayoutValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
   clientBillingStatus: clientBillingStatusSchema.optional(),
   freeCancellationUntil: isoDateSchema.nullable().optional(),
   cancellationBilling: cancellationBillingModeSchema.optional(),
@@ -178,6 +180,7 @@ export const courseTemplateSchema = z.object({
   companyPriceCents: z.number().int().min(0).max(500_000_000).default(0),
   lecturerPayoutOverrideMode: coursePayoutModeSchema.default('auto'),
   lecturerPayoutOverrideValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
+  seniorLecturerPayoutOverrideValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
   defaultSessions: z.array(courseSessionSchema).default([]),
   internalNotes: z.string().trim().max(4000).default(''),
 })
@@ -200,6 +203,13 @@ export const updateCourseTemplateSchema = z
     companyPriceCents: z.number().int().min(0).max(500_000_000).optional(),
     lecturerPayoutOverrideMode: coursePayoutModeSchema.optional(),
     lecturerPayoutOverrideValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
+    seniorLecturerPayoutOverrideValue: z
+      .number()
+      .int()
+      .min(0)
+      .max(100_000_000)
+      .nullable()
+      .optional(),
     defaultSessions: z.array(courseSessionSchema).optional(),
     internalNotes: z.string().trim().max(4000).optional(),
   })

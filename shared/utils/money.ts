@@ -157,7 +157,9 @@ export function computeAvgRating(starsList: readonly number[]): number | null {
 }
 
 export function defaultPayoutForRole(role: UserRole): { mode: PayoutModeType; value: number } {
-  return role !== 'lecturer' ? { mode: 'fixed', value: 0 } : { mode: 'percent', value: 5000 }
+  if (role === 'senior_lecturer') return { mode: 'percent', value: 6250 }
+  if (role === 'lecturer') return { mode: 'percent', value: 5000 }
+  return { mode: 'fixed', value: 0 }
 }
 
 export function resolvePlatformSharePercent(course: {

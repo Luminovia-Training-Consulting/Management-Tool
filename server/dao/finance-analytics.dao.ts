@@ -1,16 +1,23 @@
-import { and, eq, gte, inArray, lte } from 'drizzle-orm'
+import { and, eq, gte, inArray, isNull, lte, or } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
-import { companies, courses, invoices, ratings, users } from '../db/schema'
+import { companies, courses, courseSessions, invoices, ratings, users } from '../db/schema'
 import type { CourseRow, InvoiceRow } from '../db/schema'
-import { isManagementRole } from '../../shared/schemas/common'
-import type { CurrencyCode, LuminoviaTone } from '../../shared/schemas/common'
+import { isLecturerRole, isManagementRole } from '../../shared/schemas/common'
+import type { CurrencyCode } from '../../shared/schemas/common'
 import { formatBerlinDate, STANDARD_WORKING_DAYS_PER_YEAR } from '../../shared/utils/dates'
 import { computeAvgRating } from '../../shared/utils/money'
 import { isLecturerUserSql, safeJsonParse } from './audit.dao'
 import type { SessionActor } from './audit.dao'
 
 const MONTHS = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'] as const
+const QUARTER_MONTHS = [
+  ['Q1', ['01', '02', '03']],
+  ['Q2', ['04', '05', '06']],
+  ['Q3', ['07', '08', '09']],
+  ['Q4', ['10', '11', '12']],
+] as const
+const pct1 = (num: number, den: number) => (den > 0 ? Math.round((num / den) * 1000) / 10 : 0)
 const sumBy = <T>(items: T[], fn: (item: T) => number) => items.reduce((acc, it) => acc + fn(it), 0)
 
 function utilizationPct(taughtDays: number, yearSpan = 1): number {
@@ -41,204 +48,23 @@ function invoiceMismatchCount(
   return count
 }
 
-export interface PipelineBucket {
-  count: number
-  amountCents: number
-}
+import type {
+  AdminFinanceSummaryDto,
+  CompanyFinanceSummaryDto,
+  FinanceSummaryDto,
+  LecturerFinanceSummaryDto,
+  OperationalCourseItem,
+  PipelineBucket,
+} from './finance-analytics.types'
 
-export interface OperationalCourseItem {
-  id: string
-  courseCode: string
-  title: string
-  companyName: string
-  lecturerName: string | null
-  firstStartDate: string
-  lastEndDate: string
-  totalDays: number
-  currency: CurrencyCode
-  status: CourseRow['status']
-  clientBillingStatus?: CourseRow['clientBillingStatus']
-  companyPriceCents?: number
-  lecturerFeeCents?: number
-  marginCents?: number
+export type {
+  AdminFinanceSummaryDto,
+  CompanyFinanceSummaryDto,
+  FinanceSummaryDto,
+  LecturerFinanceSummaryDto,
+  OperationalCourseItem,
+  PipelineBucket,
 }
-
-export interface AdminFinanceSummaryDto {
-  role: 'admin'
-  year: number | null
-  totalRevenueCents: number
-  totalLecturerFeesCents: number
-  totalProfitCents: number
-  totalCourses: number
-  openInvoicesCount: number
-  openInvoicesCents: number
-  checkedInvoicesCount: number
-  checkedInvoicesCents: number
-  rejectedInvoicesCount: number
-  paidInvoicesCents: number
-  mismatchInvoicesCount: number
-  avgRating: number | null
-  arSummary: {
-    unbilled: PipelineBucket
-    invoiced: PipelineBucket
-    paid: PipelineBucket
-  }
-  apSummary: {
-    open: PipelineBucket
-    checked: PipelineBucket
-    paid: PipelineBucket
-    rejected: PipelineBucket
-  }
-  stornoSummary: {
-    billableCount: number
-    billableCents: number
-    noFeeCount: number
-    noFeeCents: number
-    archivedCount: number
-  }
-  perCurrency: Array<{
-    currency: CurrencyCode
-    coursesCount: number
-    revenueCents: number
-    feesCents: number
-    profitCents: number
-    openApCents: number
-  }>
-  runningCourses: OperationalCourseItem[]
-  upcomingCourses: OperationalCourseItem[]
-  unbilledCompletedCourses: OperationalCourseItem[]
-  perLecturer: Array<{
-    lecturerId: string
-    lecturerName: string
-    lecturerEmail: string
-    lecturerAvatarFileId: string | null
-    coursesCount: number
-    taughtDays: number
-    totalFeeCents: number
-    paidCents: number
-    checkedInvoicesCents: number
-    openInvoicesCents: number
-    utilizationPercent: number
-    avgDayRateCents: number
-    avgRating: number | null
-    ratingCount: number
-  }>
-  perCompany: Array<{
-    companyId: string
-    companyName: string
-    companyCode: string
-    logoFileId: string | null
-    labelTone: LuminoviaTone
-    coursesCount: number
-    totalSpendCents: number
-    totalFeesCents: number
-    totalProfitCents: number
-    marginPercent: number
-    unbilledCents: number
-    invoicedCents: number
-    paidCents: number
-  }>
-  monthlySeries: Array<{
-    month: string
-    revenueCents: number
-    feesCents: number
-    profitCents: number
-    cumulativeRevenueCents: number
-    cumulativeProfitCents: number
-    arUnbilledCents: number
-    arInvoicedCents: number
-    arPaidCents: number
-    apPaidCents: number
-    apPendingCents: number
-    coursesCount: number
-  }>
-}
-
-export interface LecturerFinanceSummaryDto {
-  role: 'lecturer'
-  year: number | null
-  totalEarnedCents: number
-  paidCents: number
-  openInvoicesCents: number
-  openInvoicesCount: number
-  checkedInvoicesCents: number
-  checkedInvoicesCount: number
-  totalCourses: number
-  taughtDays: number
-  avgDayRateCents: number
-  utilizationPercent: number
-  avgRating: number | null
-  ratingCount: number
-  coursesByStatus: Record<'draft' | 'published' | 'assigned' | 'completed' | 'cancelled', number>
-  invoicePipeline: {
-    open: PipelineBucket
-    checked: PipelineBucket
-    paid: PipelineBucket
-    rejected: PipelineBucket
-  }
-  perCurrency: Array<{
-    currency: CurrencyCode
-    coursesCount: number
-    earnedCents: number
-    paidCents: number
-    pendingCents: number
-  }>
-  runningCourses: OperationalCourseItem[]
-  upcomingCourses: OperationalCourseItem[]
-  monthlyEarnings: Array<{
-    month: string
-    earnedCents: number
-    cumulativeEarnedCents: number
-    paidCents: number
-    coursesCount: number
-  }>
-}
-
-export interface CompanyFinanceSummaryDto {
-  role: 'company'
-  year: number | null
-  totalSpendCents: number
-  totalCourses: number
-  upcomingCourses: number
-  avgRating: number | null
-  costPerDayCents: number
-  billedSummary: {
-    unbilled: PipelineBucket
-    invoiced: PipelineBucket
-    paid: PipelineBucket
-  }
-  perCurrency: Array<{
-    currency: CurrencyCode
-    coursesCount: number
-    spendCents: number
-  }>
-  topTopics: Array<{
-    label: string
-    coursesCount: number
-    spendCents: number
-  }>
-  runningCourses: OperationalCourseItem[]
-  perLecturer: Array<{
-    lecturerId: string
-    lecturerName: string
-    lecturerAvatarFileId: string | null
-    coursesCount: number
-    taughtDays: number
-    avgRating: number | null
-    ratingCount: number
-  }>
-  monthlySpend: Array<{
-    month: string
-    spendCents: number
-    cumulativeSpendCents: number
-    coursesCount: number
-  }>
-}
-
-export type FinanceSummaryDto =
-  | AdminFinanceSummaryDto
-  | LecturerFinanceSummaryDto
-  | CompanyFinanceSummaryDto
 
 function bucket(items: readonly InvoiceRow[], status: InvoiceRow['status']): PipelineBucket {
   const matched = items.filter((i) => i.status === status)
@@ -503,12 +329,37 @@ function buildAdminSummary(
       'admin',
     )
 
+  const totalProfitCents = totalRevenueCents - totalLecturerFeesCents
+  const totalBillableDays = sumBy(billable, (c) => c.totalDays)
+  const completedBillable = billable.filter((c) => c.status === 'completed')
+  const assignedBillable = billable.filter((c) => c.status === 'assigned')
+  const realizedRevenueCents = sumBy(completedBillable, (c) => c.companyPriceCents)
+  const realizedFeesCents = sumBy(completedBillable, (c) => c.lecturerFeeCents)
+  const scheduledRevenueCents = sumBy(assignedBillable, (c) => c.companyPriceCents)
+  const scheduledFeesCents = sumBy(assignedBillable, (c) => c.lecturerFeeCents)
+
   return {
     role: 'admin',
     year: year ?? null,
     totalRevenueCents,
     totalLecturerFeesCents,
-    totalProfitCents: totalRevenueCents - totalLecturerFeesCents,
+    totalProfitCents,
+    marginRatePercent: pct1(totalProfitCents, totalRevenueCents),
+    avgRevenuePerCourseCents:
+      billable.length > 0 ? Math.round(totalRevenueCents / billable.length) : 0,
+    avgRevenuePerDayCents:
+      totalBillableDays > 0 ? Math.round(totalRevenueCents / totalBillableDays) : 0,
+    avgMarginPerDayCents:
+      totalBillableDays > 0 ? Math.round(totalProfitCents / totalBillableDays) : 0,
+    collectionRatePercent: pct1(arSummary.paid.amountCents, totalRevenueCents),
+    netCashPositionCents:
+      arSummary.unbilled.amountCents +
+      arSummary.invoiced.amountCents -
+      (apSummary.open.amountCents + apSummary.checked.amountCents),
+    realizedRevenueCents,
+    realizedMarginCents: realizedRevenueCents - realizedFeesCents,
+    scheduledRevenueCents,
+    scheduledMarginCents: scheduledRevenueCents - scheduledFeesCents,
     totalCourses: activeNonArchived.length,
     openInvoicesCount: apSummary.open.count,
     openInvoicesCents: apSummary.open.amountCents,
@@ -544,6 +395,17 @@ function buildAdminSummary(
     perLecturer,
     perCompany,
     monthlySeries,
+    quarterlySeries: QUARTER_MONTHS.map(([quarter, months]) => {
+      const mSet = new Set<string>(months)
+      const qRows = monthlySeries.filter((m) => mSet.has(m.month))
+      return {
+        quarter,
+        revenueCents: sumBy(qRows, (m) => m.revenueCents),
+        lecturerCostCents: sumBy(qRows, (m) => m.feesCents),
+        marginCents: sumBy(qRows, (m) => m.profitCents),
+        coursesCount: sumBy(qRows, (m) => m.coursesCount),
+      }
+    }),
   }
 }
 
@@ -587,12 +449,55 @@ export function getFinanceSummary(
     return buildAdminSummary(db, year, courseYear, invYear, ratingYear, todayBerlin)
   }
 
-  if (actor.role === 'lecturer' || (isManagementRole(actor.role) && scope === 'personal')) {
+  if (isLecturerRole(actor.role) || (isManagementRole(actor.role) && scope === 'personal')) {
+    const subCourseIds = [
+      ...new Set(
+        db
+          .select({ courseId: courseSessions.courseId })
+          .from(courseSessions)
+          .where(eq(courseSessions.lecturerId, actor.id))
+          .all()
+          .map((r) => r.courseId),
+      ),
+    ]
+    const courseOwnerFilter =
+      subCourseIds.length > 0
+        ? or(eq(courses.lecturerId, actor.id), inArray(courses.id, subCourseIds))
+        : eq(courses.lecturerId, actor.id)
     const ownCourses = db
       .select()
       .from(courses)
-      .where(whereAll(eq(courses.lecturerId, actor.id), courseYear))
+      .where(whereAll(and(courseOwnerFilter, isNull(courses.archivedAt)), courseYear))
       .all()
+    const ownCourseIds = ownCourses.map((c) => c.id)
+    const sessByCourse = new Map<string, Array<{ lecturerId: string | null }>>()
+    if (ownCourseIds.length > 0) {
+      for (const s of db
+        .select({ courseId: courseSessions.courseId, lecturerId: courseSessions.lecturerId })
+        .from(courseSessions)
+        .where(inArray(courseSessions.courseId, ownCourseIds))
+        .all()) {
+        const list = sessByCourse.get(s.courseId) ?? []
+        list.push({ lecturerId: s.lecturerId })
+        sessByCourse.set(s.courseId, list)
+      }
+    }
+    const actorShareFor = (c: CourseRow): { feeCents: number; days: number } => {
+      const splits = safeJsonParse<
+        Array<{ lecturerId?: string; amountCents?: number; days?: number }>
+      >(c.payoutSplitsJson, [])
+      if (splits.length > 0) {
+        const own = splits.find((s) => s.lecturerId === actor.id)
+        const feeCents = typeof own?.amountCents === 'number' ? own.amountCents : 0
+        const sessDays = (sessByCourse.get(c.id) ?? []).filter(
+          (s) => (s.lecturerId ?? c.lecturerId) === actor.id,
+        ).length
+        const days = typeof own?.days === 'number' ? own.days : Math.max(0, sessDays)
+        return { feeCents, days }
+      }
+      if (c.lecturerId === actor.id) return { feeCents: c.lecturerFeeCents, days: c.totalDays }
+      return { feeCents: 0, days: 0 }
+    }
     const ownInvs = db
       .select()
       .from(invoices)
@@ -604,11 +509,12 @@ export function getFinanceSummary(
       .where(whereAll(eq(ratings.lecturerId, actor.id), ratingYear))
       .all()
       .map((r) => r.stars)
-    const billable = ownCourses.filter(
-      (c) => (c.status === 'assigned' || c.status === 'completed') && !c.archivedAt,
-    )
-    const taughtDays = sumBy(billable, (c) => c.totalDays)
-    const totalEarnedCents = sumBy(billable, (c) => c.lecturerFeeCents)
+    const billable = ownCourses
+      .filter((c) => (c.status === 'assigned' || c.status === 'completed') && !c.archivedAt)
+      .map((c) => ({ course: c, ...actorShareFor(c) }))
+      .filter((e) => e.feeCents > 0 || e.days > 0 || e.course.lecturerId === actor.id)
+    const taughtDays = sumBy(billable, (e) => e.days)
+    const totalEarnedCents = sumBy(billable, (e) => e.feeCents)
     const invoicePipeline = {
       open: bucket(ownInvs, 'open'),
       checked: bucket(ownInvs, 'checked'),
@@ -639,7 +545,7 @@ export function getFinanceSummary(
         pendingCents: number
       }
     >()
-    for (const c of billable) {
+    for (const { course: c, feeCents } of billable) {
       const e = perCurrencyMap.get(c.currency) ?? {
         currency: c.currency,
         coursesCount: 0,
@@ -648,7 +554,7 @@ export function getFinanceSummary(
         pendingCents: 0,
       }
       e.coursesCount += 1
-      e.earnedCents += c.lecturerFeeCents
+      e.earnedCents += feeCents
       perCurrencyMap.set(c.currency, e)
     }
     for (const i of ownInvs) {
@@ -663,6 +569,11 @@ export function getFinanceSummary(
       if (i.status === 'open' || i.status === 'checked') e.pendingCents += i.amountCents
       perCurrencyMap.set(i.currency, e)
     }
+    const avgDayRateCents = taughtDays > 0 ? Math.round(totalEarnedCents / taughtDays) : 0
+    const invoicedTotal =
+      invoicePipeline.open.amountCents +
+      invoicePipeline.checked.amountCents +
+      invoicePipeline.paid.amountCents
     let cumEarned = 0
     return {
       role: 'lecturer',
@@ -675,39 +586,65 @@ export function getFinanceSummary(
       checkedInvoicesCount: invoicePipeline.checked.count,
       totalCourses: billable.length,
       taughtDays,
-      avgDayRateCents: taughtDays > 0 ? Math.round(totalEarnedCents / taughtDays) : 0,
-      utilizationPercent: utilizationPct(taughtDays, yearSpanFor(billable)),
+      avgDayRateCents,
+      avgDailyRateCents: avgDayRateCents,
+      avgFeePerCourseCents:
+        billable.length > 0 ? Math.round(totalEarnedCents / billable.length) : 0,
+      realizedEarningsCents: sumBy(
+        billable.filter((e) => e.course.status === 'completed'),
+        (e) => e.feeCents,
+      ),
+      scheduledEarningsCents: sumBy(
+        billable.filter((e) => e.course.status === 'assigned'),
+        (e) => e.feeCents,
+      ),
+      invoicedRatePercent: pct1(invoicedTotal, totalEarnedCents),
+      utilizationPercent: utilizationPct(taughtDays, yearSpanFor(billable.map((e) => e.course))),
       avgRating: computeAvgRating(ownStars),
       ratingCount: ownStars.length,
       coursesByStatus,
       invoicePipeline,
       perCurrency: Array.from(perCurrencyMap.values()),
       runningCourses: billable
-        .filter((c) => c.firstStartDate <= todayBerlin && c.lastEndDate >= todayBerlin)
+        .filter(
+          (e) => e.course.firstStartDate <= todayBerlin && e.course.lastEndDate >= todayBerlin,
+        )
         .slice(0, 6)
-        .map((c) =>
-          toOperationalItem(c, compNames.get(c.companyId) ?? 'Unknown', actor.name, 'lecturer'),
-        ),
+        .map(({ course: c, feeCents }) => ({
+          ...toOperationalItem(c, compNames.get(c.companyId) ?? 'Unknown', actor.name, 'lecturer'),
+          lecturerFeeCents: feeCents,
+        })),
       upcomingCourses: billable
-        .filter((c) => c.firstStartDate > todayBerlin)
-        .sort((a, b) => a.firstStartDate.localeCompare(b.firstStartDate))
+        .filter((e) => e.course.firstStartDate > todayBerlin)
+        .sort((a, b) => a.course.firstStartDate.localeCompare(b.course.firstStartDate))
         .slice(0, 6)
-        .map((c) =>
-          toOperationalItem(c, compNames.get(c.companyId) ?? 'Unknown', actor.name, 'lecturer'),
-        ),
+        .map(({ course: c, feeCents }) => ({
+          ...toOperationalItem(c, compNames.get(c.companyId) ?? 'Unknown', actor.name, 'lecturer'),
+          lecturerFeeCents: feeCents,
+        })),
       monthlyEarnings: MONTHS.map((month) => {
-        const mCourses = billable.filter((c) => c.firstStartDate.slice(5, 7) === month)
+        const mEntries = billable.filter((e) => e.course.firstStartDate.slice(5, 7) === month)
         const mInvs = ownInvs.filter(
           (i) => i.createdAt.slice(5, 7) === month && i.status === 'paid',
         )
-        const earnedCents = sumBy(mCourses, (c) => c.lecturerFeeCents)
+        const earnedCents = sumBy(mEntries, (e) => e.feeCents)
         cumEarned += earnedCents
         return {
           month,
           earnedCents,
           cumulativeEarnedCents: cumEarned,
           paidCents: sumBy(mInvs, (i) => i.amountCents),
-          coursesCount: mCourses.length,
+          coursesCount: mEntries.length,
+        }
+      }),
+      quarterlyEarnings: QUARTER_MONTHS.map(([quarter, months]) => {
+        const mSet = new Set<string>(months)
+        const qEntries = billable.filter((e) => mSet.has(e.course.firstStartDate.slice(5, 7)))
+        return {
+          quarter,
+          earningsCents: sumBy(qEntries, (e) => e.feeCents),
+          taughtDays: sumBy(qEntries, (e) => e.days),
+          coursesCount: qEntries.length,
         }
       }),
     }
@@ -793,6 +730,12 @@ export function getFinanceSummary(
     entry.taughtDays += c.totalDays
     perLecturerMap.set(c.lecturerId, entry)
   }
+  const costPerDayCents = totalDays > 0 ? Math.round(totalSpendCents / totalDays) : 0
+  const billedSummary = {
+    unbilled: billingBucket(billable, 'unbilled'),
+    invoiced: billingBucket(billable, 'invoiced'),
+    paid: billingBucket(billable, 'paid'),
+  }
   let cumSpend = 0
   return {
     role: 'company',
@@ -801,12 +744,19 @@ export function getFinanceSummary(
     totalCourses: nonCancelled.length,
     upcomingCourses: nonCancelled.filter((c) => c.firstStartDate > todayBerlin).length,
     avgRating: computeAvgRating(compRatings.map((r) => r.stars)),
-    costPerDayCents: totalDays > 0 ? Math.round(totalSpendCents / totalDays) : 0,
-    billedSummary: {
-      unbilled: billingBucket(billable, 'unbilled'),
-      invoiced: billingBucket(billable, 'invoiced'),
-      paid: billingBucket(billable, 'paid'),
-    },
+    costPerDayCents,
+    avgCostPerDayCents: costPerDayCents,
+    avgCostPerCourseCents: billable.length > 0 ? Math.round(totalSpendCents / billable.length) : 0,
+    completedSpendCents: sumBy(
+      billable.filter((c) => c.status === 'completed'),
+      (c) => c.companyPriceCents,
+    ),
+    scheduledSpendCents: sumBy(
+      billable.filter((c) => c.status === 'assigned'),
+      (c) => c.companyPriceCents,
+    ),
+    paidRatePercent: pct1(billedSummary.paid.amountCents, totalSpendCents),
+    billedSummary,
     perCurrency: Array.from(perCurrencyMap.values()),
     topTopics: Array.from(topicMap.values())
       .sort((a, b) => b.spendCents - a.spendCents)
@@ -835,6 +785,16 @@ export function getFinanceSummary(
         spendCents,
         cumulativeSpendCents: cumSpend,
         coursesCount: mCourses.length,
+      }
+    }),
+    quarterlySpend: QUARTER_MONTHS.map(([quarter, months]) => {
+      const mSet = new Set<string>(months)
+      const qCourses = billable.filter((c) => mSet.has(c.firstStartDate.slice(5, 7)))
+      return {
+        quarter,
+        spendCents: sumBy(qCourses, (c) => c.companyPriceCents),
+        bookedDays: sumBy(qCourses, (c) => c.totalDays),
+        coursesCount: qCourses.length,
       }
     }),
   }

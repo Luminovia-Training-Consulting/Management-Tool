@@ -76,6 +76,7 @@ export const de = {
     admin: 'Administrator',
     manager: 'Management',
     lecturer: 'Dozent',
+    senior_lecturer: 'Senior Dozent',
     company: 'Unternehmen',
   },
   statuses: {
@@ -155,6 +156,7 @@ export const de = {
     tabTemplates: 'Vorlagen',
     company: 'Unternehmen',
     lecturer: 'Dozent',
+    senior_lecturer: 'Senior Dozent',
     unassigned: 'Offen / Nicht vergeben',
     sessions: 'Termine',
     addSession: 'Termin hinzufügen',

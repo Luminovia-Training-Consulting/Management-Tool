@@ -29,7 +29,7 @@ export const APP_ROUTES: readonly AppRouteEntry[] = [
     groupKey: 'nav.groupWork',
     icon: 'i-lucide-briefcase',
     tone: 'sky',
-    roles: ['admin', 'manager', 'lecturer'],
+    roles: ['admin', 'manager', 'lecturer', 'senior_lecturer'],
   },
   {
     to: '/courses',

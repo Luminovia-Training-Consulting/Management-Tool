@@ -644,6 +644,9 @@ const companyPerLecturer = computed<CompanyPerLecturer[]>(() =>
       />
     </section>
 
+    <!-- Executive Unit Economics & Quarterly View -->
+    <FinanceExecutiveInsights v-if="!loading && summary" :summary="summary" />
+
     <!-- Live Operational Overview -->
     <FinanceOperationalOverview
       v-if="!loading && summary"

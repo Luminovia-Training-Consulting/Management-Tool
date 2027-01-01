@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { courseStatusSchema, isoDateSchema } from '../../../shared/schemas/common'
+import { courseStatusSchema, isManagementRole, isoDateSchema } from '../../../shared/schemas/common'
 import { listCourses } from '../../dao/courses.dao'
 import type { CourseFilters } from '../../dao/courses.dao'
 import { handleApiError, parseWithSchema, queryStringParam, requireActor } from '../../utils/api'
@@ -46,6 +46,13 @@ export default defineEventHandler(async (event) => {
     const rawToDate = queryStringParam(query.toDate)
     if (rawToDate) {
       filters.toDate = parseWithSchema(isoDateSchema, rawToDate)
+    }
+
+    if (isManagementRole(actor.role)) {
+      const rawInclude = queryStringParam(query.includeArchived)
+      if (rawInclude === 'true' || rawInclude === '1') filters.includeArchived = true
+      const rawArchivedOnly = queryStringParam(query.archivedOnly)
+      if (rawArchivedOnly === 'true' || rawArchivedOnly === '1') filters.archivedOnly = true
     }
 
     return listCourses(actor, filters)

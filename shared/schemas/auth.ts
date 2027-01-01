@@ -1,5 +1,10 @@
 import { z } from 'zod'
-import { luminoviaToneSchema, payoutModeSchema, userRoleSchema } from './common'
+import {
+  coursePayoutModeSchema,
+  luminoviaToneSchema,
+  payoutModeSchema,
+  userRoleSchema,
+} from './common'
 
 export const loginSchema = z.object({
   email: z.string().trim().email('Please enter a valid email address'),
@@ -102,6 +107,9 @@ export const createCompanySchema = z.object({
   address: z.string().trim().max(300).nullable().optional(),
   description: z.string().trim().max(2000).default(''),
   defaultHasCredentials: z.boolean().default(false),
+  defaultLecturerPayoutMode: coursePayoutModeSchema.default('auto'),
+  defaultLecturerPayoutValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
+  defaultSeniorPayoutValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
 })
 export type CreateCompanyInput = z.infer<typeof createCompanySchema>
 
@@ -116,6 +124,9 @@ export const updateCompanySchema = z.object({
   address: z.string().trim().max(300).nullable().optional(),
   description: z.string().trim().max(2000).optional(),
   defaultHasCredentials: z.boolean().optional(),
+  defaultLecturerPayoutMode: coursePayoutModeSchema.optional(),
+  defaultLecturerPayoutValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
+  defaultSeniorPayoutValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
 })
 export type UpdateCompanyInput = z.infer<typeof updateCompanySchema>
 

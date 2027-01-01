@@ -20,7 +20,7 @@ flowchart LR
     API["server/api/* (108 Endpunkte inkl. /api/health)\nZod Validation · RBAC · Session · /api/openapi.json"]
     Auth["nuxt-auth-utils v0.6\n(nuxt-auth-session · 30d Sliding + Live SQLite)"]
     Scheduler["Single 30s Scheduler (02.scheduler.ts)\nOverlap-guarded · jobs:flush (* * * * *) · FX 6h RAM cache"]
-    DAO["server/dao/*.dao.ts\nStrict Boundary · 4-Role Stripping\nSynchronous IMMEDIATE Tx"]
+    DAO["server/dao/*.dao.ts\nStrict Boundary · 5-Role Stripping\nSynchronous IMMEDIATE Tx"]
     Migrate["server/plugins/01.bootstrap.ts\nDeclarative Schema Sync (18 Tabellen · 12 Wiki)"]
   end
 
@@ -94,7 +94,7 @@ erDiagram
     text id PK
     text email UK
     text name
-    text role "admin | manager | lecturer | company"
+    text role "admin | manager | lecturer | senior_lecturer | company"
     text company_id FK
     int is_lecturer "0 | 1"
     int can_book_courses "0 | 1"
@@ -271,14 +271,14 @@ erDiagram
 
 ## Schicht- & Betriebsdetails
 
-### 1. Strikte DAO-Grenze & 4-Rollen-Datenschutz (inkl. Dual-Role)
+### 1. Strikte DAO-Grenze & 5-Rollen-Datenschutz (inkl. Senior Dozent & Dual-Role)
 
-- **Regel:** Nur Dateien in `server/dao/*.dao.ts` und `server/tasks/*` dürfen `server/db/client.ts` oder `server/db/schema.ts` importieren (automatisch geprüft via `tests/unit/architecture.test.ts`). Der DAO-Modulgraph ist strikt **azyklisch** (gemeinsame Kurs-/Verfügbarkeits-/Benachrichtigungsregeln liegen in `server/dao/course-rules.dao.ts`, Datei-Audit/Änderungsanträge in `server/utils/audit-file.ts`).
+- **Regel:** Nur Dateien in `server/dao/*.dao.ts` und `server/tasks/*` dürfen `server/db/client.ts` oder `server/db/schema.ts` importieren (automatisch geprüft via `tests/unit/architecture.test.ts`). Der DAO-Modulgraph ist strikt **azyklisch** (gemeinsame Kurs-/Verfügbarkeits-/Benachrichtigungsregeln liegen in `server/dao/course-rules.dao.ts`, kaskadierende JSON-/Tag-Bereinigung in `server/dao/cascade-cleanup.dao.ts`, Datei-Audit/Änderungsanträge/T-3-Erinnerungen in `server/utils/audit-file.ts`).
 - **Drizzle ORM:** Alle Anwendungsabfragen laufen typsicher über Drizzle (`0 Raw SQL` in `server/dao/*.dao.ts`). Einzige direkte SQLite-Engine-Befehle sind die Initialisierungs-`PRAGMA`s, der `schema-sync`-Adapter und `readHealth()` in `server/db/client.ts`.
 - **Rollen-Stripping im DAO-Mapper:**
-  - `admin` & `manager`: sehen alle Kurse, `companyPriceCents`, `lecturerFeeCents`, `marginCents`, `platformSharePercent` und `internalNotes`. Dual-Role-Konten (`isLecturer: true`) können zusätzlich Kurse übernehmen (Standardhonorar `0 €` / `100 %` Plattformanteil). Systemweite Plattform-Einstellungen (`system_settings`), Datensatz-Resets und kaskadierende Löschungen (Benutzer, Firmen, Rechnungen, Tickets, Wiki, Jobs) bleiben strikt `admin` vorbehalten.
-  - `company`: sieht nur eigene Kurse sowie `companyPriceCents`; entfernt `lecturerFeeCents`, `marginCents`, `platformSharePercent` und `internalNotes`.
-  - `lecturer`: sieht zugewiesene sowie nicht gesperrte veröffentlichte Kurse + `lecturerFeeCents` (Buchung erfordert `canBookCourses: true`); entfernt `companyPriceCents`, `marginCents`, `platformSharePercent` und `internalNotes`.
+  - `admin` & `manager`: sehen alle Kurse, `companyPriceCents`, `lecturerFeeCents`, `seniorLecturerPayoutValue`, `marginCents`, `platformSharePercent` und `internalNotes`. Dual-Role-Konten (`isLecturer: true`) können zusätzlich Kurse übernehmen (Standardhonorar `0 €` / `100 %` Plattformanteil). Systemweite Plattform-Einstellungen (`system_settings`), Datensatz-Resets und kaskadierende Löschungen (Benutzer, Firmen, Rechnungen, Tickets, Wiki, Jobs) bleiben strikt `admin` vorbehalten.
+  - `company`: sieht nur eigene Kurse sowie `companyPriceCents`; entfernt `lecturerFeeCents`, `seniorLecturerPayoutValue`, `marginCents`, `platformSharePercent`, `defaultLecturerPayout*` und `internalNotes`.
+  - `lecturer` & `senior_lecturer`: sehen zugewiesene sowie nicht gesperrte veröffentlichte Kurse + eigenes `lecturerFeeCents` (Buchung erfordert `canBookCourses: true`; Vergütungsrangfolge: Kurs-Override → Dual-Role `0 €` → Firmen-Standardregel → Profil-/Rollenstandard `50 %` vs. `62,5 %`); entfernt `companyPriceCents`, `marginCents`, `platformSharePercent` und `internalNotes`.
 
 ### 2. SQLite-Konfiguration, Atomarer Schema-Sync & Transaktionen
 
@@ -291,11 +291,11 @@ In [`server/db/client.ts`](../server/db/client.ts) wird `bun:sqlite` wie folgt i
 - `PRAGMA temp_store = MEMORY;`
 - `PRAGMA cache_size = -32000;` (ca. 32 MB Page-Cache, dateibasierte DB)
 - `PRAGMA mmap_size = 134217728;` (128 MB Memory-Mapped I/O, dateibasierte DB)
-- `PRAGMA optimize;` bei Wartung (`compactDatabase()`) und geordnetem `close()`
+- `PRAGMA optimize;` bei Wartung (`compactDatabase()`), im 10-Minuten-Prune-Fenster (`optimizeDatabase()` in `server/tasks/jobs/flush.ts`) und bei geordnetem `close()`
 
-Ergänzend sind gezielte Indizes für häufige Filter- und Join-Pfade in [`server/db/schema.ts`](../server/db/schema.ts) hinterlegt (`companies_contact_email_idx`, `company_lecturer_blocks_lecturer_idx`, `courses_template_idx`, `files_company_idx`, `jobs_status_updated_idx`).
+Ergänzend sind gezielte zusammengesetzte Indizes für häufige Filter-, Überlappungs-, Join- und Kaskadenpfade in [`server/db/schema.ts`](../server/db/schema.ts) hinterlegt (`companies_contact_email_idx`, `company_lecturer_blocks_lecturer_idx`, `courses_template_idx`, `courses_archived_start_idx`, `course_sessions_lecturer_start_idx`, `files_company_idx`, `files_course_cat_idx`, `files_template_cat_idx`, `invoices_course_lecturer_status_idx`, `ratings_author_idx`, `support_tickets_assignee_idx`, `jobs_status_updated_idx`).
 
-Der Zero-Migration-Schema-Sync (`syncDatabaseSchema` + `ensureDefaultAdminUser` / `ensureDefaultWikiArticles` in [`server/dao/schema-sync.dao.ts`](../server/dao/schema-sync.dao.ts)) arbeitet **atomar im Copy-Sort-Drop-Verfahren** und führt nach Schema-Änderungen automatisch `compactDatabase()` (`WAL checkpoint(TRUNCATE)` + `PRAGMA optimize`) aus. Direkt danach richtet `syncStorageDirectoryLayout()` beim Start die kanonische Ordnerstruktur (`/data/files/{lecturers,companies,users}`, `/data/logs`, `/data/imports/processed`) ein, verschiebt flache Altdateien atomar an ihren Zielpfad, aktualisiert `files.storedName` in SQLite und entfernt leere Unterordner. Bei Metadaten-Änderungen (`category` / `companyId`) verschiebt `updateFileRecord` die physische Datei automatisch außerhalb der Transaktion.
+Der Zero-Migration-Schema-Sync (`syncDatabaseSchema` + `ensureDefaultAdminUser` / `ensureDefaultWikiArticles` in [`server/dao/schema-sync.dao.ts`](../server/dao/schema-sync.dao.ts)) arbeitet **atomar im Copy-Sort-Drop-Verfahren** und führt nach Schema-Änderungen automatisch `compactDatabase()` (`WAL checkpoint(TRUNCATE)` + `VACUUM` + `PRAGMA optimize`) aus. Direkt danach richtet `syncStorageDirectoryLayout()` beim Start die kanonische Ordnerstruktur (`/data/files/{lecturers,companies,users}`, `/data/logs`, `/data/imports/processed`) ein, verschiebt flache Altdateien atomar an ihren Zielpfad, aktualisiert `files.storedName` in SQLite und entfernt leere Unterordner. Bei Metadaten-Änderungen (`category` / `companyId`) verschiebt `updateFileRecord` die physische Datei automatisch außerhalb der Transaktion.
 
 - `PRAGMA foreign_keys = OFF;` wird strikt **außerhalb** der Transaktion `BEGIN IMMEDIATE ... COMMIT` ausgeführt (`ROLLBACK` bei Fehler, `PRAGMA foreign_keys = ON;` im `finally`-Block).
 - Beim Tabellen-Rebuild werden Spalten sicher gemappt (`COALESCE` / Fallback-Literale für neue `NOT NULL`-Spalten), Indizes als `CREATE [UNIQUE] INDEX IF NOT EXISTS` dedupliziert und veraltete Tabellen entfernt.
@@ -307,8 +307,8 @@ Alle schreibenden Zustandsübergänge verwenden **synchrone `IMMEDIATE`-Transakt
 
 Benutzer-HTTP-Mutationen senden niemals direkt per SMTP. Stattdessen wird innerhalb derselben Transaktion ein Eintrag in `jobs` (`type: 'email:send'`, optional mit internen Dateianhängen wie dem aktuellsten Dozenten-CV bei Kursbuchungen) erzeugt:
 
-- **Ausführung:** Ein einziger, überlappungsgeschützter 30s-Scheduler ([`server/plugins/02.scheduler.ts`](../server/plugins/02.scheduler.ts) mit `isRunning`-Guard, `timer.unref()` und `close`-Hook-Bereinigung) ruft `runTask('jobs:flush')` für Outbox-Zustellung sowie 7-Tage-Vorab-Erinnerungen auf (ergänzend Cron `* * * * *` in `nuxt.config.ts`).
-- **Locking:** Claimed Jobs erhalten ein `lockedUntil`-Lease von **60 Sekunden** (`claimDueJobs`).
+- **Ausführung:** Ein einziger, überlappungsgeschützter 30s-Scheduler ([`server/plugins/02.scheduler.ts`](../server/plugins/02.scheduler.ts) mit `isRunning`-Guard, `timer.unref()` und `close`-Hook-Bereinigung) ruft `runTask('jobs:flush')` für Outbox-Zustellung sowie 7-Tage-Vorab-Erinnerungen und T-3-Zugangsdaten-Erinnerungen auf (ergänzend Cron `* * * * *` in `nuxt.config.ts`).
+- **Locking:** Claimed Jobs erhalten ein `lockedUntil`-Lease von **180 Sekunden** (`claimDueJobs`).
 - **Retries:** Exponentielles Backoff ab **30 Sekunden** (`30s * 2^(attempts - 1)`), maximal **5 Versuche** (`maxAttempts = 5`), danach Status `failed`.
 - **Batch-Größe:** Bis zu 25 fällige Jobs pro Durchlauf.
 
@@ -319,12 +319,17 @@ Benutzer-HTTP-Mutationen senden niemals direkt per SMTP. Stattdessen wird innerh
 - **Zeitstempel:** UTC **ISO-8601** (z. B. `2027-03-15T08:00:00.000Z`).
 - **Auslastungsbasis:** `STANDARD_WORKING_DAYS_PER_YEAR = 220` Arbeitstage/Jahr.
 
-### 5. Privater Dateispeicher, Vorlagen-Vererbung, PWA & Hardening
+### 5. Privater Dateispeicher, Kaskadierendes Löschen, PWA & Hardening
 
 - **Caddy 2 (`Caddyfile`) & Nitro:** Terminiert HTTPS/TLS für `SITE_DOMAIN`, aktiviert `zstd`/`gzip` (sowie Nitro `compressPublicAssets` für `gzip`/`brotli`), setzt Security-Header (`X-Content-Type-Options: nosniff` inkl. `/api/**`-RouteRules, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Strict-Transport-Security`, `Permissions-Policy`) sowie `immutable`-Caching für `/_nuxt/*`.
-- **App-Container (`Dockerfile` + `.dockerignore`):** Multi-Stage-Build mit `oven/bun:1-slim`, läuft als **Non-Root-Benutzer `bun`** und führt `bun .output/server/index.mjs` auf Port `3000` aus. `.dockerignore` schließt `data`, `.git`, `.env*`, `tests` und `docs` aus. Healthcheck prüft `GET /api/health` (inkl. 6-stelliger `version`).
-- **Persistenz, 30-Tage-Aufbewahrung & Auto-Import:** `./data:/data` hält `/data/luminovia.db` (+ WAL/SHM), `/data/logs/audit.jsonl`, `/data/logs/change-requests.json`, `/data/imports/` (+ `processed/`) und `/data/files/lecturers/<id>/<kategorie>/`. Im 30s-Task `jobs:flush` werden Audit-Einträge, fehlgeschlagene Jobs und archivierte Auto-Import-Dateien automatisch nach 30 Tagen bereinigt sowie neue JSON-Dateien aus `/data/imports/*.json` eingelesen. Sobald keine offenen Änderungsanträge mehr vorliegen, wird `change-requests.json` physisch via `rmSync(..., { force: true })` **entfernt**.
-- **Vorlagen-Löschung (`deleteTemplate`):** Wenn noch mindestens ein Kurs eine zu löschende Vorlage referenziert, werden exklusive vererbte Vorlagen-Dateien (`material`) in [`server/dao/templates.dao.ts`](../server/dao/templates.dao.ts) sicher auf diesen Kurs umgehängt (`courseId: referencingCourse.id, templateId: null`), statt sie zu löschen.
+- **App-Container (`Dockerfile` + `.dockerignore`):** Multi-Stage-Build mit `oven/bun:1-slim`, läuft als **Non-Root-Benutzer `bun`** und führt `bun .output/server/index.mjs` auf Port `3000` aus. `.dockerignore` schließt `data`, `.git`, `.env*`, `tests` und `docs` aus. Healthcheck prüft `GET /api/health` (inkl. 6-stelliger `version`, ohne SQLite-Versionsleak).
+- **Persistenz, Auslagerung & 30-Tage-Aufbewahrung:** `./data:/data` hält `/data/luminovia.db` (+ WAL/SHM), `/data/logs/audit.jsonl`, `/data/logs/change-requests.json`, `/data/logs/access-reminders.json`, `/data/imports/` (+ `processed/`) und `/data/files/{lecturers,companies,users}/<id>/<kategorie>/`. Im 30s-Task `jobs:flush` werden Audit-Einträge, fehlgeschlagene Jobs, gelesene Benachrichtigungen und archivierte Auto-Import-Dateien automatisch nach 30 Tagen (erledigte Jobs nach 14 Tagen) bereinigt sowie `PRAGMA optimize` ausgeführt. Sobald keine offenen Änderungsanträge bzw. T-3-Erinnerungen mehr vorliegen, werden die jeweiligen JSON-Dateien physisch entfernt. Einladungs-Tokens liegen flüchtig im RAM.
+- **Vollständige Kaskadenlöschung (DB + JSON + Dateien + RAM):**
+  - `deleteUserCascading`: öffnet zugewiesene Kurse erneut, bereinigt `course_sessions.lecturer_id`, `courses.payout_splits_json` und `courses.applicants_json` über [`server/dao/cascade-cleanup.dao.ts`](../server/dao/cascade-cleanup.dao.ts), löscht abhängige Dateien, `avatarFileId`/`logoFileId`/`invoices.fileId`-Verweise, `change-requests`, `access-reminders` der wiedereröffneten Kurse, RAM-Einladungstokens sowie `lecturers/<id>` & `users/<id>` auf Disk.
+  - `deleteCompanyCascading`: entfernt inklusive Vorlagen-Anhängen (`files.templateId`), Kurs-/Benutzerdateien, Rechnungen, Bewertungen, Benutzer, Vorlagen, Labels (inkl. Bereinigung aus `courses.labels_json` und `course_templates.labels_json`), `change-requests`, `access-reminders`, RAM-Einladungstokens sowie Firmen- und Benutzerordner auf Disk.
+  - `deleteLabel`: entfernt das gelöschte Tag transaktional aus `courses.labels_json` und `course_templates.labels_json`.
+  - `deleteTemplate`: hängt exklusive vererbte Vorlagen-Dateien (`material`) sicher auf den jüngsten referenzierenden Kurs um (`courseId: referencingCourse.id, templateId: null`), oder löscht sie inkl. physischer Disk-Dateien, falls kein Kurs mehr darauf verweist.
+  - `resetPlatformDataset`: setzt sämtliche Nutzdaten zurück, löscht `change-requests.json`, `access-reminders.json` und RAM-Einladungstokens direkt auf DAO-Ebene und führt `compactDatabase()` aus.
 - **PWA Cache-Busting & Auto-Update (`/sw.js`):** [`server/routes/sw.js.get.ts`](../server/routes/sw.js.get.ts) liefert einen dynamischen Service Worker mit Commit-Hash-Cache-Namen (`luminovia-pwa-<commitHash>`) und `SKIP_WAITING`-Handler; [`app/plugins/pwa.client.ts`](../app/plugins/pwa.client.ts) prüft `/api/health` regelmäßig, leert veraltete Caches und lädt sicher neu, sobald kein Formular/Dialog aktiv bearbeitet wird.
 - **1-Jahres-Präferenz-Cookies:** UI-Sprache (`lum_locale` in [`app/composables/useLocale.ts`](../app/composables/useLocale.ts)) und Sidebar-Status (`lum_sidebar_collapsed` in [`app/components/organisms/AppNavySidebar.vue`](../app/components/organisms/AppNavySidebar.vue)) werden als 1-Jahres-Cookies (`maxAge: 31536000`, `sameSite: 'lax'`) gespeichert.
 - **Backups:** VM-Backups und Snapshots erfolgen direkt über **Hostinger** (kein separates Backup-Skript im Repository).

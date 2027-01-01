@@ -10,7 +10,7 @@ import type {
   UpdateInvoiceInput,
   UpdateInvoiceStatusInput,
 } from '../../shared/schemas/finance'
-import { isManagementRole } from '../../shared/schemas/common'
+import { isLecturerRole, isManagementRole } from '../../shared/schemas/common'
 import type { ClientBillingStatus, CurrencyCode } from '../../shared/schemas/common'
 import { daysBetweenBerlinDates, formatBerlinDate, nowUtcIso } from '../../shared/utils/dates'
 import {
@@ -98,6 +98,7 @@ export function computeInvoiceUrgency(
 function resolveExpectedAmount(
   course:
     | {
+        lecturerId: string | null
         currency: CurrencyCode
         lecturerFeeCents: number
         payoutSplitsJson: string
@@ -111,8 +112,11 @@ function resolveExpectedAmount(
     course.payoutSplitsJson,
     [],
   )
-  const own = splits.find((s) => s.lecturerId === lecturerId)
-  return typeof own?.amountCents === 'number' ? own.amountCents : course.lecturerFeeCents
+  if (splits.length > 0) {
+    const own = splits.find((s) => s.lecturerId === lecturerId)
+    return typeof own?.amountCents === 'number' ? own.amountCents : null
+  }
+  return course.lecturerId === lecturerId ? course.lecturerFeeCents : null
 }
 
 function buildInvoiceDto(
@@ -120,6 +124,7 @@ function buildInvoiceDto(
   lecturer: { name: string; email: string; avatarFileId: string | null } | null | undefined,
   course:
     | {
+        lecturerId: string | null
         courseCode: string
         title: string
         currency: CurrencyCode
@@ -130,6 +135,7 @@ function buildInvoiceDto(
     | undefined,
   fileName: string | null,
   todayBerlin: string,
+  includeAuditActors = false,
 ): InvoiceDto {
   const dueDate = row.dueDate ?? null
   const expectedAmountCents = resolveExpectedAmount(course, row.lecturerId)
@@ -160,9 +166,9 @@ function buildInvoiceDto(
     dueDate,
     urgency: computeInvoiceUrgency(row.status, dueDate, todayBerlin),
     checkedAt: row.checkedAt ?? null,
-    checkedByUserId: row.checkedByUserId ?? null,
+    checkedByUserId: includeAuditActors ? (row.checkedByUserId ?? null) : null,
     paidAt: row.paidAt,
-    paidByUserId: row.paidByUserId,
+    paidByUserId: includeAuditActors ? row.paidByUserId : null,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   }
@@ -172,6 +178,7 @@ const INVOICE_WITH = {
   lecturer: { columns: { name: true, email: true, avatarFileId: true } },
   course: {
     columns: {
+      lecturerId: true,
       courseCode: true,
       title: true,
       currency: true,
@@ -182,7 +189,7 @@ const INVOICE_WITH = {
   file: { columns: { originalName: true } },
 } as const
 
-function loadInvoiceDtoInTx(tx: DbOrTx, row: InvoiceRow): InvoiceDto {
+function loadInvoiceDtoInTx(tx: DbOrTx, row: InvoiceRow, includeAuditActors = true): InvoiceDto {
   const full = tx.query.invoices
     .findFirst({ where: eq(invoices.id, row.id), with: INVOICE_WITH })
     .sync()
@@ -192,6 +199,7 @@ function loadInvoiceDtoInTx(tx: DbOrTx, row: InvoiceRow): InvoiceDto {
     full?.course,
     full?.file?.originalName ?? null,
     formatBerlinDate(),
+    includeAuditActors,
   )
 }
 
@@ -203,13 +211,10 @@ export function listInvoices(
   if (actor.role === 'company') {
     throw new DaoError(403, 'FORBIDDEN', 'Companies cannot access lecturer payout invoices')
   }
-
+  const isMgmt = isManagementRole(actor.role) && scope !== 'personal'
   const rows = db.query.invoices
     .findMany({
-      where:
-        isManagementRole(actor.role) && scope !== 'personal'
-          ? undefined
-          : eq(invoices.lecturerId, actor.id),
+      where: isMgmt ? undefined : eq(invoices.lecturerId, actor.id),
       orderBy: [desc(invoices.createdAt)],
       with: INVOICE_WITH,
     })
@@ -217,7 +222,14 @@ export function listInvoices(
 
   const todayBerlin = formatBerlinDate()
   return rows.map((row) =>
-    buildInvoiceDto(row, row.lecturer, row.course, row.file?.originalName ?? null, todayBerlin),
+    buildInvoiceDto(
+      row,
+      row.lecturer,
+      row.course,
+      row.file?.originalName ?? null,
+      todayBerlin,
+      isMgmt,
+    ),
   )
 }
 
@@ -274,7 +286,7 @@ export function createInvoice(
     throw new DaoError(403, 'FORBIDDEN', 'Companies cannot submit lecturer invoices')
   }
   const isMgmt = isManagementRole(actor.role)
-  if (!isMgmt && actor.role !== 'lecturer' && !actor.isLecturer) {
+  if (!isMgmt && !isLecturerRole(actor.role) && !actor.isLecturer) {
     throw new DaoError(403, 'FORBIDDEN', 'Only lecturers can submit payout invoices')
   }
   const lecturerId = isMgmt && lecturerIdOverride ? lecturerIdOverride : actor.id
@@ -400,7 +412,7 @@ export function createInvoice(
         nowIso,
       })
 
-      const dto = loadInvoiceDtoInTx(tx, row)
+      const dto = loadInvoiceDtoInTx(tx, row, isMgmt)
       const mismatchNote = dto.amountMismatch
         ? `\n⚠️ Betragsabweichung erkannt: erwartet ${((dto.expectedAmountCents ?? 0) / 100).toFixed(2)} ${dto.currency}`
         : ''

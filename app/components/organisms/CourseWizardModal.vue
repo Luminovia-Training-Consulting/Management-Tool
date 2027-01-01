@@ -76,6 +76,7 @@ const f = reactive({
   companyPriceEuro: '2500,00',
   lecturerPayoutMode: 'auto' as CoursePayoutMode,
   lecturerPayoutRaw: '50',
+  seniorLecturerPayoutRaw: '',
   lecturerId: NONE,
   internalNotes: '',
   saveAsTemplate: false,
@@ -150,6 +151,7 @@ function hydrateSource(
   payoutMode?: CoursePayoutMode,
   payoutVal?: number | null,
   applyMgmtCompany = true,
+  seniorPayoutVal?: number | null,
 ) {
   Object.assign(f, {
     title: src.title,
@@ -179,6 +181,10 @@ function hydrateSource(
         : [makeDefaultSession()],
     lecturerPayoutMode: payoutMode ?? 'auto',
     lecturerPayoutRaw: formatPayoutInput(payoutMode, payoutVal),
+    seniorLecturerPayoutRaw:
+      seniorPayoutVal !== null && seniorPayoutVal !== undefined
+        ? formatPayoutInput(payoutMode, seniorPayoutVal)
+        : '',
     internalNotes: src.internalNotes ?? '',
   })
 }
@@ -190,6 +196,7 @@ function applyTemplate(tpl: WizardTemplateOption) {
     tpl.lecturerPayoutOverrideMode,
     tpl.lecturerPayoutOverrideValue,
     isManagement.value,
+    tpl.seniorLecturerPayoutOverrideValue,
   )
 }
 
@@ -200,7 +207,14 @@ function resetForm() {
 
   if (props.editingCourse) {
     const c = props.editingCourse
-    hydrateSource(c, c.sessions, c.lecturerPayoutMode, c.lecturerPayoutValue, true)
+    hydrateSource(
+      c,
+      c.sessions,
+      c.lecturerPayoutMode,
+      c.lecturerPayoutValue,
+      true,
+      (c as CourseItem & { seniorLecturerPayoutValue?: number | null }).seniorLecturerPayoutValue,
+    )
     Object.assign(f, {
       lecturerId: c.lecturerId ?? NONE,
       saveAsTemplate: false,
@@ -241,6 +255,7 @@ function resetForm() {
     companyPriceEuro: '2500,00',
     lecturerPayoutMode: 'auto' as CoursePayoutMode,
     lecturerPayoutRaw: '50',
+    seniorLecturerPayoutRaw: '',
     lecturerId: NONE,
     internalNotes: '',
     saveAsTemplate: false,
@@ -349,21 +364,51 @@ const parsedPayoutValue = computed<number | null>(() => {
   const res = parsePayoutInput(f.lecturerPayoutMode, f.lecturerPayoutRaw)
   return res.ok ? res.value : null
 })
+const parsedSeniorPayoutValue = computed<number | null>(() => {
+  if (f.lecturerPayoutMode === 'auto' || !f.seniorLecturerPayoutRaw.trim()) return null
+  const res = parsePayoutInput(f.lecturerPayoutMode, f.seniorLecturerPayoutRaw)
+  return res.ok ? res.value : null
+})
 const feePreviewCents = computed<number | null>(() => {
   if (!isManagement.value || parsedPriceCents.value === null) return null
+  const lec = f.lecturerId !== NONE ? props.lecturers.find((l) => l.id === f.lecturerId) : undefined
+  const isSenior = lec?.role === 'senior_lecturer'
   if (f.lecturerPayoutMode !== 'auto' && parsedPayoutValue.value !== null) {
+    const effective =
+      isSenior && parsedSeniorPayoutValue.value !== null
+        ? parsedSeniorPayoutValue.value
+        : parsedPayoutValue.value
     return computeLecturerFeeCents({
       companyPriceCents: parsedPriceCents.value,
       mode: f.lecturerPayoutMode,
-      value: parsedPayoutValue.value,
+      value: effective,
       totalDays: totalDaysPreview.value,
     })
   }
-  const lec = f.lecturerId !== NONE ? props.lecturers.find((l) => l.id === f.lecturerId) : undefined
+  const comp = effectiveCompanies.value.find((c) => c.id === f.companyId)
+  if (
+    comp?.defaultLecturerPayoutMode &&
+    comp.defaultLecturerPayoutMode !== 'auto' &&
+    comp.defaultLecturerPayoutValue !== null &&
+    comp.defaultLecturerPayoutValue !== undefined
+  ) {
+    const effective =
+      isSenior &&
+      comp.defaultSeniorPayoutValue !== null &&
+      comp.defaultSeniorPayoutValue !== undefined
+        ? comp.defaultSeniorPayoutValue
+        : comp.defaultLecturerPayoutValue
+    return computeLecturerFeeCents({
+      companyPriceCents: parsedPriceCents.value,
+      mode: comp.defaultLecturerPayoutMode,
+      value: effective,
+      totalDays: totalDaysPreview.value,
+    })
+  }
   return computeLecturerFeeCents({
     companyPriceCents: parsedPriceCents.value,
     mode: lec?.payoutMode ?? 'percent',
-    value: lec?.payoutValue ?? 5000,
+    value: lec?.payoutValue ?? (isSenior ? 6250 : 5000),
     totalDays: totalDaysPreview.value,
   })
 })
@@ -445,6 +490,7 @@ async function handleSubmit() {
       : {}),
   }
   const payoutVal = f.lecturerPayoutMode === 'auto' ? null : parsedPayoutValue.value
+  const seniorPayoutVal = f.lecturerPayoutMode === 'auto' ? null : parsedSeniorPayoutValue.value
 
   try {
     if (isTemplateMode.value) {
@@ -460,6 +506,7 @@ async function handleSubmit() {
             ? {
                 lecturerPayoutOverrideMode: f.lecturerPayoutMode,
                 lecturerPayoutOverrideValue: payoutVal,
+                seniorLecturerPayoutOverrideValue: seniorPayoutVal,
                 internalNotes: f.internalNotes.trim(),
               }
             : {}),
@@ -488,6 +535,7 @@ async function handleSubmit() {
             ? {
                 lecturerPayoutMode: f.lecturerPayoutMode,
                 lecturerPayoutValue: payoutVal,
+                seniorLecturerPayoutValue: seniorPayoutVal,
                 internalNotes: f.internalNotes.trim(),
               }
             : {}),
@@ -676,6 +724,7 @@ const stepBadgeClass = (n: 1 | 2 | 3) =>
             v-if="isManagement"
             v-model:payout-mode="f.lecturerPayoutMode"
             v-model:payout-raw="f.lecturerPayoutRaw"
+            v-model:senior-payout-raw="f.seniorLecturerPayoutRaw"
             mode="payout"
             :price-cents="parsedPriceCents"
             :fee-cents="feePreviewCents"

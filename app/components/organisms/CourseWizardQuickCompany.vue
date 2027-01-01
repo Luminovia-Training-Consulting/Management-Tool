@@ -15,12 +15,16 @@ export interface WizardCompanyOption {
   name: string
   labelTone: LuminoviaTone
   defaultHasCredentials?: boolean
+  defaultLecturerPayoutMode?: CoursePayoutMode
+  defaultLecturerPayoutValue?: number | null
+  defaultSeniorPayoutValue?: number | null
 }
 
 export interface WizardLecturerOption {
   id: string
   name: string
   email: string
+  role?: 'admin' | 'manager' | 'company' | 'lecturer' | 'senior_lecturer'
   payoutMode?: 'percent' | 'fixed' | 'daily'
   payoutValue?: number
 }
@@ -59,12 +63,14 @@ export interface WizardTemplateOption {
   defaultSessions: DraftSession[]
   lecturerPayoutOverrideMode?: CoursePayoutMode
   lecturerPayoutOverrideValue?: number | null
+  seniorLecturerPayoutOverrideValue?: number | null
   internalNotes?: string
 }
 
 const labelsModel = defineModel<string[]>('labels', { default: () => [] })
 const payoutModeModel = defineModel<CoursePayoutMode>('payoutMode', { default: 'auto' })
 const payoutRawModel = defineModel<string>('payoutRaw', { default: '50' })
+const seniorPayoutRawModel = defineModel<string>('seniorPayoutRaw', { default: '' })
 
 const props = withDefaults(
   defineProps<{
@@ -280,7 +286,7 @@ async function handleQuickCreate() {
 <template>
   <!-- Step 3 Management Payout Override & 3-Column Glass Preview Strip -->
   <div v-if="mode === 'payout'" class="lum-glass-panel space-y-3.5 rounded-2xl p-4">
-    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+    <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
       <UFormField :label="t('courses.payoutRule')">
         <USelect
           v-model="payoutModeModel"
@@ -293,7 +299,17 @@ async function handleQuickCreate() {
         <UInput
           v-model="payoutRawModel"
           class="font-mono-num w-full"
-          :placeholder="payoutModeModel === 'percent' ? '50' : '1200,00'"
+          :placeholder="payoutModeModel === 'percent' ? '50' : '2000,00'"
+        />
+      </UFormField>
+      <UFormField
+        v-if="payoutModeModel !== 'auto'"
+        :label="tr('Senior-Dozent Vergütung (optional)', 'Senior lecturer payout (optional)')"
+      >
+        <UInput
+          v-model="seniorPayoutRawModel"
+          class="font-mono-num w-full"
+          :placeholder="payoutModeModel === 'percent' ? '62,5' : '2500,00'"
         />
       </UFormField>
     </div>

@@ -4,7 +4,7 @@ import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import { companies, courses, courseTemplates, files, invoices, users } from '../db/schema'
 import type { FileRow } from '../db/schema'
-import { isManagementRole } from '../../shared/schemas/common'
+import { isLecturerRole, isManagementRole } from '../../shared/schemas/common'
 import type { FileCategory } from '../../shared/schemas/common'
 import type { UpdateFileMetadataInput } from '../../shared/schemas/settings'
 import { nowUtcIso } from '../../shared/utils/dates'
@@ -140,6 +140,13 @@ export function resolveUploadStorageTarget(
     .where(eq(users.id, ownerUserId))
     .get()
   if (!owner) throw new DaoError(404, 'USER_NOT_FOUND', 'File owner does not exist')
+  if (actor.role === 'manager' && owner.id !== actor.id && isManagementRole(owner.role)) {
+    throw new DaoError(
+      403,
+      'FORBIDDEN',
+      'Managers cannot upload files on behalf of admin or manager accounts',
+    )
+  }
 
   let companyId: string | null =
     actor.role === 'company' ? actor.companyId : (input.companyId ?? owner.companyId ?? null)
@@ -160,14 +167,21 @@ export function resolveUploadStorageTarget(
   }
   return {
     ownerUserId: owner.id,
-    isLecturerOwner: owner.role === 'lecturer' || Boolean(owner.isLecturer),
+    isLecturerOwner: isLecturerRole(owner.role) || Boolean(owner.isLecturer),
     companyId,
   }
 }
 
 const FILE_WITH = {
   owner: {
-    columns: { id: true, name: true, role: true, isLecturer: true, avatarFileId: true },
+    columns: {
+      id: true,
+      name: true,
+      role: true,
+      isLecturer: true,
+      isActive: true,
+      avatarFileId: true,
+    },
   },
   company: { columns: { id: true, name: true } },
   course: {
@@ -204,13 +218,14 @@ export function listFiles(
   if (allRows.length === 0) return []
 
   const needAllCoursesForLecturer =
-    actor.role === 'lecturer' &&
+    isLecturerRole(actor.role) &&
     (filters?.ownerUserId !== actor.id || Boolean(filters?.sameCourseForId))
   const loadedCourses = needAllCoursesForLecturer
     ? db.select(COURSE_REF_COLUMNS).from(courses).all()
     : undefined
-  const lecturerContext =
-    actor.role === 'lecturer' ? loadLecturerFileContext(db, actor.id, loadedCourses) : undefined
+  const lecturerContext = isLecturerRole(actor.role)
+    ? loadLecturerFileContext(db, actor.id, loadedCourses)
+    : undefined
 
   const extraCourseIds = [filters?.courseId, filters?.sameCourseForId].filter((id): id is string =>
     Boolean(id),
@@ -272,6 +287,13 @@ export function listFiles(
           row.templateId === referenceCourse?.templateId
         if (!directEquiv && !tplEquiv) return false
       }
+      if (
+        !isManagementRole(actor.role) &&
+        row.category === 'avatar' &&
+        row.ownerUserId !== actor.id
+      ) {
+        return false
+      }
       return canActorViewFile(
         actor,
         row,
@@ -280,6 +302,7 @@ export function listFiles(
         fileCourse,
         fileTemplate,
         lecturerContext,
+        row.owner?.isActive,
       )
     })
     .map((row) => {
@@ -304,8 +327,9 @@ export function getFileRecordById(
   const row = db.query.files.findFirst({ where: eq(files.id, fileId), with: FILE_WITH }).sync()
   if (!row) throw new DaoError(404, 'FILE_NOT_FOUND', 'File not found')
 
-  const lecturerContext =
-    actor.role === 'lecturer' ? loadLecturerFileContext(db, actor.id) : undefined
+  const lecturerContext = isLecturerRole(actor.role)
+    ? loadLecturerFileContext(db, actor.id)
+    : undefined
   if (
     !canActorViewFile(
       actor,
@@ -315,6 +339,7 @@ export function getFileRecordById(
       row.course ?? undefined,
       row.template ?? undefined,
       lecturerContext,
+      row.owner?.isActive,
     )
   ) {
     throw new DaoError(403, 'FORBIDDEN', 'You do not have permission to access this file')
@@ -381,6 +406,13 @@ export function createFileRecord(
         .where(eq(users.id, ownerUserId))
         .get()
       if (!owner) throw new DaoError(404, 'USER_NOT_FOUND', 'File owner does not exist')
+      if (actor.role === 'manager' && owner.id !== actor.id && isManagementRole(owner.role)) {
+        throw new DaoError(
+          403,
+          'FORBIDDEN',
+          'Managers cannot upload files on behalf of admins or peer managers',
+        )
+      }
 
       const isAvatar = input.category === 'avatar'
       const targetCourseId = isAvatar ? null : (input.courseId ?? null)
@@ -564,7 +596,7 @@ export function updateFileRecord(
       previousStoredName = existing.storedName
       targetStoredName = buildCanonicalStoredPath({
         ownerUserId: existing.ownerUserId,
-        isLecturerOwner: owner?.role === 'lecturer' || Boolean(owner?.isLecturer),
+        isLecturerOwner: isLecturerRole(owner?.role) || Boolean(owner?.isLecturer),
         companyId: nextCompanyId,
         category: nextCategory,
         fileName: existing.storedName,

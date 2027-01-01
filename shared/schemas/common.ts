@@ -1,12 +1,20 @@
 import { z } from 'zod'
 
-export const USER_ROLES = ['admin', 'manager', 'lecturer', 'company'] as const
+export const USER_ROLES = ['admin', 'manager', 'lecturer', 'senior_lecturer', 'company'] as const
 export type UserRole = (typeof USER_ROLES)[number]
 
 export const userRoleSchema = z.enum(USER_ROLES)
 
 export function isManagementRole(role?: string | null): boolean {
   return role === 'admin' || role === 'manager'
+}
+
+export function isLecturerRole(role?: string | null): boolean {
+  return role === 'lecturer' || role === 'senior_lecturer'
+}
+
+export function isSeniorLecturerRole(role?: string | null): boolean {
+  return role === 'senior_lecturer'
 }
 
 export const LUMINOVIA_TONES = [
@@ -148,7 +156,7 @@ export const healthResponseSchema = z.object({
   database: z.object({
     journalMode: z.string(),
     foreignKeys: z.number(),
-    sqliteVersion: z.string(),
+    sqliteVersion: z.string().optional(),
   }),
   timezone: z.literal('Europe/Berlin'),
   timestamp: utcTimestampSchema,
@@ -315,6 +323,8 @@ export function roleTone(role?: UserRole | string | null): LuminoviaTone {
       return 'blue'
     case 'manager':
       return 'lilac'
+    case 'senior_lecturer':
+      return 'yellow'
     case 'lecturer':
       return 'mint'
     case 'company':
@@ -326,12 +336,14 @@ export function roleTone(role?: UserRole | string | null): LuminoviaTone {
 
 export function roleBadgeColor(
   role?: UserRole | string | null,
-): 'primary' | 'secondary' | 'success' | 'info' | 'neutral' {
+): 'primary' | 'secondary' | 'success' | 'warning' | 'info' | 'neutral' {
   switch (role) {
     case 'admin':
       return 'primary'
     case 'manager':
       return 'secondary'
+    case 'senior_lecturer':
+      return 'warning'
     case 'lecturer':
       return 'success'
     case 'company':

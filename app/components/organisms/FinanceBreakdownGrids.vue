@@ -146,7 +146,7 @@ const profitSharePercent = (row: FinanceChartAdminPerCompany): number =>
           v-for="row in props.adminPerCompany"
           :key="row.companyId"
           :class="`tone-${row.labelTone}`"
-          class="surface-tile surface-tile-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
+          class="surface-bento surface-bento-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
         >
           <div class="relative flex items-start justify-between gap-3">
             <div class="flex min-w-0 items-center gap-3">
@@ -217,7 +217,7 @@ const profitSharePercent = (row: FinanceChartAdminPerCompany): number =>
     <!-- Company Top Topics & Per-Lecturer Breakdown (STRICTLY NO FEES/MARGIN) -->
     <section
       v-if="props.isCompany && (props.topTopics?.length ?? 0) > 0"
-      class="tone-sky surface-tile space-y-3 rounded-3xl p-5"
+      class="tone-sky surface-bento space-y-3 rounded-3xl p-5"
     >
       <h2 class="font-display text-base font-bold text-[var(--lum-fg)]">
         {{ tr('Top-Themen nach Ausgaben', 'Top topics by spend') }}

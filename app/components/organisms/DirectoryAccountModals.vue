@@ -1,6 +1,11 @@
 <script setup lang="ts">
-import { type LuminoviaTone, type PayoutModeType, type UserRole } from '#shared/schemas/common'
-import { parsePayoutInput } from '#shared/utils/money'
+import {
+  type CoursePayoutMode,
+  type LuminoviaTone,
+  type PayoutModeType,
+  type UserRole,
+} from '#shared/schemas/common'
+import { centsToEuroInput, parsePayoutInput } from '#shared/utils/money'
 import type { EditableFileCategory } from '#shared/schemas/settings'
 import type { AccountUserRow } from '~/components/organisms/DirectoryAccountsGrid.vue'
 import { formatApiError } from '~/utils/error'
@@ -17,6 +22,9 @@ export interface ModalCompanyOption {
   website: string | null
   address: string | null
   defaultHasCredentials: boolean
+  defaultLecturerPayoutMode?: CoursePayoutMode
+  defaultLecturerPayoutValue?: number | null
+  defaultSeniorPayoutValue?: number | null
 }
 
 export interface EditableFileRow {
@@ -78,6 +86,9 @@ const companyForm = reactive({
   website: '',
   address: '',
   defaultHasCredentials: false,
+  defaultLecturerPayoutMode: 'auto' as CoursePayoutMode,
+  defaultLecturerPayoutRaw: '50',
+  defaultSeniorPayoutRaw: '',
   createAccount: true,
   accountRole: 'company' as UserRole,
   accountPassword: '',
@@ -103,18 +114,21 @@ const isManagementTargetRole = computed(
 )
 
 const actsAsLecturerInForm = computed(
-  () => userForm.role === 'lecturer' || (isManagementTargetRole.value && userForm.isLecturer),
+  () =>
+    userForm.role === 'lecturer' ||
+    userForm.role === 'senior_lecturer' ||
+    (isManagementTargetRole.value && userForm.isLecturer),
 )
 
 watch(
   () => userForm.role,
   (nextRole, prevRole) => {
     if (!userModalOpen.value || editingUserId.value || nextRole === prevRole) return
-    if (nextRole === 'lecturer') {
+    if (nextRole === 'lecturer' || nextRole === 'senior_lecturer') {
       userForm.isLecturer = false
       userForm.canBookCourses = false
       userForm.payoutMode = 'percent'
-      userForm.payoutRaw = '50'
+      userForm.payoutRaw = nextRole === 'senior_lecturer' ? '62.5' : '50'
     } else if (nextRole === 'admin' || nextRole === 'manager') {
       if (userForm.isLecturer) {
         userForm.canBookCourses = true
@@ -149,6 +163,7 @@ watch(
 const roleOptions = computed(() => {
   const base: Array<{ label: string; value: UserRole }> = [
     { label: t('roles.lecturer'), value: 'lecturer' },
+    { label: t('roles.senior_lecturer'), value: 'senior_lecturer' },
     { label: t('roles.company'), value: 'company' },
   ]
   if (isAdmin.value) {
@@ -197,6 +212,22 @@ const dualLecturerCheckboxLabel = computed(() =>
     : 'Auch als Dozent aktiv (Dual-Account, z. B. 0 € Eigenanteil / 100 % Plattform)',
 )
 
+watch(
+  () => userForm.role,
+  (next, prev) => {
+    if (!editingUserId.value && userForm.payoutMode === 'percent') {
+      if (next === 'senior_lecturer' && (prev === 'lecturer' || userForm.payoutRaw === '50')) {
+        userForm.payoutRaw = '62,5'
+      } else if (
+        next === 'lecturer' &&
+        (prev === 'senior_lecturer' || userForm.payoutRaw === '62,5')
+      ) {
+        userForm.payoutRaw = '50'
+      }
+    }
+  },
+)
+
 function openCreateUser() {
   editingUserId.value = null
   userForm.name = ''
@@ -235,20 +266,30 @@ function openEditUser(acc: AccountUserRow) {
   userModalOpen.value = true
 }
 
+function formatCompanyPayoutRaw(mode: CoursePayoutMode, val?: number | null): string {
+  if (val === null || val === undefined) return ''
+  return mode === 'percent' ? String(val / 100).replace('.', ',') : centsToEuroInput(val, 'de')
+}
+
 function openCreateCompany() {
   editingCompanyId.value = null
-  companyForm.code = ''
-  companyForm.name = ''
-  companyForm.description = ''
-  companyForm.contactPerson = ''
-  companyForm.contactEmail = ''
-  companyForm.phone = ''
-  companyForm.website = ''
-  companyForm.address = ''
-  companyForm.defaultHasCredentials = false
-  companyForm.createAccount = true
-  companyForm.accountRole = 'company'
-  companyForm.accountPassword = ''
+  Object.assign(companyForm, {
+    code: '',
+    name: '',
+    description: '',
+    contactPerson: '',
+    contactEmail: '',
+    phone: '',
+    website: '',
+    address: '',
+    defaultHasCredentials: false,
+    defaultLecturerPayoutMode: 'auto' as CoursePayoutMode,
+    defaultLecturerPayoutRaw: '50',
+    defaultSeniorPayoutRaw: '',
+    createAccount: true,
+    accountRole: 'company',
+    accountPassword: '',
+  })
   companyModalOpen.value = true
 }
 
@@ -263,18 +304,26 @@ function openCreateUserForCompany(comp: ModalCompanyOption) {
 
 function openEditCompany(comp: ModalCompanyOption) {
   editingCompanyId.value = comp.id
-  companyForm.code = comp.code
-  companyForm.name = comp.name
-  companyForm.description = comp.description ?? ''
-  companyForm.contactPerson = comp.contactPerson
-  companyForm.contactEmail = comp.contactEmail
-  companyForm.phone = comp.phone
-  companyForm.website = comp.website ?? ''
-  companyForm.address = comp.address ?? ''
-  companyForm.defaultHasCredentials = comp.defaultHasCredentials
-  companyForm.createAccount = false
-  companyForm.accountRole = 'company'
-  companyForm.accountPassword = ''
+  const mode = comp.defaultLecturerPayoutMode ?? 'auto'
+  Object.assign(companyForm, {
+    code: comp.code,
+    name: comp.name,
+    description: comp.description ?? '',
+    contactPerson: comp.contactPerson,
+    contactEmail: comp.contactEmail,
+    phone: comp.phone,
+    website: comp.website ?? '',
+    address: comp.address ?? '',
+    defaultHasCredentials: comp.defaultHasCredentials,
+    defaultLecturerPayoutMode: mode,
+    defaultLecturerPayoutRaw:
+      mode === 'auto' ? '50' : formatCompanyPayoutRaw(mode, comp.defaultLecturerPayoutValue),
+    defaultSeniorPayoutRaw:
+      mode === 'auto' ? '' : formatCompanyPayoutRaw(mode, comp.defaultSeniorPayoutValue),
+    createAccount: false,
+    accountRole: 'company',
+    accountPassword: '',
+  })
   companyModalOpen.value = true
 }
 
@@ -329,7 +378,8 @@ async function submitUser() {
           email: userForm.email.trim(),
           role: userForm.role,
           companyId: companyIdValue,
-          isLecturer: userForm.role === 'lecturer' ? true : isDual,
+          isLecturer:
+            userForm.role === 'lecturer' || userForm.role === 'senior_lecturer' ? true : isDual,
           canBookCourses: canBook,
           bio: userForm.bio.trim(),
           ...(userForm.password.trim() ? { password: userForm.password } : {}),
@@ -384,7 +434,8 @@ async function submitUser() {
         sendInvite: shouldSendInvite,
         useDefaultPassword: !trimmedPw && userForm.useDefaultPassword,
         companyId: companyIdValue,
-        isLecturer: userForm.role === 'lecturer' ? true : isDual,
+        isLecturer:
+          userForm.role === 'lecturer' || userForm.role === 'senior_lecturer' ? true : isDual,
         canBookCourses: canBook,
         bio: userForm.bio.trim() || undefined,
         headline: actsAsLecturerInForm.value ? userForm.headline.trim() || undefined : undefined,
@@ -412,6 +463,13 @@ async function submitUser() {
 async function submitCompany() {
   savingCompany.value = true
   try {
+    const mode = companyForm.defaultLecturerPayoutMode
+    const stdParsed =
+      mode === 'auto' ? null : parsePayoutInput(mode, companyForm.defaultLecturerPayoutRaw)
+    const senParsed =
+      mode !== 'auto' && companyForm.defaultSeniorPayoutRaw.trim()
+        ? parsePayoutInput(mode, companyForm.defaultSeniorPayoutRaw)
+        : null
     const payload = {
       code: companyForm.code.trim().toUpperCase(),
       name: companyForm.name.trim(),
@@ -422,6 +480,9 @@ async function submitCompany() {
       website: companyForm.website.trim() || null,
       address: companyForm.address.trim() || null,
       defaultHasCredentials: companyForm.defaultHasCredentials,
+      defaultLecturerPayoutMode: mode,
+      defaultLecturerPayoutValue: stdParsed?.ok ? stdParsed.value : null,
+      defaultSeniorPayoutValue: senParsed?.ok ? senParsed.value : null,
     }
     let createdInvite: { email: string; inviteUrl: string } | null = null
     if (editingCompanyId.value) {
@@ -746,9 +807,15 @@ defineExpose({
           :label="t('directory.defaultCredentials')"
         />
 
+        <CompanyPayoutRulesField
+          v-model:mode="companyForm.defaultLecturerPayoutMode"
+          v-model:standard-raw="companyForm.defaultLecturerPayoutRaw"
+          v-model:senior-raw="companyForm.defaultSeniorPayoutRaw"
+        />
+
         <div
           v-if="!editingCompanyId"
-          class="tone-blue surface-tile space-y-3 rounded-2xl p-3.5 text-xs"
+          class="tone-blue surface-bento space-y-3 rounded-2xl p-3.5 text-xs"
         >
           <UCheckbox
             v-model="companyForm.createAccount"

@@ -15,7 +15,7 @@ import {
 } from '../db/schema'
 import type { LecturerProfileRow } from '../db/schema'
 import type { CreateCourseInput, UpdateCourseInput } from '../../shared/schemas/courses'
-import { isManagementRole } from '../../shared/schemas/common'
+import { isLecturerRole, isManagementRole } from '../../shared/schemas/common'
 import type { CoursePayoutMode, CourseStatus } from '../../shared/schemas/common'
 import {
   classifyCourseTimeline,
@@ -117,7 +117,7 @@ export function listCourses(
   filters?: CourseFilters,
   db: AppDatabase = getDb().db,
 ): CourseDto[] {
-  const needsLecturerCtx = actor.role === 'lecturer' || Boolean(actor.isLecturer)
+  const needsLecturerCtx = isLecturerRole(actor.role) || Boolean(actor.isLecturer)
   const conditions: SQL[] = []
   if (filters?.ids) {
     if (filters.ids.length === 0) return []
@@ -129,9 +129,10 @@ export function listCourses(
   } else if (filters?.companyId) {
     conditions.push(eq(courses.companyId, filters.companyId))
   }
-  if (filters?.archivedOnly) {
+  const allowArchived = isManagementRole(actor.role)
+  if (allowArchived && filters?.archivedOnly) {
     conditions.push(isNotNull(courses.archivedAt))
-  } else if (!filters?.includeArchived) {
+  } else if (!allowArchived || !filters?.includeArchived) {
     conditions.push(isNull(courses.archivedAt))
   }
   if (filters?.status) conditions.push(eq(courses.status, filters.status))
@@ -202,13 +203,10 @@ export function listCourses(
   let lecturerBlackouts: SessionDateRange[] = []
   if (needsLecturerCtx) {
     blockedCompanyIds = getBlockedCompanyIdsForLecturer(db, actor.id)
-    lecturerProfile =
-      actor.role === 'lecturer'
-        ? db.query.lecturerProfiles
-            .findFirst({ where: eq(lecturerProfiles.userId, actor.id) })
-            .sync()
-        : undefined
-    if (actor.role === 'lecturer') {
+    lecturerProfile = isLecturerRole(actor.role)
+      ? db.query.lecturerProfiles.findFirst({ where: eq(lecturerProfiles.userId, actor.id) }).sync()
+      : undefined
+    if (isLecturerRole(actor.role)) {
       defaultPlatformShareBps = getDefaultPlatformShareBps(db)
     }
     const activeAssigned = db
@@ -249,7 +247,7 @@ export function listCourses(
   return allRows
     .filter((c) => {
       const isSubstitute = c.sessions.some((s) => s.lecturerId === actor.id)
-      if (actor.role === 'lecturer') {
+      if (isLecturerRole(actor.role)) {
         const isMine = (c.lecturerId === actor.id || isSubstitute) && c.status !== 'draft'
         const isOpenVisible =
           c.status === 'published' &&
@@ -306,6 +304,7 @@ export function listCourses(
         needsLecturerCtx
           ? {
               db,
+              actorRole: actor.role,
               profile: lecturerProfile,
               assignedSessions: lecturerAssignedSessions,
               blackoutEvents: lecturerBlackouts,
@@ -325,10 +324,13 @@ export function getCourseById(
 ): CourseDto {
   const course = db.select().from(courses).where(eq(courses.id, courseId)).get()
   if (!course) throw new DaoError(404, 'COURSE_NOT_FOUND', 'Course not found')
+  if (course.archivedAt && !isManagementRole(actor.role)) {
+    throw new DaoError(404, 'COURSE_NOT_FOUND', 'Course not found')
+  }
   if (actor.role === 'company' && course.companyId !== actor.companyId) {
     throw new DaoError(403, 'FORBIDDEN', 'You can only view your own company courses')
   }
-  if (actor.role === 'lecturer') {
+  if (isLecturerRole(actor.role)) {
     if (course.status === 'draft') {
       throw new DaoError(403, 'FORBIDDEN', 'You do not have access to this course')
     }
@@ -362,10 +364,11 @@ export function createCourseInTx(
   trustedTemplateMeta?: {
     lecturerPayoutMode: CoursePayoutMode
     lecturerPayoutValue: number | null
+    seniorLecturerPayoutValue?: number | null
     internalNotes: string
   },
 ): CourseDto {
-  if (actor.role === 'lecturer') {
+  if (isLecturerRole(actor.role)) {
     throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot create courses')
   }
   const companyId = actor.role === 'company' ? actor.companyId : input.companyId
@@ -375,8 +378,15 @@ export function createCourseInTx(
   const company = tx.select().from(companies).where(eq(companies.id, companyId)).get()
   if (!company) throw new DaoError(404, 'COMPANY_NOT_FOUND', 'Company not found')
 
-  const schedule = computeCourseSchedule(input.sessions)
-  const lecturerId = input.lecturerId?.trim() || null
+  const isMgmt = isManagementRole(actor.role)
+  if (!isMgmt && input.status !== 'draft' && input.status !== 'published') {
+    throw new DaoError(403, 'FORBIDDEN', 'Companies can only create draft or published courses')
+  }
+  const sanitizedSessions = isMgmt
+    ? input.sessions
+    : input.sessions.map((s) => ({ ...s, lecturerId: null }))
+  const schedule = computeCourseSchedule(sanitizedSessions)
+  const lecturerId = isMgmt ? input.lecturerId?.trim() || null : null
   const status: CourseStatus =
     lecturerId && input.status === 'published' ? 'assigned' : input.status
 
@@ -389,16 +399,39 @@ export function createCourseInTx(
       sessions: schedule.sortedSessions,
       notFoundMessage: 'Assigned lecturer not found or inactive',
       blockMessage: 'This lecturer is blocked by the selected company',
+      exposeConflictDetails: isMgmt,
     })
   }
-
-  const isMgmt = isManagementRole(actor.role)
+  if (isMgmt) {
+    const subIds = [
+      ...new Set(
+        schedule.sortedSessions
+          .map((s) => s.lecturerId)
+          .filter((id): id is string => Boolean(id && id !== lecturerId)),
+      ),
+    ]
+    for (const subId of subIds) {
+      validateAssignedLecturerInTx(tx, {
+        companyId,
+        lecturerId: subId,
+        checkBlock: true,
+        checkOverlap: status === 'assigned',
+        sessions: schedule.sortedSessions.filter((s) => s.lecturerId === subId),
+        notFoundMessage: 'Substitute lecturer not found or inactive',
+        blockMessage: 'Substitute lecturer is blocked by the selected company',
+        exposeConflictDetails: true,
+      })
+    }
+  }
   const lecturerPayoutMode: CoursePayoutMode = isMgmt
     ? input.lecturerPayoutMode
     : (trustedTemplateMeta?.lecturerPayoutMode ?? 'auto')
   const lecturerPayoutValue = isMgmt
     ? (input.lecturerPayoutValue ?? null)
     : (trustedTemplateMeta?.lecturerPayoutValue ?? null)
+  const seniorLecturerPayoutValue = isMgmt
+    ? (input.seniorLecturerPayoutValue ?? null)
+    : (trustedTemplateMeta?.seniorLecturerPayoutValue ?? null)
   const internalNotes = isMgmt
     ? input.internalNotes.trim()
     : (trustedTemplateMeta?.internalNotes ?? '')
@@ -407,6 +440,9 @@ export function createCourseInTx(
     totalDays: schedule.totalDays,
     lecturerPayoutMode,
     lecturerPayoutValue,
+    seniorLecturerPayoutValue,
+    company,
+    companyId,
     lecturerId,
   })
 
@@ -467,6 +503,7 @@ export function createCourseInTx(
       status,
       lecturerPayoutMode,
       lecturerPayoutValue,
+      seniorLecturerPayoutValue,
       lecturerFeeCents,
       clientBillingStatus: isMgmt ? (input.clientBillingStatus ?? 'unbilled') : 'unbilled',
       freeCancellationUntil: resolveFreeCancellationUntil(
@@ -495,6 +532,7 @@ export function createCourseInTx(
         createdByUserId: actor.id,
         lecturerPayoutOverrideMode: lecturerPayoutMode,
         lecturerPayoutOverrideValue: lecturerPayoutValue,
+        seniorLecturerPayoutOverrideValue: seniorLecturerPayoutValue,
         defaultSessionsJson: JSON.stringify(schedule.sortedSessions),
         ...baseFields,
       })
@@ -562,7 +600,7 @@ export function updateCourse(
   input: UpdateCourseInput,
   db: AppDatabase = getDb().db,
 ): CourseDto {
-  if (actor.role === 'lecturer') {
+  if (isLecturerRole(actor.role)) {
     throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot edit courses')
   }
 
@@ -601,8 +639,13 @@ export function updateCourse(
         .where(eq(courseSessions.courseId, courseId))
         .orderBy(asc(courseSessions.sortOrder))
         .all()
-      const schedule = input.sessions
-        ? computeCourseSchedule(input.sessions)
+      const rawSessions = input.sessions
+        ? isMgmt
+          ? input.sessions
+          : input.sessions.map((s) => ({ ...s, lecturerId: null }))
+        : undefined
+      const schedule = rawSessions
+        ? computeCourseSchedule(rawSessions)
         : {
             firstStartDate: existing.firstStartDate,
             lastEndDate: existing.lastEndDate,
@@ -618,8 +661,14 @@ export function updateCourse(
             })),
           }
 
-      const nextLecturerId =
-        input.lecturerId !== undefined ? input.lecturerId?.trim() || null : existing.lecturerId
+      if (!isMgmt && input.status && input.status !== 'draft' && input.status !== 'published') {
+        throw new DaoError(403, 'FORBIDDEN', 'Companies can only set draft or published status')
+      }
+      const nextLecturerId = !isMgmt
+        ? existing.lecturerId
+        : input.lecturerId !== undefined
+          ? input.lecturerId?.trim() || null
+          : existing.lecturerId
       const companyChanged = nextCompanyId !== existing.companyId
       const previousCompany = companyChanged
         ? tx
@@ -665,6 +714,10 @@ export function updateCourse(
         isMgmt && input.lecturerPayoutValue !== undefined
           ? input.lecturerPayoutValue
           : existing.lecturerPayoutValue
+      const nextSeniorPayoutValue =
+        isMgmt && input.seniorLecturerPayoutValue !== undefined
+          ? input.seniorLecturerPayoutValue
+          : existing.seniorLecturerPayoutValue
       const nextNotes =
         isMgmt && input.internalNotes !== undefined
           ? input.internalNotes.trim()
@@ -676,6 +729,8 @@ export function updateCourse(
             totalDays: schedule.totalDays,
             lecturerPayoutMode: nextPayoutMode,
             lecturerPayoutValue: nextPayoutValue,
+            seniorLecturerPayoutValue: nextSeniorPayoutValue,
+            companyId: nextCompanyId,
             lecturerId: nextLecturerId,
           })
 
@@ -720,6 +775,7 @@ export function updateCourse(
           companyPriceCents: nextPrice,
           lecturerPayoutMode: nextPayoutMode,
           lecturerPayoutValue: nextPayoutValue,
+          seniorLecturerPayoutValue: nextSeniorPayoutValue,
           lecturerFeeCents: nextFee,
           clientBillingStatus: nextBilling,
           clientInvoicedAt:
@@ -741,9 +797,7 @@ export function updateCourse(
           firstStartDate: schedule.firstStartDate,
           lastEndDate: schedule.lastEndDate,
           totalDays: schedule.totalDays,
-          ...(nextStatus === 'cancelled' && existing.status !== 'cancelled'
-            ? { payoutSplitsJson: '[]' }
-            : {}),
+          ...(nextStatus === 'cancelled' || !nextLecturerId ? { payoutSplitsJson: '[]' } : {}),
           termsConfirmedAt: !nextLecturerId
             ? null
             : lecturerChanged
@@ -765,6 +819,12 @@ export function updateCourse(
       if (!updated) throw new DaoError(500, 'COURSE_UPDATE_FAILED', 'Failed to update course')
 
       if (input.sessions) replaceSessionsInTx(tx, courseId, schedule.sortedSessions, true)
+      if (nextStatus === 'cancelled' || !nextLecturerId) {
+        tx.update(courseSessions)
+          .set({ lecturerId: null })
+          .where(eq(courseSessions.courseId, courseId))
+          .run()
+      }
       const afterSessions = input.sessions
         ? tx
             .select()
@@ -789,7 +849,7 @@ export function updateCourse(
         enqueueEmailInTx(tx, {
           to: previousCompany.contactEmail,
           subject: `[Luminovia] Kurszuordnung geändert: ${updated.title} (${updated.courseCode})`,
-          text: `Die Unternehmenszuordnung für den Kurs "${updated.title}" (${updated.courseCode}) wurde von ${actor.name} geändert (${previousCompany.name} → ${company.name}).`,
+          text: `Der Kurs "${updated.title}" (${updated.courseCode}) wurde von ${actor.name} aus Ihrem Unternehmenskonto (${previousCompany.name}) entfernt.`,
           nowIso,
           category: 'course',
           link: '/courses',

@@ -92,6 +92,26 @@ const companies = ref<CompanyRow[]>([])
 const allUsers = ref<AccountUserRow[]>([])
 const allFiles = ref<DirectoryFileRow[]>([])
 const allCourses = ref<CourseOptionRow[]>([])
+const directoryKpis = computed(() => [
+  {
+    label: t('directory.tabCompanies'),
+    value: companies.value.length,
+    icon: 'i-lucide-building-2',
+    tone: 'blue' as const,
+  },
+  {
+    label: tr('Dozenten & Senior', 'Lecturers & Senior'),
+    value: lecturers.value.length,
+    icon: 'i-lucide-graduation-cap',
+    tone: 'lilac' as const,
+  },
+  {
+    label: tr('Freigeschaltet / Aktiv', 'Approved / Active'),
+    value: lecturers.value.filter((l) => l.canBookCourses !== false && l.isActive !== false).length,
+    icon: 'i-lucide-badge-check',
+    tone: 'mint' as const,
+  },
+])
 const modalsRef = ref<InstanceType<typeof DirectoryAccountModals> | null>(null)
 
 const previewOpen = ref(false)
@@ -183,6 +203,7 @@ const roleSelectItems = computed(() => [
   { label: t('roles.admin'), value: 'admin' },
   { label: t('roles.manager'), value: 'manager' },
   { label: t('roles.lecturer'), value: 'lecturer' },
+  { label: t('roles.senior_lecturer'), value: 'senior_lecturer' },
   { label: t('roles.company'), value: 'company' },
 ])
 
@@ -280,7 +301,7 @@ const filteredUsers = computed(() => {
     .filter((u) => {
       if (bookingFilter.value === 'all') return true
       return (
-        (u.role === 'lecturer' || u.isLecturer) &&
+        (u.role === 'lecturer' || u.role === 'senior_lecturer' || u.isLecturer) &&
         (bookingFilter.value === 'approved' ? Boolean(u.canBookCourses) : !u.canBookCourses)
       )
     })
@@ -438,6 +459,18 @@ const safeTone = (tone: LuminoviaTone | undefined): LuminoviaTone => sharedSafeT
       </template>
     </PageHeroBanner>
 
+    <section class="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
+      <KpiToneTile
+        v-for="kpi in directoryKpis"
+        :key="kpi.label"
+        :label="kpi.label"
+        :value="kpi.value"
+        :icon="kpi.icon"
+        :tone="kpi.tone"
+        mono
+      />
+    </section>
+
     <GlassFilterBar
       v-model:search="search"
       :active-count="activeChips.length"
@@ -522,11 +555,13 @@ const safeTone = (tone: LuminoviaTone | undefined): LuminoviaTone => sharedSafeT
           :key="lec.id"
           type="button"
           :class="
-            lec.role && lec.role !== 'lecturer'
-              ? 'tone-blue'
-              : lec.canBookCourses
-                ? 'tone-mint'
-                : 'tone-yellow'
+            lec.role === 'senior_lecturer'
+              ? 'tone-yellow'
+              : lec.role && lec.role !== 'lecturer'
+                ? 'tone-blue'
+                : lec.canBookCourses
+                  ? 'tone-mint'
+                  : 'tone-yellow'
           "
           class="surface-tile surface-tile-interactive group relative flex h-full w-full cursor-pointer flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5 text-left"
           @click="openLecturer(lec.id)"
@@ -537,7 +572,7 @@ const safeTone = (tone: LuminoviaTone | undefined): LuminoviaTone => sharedSafeT
                 <ToneAvatarOrb
                   :name="lec.name"
                   :avatar-file-id="lec.avatarFileId ?? null"
-                  tone="blue"
+                  :tone="lec.role === 'senior_lecturer' ? 'yellow' : 'blue'"
                   size="lg"
                 />
                 <div class="min-w-0">
@@ -585,7 +620,17 @@ const safeTone = (tone: LuminoviaTone | undefined): LuminoviaTone => sharedSafeT
 
             <div class="flex flex-wrap items-center gap-1.5">
               <UBadge
-                v-if="lec.role && lec.role !== 'lecturer'"
+                v-if="lec.role === 'senior_lecturer'"
+                color="warning"
+                variant="subtle"
+                size="xs"
+                icon="i-lucide-award"
+                class="rounded-full"
+              >
+                {{ t('roles.senior_lecturer') }}
+              </UBadge>
+              <UBadge
+                v-else-if="lec.role && lec.role !== 'lecturer'"
                 color="primary"
                 variant="subtle"
                 size="xs"

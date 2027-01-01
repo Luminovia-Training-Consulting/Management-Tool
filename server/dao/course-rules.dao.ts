@@ -9,7 +9,7 @@ import {
   users,
 } from '../db/schema'
 import type { CompanyRow, CourseRow, CourseSessionRow, LecturerProfileRow } from '../db/schema'
-import { isManagementRole } from '../../shared/schemas/common'
+import { isLecturerRole, isManagementRole, isSeniorLecturerRole } from '../../shared/schemas/common'
 import type {
   AccessType,
   CancellationBillingMode,
@@ -19,6 +19,7 @@ import type {
   CourseStatus,
   CurrencyCode,
   LuminoviaTone,
+  UserRole,
 } from '../../shared/schemas/common'
 import type { CourseSessionInput } from '../../shared/schemas/courses'
 import {
@@ -138,6 +139,8 @@ export interface CourseDto {
   companyPriceCents?: number
   lecturerPayoutMode?: CoursePayoutMode
   lecturerPayoutValue?: number | null
+  seniorLecturerPayoutValue?: number | null
+  lecturerEmail?: string | null
   lecturerFeeCents?: number
   marginCents?: number
   platformSharePercent?: number
@@ -160,6 +163,7 @@ export interface CourseDto {
 
 export interface LecturerPreviewContext {
   db: DbOrTx
+  actorRole?: UserRole
   profile: LecturerProfileRow | undefined
   assignedSessions: SessionDateRange[]
   blackoutEvents: SessionDateRange[]
@@ -233,24 +237,43 @@ export function resolveCourseLecturerFeeInTx(
     totalDays: number
     lecturerPayoutMode: CoursePayoutMode
     lecturerPayoutValue: number | null | undefined
+    seniorLecturerPayoutValue?: number | null
+    companyId?: string | null
+    company?: Pick<
+      CompanyRow,
+      'defaultLecturerPayoutMode' | 'defaultLecturerPayoutValue' | 'defaultSeniorPayoutValue'
+    > | null
     lecturerId: string | null
+    lecturerRole?: UserRole | null
     previewProfile?: LecturerProfileRow | null
     defaultPlatformShareBps?: number
     skipRoleLookup?: boolean
   },
 ): number {
-  if (
-    params.lecturerPayoutMode !== 'auto' &&
-    params.lecturerPayoutValue !== null &&
-    params.lecturerPayoutValue !== undefined
-  ) {
-    return computeLecturerFeeCents({
-      companyPriceCents: params.companyPriceCents,
-      mode: params.lecturerPayoutMode,
-      value: params.lecturerPayoutValue,
-      totalDays: params.totalDays,
-    })
+  let effectiveRole: UserRole | null = params.lecturerRole ?? null
+  if (!effectiveRole && params.lecturerId && !params.skipRoleLookup) {
+    effectiveRole =
+      tx.select({ role: users.role }).from(users).where(eq(users.id, params.lecturerId)).get()
+        ?.role ?? null
   }
+  const isSenior = isSeniorLecturerRole(effectiveRole)
+
+  // Priority 1: explicit course-level payout override
+  if (params.lecturerPayoutMode !== 'auto') {
+    const courseVal =
+      isSenior && params.seniorLecturerPayoutValue != null
+        ? params.seniorLecturerPayoutValue
+        : params.lecturerPayoutValue
+    if (courseVal !== null && courseVal !== undefined) {
+      return computeLecturerFeeCents({
+        companyPriceCents: params.companyPriceCents,
+        mode: params.lecturerPayoutMode,
+        value: courseVal,
+        totalDays: params.totalDays,
+      })
+    }
+  }
+
   let profile: LecturerProfileRow | undefined | null = params.previewProfile
   if (profile === undefined && params.lecturerId) {
     profile = tx
@@ -259,16 +282,49 @@ export function resolveCourseLecturerFeeInTx(
       .where(eq(lecturerProfiles.userId, params.lecturerId))
       .get()
   }
-  if (!profile && params.lecturerId && !params.skipRoleLookup) {
-    const user = tx
-      .select({ role: users.role })
-      .from(users)
-      .where(eq(users.id, params.lecturerId))
-      .get()
-    if (user && isManagementRole(user.role)) return 0
+
+  // Dual-role management accounts defaulting to 0 € keep 100% platform share even under company flat-rate rules
+  if (
+    effectiveRole &&
+    isManagementRole(effectiveRole) &&
+    (!profile || (profile.payoutMode === 'fixed' && profile.payoutValue === 0))
+  ) {
+    return 0
   }
+
+  // Priority 2: company-level default payout rule ("egal wie" override, e.g. CBW €2,000 standard / €2,500 senior)
+  const companyRule =
+    params.company !== undefined
+      ? params.company
+      : params.companyId
+        ? tx
+            .select({
+              defaultLecturerPayoutMode: companies.defaultLecturerPayoutMode,
+              defaultLecturerPayoutValue: companies.defaultLecturerPayoutValue,
+              defaultSeniorPayoutValue: companies.defaultSeniorPayoutValue,
+            })
+            .from(companies)
+            .where(eq(companies.id, params.companyId))
+            .get()
+        : null
+  if (companyRule && companyRule.defaultLecturerPayoutMode !== 'auto') {
+    const companyVal =
+      isSenior && companyRule.defaultSeniorPayoutValue != null
+        ? companyRule.defaultSeniorPayoutValue
+        : companyRule.defaultLecturerPayoutValue
+    if (companyVal !== null && companyVal !== undefined) {
+      return computeLecturerFeeCents({
+        companyPriceCents: params.companyPriceCents,
+        mode: companyRule.defaultLecturerPayoutMode,
+        value: companyVal,
+        totalDays: params.totalDays,
+      })
+    }
+  }
+
+  // Priority 3: lecturer profile or role/platform default
   const shareBps = params.defaultPlatformShareBps ?? getDefaultPlatformShareBps(tx as AppDatabase)
-  const fallbackBps = Math.max(0, 10000 - shareBps)
+  const fallbackBps = isSenior ? 6250 : Math.max(0, 10000 - shareBps)
   return computeLecturerFeeCents({
     companyPriceCents: params.companyPriceCents,
     mode: profile?.payoutMode ?? 'percent',
@@ -406,6 +462,7 @@ export function validateAssignedLecturerInTx(
     excludeSessionIds?: readonly string[]
     notFoundMessage: string
     blockMessage: string
+    exposeConflictDetails?: boolean
   },
 ): void {
   const lec = tx
@@ -430,13 +487,17 @@ export function validateAssignedLecturerInTx(
         throw new DaoError(
           409,
           'BLACKOUT_CONFLICT',
-          `Lecturer has a blackout period (${conflict.conflictingTitle ?? 'Unavailable'})`,
+          opts.exposeConflictDetails
+            ? `Lecturer has a blackout period (${conflict.conflictingTitle ?? 'Unavailable'})`
+            : 'Lecturer has a blackout period',
         )
       }
       throw new DaoError(
         409,
         'CALENDAR_OVERLAP',
-        `Lecturer already has an overlapping course (${conflict.conflictingCourseCode ?? ''})`,
+        opts.exposeConflictDetails
+          ? `Lecturer already has an overlapping course (${conflict.conflictingCourseCode ?? ''})`
+          : 'Lecturer already has an overlapping course',
       )
     }
   }
@@ -521,6 +582,10 @@ export function mapCourseDto(
     base.companyPriceCents = course.companyPriceCents
     base.lecturerPayoutMode = course.lecturerPayoutMode
     base.lecturerPayoutValue = course.lecturerPayoutValue
+    base.seniorLecturerPayoutValue = course.seniorLecturerPayoutValue
+    base.lecturerEmail = course.lecturerId
+      ? (userNames?.get(course.lecturerId)?.email ?? null)
+      : null
     base.lecturerFeeCents = totalFee
     base.marginCents = marginCents
     base.platformSharePercent =
@@ -595,7 +660,11 @@ export function mapCourseDto(
       totalDays: course.totalDays,
       lecturerPayoutMode: course.lecturerPayoutMode,
       lecturerPayoutValue: course.lecturerPayoutValue,
+      seniorLecturerPayoutValue: course.seniorLecturerPayoutValue,
+      company: company ?? null,
+      companyId: course.companyId,
       lecturerId: actor.id,
+      lecturerRole: lecturerContext.actorRole ?? actor.role,
       previewProfile: lecturerContext.profile ?? null,
       defaultPlatformShareBps: lecturerContext.defaultPlatformShareBps,
       skipRoleLookup: true,
@@ -646,7 +715,7 @@ export function loadCourseDtoInTx(
   if (isManagementRole(actor.role)) {
     for (const a of applicants) userIds.add(a.lecturerId)
     for (const sp of splits) userIds.add(sp.lecturerId)
-  } else if (actor.role === 'lecturer') {
+  } else if (isLecturerRole(actor.role)) {
     if (splits.some((sp) => sp.lecturerId === actor.id)) userIds.add(actor.id)
   }
 
@@ -688,7 +757,7 @@ export function loadCourseDtoInTx(
   const isOpenJob =
     course.status === 'published' && course.lecturerId === null && !course.archivedAt
   let lecturerContext: LecturerPreviewContext | undefined
-  if ((actor.role === 'lecturer' || actor.isLecturer) && isOpenJob) {
+  if ((isLecturerRole(actor.role) || actor.isLecturer) && isOpenJob) {
     const profile = tx
       .select()
       .from(lecturerProfiles)
@@ -726,11 +795,13 @@ export function loadCourseDtoInTx(
       .all()
     lecturerContext = {
       db: tx,
+      actorRole: actor.role,
       profile,
       assignedSessions,
       blackoutEvents,
-      defaultPlatformShareBps:
-        actor.role === 'lecturer' ? getDefaultPlatformShareBps(tx as AppDatabase) : undefined,
+      defaultPlatformShareBps: isLecturerRole(actor.role)
+        ? getDefaultPlatformShareBps(tx as AppDatabase)
+        : undefined,
     }
   }
   return mapCourseDto(

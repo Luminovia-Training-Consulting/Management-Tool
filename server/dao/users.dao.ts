@@ -17,9 +17,10 @@ import type {
   UpdateAdminUserInput,
   UpdateBasicProfileInput,
 } from '../../shared/schemas/auth'
-import { isManagementRole } from '../../shared/schemas/common'
+import { isLecturerRole, isManagementRole } from '../../shared/schemas/common'
 import type { PayoutModeType, UserRole } from '../../shared/schemas/common'
 import { nowUtcIso } from '../../shared/utils/dates'
+import { defaultPayoutForRole } from '../../shared/utils/money'
 import {
   DaoError,
   enqueueEmailInTx,
@@ -33,7 +34,9 @@ import {
   safeJsonParse,
 } from './audit.dao'
 import type { DbOrTx, SessionActor } from './audit.dao'
+import { purgeAccessRemindersForCourses } from '../utils/audit-file'
 import { revokeInviteTokensForUsers } from '../utils/invite-tokens'
+import { stripLecturerFromCourseJsonInTx } from './cascade-cleanup.dao'
 import { mapCompanyDto } from './companies.dao'
 import type { CompanyDto } from './companies.dao'
 import { purgeChangeRequestsForScope } from './change-requests.dao'
@@ -148,7 +151,7 @@ export function mapSessionUser(row: UserRow): VerifiedSessionUser {
     name: row.name,
     role: row.role,
     companyId: row.companyId,
-    isLecturer: row.role === 'lecturer' || row.isLecturer,
+    isLecturer: isLecturerRole(row.role) || row.isLecturer,
     canBookCourses: row.canBookCourses,
     bio: row.bio,
     avatarFileId: row.avatarFileId,
@@ -172,7 +175,7 @@ function mapSafeUserDto(
     role: row.role,
     companyId: row.companyId,
     companyName: extra.companyName ?? null,
-    isLecturer: row.role === 'lecturer' || row.isLecturer,
+    isLecturer: isLecturerRole(row.role) || row.isLecturer,
     canBookCourses: row.canBookCourses,
     bio: row.bio,
     avatarFileId: row.avatarFileId,
@@ -275,13 +278,13 @@ export function getUserProfile(
     payoutValue: number
   } | null = null
 
-  if (userRow.role === 'lecturer' || userRow.isLecturer) {
+  if (isLecturerRole(userRow.role) || userRow.isLecturer) {
     const profile = db
       .select()
       .from(lecturerProfiles)
       .where(eq(lecturerProfiles.userId, userRow.id))
       .get()
-    const isDualRole = userRow.role !== 'lecturer'
+    const defaults = defaultPayoutForRole(userRow.role)
     profileDto = {
       headline: profile?.headline ?? '',
       bio: profile?.bio || userRow.bio || '',
@@ -290,8 +293,8 @@ export function getUserProfile(
       phone: profile?.phone ?? '',
       city: profile?.city ?? '',
       website: profile?.website ?? '',
-      payoutMode: profile?.payoutMode ?? (isDualRole ? 'fixed' : 'percent'),
-      payoutValue: profile?.payoutValue ?? (isDualRole ? 0 : 5000),
+      payoutMode: profile?.payoutMode ?? defaults.mode,
+      payoutValue: profile?.payoutValue ?? defaults.value,
     }
   }
 
@@ -329,7 +332,7 @@ export function updateOwnBasicProfile(
         .returning()
         .get()
       if (!updated) throw new DaoError(500, 'USER_UPDATE_FAILED', 'Failed to update profile')
-      if ((updated.role === 'lecturer' || updated.isLecturer) && input.bio !== undefined) {
+      if ((isLecturerRole(updated.role) || updated.isLecturer) && input.bio !== undefined) {
         const existingProfile = tx
           .select({ userId: lecturerProfiles.userId })
           .from(lecturerProfiles)
@@ -380,14 +383,14 @@ export function listUsers(actor: SessionActor, db: AppDatabase = getDb().db): Sa
   )
   return userRows.map((row) => {
     const profile = profileMap.get(row.id)
-    const actsAsLecturer = row.role === 'lecturer' || row.isLecturer
-    const isDualRole = row.role !== 'lecturer' && row.isLecturer
+    const actsAsLecturer = isLecturerRole(row.role) || row.isLecturer
+    const defaults = defaultPayoutForRole(row.role)
     return mapSafeUserDto(row, {
       companyName: row.companyId ? (companyMap.get(row.companyId) ?? null) : null,
       ...(actsAsLecturer
         ? {
-            payoutMode: profile?.payoutMode ?? (isDualRole ? 'fixed' : 'percent'),
-            payoutValue: profile?.payoutValue ?? (isDualRole ? 0 : 5000),
+            payoutMode: profile?.payoutMode ?? defaults.mode,
+            payoutValue: profile?.payoutValue ?? defaults.value,
           }
         : {}),
     })
@@ -405,12 +408,13 @@ export function createUser(
     throw new DaoError(403, 'FORBIDDEN', 'Only admins can create admin or manager accounts')
   }
   const normalizedEmail = input.email.trim().toLowerCase()
-  if (input.payoutMode === 'percent' && (input.payoutValue ?? 5000) > 10000) {
+  const roleDefaults = defaultPayoutForRole(input.role)
+  if (input.payoutMode === 'percent' && (input.payoutValue ?? roleDefaults.value) > 10000) {
     throw new DaoError(400, 'INVALID_PAYOUT', 'Percent payout cannot exceed 100% (10000 bps)')
   }
 
   const isDualRoleLecturer = isManagementRole(input.role) && Boolean(input.isLecturer)
-  const nextIsLecturer = input.role === 'lecturer' || isDualRoleLecturer
+  const nextIsLecturer = isLecturerRole(input.role) || isDualRoleLecturer
   const nextCanBookCourses = nextIsLecturer ? (input.canBookCourses ?? true) : false
 
   try {
@@ -460,8 +464,8 @@ export function createUser(
         let payoutMode: PayoutModeType | undefined
         let payoutValue: number | undefined
         if (nextIsLecturer) {
-          payoutMode = input.payoutMode ?? (isDualRoleLecturer ? 'fixed' : 'percent')
-          payoutValue = input.payoutValue ?? (isDualRoleLecturer ? 0 : 5000)
+          payoutMode = input.payoutMode ?? roleDefaults.mode
+          payoutValue = input.payoutValue ?? roleDefaults.value
           insertDefaultLecturerProfile(tx, {
             userId: id,
             headline: input.headline?.trim() ?? '',
@@ -562,12 +566,11 @@ export function updateUserByAdmin(
         )
         const nextName = input.name !== undefined ? input.name.trim() : existing.name
         const nextBio = input.bio !== undefined ? input.bio.trim() : existing.bio
-        const nextIsLecturer =
-          nextRole === 'lecturer'
-            ? true
-            : isManagementRole(nextRole)
-              ? (input.isLecturer ?? (existing.role !== 'lecturer' ? existing.isLecturer : false))
-              : false
+        const nextIsLecturer = isLecturerRole(nextRole)
+          ? true
+          : isManagementRole(nextRole)
+            ? (input.isLecturer ?? (!isLecturerRole(existing.role) ? existing.isLecturer : false))
+            : false
         const isDualRoleLecturer = isManagementRole(nextRole) && nextIsLecturer
         const nextCanBookCourses = !nextIsLecturer
           ? false
@@ -616,8 +619,9 @@ export function updateUserByAdmin(
             .where(eq(lecturerProfiles.userId, userId))
             .get()
           if (!existingProfile) {
-            payoutMode = isDualRoleLecturer ? 'fixed' : 'percent'
-            payoutValue = isDualRoleLecturer ? 0 : 5000
+            const defaults = defaultPayoutForRole(nextRole)
+            payoutMode = defaults.mode
+            payoutValue = defaults.value
             insertDefaultLecturerProfile(tx, {
               userId,
               headline: '',
@@ -771,7 +775,8 @@ export function deleteUserCascading(
         tx.update(invoices).set({ fileId: null }).where(inArray(invoices.fileId, fileIds)).run()
       }
       // Re-open currently assigned courses to the Job Board when their lecturer is deleted.
-      tx.update(courses)
+      const reopenedCourseIds = tx
+        .update(courses)
         .set({
           status: 'published',
           lecturerId: null,
@@ -782,11 +787,18 @@ export function deleteUserCascading(
           updatedAt: nowIso,
         })
         .where(and(eq(courses.lecturerId, userId), eq(courses.status, 'assigned')))
-        .run()
+        .returning({ id: courses.id })
+        .all()
+        .map((c) => c.id)
       tx.update(courses)
         .set({ lecturerId: null, updatedAt: nowIso })
         .where(eq(courses.lecturerId, userId))
         .run()
+      const { updatedCourses: cleanedReferenceCourses } = stripLecturerFromCourseJsonInTx(
+        tx,
+        userId,
+        nowIso,
+      )
       tx.delete(users).where(eq(users.id, userId)).run()
       insertAuditLogInTx(tx, {
         actor,
@@ -794,7 +806,13 @@ export function deleteUserCascading(
         entityType: 'user',
         entityId: userId,
         summary: `Cascading delete of user ${existing.email} (${existing.role})`,
-        details: { email: existing.email, role: existing.role, deletedFiles: fileIds.length },
+        details: {
+          email: existing.email,
+          role: existing.role,
+          deletedFiles: fileIds.length,
+          reopenedCourses: reopenedCourseIds.length,
+          cleanedReferenceCourses,
+        },
         nowIso,
       })
       enqueueEmailsInTx(
@@ -806,13 +824,14 @@ export function deleteUserCascading(
         nowIso,
         { category: 'system', link: '/directory' },
       )
-      return { deletedUserId: userId, storedFileNames }
+      return { deletedUserId: userId, storedFileNames, reopenedCourseIds }
     },
     { behavior: 'immediate' },
   )
   purgeChangeRequestsForScope({ userId }, db)
+  purgeAccessRemindersForCourses(result.reopenedCourseIds, db)
   revokeInviteTokensForUsers([userId])
-  return result
+  return { deletedUserId: result.deletedUserId, storedFileNames: result.storedFileNames }
 }
 
 export function rotateIcsToken(

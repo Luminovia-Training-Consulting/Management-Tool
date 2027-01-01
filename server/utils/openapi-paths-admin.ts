@@ -294,10 +294,10 @@ export function buildFinanceAndAdminPaths(): JsonObj {
       }),
     },
     '/api/admin/dataset/reset': {
-      post: op('Admin', 'Reset dataset ("RESET LUMINOVIA", keeps admin)', {
+      post: op('Admin', 'Reset dataset (requires exact confirmation phrase, keeps admin)', {
         req: body(
           {
-            confirmation: { type: 'string', const: 'RESET LUMINOVIA' },
+            confirmation: { type: 'string', description: 'Exact confirmation phrase' },
             keepWiki: B,
             keepSettings: B,
           },

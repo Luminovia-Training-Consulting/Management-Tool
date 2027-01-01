@@ -497,7 +497,7 @@ async function submitTicket() {
           :key="article.id"
           type="button"
           :class="`tone-${article.tone}`"
-          class="group surface-tile surface-tile-interactive relative flex h-full w-full cursor-pointer flex-col justify-between gap-4 overflow-hidden rounded-3xl p-6 text-left"
+          class="group surface-bento surface-bento-interactive relative flex h-full w-full cursor-pointer flex-col justify-between gap-4 overflow-hidden rounded-3xl p-6 text-left"
           @click="openArticle(article)"
         >
           <div class="relative space-y-3">

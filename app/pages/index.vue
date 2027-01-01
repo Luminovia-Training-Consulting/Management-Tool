@@ -8,7 +8,7 @@ import {
 import type { CourseItem } from '~/components/organisms/CourseCardGrid.vue'
 
 interface FinanceSummary {
-  role: 'admin' | 'manager' | 'lecturer' | 'company'
+  role: 'admin' | 'manager' | 'lecturer' | 'senior_lecturer' | 'company'
   year: number | null
   totalCourses: number
   avgRating: number | null

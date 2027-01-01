@@ -38,7 +38,7 @@ function currencyOf(c: OperationalCourseItem): CurrencyCode {
     :class="props.role === 'admin' ? 'lg:grid-cols-3' : 'lg:grid-cols-2'"
   >
     <!-- Currently Running Courses -->
-    <div class="tone-blue surface-tile rounded-3xl p-4 sm:p-5">
+    <div class="tone-blue surface-bento rounded-3xl p-4 sm:p-5">
       <div class="mb-3 flex items-center justify-between gap-2">
         <div class="flex items-center gap-2.5">
           <ToneAvatarOrb icon="i-lucide-play-circle" tone="blue" size="sm" />
@@ -97,7 +97,7 @@ function currencyOf(c: OperationalCourseItem): CurrencyCode {
     </div>
 
     <!-- Upcoming Courses -->
-    <div class="tone-sky surface-tile rounded-3xl p-4 sm:p-5">
+    <div class="tone-sky surface-bento rounded-3xl p-4 sm:p-5">
       <div class="mb-3 flex items-center justify-between gap-2">
         <div class="flex items-center gap-2.5">
           <ToneAvatarOrb icon="i-lucide-calendar-clock" tone="sky" size="sm" />
@@ -139,7 +139,7 @@ function currencyOf(c: OperationalCourseItem): CurrencyCode {
     </div>
 
     <!-- Unbilled Completed Courses (Management Only) -->
-    <div v-if="props.role === 'admin'" class="tone-yellow surface-tile rounded-3xl p-4 sm:p-5">
+    <div v-if="props.role === 'admin'" class="tone-yellow surface-bento rounded-3xl p-4 sm:p-5">
       <div class="mb-3 flex items-center justify-between gap-2">
         <div class="flex items-center gap-2.5">
           <ToneAvatarOrb icon="i-lucide-receipt" tone="yellow" size="sm" />

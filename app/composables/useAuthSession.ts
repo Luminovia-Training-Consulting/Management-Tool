@@ -1,3 +1,4 @@
+import { isLecturerRole, isSeniorLecturerRole } from '#shared/schemas/common'
 import type { UserRole } from '#shared/schemas/common'
 import { clearGlobalSearchCache } from '~/composables/useGlobalSearch'
 
@@ -19,7 +20,8 @@ export function useAuthSession() {
   const isManagement = computed(
     () => effectiveRole.value === 'admin' || effectiveRole.value === 'manager',
   )
-  const isLecturer = computed(() => effectiveRole.value === 'lecturer')
+  const isLecturer = computed(() => isLecturerRole(effectiveRole.value))
+  const isSeniorLecturer = computed(() => isSeniorLecturerRole(effectiveRole.value))
   const isCompany = computed(() => effectiveRole.value === 'company')
   const isDualLecturer = computed(() => isManagement.value && Boolean(extUser.value?.isLecturer))
   const canBookCourses = computed(() => Boolean(extUser.value?.canBookCourses))
@@ -50,6 +52,7 @@ export function useAuthSession() {
     isManager,
     isManagement,
     isLecturer,
+    isSeniorLecturer,
     isCompany,
     isDualLecturer,
     canBookCourses,

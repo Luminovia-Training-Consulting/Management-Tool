@@ -1,5 +1,5 @@
-import { randomUUID } from 'node:crypto'
-import { and, eq, like, or } from 'drizzle-orm'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { and, eq, like, ne, or } from 'drizzle-orm'
 import { z } from 'zod'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
@@ -18,25 +18,23 @@ import {
 import { createCompanySchema } from '../../shared/schemas/auth'
 import {
   formatZodIssue as sharedFormatZodIssue,
+  isLecturerRole,
   isManagementRole,
   isPlainObject,
-  isoDateSchema,
-  payoutModeSchema,
   resolveAutoTone,
   wikiCategoryTone,
 } from '../../shared/schemas/common'
 import { courseTemplateSchema } from '../../shared/schemas/courses'
-import { invoiceStatusSchema } from '../../shared/schemas/finance'
 import {
   importCourseItemSchema,
+  importInvoiceItemSchema,
+  importLecturerItemSchema,
+  importLogItemSchema,
+  importRatingItemSchema,
+  importTicketItemSchema,
   universalEntityImportSchema,
 } from '../../shared/schemas/import-export'
-import {
-  TICKET_CATEGORIES,
-  TICKET_PRIORITIES,
-  TICKET_STATUSES,
-  wikiArticleSchema,
-} from '../../shared/schemas/support'
+import { wikiArticleSchema } from '../../shared/schemas/support'
 import { nowUtcIso } from '../../shared/utils/dates'
 import {
   DaoError,
@@ -135,91 +133,6 @@ function generateImportTicketCodeInTx(tx: DbOrTx, year = 2027): string {
   return nextSequentialCode(codes, prefix)
 }
 
-const optionalEmailSchema = z.union([z.string().trim().email(), z.literal('')]).optional()
-
-const importInvoiceItemSchema = z.object({
-  id: z.string().trim().min(1).max(120).optional(),
-  invoiceNumber: z.string().trim().min(1).max(80),
-  lecturerId: z.string().trim().min(1).nullable().optional(),
-  lecturerEmail: optionalEmailSchema,
-  courseId: z.string().trim().min(1).nullable().optional(),
-  fileId: z.string().trim().min(1).nullable().optional(),
-  amountCents: z.number().int().min(1).max(500_000_000),
-  status: invoiceStatusSchema.default('open'),
-  dueDate: isoDateSchema.nullable().optional(),
-  notes: z.string().trim().max(1000).default(''),
-  paidAt: z.string().nullable().optional(),
-  paidByUserId: z.string().trim().min(1).nullable().optional(),
-  createdAt: z.string().optional(),
-  updatedAt: z.string().optional(),
-})
-
-const importRatingItemSchema = z.object({
-  id: z.string().trim().min(1).max(120).optional(),
-  lecturerId: z.string().trim().min(1).optional(),
-  lecturerEmail: optionalEmailSchema,
-  companyId: z.string().trim().min(1).nullable().optional(),
-  courseId: z.string().trim().min(1).nullable().optional(),
-  authorUserId: z.string().trim().min(1).nullable().optional(),
-  authorName: z.string().trim().max(160).optional(),
-  stars: z.number().int().min(1).max(5),
-  comment: z.string().trim().min(1).max(2000),
-  createdAt: z.string().optional(),
-})
-
-const importTicketMessageSchema = z.object({
-  id: z.string().trim().min(1).max(120).optional(),
-  authorUserId: z.string().trim().min(1).nullable().optional(),
-  authorName: z.string().trim().max(160).optional(),
-  authorRole: z.string().trim().max(40).optional(),
-  body: z.string().trim().min(1).max(5000),
-  createdAt: z.string().optional(),
-})
-
-const importTicketItemSchema = z.object({
-  id: z.string().trim().min(1).max(120).optional(),
-  ticketCode: z.string().trim().max(40).optional(),
-  authorUserId: z.string().trim().min(1).optional(),
-  subject: z.string().trim().min(2).max(200),
-  category: z.enum(TICKET_CATEGORIES).default('course'),
-  priority: z.enum(TICKET_PRIORITIES).default('normal'),
-  status: z.enum(TICKET_STATUSES).default('open'),
-  createdAt: z.string().optional(),
-  updatedAt: z.string().optional(),
-  messages: z.array(importTicketMessageSchema).optional(),
-})
-
-const importLogItemSchema = z.object({
-  id: z.string().trim().min(1).max(120).optional(),
-  actorUserId: z.string().trim().nullable().optional(),
-  actorEmail: z.string().trim().min(1).max(200).default('imported@luminovia.system'),
-  actorRole: z.string().trim().min(1).max(40).default('system'),
-  action: z.string().trim().min(1).max(120),
-  entityType: z.string().trim().min(1).max(120),
-  entityId: z.string().trim().min(1).max(200),
-  summary: z.string().trim().min(1).max(1000),
-  details: z.record(z.string(), z.unknown()).optional(),
-  detailsJson: z.string().optional(),
-  createdAt: z.string().optional(),
-})
-
-const importLecturerItemSchema = z.object({
-  id: z.string().trim().min(1).max(120).optional(),
-  email: z.string().trim().email().max(200),
-  name: z.string().trim().min(2).max(160),
-  isActive: z.boolean().default(true),
-  canBookCourses: z.boolean().optional(),
-  headline: z.string().trim().max(240).default(''),
-  bio: z.string().trim().max(4000).default(''),
-  qualificationsText: z.string().trim().max(4000).default(''),
-  skills: z.array(z.string().trim().min(1).max(80)).default([]),
-  phone: z.string().trim().max(80).default(''),
-  city: z.string().trim().max(120).default(''),
-  website: z.string().trim().max(300).default(''),
-  payoutMode: payoutModeSchema.default('percent'),
-  payoutValue: z.number().int().min(0).max(100_000_000).default(5000),
-})
-
 function resolveAdminCompanyIdInTx(
   tx: DbOrTx,
   actor: SessionActor,
@@ -246,7 +159,11 @@ function resolveLecturerIdInTx(
   lecturerEmail?: string | null,
   activeOnly = false,
 ): string | null {
-  const isLecturerFilter = or(eq(users.role, 'lecturer'), eq(users.isLecturer, true))
+  const isLecturerFilter = or(
+    eq(users.role, 'lecturer'),
+    eq(users.role, 'senior_lecturer'),
+    eq(users.isLecturer, true),
+  )
   if (lecturerId) {
     const found = tx
       .select({ id: users.id, isActive: users.isActive })
@@ -371,20 +288,22 @@ function importLecturerItemsInTx(
       `Lecturer item #${i + 1}`,
     )
     const email = input.email.trim().toLowerCase()
+    const targetRole = input.role ?? 'lecturer'
+    const rawPayoutValue = input.payoutValue ?? (targetRole === 'senior_lecturer' ? 6250 : 5000)
     const payoutValue =
-      input.payoutMode === 'percent' ? Math.min(10000, input.payoutValue) : input.payoutValue
+      input.payoutMode === 'percent' ? Math.min(10000, rawPayoutValue) : rawPayoutValue
     const existing = tx.select().from(users).where(eq(users.email, email)).get()
 
     let lecturerId: string
     if (existing) {
-      if (existing.role !== 'lecturer' && !existing.isLecturer) {
+      if (!isLecturerRole(existing.role) && !existing.isLecturer) {
         throw new DaoError(
           409,
           'EMAIL_ROLE_CONFLICT',
           `Lecturer item #${i + 1}: Email ${email} belongs to a non-lecturer account`,
         )
       }
-      if (actor.role !== 'admin' && existing.role !== 'lecturer') {
+      if (actor.role !== 'admin' && !isLecturerRole(existing.role)) {
         throw new DaoError(
           403,
           'FORBIDDEN',
@@ -395,9 +314,9 @@ function importLecturerItemsInTx(
       tx.update(users)
         .set({
           name: input.name.trim(),
-          ...(existing.role === 'lecturer' ? { isActive: input.isActive } : {}),
+          ...(isLecturerRole(existing.role) ? { isActive: input.isActive } : {}),
           ...(input.canBookCourses !== undefined ? { canBookCourses: input.canBookCourses } : {}),
-          ...(existing.role === 'lecturer' && !input.isActive
+          ...(isLecturerRole(existing.role) && !input.isActive
             ? { sessionVersion: existing.sessionVersion + 1 }
             : {}),
           updatedAt: nowIso,
@@ -411,7 +330,7 @@ function importLecturerItemsInTx(
           id: lecturerId,
           email,
           name: input.name.trim(),
-          role: 'lecturer',
+          role: targetRole,
           companyId: null,
           isLecturer: true,
           canBookCourses: input.canBookCourses ?? true,
@@ -590,11 +509,10 @@ function importInvoiceItemsInTx(
     )
     if (item.id && hasId(tx, invoices, item.id)) continue
 
-    const lecturerId =
-      actor.role === 'lecturer'
-        ? actor.id
-        : (resolveLecturerIdInTx(tx, item.lecturerId, item.lecturerEmail, false) ??
-          (actor.isLecturer ? actor.id : null))
+    const lecturerId = isLecturerRole(actor.role)
+      ? actor.id
+      : (resolveLecturerIdInTx(tx, item.lecturerId, item.lecturerEmail, false) ??
+        (actor.isLecturer ? actor.id : null))
     if (!lecturerId) {
       throw new DaoError(
         400,
@@ -605,13 +523,20 @@ function importInvoiceItemsInTx(
 
     const resolvedCourseId = existingIdOrNull(tx, courses, item.courseId)
     const resolvedFileId = existingIdOrNull(tx, files, item.fileId)
-    if (!isMgmt && resolvedFileId) {
+    if (resolvedFileId) {
       const fRow = tx
-        .select({ ownerUserId: files.ownerUserId })
+        .select({ ownerUserId: files.ownerUserId, category: files.category })
         .from(files)
         .where(eq(files.id, resolvedFileId))
         .get()
-      if (fRow && fRow.ownerUserId !== actor.id) {
+      if (fRow && fRow.category !== 'invoice') {
+        throw new DaoError(
+          400,
+          'INVALID_FILE_CATEGORY',
+          `Invoice item #${i + 1}: file must have category "invoice"`,
+        )
+      }
+      if (!isMgmt && fRow && fRow.ownerUserId !== actor.id) {
         throw new DaoError(
           403,
           'FORBIDDEN',
@@ -619,21 +544,34 @@ function importInvoiceItemsInTx(
         )
       }
     }
-    if (!isMgmt && resolvedCourseId) {
-      const cRow = tx
-        .select({ lecturerId: courses.lecturerId })
-        .from(courses)
-        .where(eq(courses.id, resolvedCourseId))
-        .get()
-      if (cRow && cRow.lecturerId !== actor.id) {
-        throw new DaoError(
-          403,
-          'FORBIDDEN',
-          `Invoice item #${i + 1}: cannot attach invoice to another lecturer's course`,
-        )
+    if (resolvedCourseId) {
+      if (!isMgmt) {
+        const cRow = tx
+          .select({ lecturerId: courses.lecturerId })
+          .from(courses)
+          .where(eq(courses.id, resolvedCourseId))
+          .get()
+        if (cRow && cRow.lecturerId !== actor.id) {
+          throw new DaoError(
+            403,
+            'FORBIDDEN',
+            `Invoice item #${i + 1}: cannot attach invoice to another lecturer's course`,
+          )
+        }
       }
+      const dupInv = tx
+        .select({ id: invoices.id })
+        .from(invoices)
+        .where(
+          and(
+            eq(invoices.courseId, resolvedCourseId),
+            eq(invoices.lecturerId, lecturerId),
+            ne(invoices.status, 'rejected'),
+          ),
+        )
+        .get()
+      if (dupInv) continue
     }
-
     const status = isMgmt ? item.status : 'open'
     tx.insert(invoices)
       .values({
@@ -642,6 +580,7 @@ function importInvoiceItemsInTx(
         lecturerId,
         courseId: resolvedCourseId,
         fileId: resolvedFileId,
+        currency: item.currency ?? 'EUR',
         amountCents: item.amountCents,
         status,
         dueDate: item.dueDate ?? null,
@@ -828,7 +767,7 @@ export function importEntityEnvelope(
   const needsLecturerHash =
     isMgmt && (envelope.entity === 'lecturers' || envelope.entity === 'bundle')
   const fallbackPasswordHash = needsLecturerHash
-    ? Bun.password.hashSync('ChangeMe-Luminovia2027!', { algorithm: 'argon2id' })
+    ? Bun.password.hashSync(randomBytes(24).toString('base64url'), { algorithm: 'argon2id' })
     : ''
 
   return db.transaction(
@@ -856,12 +795,12 @@ export function importEntityEnvelope(
           )
           break
         case 'templates':
-          if (actor.role === 'lecturer')
+          if (isLecturerRole(actor.role))
             throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot import course templates')
           details.templates = importTemplateItemsInTx(tx, actor, getItems('templates'))
           break
         case 'courses':
-          if (actor.role === 'lecturer')
+          if (isLecturerRole(actor.role))
             throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot import courses')
           details.courses = importCourseItemsInTx(tx, actor, getItems('courses'))
           break
@@ -871,7 +810,7 @@ export function importEntityEnvelope(
           details.invoices = importInvoiceItemsInTx(tx, actor, getItems('invoices'), nowIso)
           break
         case 'ratings':
-          if (actor.role === 'lecturer')
+          if (isLecturerRole(actor.role))
             throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot import ratings')
           details.ratings = importRatingItemsInTx(tx, actor, getItems('ratings'), nowIso)
           break
@@ -909,7 +848,7 @@ export function importEntityEnvelope(
           if ((isMgmt || actor.role === 'company') && Array.isArray(d.courses))
             details.courses = importCourseItemsInTx(tx, actor, d.courses)
           if (
-            (isMgmt || actor.role === 'lecturer' || actor.isLecturer) &&
+            (isMgmt || isLecturerRole(actor.role) || actor.isLecturer) &&
             Array.isArray(d.invoices)
           )
             details.invoices = importInvoiceItemsInTx(tx, actor, d.invoices, nowIso)

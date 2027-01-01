@@ -14,7 +14,7 @@
   --lum-elevated: #ffffff;
   --lum-hairline: #d5ddea;
   --lum-glass-highlight: rgba(255, 255, 255, 0.88);
-  --lum-wash: 13.5%;
+  --lum-wash: 3.5%;
   --lum-wash-strong: 19%;
 
   --lum-fg: #14233b;
@@ -83,7 +83,7 @@ html:not(.dark) {
   --lum-elevated: #2c3548;
   --lum-hairline: #3a4660;
   --lum-glass-highlight: rgba(255, 255, 255, 0.06);
-  --lum-wash: 18%;
+  --lum-wash: 5%;
   --lum-wash-strong: 25%;
 
   --lum-fg: #f1f4fb;
@@ -194,7 +194,7 @@ h3,
 .tone-slate {
   --tone: var(--tone-slate);
   --tone-vivid: var(--tone-slate-vivid);
-  --lum-wash: 7%;
+  --lum-wash: 2.5%;
   --lum-wash-strong: 10%;
 }
 
@@ -440,16 +440,16 @@ h3,
   background-image:
     radial-gradient(
       110% 130% at 8% 0%,
-      color-mix(in oklab, var(--tone-vivid, var(--tone, var(--lum-primary))) 20%, transparent),
+      color-mix(in oklab, var(--tone-vivid, var(--tone, var(--lum-primary))) 10%, transparent),
       transparent 65%
     ),
     radial-gradient(
       95% 95% at 96% 0%,
-      color-mix(in oklab, var(--tone-vivid, var(--tone, var(--lum-primary))) 14%, transparent),
+      color-mix(in oklab, var(--tone-vivid, var(--tone, var(--lum-primary))) 6%, transparent),
       transparent 62%
     );
   border: 1px solid
-    color-mix(in oklab, var(--tone-vivid, var(--tone, var(--lum-primary))) 42%, var(--lum-hairline));
+    color-mix(in oklab, var(--tone-vivid, var(--tone, var(--lum-primary))) 22%, var(--lum-hairline));
   border-radius: 1.25rem;
   box-shadow:
     0 2px 6px -1px

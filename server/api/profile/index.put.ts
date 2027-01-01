@@ -1,3 +1,4 @@
+import { isLecturerRole } from '../../../shared/schemas/common'
 import {
   updateBasicProfileSchema,
   updateCompanySchema,
@@ -30,7 +31,7 @@ export default defineEventHandler(async (event) => {
       'city' in bodyObj ||
       'website' in bodyObj
 
-    if (actor.role === 'lecturer' || (actor.isLecturer && hasLecturerFields)) {
+    if (isLecturerRole(actor.role) || (actor.isLecturer && hasLecturerFields)) {
       const input = parseWithSchema(updateLecturerProfileSchema, bodyObj)
       updateLecturerProfile(actor, input)
     } else if (actor.role === 'company') {

@@ -15,6 +15,7 @@ import {
 import type { SessionActor } from './audit.dao'
 import { ensureDefaultWikiArticlesInTx } from './schema-sync.dao'
 import { clearAccessRemindersStore, clearChangeRequestsStore } from '../utils/audit-file'
+import { clearAllInviteTokens } from '../utils/invite-tokens'
 
 const SETTINGS_KEY = 'platform'
 const DEFAULT_FROM = 'noreply@luminovia.org'
@@ -347,6 +348,7 @@ export function resetPlatformDataset(
 
   clearChangeRequestsStore(db)
   clearAccessRemindersStore(db)
+  clearAllInviteTokens()
   if (!input.keepSettings) settingsCache.delete(db)
   getDbSchemaSyncAdapter(db)?.compactDatabase()
   return result

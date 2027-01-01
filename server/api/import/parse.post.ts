@@ -5,13 +5,29 @@ import {
 } from '../../../shared/schemas/import-export'
 import type { ImportCourseItem } from '../../../shared/schemas/import-export'
 import { extractJsonFilesFromZip } from '../../../shared/utils/zip'
+import {
+  enrichCoursesWithCompanionEntities,
+  previewCourseImportResolution,
+} from '../../dao/course-import.dao'
 import { handleApiError, requireActor, safeFilename, toHttpStatusMessage } from '../../utils/api'
 
 const MAX_IMPORT_BYTES = 20 * 1024 * 1024
+const COMPANION_ENTITIES = new Set([
+  'companies',
+  'lecturers',
+  'templates',
+  'invoices',
+  'ratings',
+  'tickets',
+  'wiki',
+  'logs',
+  'finance',
+])
 
 interface ParseErrorEntry {
   sourceFile: string
   index: number
+  title?: string
   message: string
 }
 
@@ -61,6 +77,11 @@ function unwrapLuminoviaV1Candidates(
     return []
   }
 
+  const entityKey = typeof parsed.entity === 'string' ? parsed.entity.toLowerCase() : ''
+  if (COMPANION_ENTITIES.has(entityKey)) {
+    return []
+  }
+
   if (Array.isArray(parsed.items)) {
     return parsed.items
   }
@@ -95,6 +116,10 @@ function collectSources(
     const rawItems = unwrapLuminoviaV1Candidates(source.sourceFile, source.parsed, parseErrors)
     for (let idx = 0; idx < rawItems.length; idx += 1) {
       const candidate = prepareLuminoviaV1Candidate(rawItems[idx])
+      const candidateTitle =
+        isPlainObject(candidate) && typeof candidate.title === 'string' && candidate.title.trim()
+          ? candidate.title.trim().slice(0, 200)
+          : undefined
       if (
         isPlainObject(candidate) &&
         candidate.schemaVersion !== undefined &&
@@ -103,6 +128,7 @@ function collectSources(
         parseErrors.push({
           sourceFile: source.sourceFile,
           index: idx,
+          ...(candidateTitle ? { title: candidateTitle } : {}),
           message: `schemaVersion: Expected "${IMPORT_EXPORT_SCHEMA_VERSION}"`,
         })
         continue
@@ -113,6 +139,7 @@ function collectSources(
         parseErrors.push({
           sourceFile: source.sourceFile,
           index: idx,
+          ...(candidateTitle ? { title: candidateTitle } : {}),
           message: result.error.issues
             .map((issue) => `${issue.path.join('.') || 'root'}: ${issue.message}`)
             .join('; '),
@@ -195,11 +222,15 @@ export default defineEventHandler(async (event) => {
     }
 
     collectSources(sources, validatedItems, parseErrors)
+    enrichCoursesWithCompanionEntities(sources, validatedItems)
+    const preview = previewCourseImportResolution(actor, validatedItems)
 
     return {
       items: validatedItems,
       errors: parseErrors,
       sourceCount: sources.length,
+      detectedCompanies: preview.detectedCompanies,
+      detectedLecturers: preview.detectedLecturers,
     }
   } catch (error) {
     handleApiError(error)

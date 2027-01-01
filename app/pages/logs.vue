@@ -384,6 +384,7 @@ async function deleteJob(job: JobRow) {
                     : entry.actorRole === 'admin' ||
                         entry.actorRole === 'manager' ||
                         entry.actorRole === 'lecturer' ||
+                        entry.actorRole === 'senior_lecturer' ||
                         entry.actorRole === 'company'
                       ? t(`roles.${entry.actorRole}`)
                       : entry.actorRole

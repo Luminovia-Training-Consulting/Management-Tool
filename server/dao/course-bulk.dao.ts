@@ -3,6 +3,7 @@ import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import { companies, courses, courseSessions, users } from '../db/schema'
 import type { CourseSessionRow } from '../db/schema'
+import { isLecturerRole } from '../../shared/schemas/common'
 import type { CourseStatus } from '../../shared/schemas/common'
 import { nowUtcIso } from '../../shared/utils/dates'
 import {
@@ -26,7 +27,7 @@ export function publishDraftCoursesBulk(
   ids: readonly string[],
   db: AppDatabase = getDb().db,
 ): { published: number; courses: CourseDto[] } {
-  if (actor.role === 'lecturer') {
+  if (isLecturerRole(actor.role)) {
     throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot publish courses')
   }
   const uniqueIds = [...new Set(ids.map((id) => id.trim()).filter(Boolean))]

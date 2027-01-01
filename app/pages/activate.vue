@@ -11,7 +11,7 @@ interface InvitePreview {
     id: string
     name: string
     email: string
-    role: 'admin' | 'manager' | 'lecturer' | 'company'
+    role: 'admin' | 'manager' | 'lecturer' | 'senior_lecturer' | 'company'
   }
   expiresAt: string
 }

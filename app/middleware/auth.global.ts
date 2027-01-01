@@ -35,7 +35,7 @@ export default defineNuxtRouteMiddleware(async (to) => {
   }
 
   if (
-    role === 'lecturer' &&
+    (role === 'lecturer' || role === 'senior_lecturer') &&
     (to.path === '/directory' ||
       to.path.startsWith('/directory/') ||
       to.path === '/import-export' ||

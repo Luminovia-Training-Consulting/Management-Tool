@@ -10,24 +10,24 @@ Die verbindlichen CSS-Tokens und Oberflächen-Rezepte liegen in [`app/assets/css
 
 ### Core Surfaces & Contrast Tokens (Light & Dark)
 
-| Token                        | Light (Crisp Porcelain)     | Dark (Navy Obsidian)        | Verwendung                                                                                                               |
-| ---------------------------- | --------------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `--lum-canvas`               | `#f3f5f9`                   | `#161b26`                   | Seitenhintergrund mit dezentem ambientem Blau-/Mint-Schimmer oben (null blurry Neon-Blobs)                               |
-| `--lum-surface`              | `#ffffff`                   | `#212838`                   | 100 % deckende Basisfläche für neutrale Karten (`.lum-card`), Tabellen-Innencontainer & Inputs                           |
-| `--lum-surface-glass`        | `rgba(255, 255, 255, 0.92)` | `rgba(33, 40, 56, 0.92)`    | Topbar mit dezentem `blur(12px)`                                                                                         |
-| `--lum-surface-glass-strong` | `#ffffff`                   | `#262e40`                   | Stark kontrastierende Container & Auth-Flächen (Popovers sind 100 % deckend: `#ffffff` / `#212838`)                      |
-| `--lum-surface-muted`        | `#eef2f7`                   | `#262e40`                   | Subtile Container, Hover-Flächen & Shimmer-Basis                                                                         |
-| `--lum-elevated`             | `#ffffff`                   | `#2c3548`                   | Abgehobene Modals / Slideovers                                                                                           |
-| `--lum-hairline`             | `#d5ddea`                   | `#3a4660`                   | Klare 1px-Haarlinien & neutrale Rahmen                                                                                   |
-| `--lum-glass-border`         | `#d5ddea`                   | `#3a4660`                   | Einheitliche Karten- und Panel-Rahmen                                                                                    |
-| `--lum-glass-highlight`      | `rgba(255, 255, 255, 0.88)` | `rgba(255, 255, 255, 0.06)` | Subtiler oberer `inset`-Kantenreflex (u. a. in `.surface-tile`, `.surface-bento`, `.lum-orb`)                            |
-| `--lum-wash`                 | `13.5%`                     | `18%`                       | Kräftige Pastell-Tönung für `.surface-bento` & `.surface-hero` (`7%`/`10%` auf `.tone-slate`)                            |
-| `--lum-wash-strong`          | `19%`                       | `25%`                       | Lebendige Vollflächen-Tönung für `.surface-tile` (KPI-, Action-, Wiki-, Vorlagen-Kacheln; `10%`/`13%` auf `.tone-slate`) |
-| `--lum-fg`                   | `#14233b`                   | `#f1f4fb`                   | Primärtext (hoher WCAG-Kontrast)                                                                                         |
-| `--lum-muted`                | `#4a5870`                   | `#b6c3d8`                   | Sekundärtext & Labels                                                                                                    |
-| `--lum-primary`              | `#1749b5`                   | `#a8c6ff`                   | Primärfarbe für Links, Icons, Fokusringe & aktive Akzente                                                                |
-| `--lum-primary-fg`           | `#ffffff`                   | `#122341`                   | Text auf Primärfarbe                                                                                                     |
-| `--lum-accent`               | `#dfe9ff`                   | `#30446d`                   | Dezenter Akzent-Hintergrund für aktive Selektionen                                                                       |
+| Token                        | Light (Crisp Porcelain)     | Dark (Navy Obsidian)        | Verwendung                                                                                                             |
+| ---------------------------- | --------------------------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `--lum-canvas`               | `#f3f5f9`                   | `#161b26`                   | Seitenhintergrund mit dezentem ambientem Blau-/Mint-Schimmer oben (null blurry Neon-Blobs)                             |
+| `--lum-surface`              | `#ffffff`                   | `#212838`                   | 100 % deckende Basisfläche für neutrale Karten (`.lum-card`), Tabellen-Innencontainer & Inputs                         |
+| `--lum-surface-glass`        | `rgba(255, 255, 255, 0.92)` | `rgba(33, 40, 56, 0.92)`    | Topbar mit dezentem `blur(12px)`                                                                                       |
+| `--lum-surface-glass-strong` | `#ffffff`                   | `#262e40`                   | Stark kontrastierende Container & Auth-Flächen (Popovers sind 100 % deckend: `#ffffff` / `#212838`)                    |
+| `--lum-surface-muted`        | `#eef2f7`                   | `#262e40`                   | Subtile Container, Hover-Flächen & Shimmer-Basis                                                                       |
+| `--lum-elevated`             | `#ffffff`                   | `#2c3548`                   | Abgehobene Modals / Slideovers                                                                                         |
+| `--lum-hairline`             | `#d5ddea`                   | `#3a4660`                   | Klare 1px-Haarlinien & neutrale Rahmen                                                                                 |
+| `--lum-glass-border`         | `#d5ddea`                   | `#3a4660`                   | Einheitliche Karten- und Panel-Rahmen                                                                                  |
+| `--lum-glass-highlight`      | `rgba(255, 255, 255, 0.88)` | `rgba(255, 255, 255, 0.06)` | Subtiler oberer `inset`-Kantenreflex (u. a. in `.surface-tile`, `.surface-bento`, `.lum-orb`)                          |
+| `--lum-wash`                 | `3.5%`                      | `5%`                        | Dezenter Farbschimmer für `.surface-bento` (sekundäre/wiederkehrende Karten & Panels; `2.5%`/`5%` auf `.tone-slate`)   |
+| `--lum-wash-strong`          | `19%`                       | `25%`                       | Lebendige Vollflächen-Tönung für `.surface-tile` (obere KPI-Tiles & Hero-Fokusbereiche; `10%`/`13%` auf `.tone-slate`) |
+| `--lum-fg`                   | `#14233b`                   | `#f1f4fb`                   | Primärtext (hoher WCAG-Kontrast)                                                                                       |
+| `--lum-muted`                | `#4a5870`                   | `#b6c3d8`                   | Sekundärtext & Labels                                                                                                  |
+| `--lum-primary`              | `#1749b5`                   | `#a8c6ff`                   | Primärfarbe für Links, Icons, Fokusringe & aktive Akzente                                                              |
+| `--lum-primary-fg`           | `#ffffff`                   | `#122341`                   | Text auf Primärfarbe                                                                                                   |
+| `--lum-accent`               | `#dfe9ff`                   | `#30446d`                   | Dezenter Akzent-Hintergrund für aktive Selektionen                                                                     |
 
 ### Brand, Obsidian-Navy Sidebar Rail & Semantische Statusfarben
 
@@ -87,7 +87,7 @@ Alle **KPI-Kacheln, Dashboard-Workflow- & Quick-Actions, nächsten Termine, Kurs
   - `.lum-glass-topbar`: Klare Kopfzeile mit `1px` Hairline (`#d5ddea` / `#3a4660`), Breadcrumb/Kontext, Benachrichtigungsglocke und Profile Pill.
   - `.lum-card` & `.lum-glass-panel`: Neutrale, solide `#ffffff` / `#212838`-Flächen für Formulare, Filter & Tabellen-Innencontainer.
   - `.surface-tile`: Vollflächig lebendig getönt (`--lum-wash-strong`: `19%` Light / `25%` Dark) + radialer Schimmer + `42%`-Rahmenfarbe + `20px` Radius (`rounded-2xl`/`rounded-3xl`).
-  - `.surface-bento`: Vollflächig getönt (`--lum-wash`: `13.5%` Light / `18%` Dark) + dualer radialer Schimmer + `36%`-Rahmenfarbe + `20px` Radius.
+  - `.surface-bento`: Ruhige Neutralfläche mit dezentem Eckschimmer (`--lum-wash`: `3.5%` Light / `5%` Dark, `10%`/`6%` Radials) + `22%`-Haarlinienrahmen + `20px` Radius.
   - `.surface-hero`: Lebendig getönter Hero-Banner mit `--tone-vivid`-Radial-Glows, `38%`-Rahmenfarbe und `24px` Radius.
   - `.surface-tile .lum-subtile`, `.surface-bento .lum-subtile`, `.surface-hero .lum-subtile`: Aufgehellte, klar abgesetzte Innenkacheln (`color-mix(in oklab, var(--lum-surface) 88%, transparent)` Light / `78%` Dark).
   - `.lum-orb`: Tonaler Icon-Chip (`18%` Tint + `32%` Rand + `inset`-Lichtreflex).

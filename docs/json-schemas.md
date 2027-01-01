@@ -57,6 +57,9 @@ Alle JSON- und ZIP-Exporte durchlaufen exakt dieselbe serverseitige **4-Rollen-D
 | `companyPriceCents`                             | `int`            |  Nein   | `0` (`0..500_000_000` Cent)                                                      |
 | `lecturerPayoutMode`                            | enum             |  Nein   | `'auto'` (default) \| `'percent'` \| `'fixed'` \| `'daily'`                      |
 | `lecturerPayoutValue`                           | `int \| null`    |  Nein   | `percent`: Basispunkte (`5000` = 50 %); `fixed`/`daily`: Cent (`0..100_000_000`) |
+| `seniorLecturerPayoutValue`                     | `int \| null`    |  Nein   | Optionale Vergütung für `senior_lecturer` (Standard `6250` = 62,5 % bzw. Fix)    |
+| `companyContactPerson` / `companyContactEmail`  | `string`         |  Nein   | Optionale Ansprechpartner-/E-Mail-Metadaten (inkl. Companion-Enrichment)         |
+| `lecturerRole`                                  | enum             |  Nein   | `'lecturer'` \| `'senior_lecturer'` (für automatische Account-Anlage)            |
 | `internalNotes`                                 | `string`         |  Nein   | `""` (max. 4000 Zeichen)                                                         |
 | `sessions`                                      | `Session[]`      |   Ja    | Mindestens 1 Eintrag (`endDate >= startDate`)                                    |
 | `currency`                                      | enum             |  Nein   | `'EUR'` (default) \| `'USD'` \| `'AUD'` \| `'CHF'`                               |
@@ -68,10 +71,11 @@ Alle JSON- und ZIP-Exporte durchlaufen exakt dieselbe serverseitige **4-Rollen-D
 | `archivedAt` _(Export)_                         | `string \| null` |  Nein   | UTC-ISO-Zeitstempel bei Soft-Archivierung (`includeArchived: true` im Export)    |
 | `targetMode`                                    | enum             |  Nein   | `'draft'` \| `'published'` \| `'assigned'` \| `'template'`                       |
 
-### Automatische Label- & Firmen-Anlage während des Imports
+### Automatische Label-, Firmen- & Account-Anlage + Import-Bericht (`import_report`)
 
-1. **Themen-Labels (`ensureLabelsExistInTx`):** Alle in `labels` übergebenen Tags werden getrimmt, case-insensitiv dedupliziert und mit bestehenden Einträgen in `course_labels` abgeglichen. Noch nicht existierende Labels werden innerhalb derselben `IMMEDIATE`-Transaktion automatisch mit einem deterministischen der 8 redaktionellen Farbtöne angelegt.
-2. **Partnerunternehmen (`resolveOrCreateImportCompanyInTx`):** Beim Import durch `admin` oder `manager` wird das Unternehmen über `overrideCompanyId` → `globalCompanyId` → `companyId` → `companyCode` → `companyName` aufgelöst. Existiert noch kein passendes Unternehmen und ist `companyCode` oder `companyName` angegeben, legt das System das Unternehmen automatisch mit eindeutigem Kurzcode, Farbton und Audit-Log (`company.created`) an. Für `company`-Benutzer wird immer strikt die eigene `actor.companyId` erzwungen.
+1. **Themen-Labels (`ensureLabelsExistInTx`):** Alle in `labels` übergebenen Tags werden getrimmt, case-insensitiv dedupliziert und automatisch mit konsistentem Farbton in `course_labels` angelegt.
+2. **Partnerunternehmen & Konten (`course-import.dao.ts`):** Companion-Dateien (`companies`, `lecturers`, `bundle`) in Multi-JSON-ZIPs reichern Kurse vorab an (`enrichCoursesWithCompanionEntities`). Beim Management-Import können fehlende Unternehmen, Unternehmens-Logins (`role: 'company'`) sowie Dozenten-/`senior_lecturer`-Accounts (`autoCreateCompanies`, `autoCreateCompanyAccounts`, `autoCreateLecturers`) atomar angelegt oder per `ignoreFileLecturers: true` übersprungen werden.
+3. **Savepoint-Fehlerisolation & `import_report`:** Mit `continueOnError: true` läuft jeder Datensatz im eigenen Drizzle-Savepoint (`tx.transaction((sp) => ...)`). Duplikate lassen sich über `skipDuplicates: true` überspringen. Jeder Durchlauf liefert ein herunterladbares `luminovia.v1`-Objekt (`entity: "import_report"`) mit `summary` (`imported`, `skipped`, `failed`, `createdCompanies`, `createdAccounts`) und Einzelgründen je Kurs inkl. Schema-Parse-Fehlern.
 
 ### Session-Objekt (`courseSessionSchema`)
 

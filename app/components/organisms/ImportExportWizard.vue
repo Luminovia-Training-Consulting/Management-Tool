@@ -2,6 +2,9 @@
 import {
   SAMPLE_COURSE_IMPORT_JSON,
   type ImportCourseItem,
+  type ImportDetectedEntityDto,
+  type ImportExecutionReportDto,
+  type ImportParseError,
   type ImportTargetMode,
 } from '#shared/schemas/import-export'
 
@@ -44,6 +47,7 @@ const toast = useToast()
 
 const SENTINEL_GLOBAL = '__global__'
 const SENTINEL_NONE = '__none__'
+const SENTINEL_IGNORE = '__ignore__'
 
 const step = ref<1 | 2 | 3 | 4>(1)
 const parsing = ref(false)
@@ -51,20 +55,33 @@ const executing = ref(false)
 const errorMsg = ref<string | null>(null)
 const parseSourceName = ref<string>('')
 const resultBanner = ref<{ courses: number; templates: number } | null>(null)
+const executionReport = ref<ImportExecutionReportDto | null>(null)
+const initialParseErrors = ref<ImportParseError[]>([])
+const detectedCompanies = ref<ImportDetectedEntityDto[]>([])
+const detectedLecturers = ref<ImportDetectedEntityDto[]>([])
 
 const rows = ref<EditableImportRow[]>([])
 const globalTargetMode = ref<ImportTargetMode>('draft')
 const globalCompanyId = ref<string>(SENTINEL_NONE)
 const globalLecturerId = ref<string>(SENTINEL_NONE)
+const autoCreateCompanies = ref(true)
+const autoCreateCompanyAccounts = ref(true)
+const autoCreateLecturers = ref(true)
+const skipDuplicates = ref(false)
 
 const fileInputRef = ref<HTMLInputElement | null>(null)
 
-const targetModeItems = computed(() => [
-  { label: t('importExport.modeDraft'), value: 'draft' },
-  { label: t('importExport.modePublished'), value: 'published' },
-  { label: t('importExport.modeAssigned'), value: 'assigned' },
-  { label: t('importExport.modeTemplate'), value: 'template' },
-])
+const targetModeItems = computed(() => {
+  const base = [
+    { label: t('importExport.modeDraft'), value: 'draft' },
+    { label: t('importExport.modePublished'), value: 'published' },
+  ]
+  if (isManagement.value) {
+    base.push({ label: t('importExport.modeAssigned'), value: 'assigned' })
+  }
+  base.push({ label: t('importExport.modeTemplate'), value: 'template' })
+  return base
+})
 
 const rowTargetModeItems = computed(() => [
   { label: locale.value === 'en' ? 'Global default' : 'Global', value: SENTINEL_GLOBAL },
@@ -85,7 +102,17 @@ const rowCompanyItems = computed(() => [
 ])
 
 const globalLecturerItems = computed(() => [
-  { label: locale.value === 'en' ? '— None —' : '— Keiner —', value: SENTINEL_NONE },
+  {
+    label: locale.value === 'en' ? '— Detect from file —' : '— Aus Datei erkennen —',
+    value: SENTINEL_NONE,
+  },
+  {
+    label:
+      locale.value === 'en'
+        ? '— Company only (ignore file lecturers) —'
+        : '— Nur Unternehmen (Dozenten aus Datei ignorieren) —',
+    value: SENTINEL_IGNORE,
+  },
   ...props.lecturers.map((l) => ({ label: `${l.name} (${l.email})`, value: l.id })),
 ])
 
@@ -100,7 +127,12 @@ const selectedRows = computed(() => rows.value.filter((r) => r.selected))
 watch(
   () => props.companies,
   (list) => {
-    if (isManagement.value && globalCompanyId.value === SENTINEL_NONE && list[0]) {
+    if (
+      isManagement.value &&
+      rows.value.length === 0 &&
+      globalCompanyId.value === SENTINEL_NONE &&
+      list[0]
+    ) {
       globalCompanyId.value = list[0].id
     }
   },
@@ -116,6 +148,12 @@ function hydrateRows(items: ParsedImportItemExtended[]) {
     overrideLecturerId: SENTINEL_GLOBAL,
     overrideTargetMode: SENTINEL_GLOBAL,
   }))
+  const hasFileCompany = items.some((i) => Boolean(i.companyName || i.companyCode || i.companyId))
+  if (isManagement.value) {
+    globalCompanyId.value = hasFileCompany
+      ? SENTINEL_NONE
+      : (props.companies[0]?.id ?? SENTINEL_NONE)
+  }
   if (rows.value.length > 0) {
     step.value = 2
   }
@@ -128,6 +166,10 @@ async function onFileSelected(event: Event) {
 
   errorMsg.value = null
   resultBanner.value = null
+  executionReport.value = null
+  initialParseErrors.value = []
+  detectedCompanies.value = []
+  detectedLecturers.value = []
   parsing.value = true
   parseSourceName.value = file.name
 
@@ -136,13 +178,29 @@ async function onFileSelected(event: Event) {
     fd.append('file', file)
     const res = await $fetch<{
       items: ParsedImportItemExtended[]
-      errors?: Array<{ file?: string; sourceFile?: string; index?: number; message: string }>
+      errors?: Array<{
+        file?: string
+        sourceFile?: string
+        index?: number
+        title?: string
+        message: string
+      }>
+      detectedCompanies?: ImportDetectedEntityDto[]
+      detectedLecturers?: ImportDetectedEntityDto[]
     }>('/api/import/parse', {
       method: 'POST',
       body: fd,
     })
     const items = res.items ?? []
     const parseErrors = res.errors ?? []
+    initialParseErrors.value = parseErrors.map((err, idx) => ({
+      sourceFile: err.sourceFile ?? err.file ?? file.name,
+      index: err.index ?? idx,
+      ...(err.title ? { title: err.title } : {}),
+      message: err.message,
+    }))
+    detectedCompanies.value = res.detectedCompanies ?? []
+    detectedLecturers.value = res.detectedLecturers ?? []
     if (parseErrors.length > 0) {
       errorMsg.value = parseErrors
         .map((err) => `${err.file ?? err.sourceFile ?? `#${(err.index ?? 0) + 1}`}: ${err.message}`)
@@ -176,18 +234,32 @@ async function onFileSelected(event: Event) {
 async function loadSampleJson() {
   errorMsg.value = null
   resultBanner.value = null
+  executionReport.value = null
+  initialParseErrors.value = []
+  detectedCompanies.value = []
+  detectedLecturers.value = []
   parsing.value = true
   parseSourceName.value = 'sample-luminovia-v1.json'
   try {
     const res = await $fetch<{
       items: ParsedImportItemExtended[]
-      errors?: Array<{ file?: string; sourceFile?: string; index?: number; message: string }>
+      errors?: Array<{
+        file?: string
+        sourceFile?: string
+        index?: number
+        title?: string
+        message: string
+      }>
+      detectedCompanies?: ImportDetectedEntityDto[]
+      detectedLecturers?: ImportDetectedEntityDto[]
     }>('/api/import/parse', {
       method: 'POST',
       body: { json: SAMPLE_COURSE_IMPORT_JSON },
     })
     const items = res.items ?? []
     const parseErrors = res.errors ?? []
+    detectedCompanies.value = res.detectedCompanies ?? []
+    detectedLecturers.value = res.detectedLecturers ?? []
     if (parseErrors.length > 0) {
       errorMsg.value = parseErrors
         .map((err) => `${err.file ?? err.sourceFile ?? `#${(err.index ?? 0) + 1}`}: ${err.message}`)
@@ -225,6 +297,7 @@ async function runImport() {
 
   errorMsg.value = null
   executing.value = true
+  const ignoreFileLecturers = globalLecturerId.value === SENTINEL_IGNORE
   try {
     const payload = {
       globalTargetMode: globalTargetMode.value,
@@ -233,7 +306,17 @@ async function runImport() {
         : globalCompanyId.value === SENTINEL_NONE
           ? null
           : globalCompanyId.value,
-      globalLecturerId: globalLecturerId.value === SENTINEL_NONE ? null : globalLecturerId.value,
+      globalLecturerId:
+        isCompany.value || globalLecturerId.value === SENTINEL_NONE || ignoreFileLecturers
+          ? null
+          : globalLecturerId.value,
+      ignoreFileLecturers,
+      autoCreateCompanies: isManagement.value ? autoCreateCompanies.value : false,
+      autoCreateCompanyAccounts: isManagement.value ? autoCreateCompanyAccounts.value : false,
+      autoCreateLecturers: isManagement.value ? autoCreateLecturers.value : false,
+      skipDuplicates: skipDuplicates.value,
+      continueOnError: true,
+      initialParseErrors: initialParseErrors.value,
       items: rows.value.map((row) => ({
         clientKey: row.clientKey,
         sourceFile: row.sourceFile,
@@ -245,9 +328,17 @@ async function runImport() {
         companyCode: row.companyCode,
         companyName: row.companyName,
         companyId: row.companyId,
+        companyContactPerson: row.companyContactPerson,
+        companyContactEmail: row.companyContactEmail,
+        companyPhone: row.companyPhone,
+        companyAddress: row.companyAddress,
         lecturerEmail: row.lecturerEmail,
         lecturerName: row.lecturerName,
         lecturerId: row.lecturerId,
+        lecturerRole: row.lecturerRole,
+        lecturerPhone: row.lecturerPhone,
+        lecturerBio: row.lecturerBio,
+        lecturerSkills: row.lecturerSkills,
         requiresExam: row.requiresExam,
         requiresCertification: row.requiresCertification,
         accessType: row.accessType,
@@ -256,6 +347,7 @@ async function runImport() {
         companyPriceCents: row.companyPriceCents,
         lecturerPayoutMode: row.lecturerPayoutMode,
         lecturerPayoutValue: row.lecturerPayoutValue,
+        seniorLecturerPayoutValue: row.seniorLecturerPayoutValue,
         internalNotes: row.internalNotes,
         sessions: row.sessions,
         targetMode: row.targetMode,
@@ -267,7 +359,7 @@ async function runImport() {
               ? null
               : row.overrideCompanyId,
         overrideLecturerId:
-          row.overrideLecturerId === SENTINEL_GLOBAL
+          isCompany.value || row.overrideLecturerId === SENTINEL_GLOBAL
             ? undefined
             : row.overrideLecturerId === SENTINEL_NONE
               ? null
@@ -279,15 +371,18 @@ async function runImport() {
       })),
     }
 
-    const res = await $fetch<{ importedCount: number; courses: unknown[]; templates: unknown[] }>(
-      '/api/import/execute',
-      { method: 'POST', body: payload },
-    )
+    const res = await $fetch<{
+      importedCount: number
+      courses: unknown[]
+      templates: unknown[]
+      report?: ImportExecutionReportDto
+    }>('/api/import/execute', { method: 'POST', body: payload })
     const coursesCount = res.courses?.length ?? 0
     const templatesCount = res.templates?.length ?? 0
     resultBanner.value = { courses: coursesCount, templates: templatesCount }
+    executionReport.value = res.report ?? null
     toast.add({
-      color: 'success',
+      color: (res.report?.summary.failed ?? 0) > 0 ? 'warning' : 'success',
       title: t('importExport.importSuccess', {
         created: coursesCount,
         templates: templatesCount,
@@ -308,6 +403,10 @@ function resetWizard() {
   rows.value = []
   errorMsg.value = null
   resultBanner.value = null
+  executionReport.value = null
+  initialParseErrors.value = []
+  detectedCompanies.value = []
+  detectedLecturers.value = []
   parseSourceName.value = ''
 }
 
@@ -498,7 +597,7 @@ const steps = computed(() => [
           />
         </UFormField>
 
-        <UFormField :label="t('importExport.globalLecturer')">
+        <UFormField v-if="isManagement" :label="t('importExport.globalLecturer')">
           <USelect
             v-model="globalLecturerId"
             :items="globalLecturerItems"
@@ -506,6 +605,72 @@ const steps = computed(() => [
             class="w-full"
           />
         </UFormField>
+      </div>
+
+      <div
+        v-if="isManagement"
+        class="lum-subtile flex flex-wrap items-center gap-x-5 gap-y-2 rounded-2xl px-4 py-3 text-xs"
+      >
+        <UCheckbox
+          v-model="autoCreateCompanies"
+          :label="locale === 'en' ? 'Auto-create companies' : 'Unternehmen automatisch anlegen'"
+        />
+        <UCheckbox
+          v-model="autoCreateCompanyAccounts"
+          :label="locale === 'en' ? 'Create company login accounts' : 'Unternehmens-Logins anlegen'"
+        />
+        <UCheckbox
+          v-model="autoCreateLecturers"
+          :label="locale === 'en' ? 'Auto-create lecturer accounts' : 'Dozenten-Accounts anlegen'"
+        />
+        <UCheckbox
+          v-model="skipDuplicates"
+          :label="locale === 'en' ? 'Skip duplicates' : 'Duplikate überspringen'"
+        />
+      </div>
+
+      <div
+        v-if="isManagement && (detectedCompanies.length > 0 || detectedLecturers.length > 0)"
+        class="flex flex-wrap gap-1.5"
+      >
+        <span
+          v-for="c in detectedCompanies"
+          :key="`dc-${c.key}`"
+          :class="c.status === 'existing' ? 'tone-mint' : 'tone-peach'"
+          class="lum-pill-tone inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold"
+        >
+          <UIcon name="i-lucide-building-2" class="size-3" aria-hidden="true" />
+          {{ c.label }} ·
+          {{
+            c.status === 'existing'
+              ? locale === 'en'
+                ? 'Existing'
+                : 'Bestand'
+              : locale === 'en'
+                ? 'New'
+                : 'Neu anlegen'
+          }}
+          ({{ c.courseCount }})
+        </span>
+        <span
+          v-for="l in detectedLecturers"
+          :key="`dl-${l.key}`"
+          :class="l.status === 'existing' ? 'tone-mint' : 'tone-lilac'"
+          class="lum-pill-tone inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold"
+        >
+          <UIcon name="i-lucide-graduation-cap" class="size-3" aria-hidden="true" />
+          {{ l.label }}<template v-if="l.role === 'senior_lecturer'"> (Senior)</template> ·
+          {{
+            l.status === 'existing'
+              ? locale === 'en'
+                ? 'Existing'
+                : 'Bestand'
+              : locale === 'en'
+                ? 'New'
+                : 'Neu anlegen'
+          }}
+          ({{ l.courseCount }})
+        </span>
       </div>
 
       <!-- Candidate Rows Preview with Parsed className & labels Badges -->
@@ -582,6 +747,7 @@ const steps = computed(() => [
                 {{ t('courses.company') }}
               </th>
               <th
+                v-if="isManagement"
                 scope="col"
                 class="px-3 py-2 font-semibold tracking-wider text-[var(--lum-muted)] uppercase"
               >
@@ -647,6 +813,7 @@ const steps = computed(() => [
                 />
               </td>
               <td
+                v-if="isManagement"
                 class="border-y border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-3 py-3 transition-colors group-hover:bg-[var(--lum-accent)]/25"
               >
                 <USelect
@@ -718,6 +885,12 @@ const steps = computed(() => [
           </li>
         </ul>
       </div>
+
+      <ImportWizardReportPanel
+        v-if="executionReport"
+        :report="executionReport"
+        @reset="resetWizard"
+      />
     </div>
 
     <!-- Wizard Controls -->

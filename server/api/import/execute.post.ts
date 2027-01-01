@@ -1,6 +1,6 @@
 import { isManagementRole } from '../../../shared/schemas/common'
 import { executeImportRequestSchema } from '../../../shared/schemas/import-export'
-import { executeCourseImport } from '../../dao/import-export.dao'
+import { executeCourseImportWithProvisioning } from '../../dao/course-import.dao'
 import { handleApiError, parseWithSchema, requireActor } from '../../utils/api'
 
 export default defineEventHandler(async (event) => {
@@ -15,7 +15,7 @@ export default defineEventHandler(async (event) => {
 
     const rawBody = await readBody(event).catch(() => undefined)
     const input = parseWithSchema(executeImportRequestSchema, rawBody)
-    const result = executeCourseImport(actor, input)
+    const result = await executeCourseImportWithProvisioning(actor, input)
     setResponseStatus(event, 201)
     return result
   } catch (error) {

@@ -30,7 +30,9 @@ async function loadOptions() {
       isManagement.value
         ? $fetch<CompanyOpt[]>('/api/companies').catch(() => [])
         : Promise.resolve([] as CompanyOpt[]),
-      $fetch<LecturerOpt[]>('/api/lecturers').catch(() => []),
+      isManagement.value
+        ? $fetch<LecturerOpt[]>('/api/lecturers').catch(() => [])
+        : Promise.resolve([] as LecturerOpt[]),
     ])
     companies.value = Array.isArray(coRes) ? coRes : []
     lecturers.value = Array.isArray(lRes) ? lRes : []
@@ -99,24 +101,22 @@ const exportCards = computed(() => {
       icon: 'i-lucide-bookmark-plus',
       tone: 'lilac',
     })
-    cards.splice(
-      2,
-      0,
-      {
-        entity: 'companies',
-        label: locale.value === 'en' ? 'Companies' : 'Unternehmen',
-        href: '/api/export/companies',
-        icon: 'i-lucide-building-2',
-        tone: 'peach',
-      },
-      {
-        entity: 'lecturers',
-        label: locale.value === 'en' ? 'Lecturers' : 'Dozenten',
-        href: '/api/export/lecturers',
-        icon: 'i-lucide-graduation-cap',
-        tone: 'sky',
-      },
-    )
+    cards.splice(2, 0, {
+      entity: 'companies',
+      label: locale.value === 'en' ? 'Companies' : 'Unternehmen',
+      href: '/api/export/companies',
+      icon: 'i-lucide-building-2',
+      tone: 'peach',
+    })
+  }
+  if (isManagement.value) {
+    cards.splice(3, 0, {
+      entity: 'lecturers',
+      label: locale.value === 'en' ? 'Lecturers' : 'Dozenten',
+      href: '/api/export/lecturers',
+      icon: 'i-lucide-graduation-cap',
+      tone: 'sky',
+    })
   }
   if (isManagement.value || !isCompany.value) {
     cards.splice(isManagement.value || isCompany.value ? 5 : 3, 0, {
@@ -197,6 +197,7 @@ const exportCards = computed(() => {
         {{ t('importExport.tabImport') }}
       </button>
       <button
+        v-if="canImport"
         type="button"
         class="cursor-pointer rounded-full px-4 py-2 text-xs font-semibold transition-all"
         :class="

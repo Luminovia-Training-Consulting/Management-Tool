@@ -76,6 +76,7 @@ export const en = {
     admin: 'Admin',
     manager: 'Manager',
     lecturer: 'Lecturer',
+    senior_lecturer: 'Senior Lecturer',
     company: 'Company',
   },
   statuses: {
@@ -154,6 +155,7 @@ export const en = {
     tabTemplates: 'Templates',
     company: 'Company',
     lecturer: 'Lecturer',
+    senior_lecturer: 'Senior Lecturer',
     unassigned: 'Open / Unassigned',
     sessions: 'Sessions',
     addSession: 'Add session',

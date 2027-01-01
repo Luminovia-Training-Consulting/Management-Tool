@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { randomUUID, timingSafeEqual } from 'node:crypto'
 import { and, asc, desc, eq, gte, inArray, lte, or } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
@@ -8,7 +8,7 @@ import type {
   CreateCalendarEventInput,
   UpdateCalendarEventInput,
 } from '../../shared/schemas/courses'
-import { isManagementRole, resolveAutoTone } from '../../shared/schemas/common'
+import { isLecturerRole, isManagementRole, resolveAutoTone } from '../../shared/schemas/common'
 import type { CalendarEventKind, CourseStatus, LuminoviaTone } from '../../shared/schemas/common'
 import { nowUtcIso } from '../../shared/utils/dates'
 import { DaoError, insertAuditLogInTx } from './audit.dao'
@@ -89,7 +89,7 @@ export function findUserByIcsToken(
   db: AppDatabase = getDb().db,
 ): SessionActor | null {
   const cleaned = token.trim()
-  if (!cleaned) return null
+  if (!/^[0-9a-f]{48}$/i.test(cleaned)) return null
   const row = db
     .select({
       id: users.id,
@@ -100,12 +100,16 @@ export function findUserByIcsToken(
       isLecturer: users.isLecturer,
       canBookCourses: users.canBookCourses,
       isActive: users.isActive,
+      icsToken: users.icsToken,
     })
     .from(users)
     .where(eq(users.icsToken, cleaned))
     .get()
 
-  if (!row || !row.isActive) return null
+  if (!row || !row.isActive || !row.icsToken) return null
+  const a = Buffer.from(cleaned.toLowerCase(), 'utf8')
+  const b = Buffer.from(row.icsToken.toLowerCase(), 'utf8')
+  if (a.length !== b.length || !timingSafeEqual(a, b)) return null
   if (row.companyId) {
     const comp = db
       .select({ isActive: companies.isActive })
@@ -129,19 +133,18 @@ export function listCoursesForIcs(
   user: SessionActor,
   db: AppDatabase = getDb().db,
 ): IcsCourseDto[] {
-  const substituteCourseIds =
-    user.role === 'lecturer'
-      ? db
-          .select({ courseId: courseSessions.courseId })
-          .from(courseSessions)
-          .where(eq(courseSessions.lecturerId, user.id))
-          .all()
-          .map((r) => r.courseId)
-      : []
+  const substituteCourseIds = isLecturerRole(user.role)
+    ? db
+        .select({ courseId: courseSessions.courseId })
+        .from(courseSessions)
+        .where(eq(courseSessions.lecturerId, user.id))
+        .all()
+        .map((r) => r.courseId)
+    : []
 
   const whereClause = isManagementRole(user.role)
     ? inArray(courses.status, ['published', 'assigned', 'completed'])
-    : user.role === 'lecturer'
+    : isLecturerRole(user.role)
       ? and(
           inArray(courses.status, ['assigned', 'completed']),
           substituteCourseIds.length > 0
@@ -178,10 +181,9 @@ export function listCoursesForIcs(
       companyName: c.company?.name ?? 'Luminovia',
       accessType: c.accessType,
       meetingLink: c.meetingLink,
-      sessions:
-        user.role === 'lecturer'
-          ? c.sessions.filter((s) => (s.lecturerId ?? c.lecturerId) === user.id)
-          : c.sessions,
+      sessions: isLecturerRole(user.role)
+        ? c.sessions.filter((s) => (s.lecturerId ?? c.lecturerId) === user.id)
+        : c.sessions,
     }))
     .filter((c) => c.sessions.length > 0)
 }

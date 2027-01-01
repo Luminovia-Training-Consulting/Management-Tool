@@ -1,4 +1,4 @@
-import { isPlainObject } from '../../../shared/schemas/common'
+import { isLecturerRole, isPlainObject } from '../../../shared/schemas/common'
 import { importEntityEnvelope } from '../../dao/universal-import.dao'
 import { handleApiError, requireActor, safeFilename } from '../../utils/api'
 
@@ -7,6 +7,12 @@ const MAX_IMPORT_BYTES = 20 * 1024 * 1024
 export default defineEventHandler(async (event) => {
   try {
     const actor = await requireActor(event)
+    if (isLecturerRole(actor.role)) {
+      throw createError({
+        statusCode: 403,
+        statusMessage: 'Lecturers cannot import datasets',
+      })
+    }
     const contentType = (getRequestHeader(event, 'content-type') ?? '').toLowerCase()
     let parsed: unknown
 

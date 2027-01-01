@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, inArray, ne, or } from 'drizzle-orm'
+import { and, asc, count, desc, eq, inArray, ne } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import {
@@ -15,11 +15,17 @@ import type {
   UpdateLecturerPayoutInput,
   UpdateLecturerProfileInput,
 } from '../../shared/schemas/auth'
-import { isManagementRole } from '../../shared/schemas/common'
+import { isLecturerRole, isManagementRole, isSeniorLecturerRole } from '../../shared/schemas/common'
 import type { PayoutModeType, UserRole } from '../../shared/schemas/common'
 import { nowUtcIso } from '../../shared/utils/dates'
 import { computeAvgRating, defaultPayoutForRole } from '../../shared/utils/money'
-import { DaoError, insertAuditLogInTx, requireManagement, safeJsonParse } from './audit.dao'
+import {
+  DaoError,
+  insertAuditLogInTx,
+  isLecturerUserSql,
+  requireManagement,
+  safeJsonParse,
+} from './audit.dao'
 import type { SessionActor } from './audit.dao'
 import type { CompanyBlockDto } from './companies.dao'
 
@@ -80,7 +86,7 @@ export interface LecturerDetailDto extends LecturerListItemDto {
   blocks?: CompanyBlockDto[]
 }
 
-const isLecturerPredicate = () => or(eq(users.role, 'lecturer'), eq(users.isLecturer, true))
+const isLecturerPredicate = () => isLecturerUserSql()
 
 function defaultPayoutForUser(user: typeof users.$inferSelect): {
   mode: PayoutModeType
@@ -107,7 +113,7 @@ function mapLecturerItem(
     email: user.email,
     name: user.name,
     role: user.role,
-    isLecturer: user.role === 'lecturer' || user.isLecturer,
+    isLecturer: isLecturerRole(user.role) || user.isLecturer,
     canBookCourses: user.canBookCourses,
     isActive: user.isActive,
     avatarFileId: user.avatarFileId,
@@ -128,10 +134,11 @@ function mapLecturerItem(
     base.payoutMode = profile?.payoutMode ?? defaults.mode
     base.payoutValue = profile?.payoutValue ?? defaults.value
     base.blockedByCompanyIds = stats.blockedByCompanyIds
-  } else if (actor.role === 'lecturer') {
+  } else if (isLecturerRole(actor.role)) {
     base.payoutMode = profile?.payoutMode ?? defaults.mode
     base.payoutValue = profile?.payoutValue ?? defaults.value
   } else if (actor.role === 'company') {
+    base.role = isSeniorLecturerRole(user.role) ? 'senior_lecturer' : 'lecturer'
     base.isBlockedByCompany = Boolean(stats.blockForCompany)
     base.blockReason = stats.blockForCompany?.reason ?? null
   }
@@ -143,21 +150,20 @@ export function listLecturers(
   actor: SessionActor,
   db: AppDatabase = getDb().db,
 ): LecturerListItemDto[] {
-  const lecturerRows =
-    actor.role === 'lecturer'
+  const lecturerRows = isLecturerRole(actor.role)
+    ? db
+        .select()
+        .from(users)
+        .where(and(eq(users.id, actor.id), isLecturerPredicate()))
+        .all()
+    : actor.role === 'company'
       ? db
           .select()
           .from(users)
-          .where(and(eq(users.id, actor.id), isLecturerPredicate()))
+          .where(and(isLecturerPredicate(), eq(users.isActive, true)))
+          .orderBy(asc(users.name))
           .all()
-      : actor.role === 'company'
-        ? db
-            .select()
-            .from(users)
-            .where(and(isLecturerPredicate(), eq(users.isActive, true)))
-            .orderBy(asc(users.name))
-            .all()
-        : db.select().from(users).where(isLecturerPredicate()).orderBy(asc(users.name)).all()
+      : db.select().from(users).where(isLecturerPredicate()).orderBy(asc(users.name)).all()
 
   if (lecturerRows.length === 0) return []
   const lecturerIds = lecturerRows.map((u) => u.id)
@@ -183,15 +189,21 @@ export function listLecturers(
   }
 
   const assignedCounts = new Map<string, number>()
+  const assignedWhere =
+    actor.role === 'company' && actor.companyId
+      ? and(
+          inArray(courses.lecturerId, lecturerIds),
+          inArray(courses.status, ['assigned', 'completed']),
+          eq(courses.companyId, actor.companyId),
+        )
+      : and(
+          inArray(courses.lecturerId, lecturerIds),
+          inArray(courses.status, ['assigned', 'completed']),
+        )
   for (const c of db
     .select({ lecturerId: courses.lecturerId, cnt: count() })
     .from(courses)
-    .where(
-      and(
-        inArray(courses.lecturerId, lecturerIds),
-        inArray(courses.status, ['assigned', 'completed']),
-      ),
-    )
+    .where(assignedWhere)
     .groupBy(courses.lecturerId)
     .all()) {
     if (!c.lecturerId) continue
@@ -230,7 +242,7 @@ export function getLecturerDetail(
   lecturerId: string,
   db: AppDatabase = getDb().db,
 ): LecturerDetailDto {
-  if (actor.role === 'lecturer' && actor.id !== lecturerId) {
+  if (isLecturerRole(actor.role) && actor.id !== lecturerId) {
     throw new DaoError(403, 'FORBIDDEN', 'You can only view your own lecturer profile')
   }
 
@@ -408,7 +420,7 @@ export function updateLecturerProfile(
   if (actor.role === 'company') {
     throw new DaoError(403, 'FORBIDDEN', 'Companies cannot edit lecturer profiles')
   }
-  if (actor.role === 'lecturer' && lecturerId !== actor.id) {
+  if (isLecturerRole(actor.role) && lecturerId !== actor.id) {
     throw new DaoError(403, 'FORBIDDEN', 'You can only edit your own profile')
   }
 

@@ -13,6 +13,7 @@ interface DbSchemaSyncAdapter {
   dropObsoleteTables: (allowedTableNames: ReadonlySet<string>) => string[]
   applyStatements: (statements: string[]) => void
   compactDatabase: () => void
+  optimizeDatabase: () => void
 }
 
 export interface DatabaseHealth {
@@ -279,6 +280,9 @@ export function createDbClient(dbPath: string): DbClient {
       sqlite.exec('PRAGMA optimize;')
       sqlite.exec('PRAGMA wal_checkpoint(TRUNCATE);')
       sqlite.exec('VACUUM;')
+    },
+    optimizeDatabase: () => {
+      sqlite.exec('PRAGMA optimize;')
     },
   })
 

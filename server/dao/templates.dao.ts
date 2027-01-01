@@ -9,7 +9,7 @@ import type {
   CourseTemplateInput,
   PublishTemplateInput,
 } from '../../shared/schemas/courses'
-import { isManagementRole } from '../../shared/schemas/common'
+import { isLecturerRole, isManagementRole } from '../../shared/schemas/common'
 import type {
   AccessType,
   ClaimMode,
@@ -55,6 +55,7 @@ export interface CourseTemplateDto {
   // Management-only fields (omitted strictly for company role)
   lecturerPayoutOverrideMode?: CoursePayoutMode
   lecturerPayoutOverrideValue?: number | null
+  seniorLecturerPayoutOverrideValue?: number | null
   internalNotes?: string
 }
 
@@ -90,6 +91,7 @@ function mapTemplateDto(
   if (isManagementRole(actor.role)) {
     dto.lecturerPayoutOverrideMode = row.lecturerPayoutOverrideMode
     dto.lecturerPayoutOverrideValue = row.lecturerPayoutOverrideValue
+    dto.seniorLecturerPayoutOverrideValue = row.seniorLecturerPayoutOverrideValue
     dto.internalNotes = row.internalNotes
   }
 
@@ -100,7 +102,7 @@ export function listTemplates(
   actor: SessionActor,
   db: AppDatabase = getDb().db,
 ): CourseTemplateDto[] {
-  if (actor.role === 'lecturer') {
+  if (isLecturerRole(actor.role)) {
     throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot access course templates')
   }
   if (actor.role === 'company' && !actor.companyId) return []
@@ -124,7 +126,7 @@ export function createTemplateInTx(
   actor: SessionActor,
   input: CourseTemplateInput,
 ): CourseTemplateDto {
-  if (actor.role === 'lecturer') {
+  if (isLecturerRole(actor.role)) {
     throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot create course templates')
   }
   const companyId = actor.role === 'company' ? actor.companyId : input.companyId
@@ -166,7 +168,14 @@ export function createTemplateInTx(
       companyPriceCents: input.companyPriceCents,
       lecturerPayoutOverrideMode: isMgmt ? input.lecturerPayoutOverrideMode : 'auto',
       lecturerPayoutOverrideValue: isMgmt ? (input.lecturerPayoutOverrideValue ?? null) : null,
-      defaultSessionsJson: JSON.stringify(input.defaultSessions),
+      seniorLecturerPayoutOverrideValue: isMgmt
+        ? (input.seniorLecturerPayoutOverrideValue ?? null)
+        : null,
+      defaultSessionsJson: JSON.stringify(
+        isMgmt
+          ? input.defaultSessions
+          : input.defaultSessions.map((s) => ({ ...s, lecturerId: null })),
+      ),
       internalNotes: isMgmt ? input.internalNotes.trim() : '',
       createdAt: nowIso,
       updatedAt: nowIso,
@@ -214,7 +223,7 @@ export function updateTemplate(
   input: Partial<CourseTemplateInput>,
   db: AppDatabase = getDb().db,
 ): CourseTemplateDto {
-  if (actor.role === 'lecturer') {
+  if (isLecturerRole(actor.role)) {
     throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot edit course templates')
   }
 
@@ -290,9 +299,17 @@ export function updateTemplate(
             isMgmt && input.lecturerPayoutOverrideValue !== undefined
               ? input.lecturerPayoutOverrideValue
               : existing.lecturerPayoutOverrideValue,
+          seniorLecturerPayoutOverrideValue:
+            isMgmt && input.seniorLecturerPayoutOverrideValue !== undefined
+              ? input.seniorLecturerPayoutOverrideValue
+              : existing.seniorLecturerPayoutOverrideValue,
           defaultSessionsJson:
             input.defaultSessions !== undefined
-              ? JSON.stringify(input.defaultSessions)
+              ? JSON.stringify(
+                  isMgmt
+                    ? input.defaultSessions
+                    : input.defaultSessions.map((s) => ({ ...s, lecturerId: null })),
+                )
               : existing.defaultSessionsJson,
           internalNotes:
             isMgmt && input.internalNotes !== undefined
@@ -338,7 +355,7 @@ export function deleteTemplate(
   templateId: string,
   db: AppDatabase = getDb().db,
 ): { deleted: true; id: string; storedFileNames?: string[] } {
-  if (actor.role === 'lecturer') {
+  if (isLecturerRole(actor.role)) {
     throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot delete course templates')
   }
 
@@ -423,7 +440,7 @@ export function publishTemplate(
   input: PublishTemplateInput,
   db: AppDatabase = getDb().db,
 ): CourseDto {
-  if (actor.role === 'lecturer') {
+  if (isLecturerRole(actor.role)) {
     throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot publish course templates')
   }
   if (input.status === 'assigned' && !input.lecturerId) {
@@ -466,6 +483,7 @@ export function publishTemplate(
           companyPriceCents: tpl.companyPriceCents,
           lecturerPayoutMode: tpl.lecturerPayoutOverrideMode,
           lecturerPayoutValue: tpl.lecturerPayoutOverrideValue,
+          seniorLecturerPayoutValue: tpl.seniorLecturerPayoutOverrideValue,
           internalNotes: tpl.internalNotes,
           sessions: input.sessions,
           saveAsTemplate: false,
@@ -473,6 +491,7 @@ export function publishTemplate(
         {
           lecturerPayoutMode: tpl.lecturerPayoutOverrideMode,
           lecturerPayoutValue: tpl.lecturerPayoutOverrideValue,
+          seniorLecturerPayoutValue: tpl.seniorLecturerPayoutOverrideValue,
           internalNotes: tpl.internalNotes,
         },
       )

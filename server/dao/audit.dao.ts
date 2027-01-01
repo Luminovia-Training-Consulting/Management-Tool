@@ -211,16 +211,35 @@ function mirrorEmailsToNotificationsInTx(
   if (emails.length === 0) return
 
   const directUsers = tx
-    .select({ id: users.id })
+    .select({ id: users.id, email: users.email, role: users.role })
     .from(users)
     .where(and(inArray(users.email, emails), eq(users.isActive, true)))
     .all()
 
-  const matchingCompanies = tx
-    .select({ id: companies.id })
-    .from(companies)
-    .where(and(inArray(companies.contactEmail, emails), eq(companies.isActive, true)))
-    .all()
+  const nonCompanyUserEmails = new Set(
+    tx
+      .select({ email: users.email, role: users.role })
+      .from(users)
+      .where(inArray(users.email, emails))
+      .all()
+      .filter((u) => u.role !== 'company')
+      .map((u) => u.email.trim().toLowerCase()),
+  )
+  const companyCandidateEmails = emails.filter((e) => !nonCompanyUserEmails.has(e))
+
+  const matchingCompanies =
+    companyCandidateEmails.length > 0
+      ? tx
+          .select({ id: companies.id })
+          .from(companies)
+          .where(
+            and(
+              inArray(companies.contactEmail, companyCandidateEmails),
+              eq(companies.isActive, true),
+            ),
+          )
+          .all()
+      : []
 
   const companyUsers =
     matchingCompanies.length > 0
@@ -233,6 +252,7 @@ function mirrorEmailsToNotificationsInTx(
                 users.companyId,
                 matchingCompanies.map((c) => c.id),
               ),
+              eq(users.role, 'company'),
               eq(users.isActive, true),
             ),
           )
@@ -380,7 +400,8 @@ export function importAuditLogRecords(
   return getAuditStore(dbOrTx).upsertEntries(records)
 }
 
-export const isLecturerUserSql = () => or(eq(users.role, 'lecturer'), eq(users.isLecturer, true))
+export const isLecturerUserSql = () =>
+  or(eq(users.role, 'lecturer'), eq(users.role, 'senior_lecturer'), eq(users.isLecturer, true))
 
 export function generateIcsToken(): string {
   return randomBytes(24).toString('hex')
