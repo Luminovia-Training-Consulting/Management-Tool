@@ -30,7 +30,52 @@ const eventForm = reactive({
   startTime: '09:00',
   endTime: '10:30',
   description: '',
+  kind: 'personal' as 'personal' | 'blackout',
 })
+
+const icsPopoverOpen = ref(false)
+const icsToken = ref<string | null>(null)
+const rotatingIcs = ref(false)
+const icsFeedUrl = computed(() => {
+  if (!icsToken.value) return ''
+  const origin = import.meta.client ? window.location.origin : ''
+  return `${origin}/api/calendar/ics?token=${encodeURIComponent(icsToken.value)}`
+})
+
+async function ensureIcsToken(forceRotate = false) {
+  if (!forceRotate && icsToken.value) return
+  rotatingIcs.value = true
+  try {
+    const res = await $fetch<{ icsToken?: string; token?: string }>('/api/calendar/ics-token', {
+      method: 'POST',
+    })
+    icsToken.value = res.icsToken ?? res.token ?? null
+    if (forceRotate) {
+      toast.add({
+        color: 'success',
+        title: locale.value === 'en' ? 'ICS feed token rotated.' : 'ICS-Feed-Token erneuert.',
+      })
+    }
+  } catch (err) {
+    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
+  } finally {
+    rotatingIcs.value = false
+  }
+}
+
+async function copyIcsUrl() {
+  if (!icsFeedUrl.value) await ensureIcsToken()
+  if (!icsFeedUrl.value) return
+  try {
+    await navigator.clipboard.writeText(icsFeedUrl.value)
+    toast.add({
+      color: 'success',
+      title: locale.value === 'en' ? 'ICS subscription URL copied.' : 'ICS-Abo-URL kopiert.',
+    })
+  } catch {
+    toast.add({ color: 'info', title: icsFeedUrl.value })
+  }
+}
 
 async function loadCalendarData() {
   loading.value = true
@@ -58,7 +103,11 @@ const scopedCourses = computed(() => {
       ? courses.value.filter((c) => c.status !== 'draft')
       : courses.value
   if (isManagement.value && calendarScope.value === 'mine') {
-    return base.filter((c) => c.lecturerId && c.lecturerId === user.value?.id)
+    return base.filter(
+      (c) =>
+        (c.lecturerId && c.lecturerId === user.value?.id) ||
+        c.sessions.some((s) => s.lecturerId && s.lecturerId === user.value?.id),
+    )
   }
   return base
 })
@@ -98,7 +147,7 @@ function handleCourseDeleted(id: string) {
 function handleRequestChangeFromDetail(payload: {
   courseId: string
   lecturerId: string | null
-  requestType: 'remove_lecturer' | 'cancel_course'
+  requestType: 'remove_lecturer' | 'cancel_course' | 'update_course'
 }) {
   detailOpen.value = false
   navigateTo({
@@ -125,6 +174,7 @@ function openCreatePersonalEvent(defaultDate?: string) {
   eventForm.startTime = '09:00'
   eventForm.endTime = '10:30'
   eventForm.description = ''
+  eventForm.kind = 'personal'
   eventModalOpen.value = true
 }
 
@@ -136,6 +186,7 @@ function openEditPersonalEvent(ev: PersonalCalendarEvent) {
   eventForm.startTime = ev.startTime
   eventForm.endTime = ev.endTime
   eventForm.description = ev.description ?? ''
+  eventForm.kind = ev.kind === 'blackout' || ev.isBlackout ? 'blackout' : 'personal'
   eventModalOpen.value = true
 }
 
@@ -189,6 +240,7 @@ async function savePersonalEvent() {
       startTime: eventForm.startTime || '09:00',
       endTime: eventForm.endTime || '10:00',
       description: eventForm.description.trim(),
+      kind: eventForm.kind,
     }
     if (editingEventId.value) {
       const updated = await $fetch<PersonalCalendarEvent>(
@@ -257,16 +309,74 @@ async function confirmDeletePersonalEvent() {
       tone="sky"
     >
       <template #actions>
-        <UButton
-          to="/api/calendar/ics"
-          external
-          color="neutral"
-          variant="outline"
-          icon="i-lucide-download"
-          class="rounded-full"
+        <UPopover
+          v-model:open="icsPopoverOpen"
+          :content="{ align: 'end', sideOffset: 8 }"
+          :ui="{ content: 'lum-glass-popover z-[60] w-80 rounded-2xl p-3.5' }"
+          @update:open="(val) => val && ensureIcsToken()"
         >
-          {{ t('calendar.icsExport') }}
-        </UButton>
+          <UButton color="neutral" variant="outline" icon="i-lucide-rss" class="rounded-full">
+            {{ t('calendar.icsExport') }}
+          </UButton>
+          <template #content>
+            <div class="space-y-2.5 text-xs text-[var(--lum-fg)]">
+              <div class="font-semibold">
+                {{
+                  locale === 'en'
+                    ? 'Read-only calendar subscription (.ics)'
+                    : 'Schreibgeschütztes Kalender-Abo (.ics)'
+                }}
+              </div>
+              <p class="text-[11px] text-[var(--lum-muted)]">
+                {{
+                  locale === 'en'
+                    ? 'Paste into Google, Apple, or Outlook Calendar for live updates.'
+                    : 'In Google-, Apple- oder Outlook-Kalender als Abo einbinden.'
+                }}
+              </p>
+              <UInput
+                :model-value="icsFeedUrl"
+                readonly
+                size="xs"
+                :aria-label="locale === 'en' ? 'ICS subscription URL' : 'ICS-Abo-URL'"
+                class="font-mono-num w-full"
+                :placeholder="rotatingIcs ? '…' : ''"
+              />
+              <div class="flex flex-wrap items-center gap-1.5">
+                <UButton
+                  size="xs"
+                  color="primary"
+                  variant="soft"
+                  icon="i-lucide-copy"
+                  :disabled="!icsFeedUrl"
+                  @click="copyIcsUrl"
+                >
+                  {{ locale === 'en' ? 'Copy URL' : 'URL kopieren' }}
+                </UButton>
+                <UButton
+                  size="xs"
+                  color="neutral"
+                  variant="outline"
+                  icon="i-lucide-refresh-cw"
+                  :loading="rotatingIcs"
+                  @click="ensureIcsToken(true)"
+                >
+                  {{ locale === 'en' ? 'Rotate' : 'Erneuern' }}
+                </UButton>
+                <UButton
+                  to="/api/calendar/ics"
+                  external
+                  size="xs"
+                  color="neutral"
+                  variant="ghost"
+                  icon="i-lucide-download"
+                >
+                  .ics
+                </UButton>
+              </div>
+            </div>
+          </template>
+        </UPopover>
         <UButton
           class="btn-brand-gradient rounded-full px-4"
           icon="i-lucide-calendar-plus"
@@ -426,6 +536,20 @@ async function confirmDeletePersonalEvent() {
           <UFormField :label="t('common.description')">
             <UTextarea v-model="eventForm.description" :rows="3" class="w-full" />
           </UFormField>
+
+          <div
+            class="tone-peach surface-tile flex items-start gap-2.5 rounded-2xl border border-[var(--lum-hairline)] p-3"
+          >
+            <UCheckbox
+              :model-value="eventForm.kind === 'blackout'"
+              :label="
+                locale === 'en'
+                  ? 'Unavailable / Blackout period (blocks overlapping courses)'
+                  : 'Sperrzeit / Nicht verfügbar (blockiert Kurse)'
+              "
+              @update:model-value="(val) => (eventForm.kind = val ? 'blackout' : 'personal')"
+            />
+          </div>
         </div>
       </template>
 

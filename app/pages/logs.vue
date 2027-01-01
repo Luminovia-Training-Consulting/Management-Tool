@@ -2,6 +2,12 @@
 import type { LuminoviaTone } from '#shared/schemas/common'
 import { formatApiError } from '~/utils/error'
 
+interface AuditChangeItem {
+  field: string
+  before: unknown
+  after: unknown
+}
+
 interface AuditLogRow {
   id: string
   actorEmail: string
@@ -11,6 +17,7 @@ interface AuditLogRow {
   entityType: string
   entityId: string
   summary: string
+  details?: { changes?: AuditChangeItem[] } | Record<string, unknown> | null
   createdAt: string
 }
 
@@ -69,6 +76,11 @@ function auditEntityIcon(entityType: string): string {
   return 'i-lucide-activity'
 }
 
+function getDiffChanges(entry: AuditLogRow): AuditChangeItem[] {
+  const raw = entry.details && typeof entry.details === 'object' ? entry.details.changes : null
+  return Array.isArray(raw) ? (raw as AuditChangeItem[]) : []
+}
+
 async function loadLogs() {
   if (!isManagement.value) {
     loading.value = false
@@ -91,6 +103,7 @@ async function loadLogs() {
   } catch {
     auditLogs.value = []
     jobs.value = []
+    counts.value = { pending: 0, processing: 0, completed: 0, failed: 0, total: 0 }
   } finally {
     loading.value = false
   }
@@ -326,6 +339,30 @@ async function deleteJob(job: JobRow) {
             </div>
 
             <p class="text-sm leading-relaxed text-[var(--lum-fg)]">{{ entry.summary }}</p>
+
+            <div
+              v-if="getDiffChanges(entry).length > 0"
+              class="space-y-1.5 rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface)]/80 p-2.5 text-xs"
+            >
+              <div
+                v-for="ch in getDiffChanges(entry)"
+                :key="ch.field"
+                class="flex flex-wrap items-center gap-1.5"
+              >
+                <span class="font-mono font-semibold text-[var(--lum-muted)]">{{ ch.field }}:</span>
+                <span
+                  class="rounded-md bg-rose-500/12 px-1.5 py-0.5 font-mono text-[11px] text-[var(--lum-danger)] line-through"
+                >
+                  {{ ch.before === null || ch.before === undefined ? '—' : String(ch.before) }}
+                </span>
+                <span class="text-[var(--lum-muted)]">→</span>
+                <span
+                  class="rounded-md bg-emerald-500/14 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--lum-success)]"
+                >
+                  {{ ch.after === null || ch.after === undefined ? '—' : String(ch.after) }}
+                </span>
+              </div>
+            </div>
 
             <div
               class="lum-subtile flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"

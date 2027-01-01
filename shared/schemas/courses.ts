@@ -1,8 +1,13 @@
 import { z } from 'zod'
 import {
   accessTypeSchema,
+  calendarEventKindSchema,
+  cancellationBillingModeSchema,
+  claimModeSchema,
+  clientBillingStatusSchema,
   coursePayoutModeSchema,
   courseStatusSchema,
+  currencyCodeSchema,
   isoDateSchema,
   luminoviaToneSchema,
   timeHhMmSchema,
@@ -16,6 +21,7 @@ export const courseSessionSchema = z
     startTime: timeHhMmSchema.default('09:00'),
     endTime: timeHhMmSchema.default('17:00'),
     label: z.string().trim().max(160).default(''),
+    lecturerId: z.string().trim().min(1).nullable().optional(),
   })
   .refine((s) => s.endDate >= s.startDate, {
     message: 'Session end date must be on or after start date',
@@ -32,11 +38,14 @@ export const createCourseSchema = z.object({
   companyId: z.string().trim().min(1).optional(),
   lecturerId: z.string().trim().min(1).nullable().optional(),
   templateId: z.string().trim().min(1).nullable().optional(),
+  cloneFromCourseId: z.string().trim().min(1).nullable().optional(),
   title: z.string().trim().min(2).max(200),
   description: z.string().trim().min(1).max(8000),
   className: z.string().trim().max(120).default(''),
   labels: z.array(z.string().trim().min(1).max(60)).max(20).default([]),
   status: courseStatusSchema.default('draft'),
+  currency: currencyCodeSchema.default('EUR'),
+  claimMode: claimModeSchema.default('instant'),
   requiresExam: z.boolean().default(false),
   requiresCertification: z.boolean().default(false),
   accessType: accessTypeSchema.default('company_credentials'),
@@ -45,6 +54,10 @@ export const createCourseSchema = z.object({
   companyPriceCents: z.number().int().min(0).max(500_000_000).default(0),
   lecturerPayoutMode: coursePayoutModeSchema.default('auto'),
   lecturerPayoutValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
+  clientBillingStatus: clientBillingStatusSchema.optional(),
+  freeCancellationUntil: isoDateSchema.nullable().optional(),
+  cancellationBilling: cancellationBillingModeSchema.optional(),
+  deliveryNote: z.string().trim().max(2000).optional(),
   internalNotes: z.string().trim().max(4000).default(''),
   sessions: z.array(courseSessionSchema).min(1, 'At least one session date range is required'),
   saveAsTemplate: z.boolean().default(false),
@@ -59,6 +72,8 @@ export const updateCourseSchema = z.object({
   className: z.string().trim().max(120).optional(),
   labels: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
   status: courseStatusSchema.optional(),
+  currency: currencyCodeSchema.optional(),
+  claimMode: claimModeSchema.optional(),
   requiresExam: z.boolean().optional(),
   requiresCertification: z.boolean().optional(),
   accessType: accessTypeSchema.optional(),
@@ -67,6 +82,10 @@ export const updateCourseSchema = z.object({
   companyPriceCents: z.number().int().min(0).max(500_000_000).optional(),
   lecturerPayoutMode: coursePayoutModeSchema.optional(),
   lecturerPayoutValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
+  clientBillingStatus: clientBillingStatusSchema.optional(),
+  freeCancellationUntil: isoDateSchema.nullable().optional(),
+  cancellationBilling: cancellationBillingModeSchema.optional(),
+  deliveryNote: z.string().trim().max(2000).optional(),
   internalNotes: z.string().trim().max(4000).optional(),
   sessions: z.array(courseSessionSchema).min(1).optional(),
 })
@@ -88,6 +107,55 @@ export const claimCourseSchema = z.object({
 })
 export type ClaimCourseInput = z.infer<typeof claimCourseSchema>
 
+export const cancelCourseSchema = z.object({
+  reason: z.string().trim().max(500).optional().default(''),
+})
+
+export const completeCourseSchema = z.object({
+  deliveryNote: z.string().trim().max(2000).optional().default(''),
+})
+export type CompleteCourseInput = z.infer<typeof completeCourseSchema>
+
+export const applyCourseSchema = z.object({
+  note: z.string().trim().max(1000).optional().default(''),
+  withdraw: z.boolean().optional().default(false),
+})
+export type ApplyCourseInput = z.infer<typeof applyCourseSchema>
+
+export const resolveCourseApplicantSchema = z.object({
+  lecturerId: z.string().trim().min(1),
+  decision: z.enum(['approve', 'reject']),
+  note: z.string().trim().max(500).optional().default(''),
+})
+export type ResolveCourseApplicantInput = z.infer<typeof resolveCourseApplicantSchema>
+
+export const payoutSplitItemSchema = z.object({
+  lecturerId: z.string().trim().min(1),
+  amountCents: z.number().int().min(0).max(100_000_000),
+  days: z.number().int().min(0).max(366).optional(),
+  note: z.string().trim().max(300).optional().default(''),
+})
+export type PayoutSplitItem = z.infer<typeof payoutSplitItemSchema>
+
+export const substituteSessionsSchema = z.object({
+  sessionIds: z.array(z.string().trim().min(1)).min(1),
+  substituteLecturerId: z.string().trim().min(1).nullable(),
+  splits: z.array(payoutSplitItemSchema).max(20).optional(),
+})
+export type SubstituteSessionsInput = z.infer<typeof substituteSessionsSchema>
+
+export const archiveCourseSchema = z.object({
+  archived: z.boolean().optional(),
+  stornoMode: z.enum(['billable', 'no_fee']).optional(),
+  reason: z.string().trim().max(500).optional().default(''),
+})
+export type ArchiveCourseInput = z.infer<typeof archiveCourseSchema>
+
+export const updateCourseBillingSchema = z.object({
+  clientBillingStatus: clientBillingStatusSchema,
+})
+export type UpdateCourseBillingInput = z.infer<typeof updateCourseBillingSchema>
+
 export const rejectLecturerSchema = z.object({
   reason: z.string().trim().max(500).default(''),
   blockLecturer: z.boolean().default(false),
@@ -100,6 +168,8 @@ export const courseTemplateSchema = z.object({
   description: z.string().trim().min(1).max(8000),
   className: z.string().trim().max(120).default(''),
   labels: z.array(z.string().trim().min(1).max(60)).max(20).default([]),
+  currency: currencyCodeSchema.default('EUR'),
+  claimMode: claimModeSchema.default('instant'),
   requiresExam: z.boolean().default(false),
   requiresCertification: z.boolean().default(false),
   accessType: accessTypeSchema.default('company_credentials'),
@@ -120,6 +190,8 @@ export const updateCourseTemplateSchema = z
     description: z.string().trim().min(1).max(8000).optional(),
     className: z.string().trim().max(120).optional(),
     labels: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
+    currency: currencyCodeSchema.optional(),
+    claimMode: claimModeSchema.optional(),
     requiresExam: z.boolean().optional(),
     requiresCertification: z.boolean().optional(),
     accessType: accessTypeSchema.optional(),
@@ -135,7 +207,6 @@ export const updateCourseTemplateSchema = z
     (obj) => Object.values(obj).some((v) => v !== undefined),
     'At least one template field must be provided',
   )
-export type UpdateCourseTemplateInput = z.infer<typeof updateCourseTemplateSchema>
 
 export const publishTemplateSchema = z.object({
   status: z.enum(['draft', 'published', 'assigned']).default('published'),
@@ -160,6 +231,8 @@ export const createCalendarEventSchema = z
     startTime: timeHhMmSchema.default('09:00'),
     endTime: timeHhMmSchema.default('10:00'),
     tone: luminoviaToneSchema.optional(),
+    kind: calendarEventKindSchema.optional(),
+    isBlackout: z.boolean().optional(),
   })
   .refine((event) => event.endDate >= event.startDate, {
     message: 'End date must be on or after start date',
@@ -180,11 +253,26 @@ export const updateCalendarEventSchema = z
     startTime: timeHhMmSchema.optional(),
     endTime: timeHhMmSchema.optional(),
     tone: luminoviaToneSchema.optional(),
+    kind: calendarEventKindSchema.optional(),
+    isBlackout: z.boolean().optional(),
   })
   .refine((event) => !event.startDate || !event.endDate || event.endDate >= event.startDate, {
     message: 'End date must be on or after start date',
     path: ['endDate'],
   })
+  .refine(
+    (event) =>
+      !event.startDate ||
+      !event.endDate ||
+      !event.startTime ||
+      !event.endTime ||
+      event.endDate > event.startDate ||
+      event.endTime > event.startTime,
+    {
+      message: 'End time must be after start time on single-day entries',
+      path: ['endTime'],
+    },
+  )
   .refine(
     (event) =>
       event.title !== undefined ||
@@ -193,7 +281,9 @@ export const updateCalendarEventSchema = z
       event.endDate !== undefined ||
       event.startTime !== undefined ||
       event.endTime !== undefined ||
-      event.tone !== undefined,
+      event.tone !== undefined ||
+      event.kind !== undefined ||
+      event.isBlackout !== undefined,
     'At least one calendar event field must be provided',
   )
 export type UpdateCalendarEventInput = z.infer<typeof updateCalendarEventSchema>
@@ -210,8 +300,12 @@ const changeRequestPatchSchema = z.object({
   title: z.string().trim().min(2).max(200).optional(),
   description: z.string().trim().min(1).max(8000).optional(),
   className: z.string().trim().max(120).optional(),
+  accessType: accessTypeSchema.optional(),
+  requiresExam: z.boolean().optional(),
+  requiresCertification: z.boolean().optional(),
   meetingLink: z.string().trim().max(500).nullable().optional(),
   credentialsProvided: z.boolean().optional(),
+  sessions: z.array(courseSessionSchema).min(1).optional(),
 })
 type ChangeRequestPatch = z.infer<typeof changeRequestPatchSchema>
 

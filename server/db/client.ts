@@ -228,8 +228,7 @@ export function createDbClient(dbPath: string): DbClient {
         sqlite.exec('BEGIN IMMEDIATE;')
         try {
           for (const raw of pending) {
-            const deleteMatch = raw.match(/^\s*DELETE\s+FROM\s+[`"]([^`"]+)[`"]\s*;?\s*$/i)
-            if (deleteMatch?.[1] && rebuildTargetTables.has(deleteMatch[1])) {
+            if (/^\s*DELETE\s+FROM\s+[`"]?[A-Za-z0-9_]+[`"]?\s*;?\s*$/i.test(raw)) {
               continue
             }
 

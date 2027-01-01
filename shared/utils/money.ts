@@ -1,5 +1,15 @@
 import { euroToCentsSchema } from '../schemas/common'
-import type { PayoutModeType, UserRole } from '../schemas/common'
+import type { CurrencyCode, PayoutModeType, UserRole } from '../schemas/common'
+
+export type ExchangeRatesMap = Record<CurrencyCode, number>
+
+/** Default reference rates relative to 1 EUR (overridable via cached online rates). */
+export const DEFAULT_EUR_RATES: ExchangeRatesMap = {
+  EUR: 1,
+  USD: 1.08,
+  AUD: 1.65,
+  CHF: 0.95,
+}
 
 interface ComputeLecturerFeeParams {
   companyPriceCents: number
@@ -30,14 +40,65 @@ export function computeLecturerFeeCents(params: ComputeLecturerFeeParams): numbe
 }
 
 /**
- * Formats integer cents as localized EUR string.
+ * Converts integer minor units between supported currencies using EUR-based exchange rates.
  */
-export function formatEuroCents(cents: number, locale: 'de' | 'en' = 'de'): string {
+export function convertMoneyCents(
+  cents: number,
+  from: CurrencyCode,
+  to: CurrencyCode,
+  rates: Partial<ExchangeRatesMap> = DEFAULT_EUR_RATES,
+): number {
+  if (!Number.isFinite(cents)) return 0
+  if (from === to || cents === 0) return Math.round(cents)
+  const rawFrom = rates[from]
+  const rawTo = rates[to]
+  const fromRate =
+    typeof rawFrom === 'number' && Number.isFinite(rawFrom) && rawFrom > 0
+      ? rawFrom
+      : DEFAULT_EUR_RATES[from]
+  const toRate =
+    typeof rawTo === 'number' && Number.isFinite(rawTo) && rawTo > 0 ? rawTo : DEFAULT_EUR_RATES[to]
+  return Math.round((cents * toRate) / fromRate)
+}
+
+/**
+ * Formats integer cents as localized currency string (EUR in de-DE matches historical output identically).
+ */
+export function formatMoneyCents(
+  cents: number,
+  currency: CurrencyCode = 'EUR',
+  locale: 'de' | 'en' = 'de',
+): string {
   const intlLocale = locale === 'en' ? 'en-US' : 'de-DE'
   return new Intl.NumberFormat(intlLocale, {
     style: 'currency',
-    currency: 'EUR',
+    currency,
   }).format(cents / 100)
+}
+
+/**
+ * Compact localized currency string for SVG chart axes & tight badges (e.g. "12,5 T€" / "$12.5K").
+ */
+export function formatCompactMoneyCents(
+  cents: number,
+  currency: CurrencyCode = 'EUR',
+  locale: 'de' | 'en' = 'de',
+): string {
+  const intlLocale = locale === 'en' ? 'en-US' : 'de-DE'
+  const abs = Math.abs(cents) / 100
+  return new Intl.NumberFormat(intlLocale, {
+    style: 'currency',
+    currency,
+    notation: abs >= 1000 ? 'compact' : 'standard',
+    maximumFractionDigits: abs >= 1000 ? 1 : 0,
+  }).format(cents / 100)
+}
+
+/**
+ * Formats integer cents as localized EUR string.
+ */
+export function formatEuroCents(cents: number, locale: 'de' | 'en' = 'de'): string {
+  return formatMoneyCents(cents, 'EUR', locale)
 }
 
 /**
@@ -47,16 +108,17 @@ export function formatPayoutRule(
   mode: PayoutModeType,
   value: number,
   locale: 'de' | 'en' = 'de',
+  currency: CurrencyCode = 'EUR',
 ): string {
   if (mode === 'percent') {
     const pct = (value / 100).toFixed(value % 100 === 0 ? 0 : 2)
     return `${pct}%`
   }
-  const euro = formatEuroCents(value, locale)
+  const formatted = formatMoneyCents(value, currency, locale)
   if (mode === 'daily') {
-    return locale === 'en' ? `${euro} / day` : `${euro} / Tag`
+    return locale === 'en' ? `${formatted} / day` : `${formatted} / Tag`
   }
-  return locale === 'en' ? `${euro} fixed` : `${euro} fest`
+  return locale === 'en' ? `${formatted} fixed` : `${formatted} fest`
 }
 
 export function formatBytes(bytes: number): string {

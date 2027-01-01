@@ -97,9 +97,11 @@ async function loadNotifications(silent = true) {
   inFlight = (async () => {
     try {
       const res = await $fetch<NotificationResponse>('/api/notifications', {
-        query: { limit: 50 },
+        query: { limit: open.value ? 50 : 1 },
       })
-      items.value = Array.isArray(res?.items) ? res.items : []
+      if (open.value) {
+        items.value = Array.isArray(res?.items) ? res.items : []
+      }
       unreadCount.value = Number(res?.unreadCount ?? 0)
       lastFetchedAt = Date.now()
     } catch {

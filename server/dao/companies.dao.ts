@@ -36,6 +36,7 @@ import {
 } from './audit.dao'
 import type { SessionActor } from './audit.dao'
 import { purgeAccessRemindersForCourses } from '../utils/audit-file'
+import { revokeInviteTokensForUsers } from '../utils/invite-tokens'
 import { purgeChangeRequestsForScope } from './change-requests.dao'
 import { reopenAssignedCourseInTx } from './course-rules.dao'
 
@@ -574,12 +575,13 @@ export function deleteCompanyCascading(
         { category: 'system', link: '/directory' },
       )
 
-      return { deletedCompanyId: companyId, storedFileNames, companyCourseIds }
+      return { deletedCompanyId: companyId, storedFileNames, companyCourseIds, companyUserIds }
     },
     { behavior: 'immediate' },
   )
   purgeChangeRequestsForScope({ companyId, courseIds: result.companyCourseIds }, db)
   purgeAccessRemindersForCourses(result.companyCourseIds, db)
+  revokeInviteTokensForUsers(result.companyUserIds)
   return { deletedCompanyId: result.deletedCompanyId, storedFileNames: result.storedFileNames }
 }
 

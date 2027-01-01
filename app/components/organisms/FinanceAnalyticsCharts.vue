@@ -1,72 +1,27 @@
 <script setup lang="ts">
 import type { LuminoviaTone } from '#shared/schemas/common'
-import { formatEuroCents } from '#shared/utils/money'
+import {
+  MONTH_KEYS,
+  normMonth,
+  type FinanceChartAdminPerCompany,
+  type FinanceChartAdminPerLecturer,
+  type FinanceChartSummary,
+} from '~/utils/finance-charts'
 
-export interface FinanceChartAdminPerLecturer {
-  lecturerId: string
-  lecturerName: string
-  lecturerEmail: string
-  lecturerAvatarFileId?: string | null
-  coursesCount: number
-  taughtDays: number
-  totalFeeCents: number
-  paidCents: number
-  openInvoicesCents: number
-  utilizationPercent: number
-  avgRating: number | null
-  ratingCount: number
-}
-
-export interface FinanceChartAdminPerCompany {
-  companyId: string
-  companyName: string
-  companyCode: string
-  labelTone: LuminoviaTone
-  logoFileId?: string | null
-  coursesCount: number
-  totalSpendCents: number
-  totalProfitCents: number
-}
-
-export interface FinanceChartSummary {
-  role: 'admin' | 'lecturer' | 'company'
-  year: number | null
-  totalCourses: number
-  avgRating: number | null
-  totalRevenueCents?: number
-  totalLecturerFeesCents?: number
-  totalProfitCents?: number
-  openInvoicesCount?: number
-  openInvoicesCents?: number
-  paidInvoicesCents?: number
-  perLecturer?: Array<FinanceChartAdminPerLecturer | Record<string, unknown>>
-  perCompany?: FinanceChartAdminPerCompany[]
-  monthlySeries?: Array<{
-    month: string
-    revenueCents: number
-    feesCents: number
-    profitCents: number
-    coursesCount: number
-  }>
-  totalEarnedCents?: number
-  paidCents?: number
-  taughtDays?: number
-  utilizationPercent?: number
-  coursesByStatus?: Partial<
-    Record<'draft' | 'published' | 'assigned' | 'completed' | 'cancelled', number>
-  >
-  monthlyEarnings?: Array<{ month: string; earnedCents: number; coursesCount: number }>
-  totalSpendCents?: number
-  upcomingCourses?: number
-  monthlySpend?: Array<{ month: string; spendCents: number; coursesCount: number }>
-}
+export type {
+  FinanceChartAdminPerCompany,
+  FinanceChartAdminPerLecturer,
+  FinanceChartSummary,
+  OperationalCourseItem,
+  PipelineBucket,
+} from '~/utils/finance-charts'
 
 const props = defineProps<{ summary: FinanceChartSummary | null }>()
 
 const { locale, t, tr } = useLocale()
+const { formatAmount } = useCurrency()
 const uid = useId()
 
-const MONTH_KEYS = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'] as const
 const RING_RADIUS = 52
 const RING_CIRC = 2 * Math.PI * RING_RADIUS
 
@@ -76,15 +31,8 @@ const monthLabels = computed(() =>
     : ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'],
 )
 
-const normMonth = (raw: string): string =>
-  raw.trim().length >= 2 ? raw.trim().slice(-2) : raw.trim().padStart(2, '0')
-
-function compactEuro(cents: number): string {
-  const eur = cents / 100
-  if (eur >= 1_000_000)
-    return `${(eur / 1_000_000).toFixed(1).replace('.', locale.value === 'de' ? ',' : '.')}M €`
-  return eur >= 1_000 ? `${Math.round(eur / 1_000)}k €` : `${Math.round(eur)} €`
-}
+const compactEuro = (cents: number): string =>
+  formatAmount(cents, 'EUR', { compact: true, forceDisplayOnly: true }).primary
 
 const ringOffset = (pct: number): number => RING_CIRC * (1 - Math.max(0, Math.min(100, pct)) / 100)
 const activeMonthIdx = ref<number | null>(null)

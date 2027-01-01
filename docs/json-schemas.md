@@ -59,6 +59,13 @@ Alle JSON- und ZIP-Exporte durchlaufen exakt dieselbe serverseitige **4-Rollen-D
 | `lecturerPayoutValue`                           | `int \| null`    |  Nein   | `percent`: Basispunkte (`5000` = 50 %); `fixed`/`daily`: Cent (`0..100_000_000`) |
 | `internalNotes`                                 | `string`         |  Nein   | `""` (max. 4000 Zeichen)                                                         |
 | `sessions`                                      | `Session[]`      |   Ja    | Mindestens 1 Eintrag (`endDate >= startDate`)                                    |
+| `currency`                                      | enum             |  Nein   | `'EUR'` (default) \| `'USD'` \| `'AUD'` \| `'CHF'`                               |
+| `claimMode`                                     | enum             |  Nein   | `'instant'` (default) \| `'apply'` (1-Klick-Bewerbung, Admin bestätigt)          |
+| `freeCancellationUntil`                         | `string \| null` |  Nein   | Optionales `YYYY-MM-DD`-Datum für kostenfreie Stornierung                        |
+| `clientBillingStatus` _(Export)_                | enum             |  Nein   | `'unbilled'` \| `'invoiced'` \| `'paid'` (strikt vor Dozenten verborgen)         |
+| `cancellationBilling` _(Export)_                | enum             |  Nein   | `'none'` \| `'billable'` \| `'no_fee'`                                           |
+| `deliveryNote` _(Export)_                       | `string`         |  Nein   | Optionaler Durchführungsvermerk beim 1-Klick-Abschluss                           |
+| `archivedAt` _(Export)_                         | `string \| null` |  Nein   | UTC-ISO-Zeitstempel bei Soft-Archivierung (`includeArchived: true` im Export)    |
 | `targetMode`                                    | enum             |  Nein   | `'draft'` \| `'published'` \| `'assigned'` \| `'template'`                       |
 
 ### Automatische Label- & Firmen-Anlage während des Imports
@@ -68,14 +75,24 @@ Alle JSON- und ZIP-Exporte durchlaufen exakt dieselbe serverseitige **4-Rollen-D
 
 ### Session-Objekt (`courseSessionSchema`)
 
-| Feld        | Typ      | Pflicht | Format / Standard                                      |
-| ----------- | -------- | :-----: | ------------------------------------------------------ |
-| `id`        | `string` |  Nein   | Optionaler Schlüssel                                   |
-| `startDate` | `string` |   Ja    | `YYYY-MM-DD` (gültiges Kalenderdatum, `Europe/Berlin`) |
-| `endDate`   | `string` |   Ja    | `YYYY-MM-DD`, muss `>= startDate` sein                 |
-| `startTime` | `string` |  Nein   | `HH:mm` (Standard `'09:00'`)                           |
-| `endTime`   | `string` |  Nein   | `HH:mm` (Standard `'17:00'`)                           |
-| `label`     | `string` |  Nein   | max. 160 Zeichen (Standard `""`)                       |
+| Feld         | Typ              | Pflicht | Format / Standard                                      |
+| ------------ | ---------------- | :-----: | ------------------------------------------------------ |
+| `id`         | `string`         |  Nein   | Optionaler Schlüssel                                   |
+| `startDate`  | `string`         |   Ja    | `YYYY-MM-DD` (gültiges Kalenderdatum, `Europe/Berlin`) |
+| `endDate`    | `string`         |   Ja    | `YYYY-MM-DD`, muss `>= startDate` sein                 |
+| `startTime`  | `string`         |  Nein   | `HH:mm` (Standard `'09:00'`)                           |
+| `endTime`    | `string`         |  Nein   | `HH:mm` (Standard `'17:00'`)                           |
+| `label`      | `string`         |  Nein   | max. 160 Zeichen (Standard `""`)                       |
+| `lecturerId` | `string \| null` |  Nein   | Optionaler Vertretungsdozent für diesen Einzeltermin   |
+
+### Monatsabschluss-Export (`GET /api/export/accounting?month=YYYY-MM`)
+
+Liefert ein ZIP-Archiv (`application/zip`, ausschließlich `management`) mit:
+
+- `courses-ledger-YYYY-MM.csv` (UTF-8 mit BOM `\uFEFF`, debitorenseitiger Kurs- & Margen-Überblick)
+- `lecturer-invoices-YYYY-MM.csv` (UTF-8 mit BOM `\uFEFF`, kreditorenseitige Dozentenrechnungen inkl. Prüfstatus & Abweichungs-Flag)
+- `manifest.json` (Export-Zeitstempel, Zeitraum, Summen & Metadaten)
+- `invoices/*.pdf` (alle im Zeitraum angehängten Rechnungs-PDFs)
 
 ---
 

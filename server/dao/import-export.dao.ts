@@ -300,7 +300,7 @@ export function exportEntityData(
     }
     case 'bundle': {
       const data: Record<string, unknown> = {
-        courses: listCourses(actor, undefined, db),
+        courses: listCourses(actor, { includeArchived: true }, db),
         finance: getFinanceSummary(actor, undefined, db),
         ratings: listRatings(actor, undefined, db),
         tickets: listTickets(actor, db),
@@ -352,7 +352,11 @@ export function exportCoursesAsZip(
   db: AppDatabase = getDb().db,
   ids?: readonly string[],
 ): Uint8Array {
-  const courseList = listCourses(actor, ids && ids.length > 0 ? { ids } : undefined, db)
+  const courseList = listCourses(
+    actor,
+    ids && ids.length > 0 ? { ids, includeArchived: true } : { includeArchived: true },
+    db,
+  )
   const exportedAt = nowUtcIso()
   const usedNames = new Set<string>()
 
@@ -502,6 +506,8 @@ export function executeCourseImport(
             description: item.description,
             className,
             labels,
+            currency: item.currency ?? 'EUR',
+            claimMode: item.claimMode ?? 'instant',
             requiresExam,
             requiresCertification,
             accessType,
@@ -558,6 +564,9 @@ export function executeCourseImport(
             description: item.description,
             className,
             labels,
+            currency: item.currency ?? 'EUR',
+            claimMode: item.claimMode ?? 'instant',
+            freeCancellationUntil: item.freeCancellationUntil ?? null,
             status: targetMode,
             requiresExam,
             requiresCertification,

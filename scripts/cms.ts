@@ -119,7 +119,7 @@ const summarizeStats = (
 
 function printHelp(): void {
   console.log(
-    `Luminovia CLI (bun run cms) | Flags: --json | --url <url> | --email <e> | --password <pw>
+    `Luminovia CLI (bun run cms) | Flags: --json | --url <url> | --auth-email <e> | --auth-password <pw>
   health | stats | help | users list | users invite --id <id>
   users create --email <e> --name <n> --role <admin|manager|lecturer|company> [--password <pw>] [--company-id <id>] [--send-invite]
   courses list [--status <draft|published|assigned|completed|cancelled>]
@@ -156,12 +156,21 @@ async function resolveLocalActor(): Promise<SessionActor> {
   }
 }
 
-async function createRemoteReq(baseUrl: string, flags: Flags): Promise<ApiReq> {
+async function createRemoteReq(baseUrl: string, flags: Flags, pos: string[]): Promise<ApiReq> {
   const origin = baseUrl.replace(/\/+$/, '')
-  const email = getStr(flags, 'email') ?? process.env.LUMINOVIA_EMAIL
-  const password = getStr(flags, 'password') ?? process.env.LUMINOVIA_PASSWORD
+  const isUserCreate = pos[0] === 'users' && pos[1] === 'create'
+  const email =
+    getStr(flags, 'auth-email') ??
+    process.env.LUMINOVIA_EMAIL ??
+    (isUserCreate ? undefined : getStr(flags, 'email'))
+  const password =
+    getStr(flags, 'auth-password') ??
+    process.env.LUMINOVIA_PASSWORD ??
+    (isUserCreate ? undefined : getStr(flags, 'password'))
   if (!email || !password)
-    throw new Error('Für --url werden LUMINOVIA_EMAIL und LUMINOVIA_PASSWORD benötigt.')
+    throw new Error(
+      'Für --url werden LUMINOVIA_EMAIL/--auth-email und LUMINOVIA_PASSWORD/--auth-password benötigt.',
+    )
   let cookie = ''
   const req: ApiReq = async <T>(path: string, init: RequestInit = {}): Promise<T> => {
     const headers = new Headers(init.headers)
@@ -192,7 +201,7 @@ async function runRemote(pos: string[], f: Flags, baseUrl: string): Promise<unkn
       throw new Error(`HTTP ${res.status} /api/health: ${(await res.text()).slice(0, 300)}`)
     return res.json()
   }
-  const req = await createRemoteReq(baseUrl, f)
+  const req = await createRemoteReq(baseUrl, f, pos)
   if (cmd === 'stats') {
     const [u, c, k, inv, t, l] = await Promise.all([
       req<unknown[]>('/api/users'),

@@ -12,7 +12,8 @@ onMounted(async () => {
   try {
     const hasLocaleCookie = document.cookie.includes('lum_locale=')
     const hasColorPref = Boolean(localStorage.getItem('nuxt-color-mode'))
-    if (hasLocaleCookie && hasColorPref) return
+    const alreadySynced = sessionStorage.getItem('lum_defaults_synced') === '1'
+    if ((hasLocaleCookie && hasColorPref) || alreadySynced) return
     const defaults = await $fetch<{
       defaultLocale?: 'de' | 'en'
       defaultColorMode?: 'light' | 'dark' | 'system'
@@ -28,6 +29,7 @@ onMounted(async () => {
     ) {
       colorMode.preference = defaults.defaultColorMode
     }
+    sessionStorage.setItem('lum_defaults_synced', '1')
   } catch {
     // Keep built-in defaults if endpoint is unavailable.
   }

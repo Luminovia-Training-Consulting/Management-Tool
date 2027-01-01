@@ -14,7 +14,7 @@ import {
   resolvePlatformSharePercent as sharedResolvePlatformSharePercent,
 } from '#shared/utils/money'
 import type { CourseItem } from '~/components/organisms/CourseCardGrid.vue'
-import { extractApiErrorCode, formatApiError } from '~/utils/error'
+import { formatApiError } from '~/utils/error'
 
 const open = defineModel<boolean>('open', { default: false })
 const props = withDefaults(
@@ -26,11 +26,12 @@ const emit = defineEmits<{
   deleted: [id: string]
   edit: [course: CourseItem]
   templateSaved: []
+  cloned: [course: CourseItem]
   requestChange: [
     payload: {
       courseId: string
       lecturerId: string | null
-      requestType: 'remove_lecturer' | 'cancel_course'
+      requestType: 'remove_lecturer' | 'cancel_course' | 'update_course'
     },
   ]
 }>()
@@ -49,9 +50,7 @@ const {
 const toast = useToast()
 
 const ui = reactive({
-  confirmTerms: false,
   actionError: null as string | null,
-  claiming: false,
   savingTemplate: false,
   deleting: false,
   deleteConfirmOpen: false,
@@ -63,6 +62,7 @@ const ui = reactive({
   rejectBlockLecturer: false,
   rejecting: false,
   completing: false,
+  deliveryNote: '',
   togglingCredentials: false,
   ratingOpen: false,
   ratingStars: 5,
@@ -74,7 +74,6 @@ watch(
   () => [open.value, props.course?.id],
   () => {
     Object.assign(ui, {
-      confirmTerms: false,
       actionError: null,
       cancelOpen: false,
       cancelReason: '',
@@ -82,6 +81,7 @@ watch(
       rejectReason: '',
       rejectBlockLecturer: false,
       completing: false,
+      deliveryNote: props.course?.deliveryNote ?? '',
       ratingOpen: false,
       ratingStars: 5,
       ratingComment: '',
@@ -96,10 +96,14 @@ const isTerminalStatus = computed(
   () => props.course?.status === 'completed' || props.course?.status === 'cancelled',
 )
 const canManageCourse = computed(() => isManagement.value || isOwnCompanyCourse.value)
-const isUnder7DaysForCompany = computed(
+const isPostPublishLockedForCompany = computed(
   () =>
     isOwnCompanyCourse.value &&
-    Boolean(props.course && props.course.status !== 'draft' && !isTerminalStatus.value) &&
+    Boolean(props.course && props.course.status !== 'draft' && !isTerminalStatus.value),
+)
+const isUnder7DaysForCompany = computed(
+  () =>
+    isPostPublishLockedForCompany.value &&
     daysBetweenBerlinDates(formatBerlinDate(), props.course!.firstStartDate) <
       COMPANY_DELETE_MIN_DAYS_BEFORE,
 )
@@ -107,7 +111,7 @@ const canDeleteCourse = computed(() => {
   if (!props.course) return false
   if (isAdmin.value) return true
   if (isManager.value) return props.course.status === 'draft'
-  return isOwnCompanyCourse.value && !isTerminalStatus.value && !isUnder7DaysForCompany.value
+  return isOwnCompanyCourse.value && props.course.status === 'draft'
 })
 const canActAsLecturer = computed(() => isLecturer.value || isDualLecturer.value)
 const isOpenJobForLecturer = computed(
@@ -122,7 +126,8 @@ const isOwnAssignedCourseForLecturer = computed(
 const isOwnLecturerCourseWithMaterials = computed(
   () =>
     canActAsLecturer.value &&
-    props.course?.lecturerId === user.value?.id &&
+    (props.course?.lecturerId === user.value?.id ||
+      Boolean(props.course?.sessions.some((s) => s.lecturerId === user.value?.id))) &&
     (props.course?.status === 'assigned' || props.course?.status === 'completed'),
 )
 const canMarkCompleted = computed(
@@ -171,34 +176,6 @@ function reportError(err: unknown) {
   const msg = formatApiError(err, locale.value)
   ui.actionError = msg
   toast.add({ color: 'error', title: msg })
-}
-
-async function handleClaim() {
-  if (!props.course || !ui.confirmTerms || !canBookCourses.value) return
-  ui.actionError = null
-  ui.claiming = true
-  try {
-    const updated = await $fetch<CourseItem>(`/api/courses/${props.course.id}/claim`, {
-      method: 'POST',
-      body: { confirmTerms: true },
-    })
-    toast.add({ color: 'success', title: t('courses.claimSuccess') })
-    emit('updated', updated)
-    open.value = false
-  } catch (err) {
-    const isOverlap = extractApiErrorCode(err) === 'CALENDAR_OVERLAP'
-    const msg = formatApiError(err, locale.value)
-    ui.actionError = msg
-    toast.add({
-      color: 'error',
-      title: isOverlap
-        ? tr('Terminüberschneidung', 'Calendar overlap')
-        : tr('Kurs konnte nicht übernommen werden', 'Could not claim course'),
-      description: msg,
-    })
-  } finally {
-    ui.claiming = false
-  }
 }
 
 async function handleCancelByLecturer() {
@@ -293,6 +270,7 @@ async function handleMarkCompleted() {
   try {
     const updated = await $fetch<CourseItem>(`/api/courses/${props.course.id}/complete`, {
       method: 'POST',
+      body: { deliveryNote: ui.deliveryNote.trim() },
     })
     toast.add({ color: 'success', title: t('courses.completedSuccess') })
     emit('updated', updated)
@@ -452,45 +430,14 @@ async function handleSubmitCourseRating() {
           </span>
         </div>
 
-        <!-- 1. Individual Sessions (Einzelne Termine) -->
-        <div class="space-y-2">
-          <div class="flex items-center justify-between">
-            <h3 class="font-display text-sm font-bold text-[var(--lum-fg)]">
-              {{ t('courses.sessions') }}
-            </h3>
-            <span class="font-mono-num text-xs font-semibold text-[var(--lum-muted)]">{{
-              t('courses.daysCount', { count: course.totalDays })
-            }}</span>
-          </div>
-          <div
-            class="divide-y divide-[var(--lum-hairline)] overflow-hidden rounded-2xl border border-[var(--lum-hairline)]"
-          >
-            <div
-              v-for="session in course.sessions"
-              :key="session.id"
-              class="flex flex-wrap items-center justify-between gap-2 bg-[var(--lum-surface)] px-4 py-3 text-sm"
-            >
-              <div class="flex items-center gap-2.5">
-                <UIcon name="i-lucide-calendar" class="size-4 text-[var(--lum-primary)]" />
-                <span class="font-mono-num font-semibold text-[var(--lum-fg)]">
-                  {{
-                    session.startDate === session.endDate
-                      ? session.startDate
-                      : `${session.startDate} – ${session.endDate}`
-                  }}
-                </span>
-                <span
-                  v-if="session.label"
-                  class="rounded-full bg-[var(--lum-surface-muted)] px-2.5 py-0.5 text-xs font-medium text-[var(--lum-muted)]"
-                  >{{ session.label }}</span
-                >
-              </div>
-              <span class="font-mono-num text-xs text-[var(--lum-muted)]"
-                >{{ session.startTime }} – {{ session.endTime }}</span
-              >
-            </div>
-          </div>
-        </div>
+        <!-- 1. Individual Sessions & Substitution -->
+        <CourseSessionsAndSubstitutionPanel
+          :course="course"
+          :is-management="isManagement"
+          :is-lecturer="canActAsLecturer"
+          @updated="emit('updated', $event)"
+          @error="(msg) => (ui.actionError = msg)"
+        />
 
         <!-- 2. Content Description (Inhaltsbeschreibung) -->
         <div
@@ -510,7 +457,13 @@ async function handleSubmitCourseRating() {
             <div class="text-xs font-semibold text-[var(--lum-muted)]">
               {{ t('courses.companyPrice') }}
             </div>
-            <div class="mt-1"><MoneyText :cents="course.companyPriceCents" class="text-xl" /></div>
+            <div class="mt-1">
+              <MoneyText
+                :cents="course.companyPriceCents"
+                :currency="course.currency ?? 'EUR'"
+                class="text-xl"
+              />
+            </div>
           </div>
 
           <div
@@ -520,7 +473,13 @@ async function handleSubmitCourseRating() {
             <div class="text-xs font-semibold text-[var(--lum-muted)]">
               {{ t('courses.lecturerFee') }}
             </div>
-            <div class="mt-1"><MoneyText :cents="course.lecturerFeeCents" class="text-xl" /></div>
+            <div class="mt-1">
+              <MoneyText
+                :cents="course.lecturerFeeCents"
+                :currency="course.currency ?? 'EUR'"
+                class="text-xl"
+              />
+            </div>
             <div
               v-if="
                 isManagement &&
@@ -549,9 +508,25 @@ async function handleSubmitCourseRating() {
                 {{ resolvedPlatformSharePercent }}%
               </span>
             </div>
-            <div class="mt-1"><MoneyText :cents="course.marginCents" class="text-xl" /></div>
+            <div class="mt-1">
+              <MoneyText
+                :cents="course.marginCents"
+                :currency="course.currency ?? 'EUR'"
+                class="text-xl"
+              />
+            </div>
           </div>
         </div>
+
+        <!-- Client Billing Switch, Clone, Storno & Archive (Strictly hidden from lecturers) -->
+        <CourseBillingAndCompletionBar
+          :course="course"
+          :is-management="isManagement"
+          :is-company="isOwnCompanyCourse"
+          @updated="emit('updated', $event)"
+          @cloned="emit('cloned', $event)"
+          @error="(msg) => (ui.actionError = msg)"
+        />
 
         <div
           v-if="
@@ -635,10 +610,7 @@ async function handleSubmitCourseRating() {
                   </span>
                 </div>
                 <UButton
-                  v-if="
-                    !isTerminalStatus &&
-                    (isManagement || (isOwnCompanyCourse && !isUnder7DaysForCompany))
-                  "
+                  v-if="!isTerminalStatus && (isManagement || isOwnCompanyCourse)"
                   size="xs"
                   variant="soft"
                   :color="course.credentialsProvided ? 'neutral' : 'success'"
@@ -666,39 +638,42 @@ async function handleSubmitCourseRating() {
           @navigate-overview="open = false"
         />
 
-        <!-- Lecturer Open Job Claim Box -->
-        <div
-          v-if="isOpenJobForLecturer"
-          class="space-y-3 rounded-2xl border border-[var(--lum-primary)]/30 bg-[var(--lum-accent)]/40 p-4"
-        >
-          <div
-            v-if="!canBookCourses"
-            class="lum-glass-panel tone-yellow flex items-start gap-2.5 rounded-xl p-3 text-xs text-[var(--lum-fg)]"
-          >
-            <UIcon
-              name="i-lucide-shield-alert"
-              class="mt-0.5 size-4 shrink-0 text-[var(--lum-warning)]"
-              aria-hidden="true"
-            />
-            <span>{{ t('courses.bookingPendingBanner') }}</span>
-          </div>
+        <!-- Lecturer Claim / 1-Click Apply + Management Applicants -->
+        <CourseClaimAndApplicantsPanel
+          :course="course"
+          :is-open-job-for-lecturer="isOpenJobForLecturer"
+          :can-book-courses="canBookCourses"
+          :is-management="isManagement"
+          @updated="emit('updated', $event)"
+          @claimed="open = false"
+          @error="(msg) => (ui.actionError = msg)"
+        />
 
-          <UCheckbox
-            v-model="ui.confirmTerms"
-            :disabled="!canBookCourses"
-            :label="t('courses.confirmTermsCheckbox')"
+        <!-- Optional inline delivery sign-off note for 1-click completion -->
+        <div
+          v-if="canMarkCompleted"
+          class="tone-mint surface-tile flex flex-wrap items-center gap-2 rounded-2xl p-3"
+        >
+          <UInput
+            v-model="ui.deliveryNote"
+            size="sm"
+            class="min-w-48 flex-1"
+            :placeholder="
+              tr(
+                'Optionaler Durchführungsvermerk / Übergabenotiz…',
+                'Optional delivery sign-off note…',
+              )
+            "
           />
-          <div class="flex flex-wrap items-center justify-end gap-2">
-            <UButton
-              class="btn-brand-gradient"
-              icon="i-lucide-check-circle"
-              :disabled="!canBookCourses || !ui.confirmTerms || ui.claiming"
-              :loading="ui.claiming"
-              @click="handleClaim"
-            >
-              {{ t('courses.claimButton') }}
-            </UButton>
-          </div>
+        </div>
+        <div
+          v-else-if="course.deliveryNote?.trim()"
+          class="lum-subtile rounded-2xl p-3 text-xs text-[var(--lum-fg)]"
+        >
+          <span class="font-semibold text-[var(--lum-muted)]">
+            {{ tr('Durchführungsvermerk:', 'Delivery note:') }}
+          </span>
+          {{ course.deliveryNote }}
         </div>
 
         <!-- Lecturer Cancel Panel -->
@@ -853,7 +828,7 @@ async function handleSubmitCourseRating() {
           </UButton>
           <template v-if="canManageCourse">
             <UButton
-              v-if="!isUnder7DaysForCompany && !(isOwnCompanyCourse && isTerminalStatus)"
+              v-if="isManagement || (isOwnCompanyCourse && course.status === 'draft')"
               color="primary"
               variant="soft"
               size="sm"
@@ -872,7 +847,7 @@ async function handleSubmitCourseRating() {
               {{ t('courses.saveAsTemplate') }}
             </UButton>
             <UButton
-              v-if="isUnder7DaysForCompany"
+              v-if="isPostPublishLockedForCompany"
               color="warning"
               variant="soft"
               size="sm"
@@ -881,14 +856,18 @@ async function handleSubmitCourseRating() {
                 emit('requestChange', {
                   courseId: course.id,
                   lecturerId: course.lecturerId,
-                  requestType: course.lecturerId ? 'remove_lecturer' : 'cancel_course',
+                  requestType: isUnder7DaysForCompany
+                    ? course.lecturerId
+                      ? 'remove_lecturer'
+                      : 'cancel_course'
+                    : 'update_course',
                 })
               "
             >
               {{ tr('Änderungsantrag stellen', 'Request change') }}
             </UButton>
             <UButton
-              v-else-if="course.status === 'assigned' && course.lecturerId"
+              v-else-if="isManagement && course.status === 'assigned' && course.lecturerId"
               color="warning"
               variant="soft"
               size="sm"

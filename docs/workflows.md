@@ -1,6 +1,6 @@
 # End-to-End Operational Workflows
 
-Dieses Dokument beschreibt den vollständigen operativen Lebenszyklus im **Luminovia Management Tool 2027** – von den 4 Rollen (inkl. Dual-Role), Dozenten-Freischaltung und Themen-Labels über Buchung (mit automatischem CV-Anhang), persönlichen Kalender und Erinnerungen bis zur 1-Rechnung-pro-Kurs-Abrechnung mit 8-stufiger Fälligkeits-Dringlichkeit, Ticket-Zuweisung und den 9 zweisprachigen Wiki-Artikeln.
+Dieses Dokument beschreibt den vollständigen operativen Lebenszyklus im **Luminovia Management Tool 2027** – von den 4 Rollen (inkl. Dual-Role), Dozenten-Freischaltung, Werktags-Generator und Themen-Labels über Vergabemodi (`instant` / `apply`), Skill-Matching, Sperrzeiten, Vertretungen mit Honorar-Split, Post-Publish-Lock inkl. Diff-Alerts, Storno-Modi und 1-Klick-Durchführungsvermerk bis zum zweiseitigen Finanzbuch (AR/AP), Multi-Währung (`EUR`/`USD`/`AUD`/`CHF`), Monatsabschluss-ZIP und den **12 zweisprachigen Wiki-Artikeln**.
 
 ---
 
@@ -125,20 +125,23 @@ Die Fristen sind zentral in [`shared/utils/dates.ts`](../shared/utils/dates.ts) 
 
 ---
 
-## 8. Dateimanager, Ticket-Zuweisung, 9 zweisprachige Wiki-Artikel & Benachrichtigungen
+## 8. Dateimanager, Ticket-Zuweisung, 12 zweisprachige Wiki-Artikel & Benachrichtigungen
 
 - **Zentraler Dateimanager:** Bündelt `cv`, `qualification`, `invoice`, `material` und `avatar` aus `/data/files` mit Inline-Vorschau (`?inline=1`) und kursübergreifender Materialfreigabe (`sameCourseForId`).
 - **Support-Tickets mit Bearbeiter-Zuweisung (`assignedToUserId`):** Tickets (`course`, `billing`, `technical`, `account`; Priorität `normal` / `high`; Status `open` → `in_progress` → `resolved` → `closed`) können von `admin` und `manager` gezielt einem Management-Bearbeiter zugewiesen werden (`assignedToUserId`, sichtbar mit Namen und Avatar).
-- **9 zweisprachige Standard-Wiki-Artikel (`DE`/`EN`):** Beim Start (sowie nach einem Dataset-Reset mit `keepWiki: true`) stellt `ensureDefaultWikiArticles` idempotent **9 zweisprachige Leitfäden** über alle 5 Kategorien bereit:
+- **12 zweisprachige Standard-Wiki-Artikel (`DE`/`EN`):** Beim Start (sowie nach einem Dataset-Reset mit `keepWiki: true`) stellt `ensureDefaultWikiArticles` idempotent **12 zweisprachige Leitfäden** über alle 5 Kategorien bereit:
   1. `getting-started-roles` (_Erste Schritte & die 4 Rollen inkl. Dual-Role_)
   2. `lecturer-onboarding-booking` (_Dozenten-Onboarding, Freischaltung & Kursbuchung_)
-  3. `courses-templates-labels` (_Kurse, Vorlagen, Klassennamen & Themen-Labels_)
-  4. `deadlines-blocks-privacy` (_Fristen, Firmensperren & Datenschutzmatrix_)
+  3. `courses-templates-labels` (_Kurse, Vorlagen, Klassennamen, Materialien & Themen-Labels_)
+  4. `deadlines-blocks-privacy` (_Fristen, Änderungsanträge, Firmensperren & Datenschutzmatrix_)
   5. `calendar-personal-events` (_Kalender, persönliche Termine & ICS-Abo_)
   6. `finance-invoices-due-dates` (_Finanzen, Honorare, 1 Rechnung pro Kurs & Fälligkeiten_)
   7. `import-export-json-zip` (_JSON- & ZIP-Import / Export `luminovia.v1`_)
   8. `support-notifications-settings` (_Support-Tickets, Benachrichtigungen, SMTP & Reset_)
   9. `security-audit-compliance` (_Sicherheit, Audit-Logs & KVM-2-Betrieb_)
+  10. `two-sided-ledger-multi-currency` (_Zweiseitiges Finanzbuch AR/AP, Multi-Währung & Monatsabschluss-Export_)
+  11. `claim-modes-skills-substitution` (_Vergabemodus, Skill-Matching, Vertretung, Split-Honorar & Sperrzeiten_)
+  12. `blueprints-post-publish-lock-storno` (_Kurs-Klonen, Werktags-Generator, Diff-Alarme, Storno & Archiv_)
 - **Admin-Einstellungen (`/settings`), RAM-Einladungslinks (`/activate`) & In-App-Glocke (`notifications`):**
   - `admin` verwaltet SMTP inkl. Testmail, `defaultPlatformShareBps`, Standard-Locale/-Theme, Startpasswort und den Datensatz-Reset (`RESET LUMINOVIA`).
   - Einmalige 72h-RAM-Einladungslinks (`/activate?token=...`) ermöglichen passwortfreies Onboarding.

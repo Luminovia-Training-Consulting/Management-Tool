@@ -17,11 +17,11 @@ flowchart LR
   end
 
   subgraph Server["Nitro Server (Bun Preset · Port 3000)"]
-    API["server/api/* (100 Endpunkte inkl. /api/health)\nZod Validation · RBAC · Session · /api/openapi.json"]
+    API["server/api/* (108 Endpunkte inkl. /api/health)\nZod Validation · RBAC · Session · /api/openapi.json"]
     Auth["nuxt-auth-utils v0.6\n(nuxt-auth-session · 30d Sliding + Live SQLite)"]
-    Scheduler["Single 30s Scheduler (02.scheduler.ts)\nOverlap-guarded · jobs:flush (* * * * *)"]
+    Scheduler["Single 30s Scheduler (02.scheduler.ts)\nOverlap-guarded · jobs:flush (* * * * *) · FX 6h RAM cache"]
     DAO["server/dao/*.dao.ts\nStrict Boundary · 4-Role Stripping\nSynchronous IMMEDIATE Tx"]
-    Migrate["server/plugins/01.bootstrap.ts\nAtomic Copy-Sort-Drop Schema Sync (18 Tabellen)"]
+    Migrate["server/plugins/01.bootstrap.ts\nDeclarative Schema Sync (18 Tabellen · 12 Wiki)"]
   end
 
   subgraph Volume["Persistent Volume (/data)"]
@@ -330,10 +330,10 @@ Benutzer-HTTP-Mutationen senden niemals direkt per SMTP. Stattdessen wird innerh
 - **Backups:** VM-Backups und Snapshots erfolgen direkt über **Hostinger** (kein separates Backup-Skript im Repository).
 - **CMS-CLI:** [`scripts/cms.ts`](../scripts/cms.ts) (`bun run cms`) steuert Health, Stats, Benutzer/Einladungen, Kurse, SMTP, Import/Export und Dataset-Reset im lokalen DAO-Modus oder remote via `--url` (`--json` für Automationen).
 
-### 6. OpenAPI-Spezifikation & API-Übersicht (100 Endpunkte)
+### 6. OpenAPI-Spezifikation & API-Übersicht (108 Endpunkte)
 
-- **Umfang:** `server/api/` stellt insgesamt **100 HTTP-Endpunkte** bereit (inkl. `GET /api/health`, `GET /api/openapi.json`, `GET /api/settings/defaults`, `/api/labels*`, `/api/calendar/events*` und `/api/change-requests*`).
-- **Maschinenlesbare OpenAPI-Spezifikation:** `GET /api/openapi.json` wird dynamisch als OpenAPI `3.1.0` aus [`server/utils/openapi.ts`](../server/utils/openapi.ts) und [`server/utils/openapi-schemas.ts`](../server/utils/openapi-schemas.ts) ausgeliefert (Schemas, Routen, `sessionCookie`-Security-Scheme und Tag-Gruppen).
+- **Umfang:** `server/api/` stellt insgesamt **108 HTTP-Endpunkte** bereit (inkl. `GET /api/health`, `GET /api/openapi.json`, `GET /api/settings/defaults`, `GET /api/finance/rates`, `GET /api/export/accounting`, `/api/courses/:id/{billing,apply,applicants,substitute,clone,archive}`, `/api/labels*`, `/api/calendar/events*` und `/api/change-requests*`).
+- **Maschinenlesbare OpenAPI-Spezifikation:** `GET /api/openapi.json` wird dynamisch als OpenAPI `3.1.0` aus [`server/utils/openapi.ts`](../server/utils/openapi.ts), [`server/utils/openapi-paths-courses.ts`](../server/utils/openapi-paths-courses.ts), [`server/utils/openapi-paths-admin.ts`](../server/utils/openapi-paths-admin.ts) und [`server/utils/openapi-schemas.ts`](../server/utils/openapi-schemas.ts) ausgeliefert (Schemas, Routen, `sessionCookie`-Security-Scheme und Tag-Gruppen).
 - **Universeller Roundtrip-Import (`luminovia.v1`):** `POST /api/import/entity` erlaubt den direkten JSON-Envelope-Import (`luminovia.v1`) für `courses`, `templates`, `companies`, `lecturers`, `invoices`, `ratings`, `tickets`, `wiki`, `logs` und `bundle`; `POST /api/import/parse` verarbeitet Einzel-JSON, Multi-JSON-ZIP sowie verschachtelte ZIP-in-ZIP-Archive.
 - **Vollständige Referenz:** Alle Routen, Rollenregeln, Payloads und `DaoError`-Codes sind in [api.md](./api.md) dokumentiert.
 

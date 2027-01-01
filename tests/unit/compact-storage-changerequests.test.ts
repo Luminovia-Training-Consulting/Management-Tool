@@ -480,7 +480,7 @@ describe('compact storage, per-lecturer folders, template materials & change req
     const w = await setupWorld()
     try {
       const imp = importEntityEnvelope(w.admin, defaultWikiBundle, w.client.db)
-      expect(imp.importedCount).toBe(9)
+      expect(imp.importedCount).toBe(12)
 
       const oldIso = new Date(Date.now() - 40 * 86_400_000).toISOString()
       w.client.db

@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto'
-import { and, asc, desc, eq, inArray, like, ne } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, like } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
-import { supportMessages, supportTickets, users, wikiArticles } from '../db/schema'
-import type { SupportMessageRow, SupportTicketRow, WikiArticleRow } from '../db/schema'
+import { supportMessages, supportTickets, users } from '../db/schema'
+import type { SupportMessageRow, SupportTicketRow } from '../db/schema'
 import type {
   CreateTicketInput,
   ReplyTicketInput,
@@ -11,11 +11,8 @@ import type {
   TicketPriority,
   TicketStatus,
   UpdateTicketStatusInput,
-  WikiArticleInput,
-  WikiCategory,
 } from '../../shared/schemas/support'
-import { isManagementRole, wikiCategoryTone } from '../../shared/schemas/common'
-import type { LuminoviaTone } from '../../shared/schemas/common'
+import { isManagementRole } from '../../shared/schemas/common'
 import { formatBerlinDate, nowUtcIso } from '../../shared/utils/dates'
 import {
   DaoError,
@@ -26,9 +23,16 @@ import {
   insertAuditLogInTx,
   nextSequentialCode,
   requireAdmin,
-  requireManagement,
 } from './audit.dao'
 import type { DbOrTx, SessionActor } from './audit.dao'
+
+export type { WikiArticleDto } from './wiki.dao'
+export {
+  deleteWikiArticle,
+  getWikiArticleBySlug,
+  listWikiArticles,
+  upsertWikiArticle,
+} from './wiki.dao'
 
 export interface SupportMessageDto {
   id: string
@@ -60,21 +64,6 @@ export interface SupportTicketDto {
   createdAt: string
   updatedAt: string
   messages?: SupportMessageDto[]
-}
-
-export interface WikiArticleDto {
-  id: string
-  slug: string
-  category: WikiCategory
-  tone: LuminoviaTone
-  titleDe: string
-  titleEn: string
-  summaryDe: string
-  summaryEn: string
-  bodyDe: string
-  bodyEn: string
-  sortOrder: number
-  updatedAt: string
 }
 
 function generateTicketCodeInTx(tx: DbOrTx, year = Number(formatBerlinDate().slice(0, 4))): string {
@@ -134,40 +123,36 @@ function mapTicketDto(
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   }
-  if (messages) {
-    dto.messages = messages.map((m) => mapMessageDto(m, avatarMap))
-  }
+  if (messages) dto.messages = messages.map((m) => mapMessageDto(m, avatarMap))
   return dto
 }
 
-function loadAssigneeInTx(
+function loadTicketDtoInTx(
   tx: DbOrTx,
-  assignedToUserId: string | null | undefined,
-): { name: string; avatarFileId: string | null } | null {
-  if (!assignedToUserId) return null
-  const row = tx
-    .select({ name: users.name, avatarFileId: users.avatarFileId })
-    .from(users)
-    .where(eq(users.id, assignedToUserId))
-    .get()
-  return row ? { name: row.name, avatarFileId: row.avatarFileId ?? null } : null
-}
-
-function mapWikiDto(row: WikiArticleRow): WikiArticleDto {
-  return {
-    id: row.id,
-    slug: row.slug,
-    category: row.category,
-    tone: row.tone,
-    titleDe: row.titleDe,
-    titleEn: row.titleEn,
-    summaryDe: row.summaryDe,
-    summaryEn: row.summaryEn,
-    bodyDe: row.bodyDe,
-    bodyEn: row.bodyEn,
-    sortOrder: row.sortOrder,
-    updatedAt: row.updatedAt,
-  }
+  ticketId: string,
+  fallback?: SupportTicketRow,
+): SupportTicketDto {
+  const row = tx.query.supportTickets
+    .findFirst({
+      where: eq(supportTickets.id, ticketId),
+      with: {
+        author: { columns: { name: true, email: true, role: true, avatarFileId: true } },
+        assignedTo: { columns: { name: true, avatarFileId: true } },
+        messages: { orderBy: [asc(supportMessages.createdAt)] },
+      },
+    })
+    .sync()
+  if (!row && !fallback) throw new DaoError(404, 'TICKET_NOT_FOUND', 'Support ticket not found')
+  const base = row ?? fallback!
+  const msgs = row?.messages ?? []
+  return mapTicketDto(
+    base,
+    row?.author ?? undefined,
+    msgs.length,
+    msgs,
+    getUserAvatarMap(tx, [base.authorUserId, ...msgs.map((m) => m.authorUserId)]),
+    row?.assignedTo ?? null,
+  )
 }
 
 export function listTickets(actor: SessionActor, db: AppDatabase = getDb().db): SupportTicketDto[] {
@@ -176,15 +161,9 @@ export function listTickets(actor: SessionActor, db: AppDatabase = getDb().db): 
       where: isManagementRole(actor.role) ? undefined : eq(supportTickets.authorUserId, actor.id),
       orderBy: [desc(supportTickets.updatedAt)],
       with: {
-        author: {
-          columns: { name: true, email: true, role: true, avatarFileId: true },
-        },
-        assignedTo: {
-          columns: { name: true, avatarFileId: true },
-        },
-        messages: {
-          columns: { id: true },
-        },
+        author: { columns: { name: true, email: true, role: true, avatarFileId: true } },
+        assignedTo: { columns: { name: true, avatarFileId: true } },
+        messages: { columns: { id: true } },
       },
     })
     .sync()
@@ -206,38 +185,11 @@ export function getTicketById(
   ticketId: string,
   db: AppDatabase = getDb().db,
 ): SupportTicketDto {
-  const row = db.query.supportTickets
-    .findFirst({
-      where: eq(supportTickets.id, ticketId),
-      with: {
-        author: {
-          columns: { name: true, email: true, role: true, avatarFileId: true },
-        },
-        assignedTo: {
-          columns: { name: true, avatarFileId: true },
-        },
-        messages: {
-          orderBy: [asc(supportMessages.createdAt)],
-        },
-      },
-    })
-    .sync()
-
-  if (!row) {
-    throw new DaoError(404, 'TICKET_NOT_FOUND', 'Support ticket not found')
-  }
-  if (!isManagementRole(actor.role) && row.authorUserId !== actor.id) {
+  const dto = loadTicketDtoInTx(db, ticketId)
+  if (!isManagementRole(actor.role) && dto.authorUserId !== actor.id) {
     throw new DaoError(403, 'FORBIDDEN', 'You can only view your own support tickets')
   }
-
-  return mapTicketDto(
-    row,
-    row.author ?? undefined,
-    row.messages.length,
-    row.messages,
-    getUserAvatarMap(db, [row.authorUserId, ...row.messages.map((m) => m.authorUserId)]),
-    row.assignedTo ?? null,
-  )
+  return dto
 }
 
 export function createTicket(
@@ -267,13 +219,10 @@ export function createTicket(
         })
         .returning()
         .get()
-
-      if (!created) {
+      if (!created)
         throw new DaoError(500, 'TICKET_CREATE_FAILED', 'Failed to create support ticket')
-      }
 
-      const firstMessage = tx
-        .insert(supportMessages)
+      tx.insert(supportMessages)
         .values({
           id: randomUUID(),
           ticketId: id,
@@ -283,13 +232,11 @@ export function createTicket(
           body: input.body.trim(),
           createdAt: nowIso,
         })
-        .returning()
-        .get()
+        .run()
 
-      const managementEmails = getActiveManagementEmailsInTx(tx)
       enqueueEmailsInTx(
         tx,
-        managementEmails,
+        getActiveManagementEmailsInTx(tx),
         `[Luminovia Support] Neues Ticket ${ticketCode}: ${created.subject}`,
         `Von: ${actor.name} (${actor.email}, ${actor.role})\nKategorie: ${created.category}\nPriorität: ${created.priority}\n\n${input.body.trim()}`,
         undefined,
@@ -307,27 +254,7 @@ export function createTicket(
         nowIso,
       })
 
-      const actorAvatarFileId =
-        tx
-          .select({ avatarFileId: users.avatarFileId })
-          .from(users)
-          .where(eq(users.id, actor.id))
-          .get()?.avatarFileId ?? null
-      const avatarMap = new Map<string, string | null>([[actor.id, actorAvatarFileId]])
-
-      return mapTicketDto(
-        created,
-        {
-          name: actor.name,
-          email: actor.email,
-          role: actor.role,
-          avatarFileId: actorAvatarFileId,
-        },
-        firstMessage ? 1 : 0,
-        firstMessage ? [firstMessage] : [],
-        avatarMap,
-        null,
-      )
+      return loadTicketDtoInTx(tx, id, created)
     },
     { behavior: 'immediate' },
   )
@@ -342,9 +269,7 @@ export function replyToTicket(
   return db.transaction(
     (tx) => {
       const ticket = tx.select().from(supportTickets).where(eq(supportTickets.id, ticketId)).get()
-      if (!ticket) {
-        throw new DaoError(404, 'TICKET_NOT_FOUND', 'Support ticket not found')
-      }
+      if (!ticket) throw new DaoError(404, 'TICKET_NOT_FOUND', 'Support ticket not found')
       const isMgmt = isManagementRole(actor.role)
       if (!isMgmt && ticket.authorUserId !== actor.id) {
         throw new DaoError(403, 'FORBIDDEN', 'You can only reply to your own support tickets')
@@ -365,7 +290,6 @@ export function replyToTicket(
 
       const nextStatus: TicketStatus =
         isMgmt && ticket.status === 'open' ? 'in_progress' : ticket.status
-
       const updated = tx
         .update(supportTickets)
         .set({ status: nextStatus, updatedAt: nowIso })
@@ -374,16 +298,10 @@ export function replyToTicket(
         .get()
 
       const author = tx
-        .select({
-          name: users.name,
-          email: users.email,
-          role: users.role,
-          avatarFileId: users.avatarFileId,
-        })
+        .select({ email: users.email })
         .from(users)
         .where(eq(users.id, ticket.authorUserId))
         .get()
-
       if (isMgmt && author) {
         enqueueEmailInTx(tx, {
           to: author.email,
@@ -394,10 +312,9 @@ export function replyToTicket(
           link: '/support',
         })
       } else {
-        const managementEmails = getActiveManagementEmailsInTx(tx)
         enqueueEmailsInTx(
           tx,
-          managementEmails,
+          getActiveManagementEmailsInTx(tx),
           `[Luminovia Support] Rückmeldung zu Ticket ${ticket.ticketCode}: ${ticket.subject}`,
           `Von: ${actor.name} (${actor.email})\n\n${input.body.trim()}`,
           undefined,
@@ -416,22 +333,7 @@ export function replyToTicket(
         nowIso,
       })
 
-      const messages = tx
-        .select()
-        .from(supportMessages)
-        .where(eq(supportMessages.ticketId, ticketId))
-        .orderBy(asc(supportMessages.createdAt))
-        .all()
-      const finalRow = updated ?? ticket
-
-      return mapTicketDto(
-        finalRow,
-        author,
-        messages.length,
-        messages,
-        getUserAvatarMap(tx, [finalRow.authorUserId, ...messages.map((m) => m.authorUserId)]),
-        loadAssigneeInTx(tx, finalRow.assignedToUserId),
-      )
+      return loadTicketDtoInTx(tx, ticketId, updated ?? ticket)
     },
     { behavior: 'immediate' },
   )
@@ -446,9 +348,7 @@ export function updateTicketStatus(
   return db.transaction(
     (tx) => {
       const ticket = tx.select().from(supportTickets).where(eq(supportTickets.id, ticketId)).get()
-      if (!ticket) {
-        throw new DaoError(404, 'TICKET_NOT_FOUND', 'Support ticket not found')
-      }
+      if (!ticket) throw new DaoError(404, 'TICKET_NOT_FOUND', 'Support ticket not found')
       const isMgmt = isManagementRole(actor.role)
       const isMetadataEdit =
         input.subject !== undefined ||
@@ -469,20 +369,13 @@ export function updateTicketStatus(
       }
 
       let nextAssignedToUserId: string | null = ticket.assignedToUserId
-      let assigneeUser:
-        | { id: string; name: string; email: string; avatarFileId: string | null }
-        | undefined
+      let assigneeUser: { id: string; name: string; email: string } | undefined
       if (input.assignedToUserId !== undefined) {
         if (input.assignedToUserId === null) {
           nextAssignedToUserId = null
         } else {
-          const foundAssignee = tx
-            .select({
-              id: users.id,
-              name: users.name,
-              email: users.email,
-              avatarFileId: users.avatarFileId,
-            })
+          assigneeUser = tx
+            .select({ id: users.id, name: users.name, email: users.email })
             .from(users)
             .where(
               and(
@@ -492,18 +385,14 @@ export function updateTicketStatus(
               ),
             )
             .get()
-          if (!foundAssignee) {
+          if (!assigneeUser) {
             throw new DaoError(
               400,
               'INVALID_ASSIGNEE',
               'Tickets können nur aktiven Administratoren oder Managern zugewiesen werden.',
             )
           }
-          nextAssignedToUserId = foundAssignee.id
-          assigneeUser = {
-            ...foundAssignee,
-            avatarFileId: foundAssignee.avatarFileId ?? null,
-          }
+          nextAssignedToUserId = assigneeUser.id
         }
       }
 
@@ -511,8 +400,8 @@ export function updateTicketStatus(
       const nextSubject = input.subject !== undefined ? input.subject.trim() : ticket.subject
       const nextCategory: TicketCategory = input.category ?? ticket.category
       const nextPriority: TicketPriority = input.priority ?? ticket.priority
-
       const nowIso = nowUtcIso()
+
       const updated = tx
         .update(supportTickets)
         .set({
@@ -527,18 +416,12 @@ export function updateTicketStatus(
         .returning()
         .get()
 
-      const author = tx
-        .select({
-          name: users.name,
-          email: users.email,
-          role: users.role,
-          avatarFileId: users.avatarFileId,
-        })
-        .from(users)
-        .where(eq(users.id, ticket.authorUserId))
-        .get()
-
       if (input.status !== undefined) {
+        const author = tx
+          .select({ email: users.email })
+          .from(users)
+          .where(eq(users.id, ticket.authorUserId))
+          .get()
         if (isMgmt && author) {
           enqueueEmailInTx(tx, {
             to: author.email,
@@ -549,10 +432,9 @@ export function updateTicketStatus(
             link: '/support',
           })
         } else {
-          const managementEmails = getActiveManagementEmailsInTx(tx)
           enqueueEmailsInTx(
             tx,
-            managementEmails,
+            getActiveManagementEmailsInTx(tx),
             `[Luminovia Support] Ticket ${ticket.ticketCode} Status: ${nextStatus}`,
             `${actor.name} hat den Status von Ticket ${ticket.ticketCode} auf "${nextStatus}" geändert.`,
             undefined,
@@ -608,22 +490,7 @@ export function updateTicketStatus(
         nowIso,
       })
 
-      const messages = tx
-        .select()
-        .from(supportMessages)
-        .where(eq(supportMessages.ticketId, ticketId))
-        .orderBy(asc(supportMessages.createdAt))
-        .all()
-      const finalRow = updated ?? ticket
-
-      return mapTicketDto(
-        finalRow,
-        author,
-        messages.length,
-        messages,
-        getUserAvatarMap(tx, [finalRow.authorUserId, ...messages.map((m) => m.authorUserId)]),
-        assigneeUser ?? loadAssigneeInTx(tx, finalRow.assignedToUserId),
-      )
+      return loadTicketDtoInTx(tx, ticketId, updated ?? ticket)
     },
     { behavior: 'immediate' },
   )
@@ -640,18 +507,14 @@ export function deleteTicketMessage(
   return db.transaction(
     (tx) => {
       const ticket = tx.select().from(supportTickets).where(eq(supportTickets.id, ticketId)).get()
-      if (!ticket) {
-        throw new DaoError(404, 'TICKET_NOT_FOUND', 'Support ticket not found')
-      }
+      if (!ticket) throw new DaoError(404, 'TICKET_NOT_FOUND', 'Support ticket not found')
 
       const deleted = tx
         .delete(supportMessages)
         .where(and(eq(supportMessages.id, messageId), eq(supportMessages.ticketId, ticketId)))
         .returning()
         .get()
-      if (!deleted) {
-        throw new DaoError(404, 'MESSAGE_NOT_FOUND', 'Support ticket message not found')
-      }
+      if (!deleted) throw new DaoError(404, 'MESSAGE_NOT_FOUND', 'Support ticket message not found')
 
       const nowIso = nowUtcIso()
       const updated = tx
@@ -671,33 +534,7 @@ export function deleteTicketMessage(
         nowIso,
       })
 
-      const author = tx
-        .select({
-          name: users.name,
-          email: users.email,
-          role: users.role,
-          avatarFileId: users.avatarFileId,
-        })
-        .from(users)
-        .where(eq(users.id, ticket.authorUserId))
-        .get()
-
-      const messages = tx
-        .select()
-        .from(supportMessages)
-        .where(eq(supportMessages.ticketId, ticketId))
-        .orderBy(asc(supportMessages.createdAt))
-        .all()
-      const finalRow = updated ?? ticket
-
-      return mapTicketDto(
-        finalRow,
-        author,
-        messages.length,
-        messages,
-        getUserAvatarMap(tx, [finalRow.authorUserId, ...messages.map((m) => m.authorUserId)]),
-        loadAssigneeInTx(tx, finalRow.assignedToUserId),
-      )
+      return loadTicketDtoInTx(tx, ticketId, updated ?? ticket)
     },
     { behavior: 'immediate' },
   )
@@ -713,9 +550,7 @@ export function deleteTicket(
   return db.transaction(
     (tx) => {
       const existing = tx.select().from(supportTickets).where(eq(supportTickets.id, ticketId)).get()
-      if (!existing) {
-        throw new DaoError(404, 'TICKET_NOT_FOUND', 'Support ticket not found')
-      }
+      if (!existing) throw new DaoError(404, 'TICKET_NOT_FOUND', 'Support ticket not found')
 
       const deletedMessages = tx
         .delete(supportMessages)
@@ -751,169 +586,6 @@ export function deleteTicket(
       }
 
       return { deleted: true as const, id: ticketId }
-    },
-    { behavior: 'immediate' },
-  )
-}
-
-export function listWikiArticles(
-  category?: string,
-  db: AppDatabase = getDb().db,
-): WikiArticleDto[] {
-  const validCategory = category as WikiCategory | undefined
-  const baseQuery = db.select().from(wikiArticles)
-  const rows = (
-    validCategory ? baseQuery.where(eq(wikiArticles.category, validCategory)) : baseQuery
-  )
-    .orderBy(asc(wikiArticles.sortOrder), asc(wikiArticles.titleEn))
-    .all()
-  return rows.map(mapWikiDto)
-}
-
-export function getWikiArticleBySlug(slug: string, db: AppDatabase = getDb().db): WikiArticleDto {
-  const row = db.select().from(wikiArticles).where(eq(wikiArticles.slug, slug.trim())).get()
-  if (!row) {
-    throw new DaoError(404, 'WIKI_NOT_FOUND', 'Wiki article not found')
-  }
-  return mapWikiDto(row)
-}
-
-export function upsertWikiArticle(
-  actor: SessionActor,
-  input: WikiArticleInput,
-  targetId?: string,
-  db: AppDatabase = getDb().db,
-): WikiArticleDto {
-  requireManagement(actor)
-
-  return db.transaction(
-    (tx) => {
-      const slug = input.slug.trim().toLowerCase()
-      const nowIso = nowUtcIso()
-      const existing = targetId
-        ? tx.select().from(wikiArticles).where(eq(wikiArticles.id, targetId)).get()
-        : tx.select().from(wikiArticles).where(eq(wikiArticles.slug, slug)).get()
-
-      if (targetId && !existing) {
-        throw new DaoError(404, 'WIKI_NOT_FOUND', 'Wiki article not found')
-      }
-
-      if (existing) {
-        if (targetId) {
-          const slugCollision = tx
-            .select({ id: wikiArticles.id })
-            .from(wikiArticles)
-            .where(and(eq(wikiArticles.slug, slug), ne(wikiArticles.id, targetId)))
-            .get()
-          if (slugCollision) {
-            throw new DaoError(
-              409,
-              'WIKI_SLUG_CONFLICT',
-              `A wiki article with slug "${slug}" already exists`,
-            )
-          }
-        }
-        const updated = tx
-          .update(wikiArticles)
-          .set({
-            slug,
-            category: input.category,
-            tone: input.tone ?? wikiCategoryTone(input.category),
-            titleDe: input.titleDe.trim(),
-            titleEn: input.titleEn.trim(),
-            summaryDe: input.summaryDe.trim(),
-            summaryEn: input.summaryEn.trim(),
-            bodyDe: input.bodyDe.trim(),
-            bodyEn: input.bodyEn.trim(),
-            sortOrder: input.sortOrder,
-            updatedAt: nowIso,
-          })
-          .where(eq(wikiArticles.id, existing.id))
-          .returning()
-          .get()
-
-        if (!updated) {
-          throw new DaoError(500, 'WIKI_UPDATE_FAILED', 'Failed to update wiki article')
-        }
-
-        insertAuditLogInTx(tx, {
-          actor,
-          action: 'wiki.updated',
-          entityType: 'wiki_article',
-          entityId: updated.id,
-          summary: `Updated wiki article "${slug}"`,
-          nowIso,
-        })
-
-        return mapWikiDto(updated)
-      }
-
-      const id = randomUUID()
-      const created = tx
-        .insert(wikiArticles)
-        .values({
-          id,
-          slug,
-          category: input.category,
-          tone: input.tone ?? wikiCategoryTone(input.category),
-          titleDe: input.titleDe.trim(),
-          titleEn: input.titleEn.trim(),
-          summaryDe: input.summaryDe.trim(),
-          summaryEn: input.summaryEn.trim(),
-          bodyDe: input.bodyDe.trim(),
-          bodyEn: input.bodyEn.trim(),
-          sortOrder: input.sortOrder,
-          updatedAt: nowIso,
-        })
-        .returning()
-        .get()
-
-      if (!created) {
-        throw new DaoError(500, 'WIKI_CREATE_FAILED', 'Failed to create wiki article')
-      }
-
-      insertAuditLogInTx(tx, {
-        actor,
-        action: 'wiki.created',
-        entityType: 'wiki_article',
-        entityId: id,
-        summary: `Created wiki article "${slug}"`,
-        nowIso,
-      })
-
-      return mapWikiDto(created)
-    },
-    { behavior: 'immediate' },
-  )
-}
-
-export function deleteWikiArticle(
-  actor: SessionActor,
-  idOrSlug: string,
-  db: AppDatabase = getDb().db,
-): { deleted: true; id: string } {
-  requireAdmin(actor)
-
-  return db.transaction(
-    (tx) => {
-      const existing =
-        tx.select().from(wikiArticles).where(eq(wikiArticles.id, idOrSlug)).get() ??
-        tx.select().from(wikiArticles).where(eq(wikiArticles.slug, idOrSlug)).get()
-
-      if (!existing) {
-        throw new DaoError(404, 'WIKI_NOT_FOUND', 'Wiki article not found')
-      }
-
-      tx.delete(wikiArticles).where(eq(wikiArticles.id, existing.id)).run()
-      insertAuditLogInTx(tx, {
-        actor,
-        action: 'wiki.deleted',
-        entityType: 'wiki_article',
-        entityId: existing.id,
-        summary: `Deleted wiki article "${existing.slug}"`,
-      })
-
-      return { deleted: true as const, id: existing.id }
     },
     { behavior: 'immediate' },
   )

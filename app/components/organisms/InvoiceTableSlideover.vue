@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { euroToCentsSchema } from '#shared/schemas/common'
+import type { CurrencyCode } from '#shared/schemas/common'
 import type { InvoiceStatus } from '#shared/schemas/finance'
 import { daysBetweenBerlinDates, formatBerlinDate } from '#shared/utils/dates'
 import { centsToEuroInput } from '#shared/utils/money'
@@ -25,13 +26,19 @@ export interface InvoiceItem {
   courseId: string | null
   courseCode: string | null
   courseTitle: string | null
+  courseCurrency?: CurrencyCode | null
   fileId: string | null
   fileName: string | null
+  currency?: CurrencyCode
   amountCents: number
+  expectedAmountCents?: number | null
+  deltaCents?: number | null
+  amountMismatch?: boolean
   status: InvoiceStatus
   dueDate?: string | null
   urgency?: InvoiceUrgency | string
   notes: string
+  checkedAt?: string | null
   paidAt: string | null
   paidByUserId: string | null
   createdAt: string
@@ -85,6 +92,7 @@ const showManagementControls = computed(() => isManagement.value && !props.perso
 
 const statusItems = computed(() => [
   { label: t('statuses.open'), value: 'open' },
+  { label: t('statuses.checked'), value: 'checked' },
   { label: t('statuses.paid'), value: 'paid' },
   { label: t('statuses.rejected'), value: 'rejected' },
 ])
@@ -220,6 +228,34 @@ async function saveInvoiceChanges() {
   } catch (err) {
     toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   } finally {
+    busy.value = false
+  }
+}
+
+async function markChecked(target?: InvoiceItem) {
+  const inv = target ?? selected.value
+  if (!inv || !isManagement.value) return
+  if (target) togglingId.value = inv.id
+  else busy.value = true
+  try {
+    await $fetch(`/api/invoices/${inv.id}/status`, {
+      method: 'PATCH',
+      body: {
+        status: 'checked',
+        ...(!target && actionNotes.value.trim() ? { notes: actionNotes.value.trim() } : {}),
+      },
+    })
+    toast.add({
+      color: 'success',
+      title:
+        locale.value === 'en' ? 'Invoice marked as checked.' : 'Rechnung als geprüft markiert.',
+    })
+    if (!target) inspectorOpen.value = false
+    emit('updated')
+  } catch (err) {
+    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
+  } finally {
+    togglingId.value = null
     busy.value = false
   }
 }
@@ -446,17 +482,29 @@ function statusTone(status: InvoiceStatus): 'yellow' | 'mint' | 'pink' | 'slate'
             <td
               class="border-y border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 text-right transition-colors group-hover:bg-[var(--lum-accent)]/25"
             >
-              <MoneyText :cents="inv.amountCents" />
+              <div class="flex flex-col items-end gap-0.5">
+                <MoneyText :cents="inv.amountCents" :currency="inv.currency ?? 'EUR'" />
+                <span
+                  v-if="showManagementControls && inv.amountMismatch"
+                  class="lum-pill-tone tone-peach rounded-full px-2 py-0.5 text-[10px] font-semibold whitespace-nowrap"
+                >
+                  {{ locale === 'en' ? 'Mismatch' : 'Abweichung' }}
+                </span>
+              </div>
             </td>
             <td
               class="border-y border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-4 py-3 transition-colors group-hover:bg-[var(--lum-accent)]/25"
             >
               <div class="flex flex-wrap items-center gap-1.5">
                 <CourseStatusBadge
-                  v-if="inv.status === 'open' && urgencyMeta(inv).key !== 'normal'"
+                  v-if="
+                    inv.status === 'checked' ||
+                    (inv.status === 'open' && urgencyMeta(inv).key !== 'normal')
+                  "
                   :status="inv.status"
                 />
                 <span
+                  v-if="inv.status !== 'checked'"
                   class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap"
                   :class="urgencyMeta(inv).classes"
                 >
@@ -486,6 +534,18 @@ function statusTone(status: InvoiceStatus): 'yellow' | 'mint' | 'pink' | 'slate'
               <div class="inline-flex items-center justify-end gap-1">
                 <UButton
                   v-if="inv.status === 'open'"
+                  color="info"
+                  variant="soft"
+                  size="xs"
+                  icon="i-lucide-clipboard-check"
+                  class="rounded-full"
+                  :loading="togglingId === inv.id"
+                  @click="markChecked(inv)"
+                >
+                  {{ locale === 'en' ? 'Check' : 'Prüfen' }}
+                </UButton>
+                <UButton
+                  v-if="inv.status === 'open' || inv.status === 'checked'"
                   color="success"
                   variant="soft"
                   size="xs"
@@ -550,8 +610,40 @@ function statusTone(status: InvoiceStatus): 'yellow' | 'mint' | 'pink' | 'slate'
                 {{ urgencyMeta(selected).label }}
               </span>
             </div>
-            <MoneyText :cents="selected.amountCents" class="text-2xl" />
+            <MoneyText
+              :cents="selected.amountCents"
+              :currency="selected.currency ?? 'EUR'"
+              class="text-2xl"
+            />
           </div>
+
+          <UAlert
+            v-if="showManagementControls && selected.amountMismatch"
+            color="warning"
+            variant="subtle"
+            icon="i-lucide-alert-triangle"
+            :title="
+              locale === 'en'
+                ? 'Amount differs from agreed fee'
+                : 'Betrag weicht vom vereinbarten Honorar ab'
+            "
+          >
+            <template #description>
+              <div class="flex flex-wrap items-center gap-2 text-xs">
+                <span>{{ locale === 'en' ? 'Expected:' : 'Erwartet:' }}</span>
+                <MoneyText
+                  :cents="selected.expectedAmountCents ?? 0"
+                  :currency="selected.currency ?? 'EUR'"
+                />
+                <span>· Δ</span>
+                <MoneyText
+                  :cents="selected.deltaCents ?? 0"
+                  :currency="selected.currency ?? 'EUR'"
+                  :show-converted="false"
+                />
+              </div>
+            </template>
+          </UAlert>
 
           <div
             :class="`tone-${statusTone(selected.status)}`"
@@ -579,6 +671,14 @@ function statusTone(status: InvoiceStatus): 'yellow' | 'mint' | 'pink' | 'slate'
               </span>
               <span class="font-mono-num font-semibold text-[var(--lum-fg)]">
                 {{ selected.dueDate }}
+              </span>
+            </div>
+            <div v-if="selected.checkedAt" class="flex justify-between gap-2">
+              <span class="text-[var(--lum-muted)]">
+                {{ locale === 'en' ? 'Checked at' : 'Geprüft am' }}
+              </span>
+              <span class="font-mono-num font-semibold text-[var(--lum-primary)]">
+                {{ selected.checkedAt.slice(0, 10) }}
               </span>
             </div>
             <div v-if="selected.paidAt" class="flex justify-between gap-2">
@@ -661,6 +761,16 @@ function statusTone(status: InvoiceStatus): 'yellow' | 'mint' | 'pink' | 'slate'
               </UButton>
               <UButton
                 v-if="selected.status === 'open'"
+                color="info"
+                variant="soft"
+                icon="i-lucide-clipboard-check"
+                :loading="busy"
+                @click="markChecked()"
+              >
+                {{ locale === 'en' ? 'Mark checked' : 'Als geprüft markieren' }}
+              </UButton>
+              <UButton
+                v-if="selected.status === 'open' || selected.status === 'checked'"
                 color="success"
                 variant="soft"
                 icon="i-lucide-check-circle"

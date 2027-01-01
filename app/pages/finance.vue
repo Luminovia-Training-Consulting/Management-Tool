@@ -1,13 +1,19 @@
 <script setup lang="ts">
-import { euroToCentsSchema } from '#shared/schemas/common'
-import { centsToEuroInput, formatEuroCents } from '#shared/utils/money'
+import {
+  SUPPORTED_CURRENCIES,
+  euroToCentsSchema,
+  type ClientBillingStatus,
+  type CurrencyCode,
+} from '#shared/schemas/common'
+import { centsToEuroInput } from '#shared/utils/money'
 import type { CourseItem } from '~/components/organisms/CourseCardGrid.vue'
+import type { InvoiceItem } from '~/components/organisms/InvoiceTableSlideover.vue'
 import type {
   FinanceChartAdminPerCompany,
   FinanceChartAdminPerLecturer,
   FinanceChartSummary,
-} from '~/components/organisms/FinanceAnalyticsCharts.vue'
-import type { InvoiceItem } from '~/components/organisms/InvoiceTableSlideover.vue'
+  OperationalCourseItem,
+} from '~/utils/finance-charts'
 import { formatApiError } from '~/utils/error'
 
 interface CompanyPerLecturer {
@@ -28,6 +34,7 @@ interface LecturerOption {
 
 const { locale, t, tr } = useLocale()
 const { user, isManagement, isLecturer, isCompany, isDualLecturer } = useAuthSession()
+const { formatAmount } = useCurrency()
 const route = useRoute()
 const toast = useToast()
 
@@ -49,6 +56,7 @@ const yearOptions = computed(() => [
   { label: '2027', value: '2027' },
   { label: '2028', value: '2028' },
 ])
+const currencyOptions = SUPPORTED_CURRENCIES.map((c) => ({ label: c, value: c }))
 
 const loading = ref(true)
 const summary = ref<FinanceChartSummary | null>(null)
@@ -60,6 +68,7 @@ const uploadOpen = ref(false)
 const uploading = ref(false)
 const invoiceNumber = ref('')
 const invoiceAmountEuro = ref('')
+const invoiceCurrency = ref<CurrencyCode>('EUR')
 const invoiceDueDate = ref('')
 const invoiceCourseId = ref<string>(SENTINEL_NONE)
 const invoiceLecturerId = ref<string>(SENTINEL_NONE)
@@ -67,8 +76,17 @@ const invoiceNotes = ref('')
 const invoiceFile = ref<File | null>(null)
 const lastAutoAmount = ref('')
 const lastAutoNumber = ref('')
+const billingBusyCourseId = ref<string | null>(null)
+const accountingMonth = ref('')
 
-const formatFeeEuroInput = (cents: number): string => centsToEuroInput(cents, locale.value)
+const accountingExportUrl = computed(() =>
+  accountingMonth.value && /^\d{4}-\d{2}$/.test(accountingMonth.value)
+    ? `/api/export/accounting?month=${encodeURIComponent(accountingMonth.value)}`
+    : '/api/export/accounting',
+)
+
+const formatFeeInput = (cents: number): string => centsToEuroInput(cents, locale.value)
+const fmtEur = (cents: number) => formatAmount(cents, 'EUR', { showConverted: true })
 
 function buildSuggestedInvoiceNumber(course: CourseItem): string {
   const yearPart = course.firstStartDate?.slice(0, 4) || String(new Date().getFullYear())
@@ -91,21 +109,36 @@ const displayedInvoices = computed(() => {
   )
 })
 
-const invoicedCourseIds = computed(
-  () =>
-    new Set(
-      invoices.value
-        .filter((inv) => inv.status !== 'rejected')
-        .map((inv) => inv.courseId)
-        .filter((id): id is string => Boolean(id)),
-    ),
-)
+const invoicedCourseIds = computed(() => {
+  const targetLecturerId = isPersonalLecturerView.value
+    ? (user.value?.id ?? null)
+    : invoiceLecturerId.value !== SENTINEL_NONE
+      ? invoiceLecturerId.value
+      : null
+  const splitCourseIds = new Set(
+    selectableCourses.value.filter((c) => (c.payoutSplits?.length ?? 0) > 1).map((c) => c.id),
+  )
+  return new Set(
+    invoices.value
+      .filter((inv) => {
+        if (inv.status === 'rejected' || !inv.courseId) return false
+        if (targetLecturerId) return inv.lecturerId === targetLecturerId
+        return !splitCourseIds.has(inv.courseId)
+      })
+      .map((inv) => inv.courseId)
+      .filter((id): id is string => Boolean(id)),
+  )
+})
 
 const eligibleCourses = computed(() =>
   selectableCourses.value.filter((c) => {
     if (c.status !== 'assigned' && c.status !== 'completed') return false
     if (isPersonalLecturerView.value && user.value?.id) {
-      return c.lecturerId === user.value.id
+      return (
+        c.lecturerId === user.value.id ||
+        Boolean(c.myPayoutSplit) ||
+        c.sessions.some((s) => s.lecturerId === user.value?.id)
+      )
     }
     return true
   }),
@@ -135,11 +168,13 @@ watch(invoiceCourseId, (courseId) => {
   if (courseId === SENTINEL_NONE) return
   const matched = selectableCourses.value.find((c) => c.id === courseId)
   if (!matched) return
+  if (matched.currency) invoiceCurrency.value = matched.currency
+  const feeCents = matched.myPayoutSplit?.amountCents ?? matched.lecturerFeeCents
   if (
-    typeof matched.lecturerFeeCents === 'number' &&
+    typeof feeCents === 'number' &&
     (!invoiceAmountEuro.value.trim() || invoiceAmountEuro.value === lastAutoAmount.value)
   ) {
-    const formatted = formatFeeEuroInput(matched.lecturerFeeCents)
+    const formatted = formatFeeInput(feeCents)
     invoiceAmountEuro.value = formatted
     lastAutoAmount.value = formatted
   }
@@ -206,6 +241,25 @@ async function loadFinance() {
   }
 }
 
+async function setClientBillingStatus(courseId: string, status: ClientBillingStatus) {
+  billingBusyCourseId.value = courseId
+  try {
+    await $fetch(`/api/courses/${courseId}/billing`, {
+      method: 'PATCH',
+      body: { clientBillingStatus: status },
+    })
+    toast.add({
+      color: 'success',
+      title: tr('Kundenrechnungsstatus aktualisiert.', 'Client billing status updated.'),
+    })
+    await loadFinance()
+  } catch (err) {
+    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
+  } finally {
+    billingBusyCourseId.value = null
+  }
+}
+
 onMounted(async () => {
   await loadFinance()
   const rawCourseId = route.query.invoiceCourseId
@@ -217,14 +271,6 @@ onMounted(async () => {
       }
       openUploadModal()
       invoiceCourseId.value = matched.id
-      if (isPlatformManagementView.value && matched.lecturerId) {
-        invoiceLecturerId.value = matched.lecturerId
-      }
-      if (typeof matched.lecturerFeeCents === 'number') {
-        const formatted = formatFeeEuroInput(matched.lecturerFeeCents)
-        invoiceAmountEuro.value = formatted
-        lastAutoAmount.value = formatted
-      }
     }
   }
 })
@@ -236,51 +282,64 @@ const kpis = computed(() => {
   const avg =
     s?.avgRating !== null && s?.avgRating !== undefined ? `${s.avgRating.toFixed(1)}/5` : '–'
   if (s?.role === 'admin' || (isPlatformManagementView.value && !s)) {
+    const rev = fmtEur(s?.totalRevenueCents ?? 0)
+    const fees = fmtEur(s?.totalLecturerFeesCents ?? 0)
+    const profit = fmtEur(s?.totalProfitCents ?? 0)
+    const openAmt = fmtEur(s?.openInvoicesCents ?? 0)
     return [
       {
         label: t('finance.revenue'),
-        value: formatEuroCents(s?.totalRevenueCents ?? 0, locale.value),
+        value: rev.primary,
+        sub: rev.converted ? `≈ ${rev.converted}` : undefined,
         icon: 'i-lucide-trending-up',
         tone: 'blue' as const,
       },
       {
         label: t('finance.lecturerCost'),
-        value: formatEuroCents(s?.totalLecturerFeesCents ?? 0, locale.value),
+        value: fees.primary,
+        sub: fees.converted ? `≈ ${fees.converted}` : undefined,
         icon: 'i-lucide-users',
         tone: 'sky' as const,
       },
       {
         label: t('finance.profit'),
-        value: formatEuroCents(s?.totalProfitCents ?? 0, locale.value),
+        value: profit.primary,
+        sub: profit.converted ? `≈ ${profit.converted}` : undefined,
         icon: 'i-lucide-wallet',
         tone: 'mint' as const,
       },
       {
         label: t('dashboard.openInvoices'),
         value: s?.openInvoicesCount ?? 0,
-        sub: formatEuroCents(s?.openInvoicesCents ?? 0, locale.value),
+        sub: openAmt.converted ? `${openAmt.primary} (≈ ${openAmt.converted})` : openAmt.primary,
         icon: 'i-lucide-file-text',
         tone: 'yellow' as const,
       },
     ]
   }
   if (s?.role === 'lecturer' || isPersonalLecturerView.value) {
+    const earned = fmtEur(s?.totalEarnedCents ?? 0)
+    const paid = fmtEur(s?.paidCents ?? 0)
+    const openAmt = fmtEur(s?.openInvoicesCents ?? 0)
     return [
       {
         label: t('dashboard.totalEarnings'),
-        value: formatEuroCents(s?.totalEarnedCents ?? 0, locale.value),
+        value: earned.primary,
+        sub: earned.converted ? `≈ ${earned.converted}` : undefined,
         icon: 'i-lucide-wallet',
         tone: 'mint' as const,
       },
       {
         label: t('statuses.paid'),
-        value: formatEuroCents(s?.paidCents ?? 0, locale.value),
+        value: paid.primary,
+        sub: paid.converted ? `≈ ${paid.converted}` : undefined,
         icon: 'i-lucide-check-circle',
         tone: 'blue' as const,
       },
       {
         label: t('dashboard.openInvoices'),
-        value: formatEuroCents(s?.openInvoicesCents ?? 0, locale.value),
+        value: openAmt.primary,
+        sub: openAmt.converted ? `≈ ${openAmt.converted}` : undefined,
         icon: 'i-lucide-clock',
         tone: 'yellow' as const,
       },
@@ -292,10 +351,12 @@ const kpis = computed(() => {
       },
     ]
   }
+  const spend = fmtEur(s?.totalSpendCents ?? 0)
   return [
     {
       label: t('dashboard.totalCost'),
-      value: formatEuroCents(s?.totalSpendCents ?? 0, locale.value),
+      value: spend.primary,
+      sub: spend.converted ? `≈ ${spend.converted}` : undefined,
       icon: 'i-lucide-wallet',
       tone: 'blue' as const,
     },
@@ -307,12 +368,41 @@ const kpis = computed(() => {
     },
     {
       label: t('dashboard.upcomingCourses'),
-      value: s?.upcomingCourses ?? 0,
+      value: typeof s?.upcomingCourses === 'number' ? s.upcomingCourses : 0,
       icon: 'i-lucide-calendar-days',
       tone: 'sky' as const,
     },
     { label: t('dashboard.avgRating'), value: avg, icon: 'i-lucide-star', tone: 'yellow' as const },
   ]
+})
+
+const upcomingCourseItems = computed<OperationalCourseItem[]>(() =>
+  Array.isArray(summary.value?.upcomingCourses) ? summary.value.upcomingCourses : [],
+)
+
+const cumulativePoints = computed(() => {
+  const s = summary.value
+  if (!s) return []
+  if (s.role === 'admin' && s.monthlySeries) {
+    return s.monthlySeries.map((m) => ({
+      label: m.month,
+      valueCents: m.cumulativeRevenueCents ?? 0,
+      secondaryCents: m.cumulativeProfitCents ?? 0,
+    }))
+  }
+  if (s.role === 'lecturer' && s.monthlyEarnings) {
+    return s.monthlyEarnings.map((m) => ({
+      label: m.month,
+      valueCents: m.cumulativeEarnedCents ?? 0,
+    }))
+  }
+  if (s.role === 'company' && s.monthlySpend) {
+    return s.monthlySpend.map((m) => ({
+      label: m.month,
+      valueCents: m.cumulativeSpendCents ?? 0,
+    }))
+  }
+  return []
 })
 
 function onPdfSelected(event: Event) {
@@ -323,6 +413,7 @@ function onPdfSelected(event: Event) {
 function openUploadModal() {
   invoiceNumber.value = ''
   invoiceAmountEuro.value = ''
+  invoiceCurrency.value = 'EUR'
   invoiceDueDate.value = ''
   lastAutoAmount.value = ''
   lastAutoNumber.value = ''
@@ -342,7 +433,7 @@ async function submitInvoice() {
       color: 'error',
       title: tr(
         'Bitte Rechnungsnummer und gültigen Betrag eingeben.',
-        'Enter invoice number and valid Euro amount.',
+        'Enter invoice number and valid amount.',
       ),
     })
     return
@@ -401,6 +492,7 @@ async function submitInvoice() {
         invoiceNumber: invoiceNumber.value.trim(),
         courseId: invoiceCourseId.value === SENTINEL_NONE ? null : invoiceCourseId.value,
         fileId,
+        currency: invoiceCurrency.value,
         amountCents: parsedAmount.data,
         dueDate: invoiceDueDate.value.trim() || null,
         notes: invoiceNotes.value.trim(),
@@ -423,13 +515,12 @@ const adminPerLecturer = computed<FinanceChartAdminPerLecturer[]>(() =>
     ? ((summary.value?.perLecturer ?? []) as FinanceChartAdminPerLecturer[])
     : [],
 )
+const adminPerCompany = computed<FinanceChartAdminPerCompany[]>(() =>
+  summary.value?.role === 'admin' ? (summary.value?.perCompany ?? []) : [],
+)
 const companyPerLecturer = computed<CompanyPerLecturer[]>(() =>
   isCompany.value ? ((summary.value?.perLecturer ?? []) as CompanyPerLecturer[]) : [],
 )
-const profitSharePercent = (row: FinanceChartAdminPerCompany): number =>
-  !row.totalSpendCents || row.totalSpendCents <= 0
-    ? 0
-    : Math.max(0, Math.min(100, (row.totalProfitCents / row.totalSpendCents) * 100))
 </script>
 
 <template>
@@ -441,7 +532,24 @@ const profitSharePercent = (row: FinanceChartAdminPerCompany): number =>
       tone="mint"
     >
       <template #actions>
-        <USelect v-model="selectedYear" :items="yearOptions" value-key="value" class="w-36" />
+        <USelect v-model="selectedYear" :items="yearOptions" value-key="value" class="w-32" />
+        <input
+          v-if="isPlatformManagementView"
+          v-model="accountingMonth"
+          type="month"
+          :aria-label="tr('Export-Monat', 'Export month')"
+          class="font-mono-num min-h-10 rounded-xl border border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-2.5 text-xs text-[var(--lum-fg)]"
+        />
+        <UButton
+          v-if="isPlatformManagementView"
+          :to="accountingExportUrl"
+          external
+          color="neutral"
+          variant="soft"
+          icon="i-lucide-file-archive"
+        >
+          {{ tr('Monatsabschluss (ZIP)', 'Accounting ZIP') }}
+        </UButton>
         <UButton
           to="/api/export/finance"
           external
@@ -536,241 +644,49 @@ const profitSharePercent = (row: FinanceChartAdminPerCompany): number =>
       />
     </section>
 
+    <!-- Live Operational Overview -->
+    <FinanceOperationalOverview
+      v-if="!loading && summary"
+      :role="summary.role"
+      :running-courses="summary.runningCourses ?? []"
+      :upcoming-courses="upcomingCourseItems"
+      :unbilled-completed-courses="summary.unbilledCompletedCourses"
+      :busy-course-id="billingBusyCourseId"
+      @set-billing="setClientBillingStatus"
+    />
+
+    <!-- AR / AP Pipelines, Cumulative Curve, Currency & Storno -->
+    <FinancePipelineAndLeaderboards
+      v-if="!loading && summary"
+      :role="summary.role"
+      :ar-summary="summary.role === 'company' ? summary.billedSummary : summary.arSummary"
+      :ap-summary="summary.role === 'lecturer' ? summary.invoicePipeline : summary.apSummary"
+      :storno-summary="summary.stornoSummary"
+      :per-currency="summary.perCurrency"
+      :cumulative-points="cumulativePoints"
+    />
+
     <!-- 2027 Luminous Glass SVG Analytics & Charts -->
     <FinanceAnalyticsCharts v-if="!loading && summary" :summary="summary" />
 
-    <!-- Management Per-Lecturer Breakdown -->
-    <section v-if="summary?.role === 'admin' && adminPerLecturer.length > 0" class="space-y-3">
-      <h2 class="font-display text-lg font-bold text-[var(--lum-fg)]">
-        {{ t('finance.perLecturer') }}
-      </h2>
-      <div
-        role="region"
-        :aria-label="t('finance.perLecturer')"
-        class="grid grid-cols-1 gap-4 @2xl:grid-cols-2 @5xl:grid-cols-3"
-      >
-        <article
-          v-for="row in adminPerLecturer"
-          :key="row.lecturerId"
-          class="tone-blue surface-bento surface-bento-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
-        >
-          <div class="relative space-y-3">
-            <div class="flex items-start gap-3">
-              <ToneAvatarOrb
-                :name="row.lecturerName"
-                :avatar-file-id="row.lecturerAvatarFileId ?? null"
-                tone="blue"
-                size="lg"
-              />
-              <div class="min-w-0 flex-1">
-                <div class="font-display truncate text-base font-bold text-[var(--lum-fg)]">
-                  {{ row.lecturerName }}
-                </div>
-                <div class="font-mono-num truncate text-xs text-[var(--lum-muted)]">
-                  {{ row.lecturerEmail }}
-                </div>
-                <div class="mt-1.5">
-                  <StarRatingInput :model-value="row.avgRating ?? 0" readonly size="sm" />
-                </div>
-              </div>
-            </div>
-            <div class="space-y-1.5">
-              <div class="flex items-center justify-between text-xs">
-                <span class="font-semibold text-[var(--lum-muted)]">{{
-                  t('finance.utilization')
-                }}</span>
-                <span class="font-mono-num font-bold text-[var(--lum-primary)]"
-                  >{{ row.utilizationPercent.toFixed(1) }}%</span
-                >
-              </div>
-              <div
-                role="progressbar"
-                :aria-valuenow="Math.round(Math.min(100, Math.max(0, row.utilizationPercent)))"
-                aria-valuemin="0"
-                aria-valuemax="100"
-                :aria-label="`${row.lecturerName} — ${t('finance.utilization')}`"
-                class="h-2.5 w-full overflow-hidden rounded-full bg-[var(--lum-surface)]/80 ring-1 ring-[var(--lum-hairline)]/60"
-              >
-                <div
-                  class="h-full rounded-full transition-all duration-300"
-                  :style="{
-                    width: `${Math.min(100, Math.max(0, row.utilizationPercent))}%`,
-                    background:
-                      'linear-gradient(90deg, var(--lum-primary), color-mix(in oklab, var(--lum-primary) 68%, var(--tone)))',
-                  }"
-                />
-              </div>
-            </div>
-          </div>
-          <div class="relative grid grid-cols-2 gap-2.5">
-            <div
-              v-for="m in [
-                { label: t('finance.coursesCount'), text: String(row.coursesCount) },
-                { label: t('finance.daysCount'), text: String(row.taughtDays) },
-              ]"
-              :key="m.label"
-              class="lum-subtile rounded-2xl p-3"
-            >
-              <div class="text-xs font-semibold tracking-wide text-[var(--lum-muted)] uppercase">
-                {{ m.label }}
-              </div>
-              <div class="font-mono-num mt-0.5 text-sm font-bold text-[var(--lum-fg)]">
-                {{ m.text }}
-              </div>
-            </div>
-            <div
-              v-for="m in [
-                { label: t('finance.lecturerCost'), cents: row.totalFeeCents, muted: false },
-                { label: t('statuses.paid'), cents: row.paidCents, muted: true },
-              ]"
-              :key="m.label"
-              class="lum-subtile rounded-2xl p-3"
-            >
-              <div class="text-xs font-semibold tracking-wide text-[var(--lum-muted)] uppercase">
-                {{ m.label }}
-              </div>
-              <div class="mt-0.5"><MoneyText :cents="m.cents" :muted="m.muted" /></div>
-            </div>
-          </div>
-        </article>
-      </div>
-    </section>
+    <!-- Two-Sided Course Ledger (Management Only — 1-click AR billing switch) -->
+    <FinanceCourseLedgerTable
+      v-if="!loading && isPlatformManagementView"
+      :courses="selectableCourses"
+      :busy-course-id="billingBusyCourseId"
+      @set-billing="setClientBillingStatus"
+    />
 
-    <!-- Management Per-Company Breakdown -->
-    <section
-      v-if="summary?.role === 'admin' && (summary?.perCompany?.length ?? 0) > 0"
-      class="space-y-3"
-    >
-      <h2 class="font-display text-lg font-bold text-[var(--lum-fg)]">
-        {{ t('finance.perCompany') }}
-      </h2>
-      <div
-        role="region"
-        :aria-label="t('finance.perCompany')"
-        class="grid grid-cols-1 gap-4 @2xl:grid-cols-2 @5xl:grid-cols-3"
-      >
-        <article
-          v-for="row in summary?.perCompany ?? []"
-          :key="row.companyId"
-          :class="`tone-${row.labelTone}`"
-          class="surface-tile surface-tile-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
-        >
-          <div class="relative flex items-start justify-between gap-3">
-            <div class="flex min-w-0 items-center gap-3">
-              <ToneAvatarOrb
-                :code="row.companyCode"
-                :avatar-file-id="row.logoFileId ?? null"
-                :tone="row.labelTone"
-                size="lg"
-              />
-              <div class="min-w-0">
-                <CompanyToneBadge
-                  :name="row.companyName"
-                  :code="row.companyCode"
-                  :tone="row.labelTone"
-                />
-              </div>
-            </div>
-            <span
-              class="lum-pill-tone font-mono-num shrink-0 rounded-full px-2.5 py-1 text-xs font-bold whitespace-nowrap"
-            >
-              {{ row.coursesCount }} {{ t('finance.coursesCount') }}
-            </span>
-          </div>
-          <div class="relative grid grid-cols-2 gap-2.5">
-            <div class="lum-subtile rounded-2xl p-3">
-              <div class="text-xs font-semibold tracking-wide text-[var(--lum-muted)] uppercase">
-                {{ t('finance.revenue') }}
-              </div>
-              <div class="mt-0.5"><MoneyText :cents="row.totalSpendCents" /></div>
-            </div>
-            <div class="lum-subtile rounded-2xl p-3">
-              <div class="text-xs font-semibold tracking-wide text-[var(--lum-muted)] uppercase">
-                {{ t('finance.profit') }}
-              </div>
-              <div class="mt-0.5">
-                <MoneyText :cents="row.totalProfitCents" class="text-[var(--lum-success)]" />
-              </div>
-            </div>
-          </div>
-          <div class="relative space-y-1.5">
-            <div class="flex items-center justify-between text-xs">
-              <span class="font-semibold text-[var(--lum-muted)]">{{ t('finance.profit') }}</span>
-              <span class="font-mono-num font-bold text-[var(--lum-success)]"
-                >{{ profitSharePercent(row).toFixed(1) }}%</span
-              >
-            </div>
-            <div
-              role="progressbar"
-              :aria-valuenow="Math.round(profitSharePercent(row))"
-              aria-valuemin="0"
-              aria-valuemax="100"
-              :aria-label="`${row.companyName} — ${t('finance.profit')}`"
-              class="h-2.5 w-full overflow-hidden rounded-full bg-[var(--lum-surface)]/80 ring-1 ring-[var(--lum-hairline)]/60"
-            >
-              <div
-                class="h-full rounded-full transition-all duration-300"
-                :style="{
-                  width: `${profitSharePercent(row)}%`,
-                  background: 'linear-gradient(90deg, var(--lum-primary), var(--lum-success))',
-                }"
-              />
-            </div>
-          </div>
-        </article>
-      </div>
-    </section>
-
-    <!-- Company Per-Lecturer Breakdown (STRICTLY NO FEES/MARGIN) -->
-    <section v-if="isCompany && companyPerLecturer.length > 0" class="space-y-3">
-      <h2 class="font-display text-lg font-bold text-[var(--lum-fg)]">
-        {{ t('finance.perLecturer') }}
-      </h2>
-      <div
-        role="region"
-        :aria-label="t('finance.perLecturer')"
-        class="grid grid-cols-1 gap-4 @2xl:grid-cols-2 @5xl:grid-cols-3"
-      >
-        <article
-          v-for="row in companyPerLecturer"
-          :key="row.lecturerId"
-          class="tone-mint surface-bento surface-bento-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
-        >
-          <div class="relative flex items-start gap-3">
-            <ToneAvatarOrb
-              :name="row.lecturerName"
-              :avatar-file-id="row.lecturerAvatarFileId ?? null"
-              tone="blue"
-              size="lg"
-            />
-            <div class="min-w-0 flex-1 space-y-1.5">
-              <div class="font-display truncate text-base font-bold text-[var(--lum-fg)]">
-                {{ row.lecturerName }}
-              </div>
-              <StarRatingInput :model-value="row.avgRating ?? 0" readonly size="sm" />
-            </div>
-          </div>
-          <div class="relative grid grid-cols-2 gap-2.5">
-            <div class="lum-subtile rounded-2xl p-3">
-              <div class="text-xs font-semibold tracking-wide text-[var(--lum-muted)] uppercase">
-                {{ t('finance.coursesCount') }}
-              </div>
-              <div class="font-mono-num mt-0.5 text-sm font-bold text-[var(--lum-fg)]">
-                {{ row.coursesCount }}
-              </div>
-            </div>
-            <div class="lum-subtile rounded-2xl p-3">
-              <div class="text-xs font-semibold tracking-wide text-[var(--lum-muted)] uppercase">
-                {{ t('finance.daysCount') }}
-              </div>
-              <div class="font-mono-num mt-0.5 text-sm font-bold text-[var(--lum-fg)]">
-                {{ row.taughtDays }}
-              </div>
-            </div>
-          </div>
-        </article>
-      </div>
-    </section>
+    <!-- Role-Isolated Breakdown Grids -->
+    <FinanceBreakdownGrids
+      v-if="!loading && summary"
+      :role="summary.role"
+      :is-company="isCompany"
+      :admin-per-lecturer="adminPerLecturer"
+      :admin-per-company="adminPerCompany"
+      :company-per-lecturer="companyPerLecturer"
+      :top-topics="summary.topTopics"
+    />
 
     <!-- Invoices Table + Slideover -->
     <section v-if="isManagement || isLecturer" class="space-y-3">
@@ -792,8 +708,8 @@ const profitSharePercent = (row: FinanceChartAdminPerCompany): number =>
           <p class="lum-subtile rounded-2xl px-3.5 py-2.5 text-xs text-[var(--lum-muted)]">
             {{
               tr(
-                '1 Rechnung pro Kurs: Kurs wählen (Betrag & Nummer werden vorausgefüllt) → PDF wählen → Hochladen.',
-                '1 invoice per course: Select your course to auto-fill amount & invoice number, attach your PDF, and submit.',
+                '1 Rechnung pro Kurs: Kurs wählen (Betrag, Währung & Nummer werden vorausgefüllt) → PDF wählen → Hochladen.',
+                '1 invoice per course: Select your course to auto-fill amount, currency & number, attach your PDF, and submit.',
               )
             }}
           </p>
@@ -813,7 +729,7 @@ const profitSharePercent = (row: FinanceChartAdminPerCompany): number =>
               class="w-full"
             />
           </UFormField>
-          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <UFormField :label="t('finance.invoiceNumber')" required>
               <UInput
                 v-model="invoiceNumber"
@@ -826,6 +742,14 @@ const profitSharePercent = (row: FinanceChartAdminPerCompany): number =>
                 v-model="invoiceAmountEuro"
                 class="font-mono-num w-full"
                 placeholder="1.450,00"
+              />
+            </UFormField>
+            <UFormField :label="tr('Währung', 'Currency')">
+              <USelect
+                v-model="invoiceCurrency"
+                :items="currencyOptions"
+                value-key="value"
+                class="w-full"
               />
             </UFormField>
           </div>

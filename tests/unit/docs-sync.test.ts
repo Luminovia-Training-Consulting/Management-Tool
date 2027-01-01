@@ -86,7 +86,7 @@ describe('Documentation integrity and codebase parity', () => {
     const routeCount = collectRouteFiles('server/api').length
 
     expect(tableCount).toBe(18)
-    expect(routeCount).toBe(100)
+    expect(routeCount).toBe(108)
 
     const agents = readFileSync('AGENTS.md', 'utf8')
     expect(agents).toContain(`\`${tableCount}\``)

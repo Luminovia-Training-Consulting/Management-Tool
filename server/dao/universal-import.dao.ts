@@ -357,6 +357,7 @@ function importCompanyItemsInTx(tx: DbOrTx, rawItems: unknown[], nowIso: string)
 
 function importLecturerItemsInTx(
   tx: DbOrTx,
+  actor: SessionActor,
   rawItems: unknown[],
   fallbackPasswordHash: string,
   nowIso: string,
@@ -383,12 +384,22 @@ function importLecturerItemsInTx(
           `Lecturer item #${i + 1}: Email ${email} belongs to a non-lecturer account`,
         )
       }
+      if (actor.role !== 'admin' && existing.role !== 'lecturer') {
+        throw new DaoError(
+          403,
+          'FORBIDDEN',
+          `Lecturer item #${i + 1}: Only admins may modify management accounts`,
+        )
+      }
       lecturerId = existing.id
       tx.update(users)
         .set({
           name: input.name.trim(),
-          isActive: input.isActive,
+          ...(existing.role === 'lecturer' ? { isActive: input.isActive } : {}),
           ...(input.canBookCourses !== undefined ? { canBookCourses: input.canBookCourses } : {}),
+          ...(existing.role === 'lecturer' && !input.isActive
+            ? { sessionVersion: existing.sessionVersion + 1 }
+            : {}),
           updatedAt: nowIso,
         })
         .where(eq(users.id, existing.id))
@@ -541,6 +552,9 @@ function importCourseItemsInTx(tx: DbOrTx, actor: SessionActor, rawItems: unknow
       description: item.description,
       className: item.className ?? '',
       labels: item.labels ?? [],
+      currency: item.currency ?? 'EUR',
+      claimMode: item.claimMode ?? 'instant',
+      freeCancellationUntil: item.freeCancellationUntil ?? null,
       status,
       requiresExam: item.requiresExam,
       requiresCertification: item.requiresCertification,
@@ -589,14 +603,45 @@ function importInvoiceItemsInTx(
       )
     }
 
+    const resolvedCourseId = existingIdOrNull(tx, courses, item.courseId)
+    const resolvedFileId = existingIdOrNull(tx, files, item.fileId)
+    if (!isMgmt && resolvedFileId) {
+      const fRow = tx
+        .select({ ownerUserId: files.ownerUserId })
+        .from(files)
+        .where(eq(files.id, resolvedFileId))
+        .get()
+      if (fRow && fRow.ownerUserId !== actor.id) {
+        throw new DaoError(
+          403,
+          'FORBIDDEN',
+          `Invoice item #${i + 1}: cannot attach another user's file`,
+        )
+      }
+    }
+    if (!isMgmt && resolvedCourseId) {
+      const cRow = tx
+        .select({ lecturerId: courses.lecturerId })
+        .from(courses)
+        .where(eq(courses.id, resolvedCourseId))
+        .get()
+      if (cRow && cRow.lecturerId !== actor.id) {
+        throw new DaoError(
+          403,
+          'FORBIDDEN',
+          `Invoice item #${i + 1}: cannot attach invoice to another lecturer's course`,
+        )
+      }
+    }
+
     const status = isMgmt ? item.status : 'open'
     tx.insert(invoices)
       .values({
         id: item.id ?? randomUUID(),
         invoiceNumber: item.invoiceNumber.trim(),
         lecturerId,
-        courseId: existingIdOrNull(tx, courses, item.courseId),
-        fileId: existingIdOrNull(tx, files, item.fileId),
+        courseId: resolvedCourseId,
+        fileId: resolvedFileId,
         amountCents: item.amountCents,
         status,
         dueDate: item.dueDate ?? null,
@@ -636,6 +681,24 @@ function importRatingItemsInTx(
         `Rating item #${i + 1}: matching lecturer not found`,
       )
     }
+    if (lecturerId === actor.id) {
+      throw new DaoError(403, 'FORBIDDEN', `Rating item #${i + 1}: self-rating is not allowed`)
+    }
+    const resolvedCourseId = existingIdOrNull(tx, courses, item.courseId)
+    if (actor.role === 'company' && resolvedCourseId) {
+      const cRow = tx
+        .select({ companyId: courses.companyId })
+        .from(courses)
+        .where(eq(courses.id, resolvedCourseId))
+        .get()
+      if (cRow && cRow.companyId !== actor.companyId) {
+        throw new DaoError(
+          403,
+          'FORBIDDEN',
+          `Rating item #${i + 1}: cannot rate another company's course`,
+        )
+      }
+    }
     tx.insert(ratings)
       .values({
         id: item.id ?? randomUUID(),
@@ -644,7 +707,7 @@ function importRatingItemsInTx(
           actor.role === 'company'
             ? actor.companyId
             : existingIdOrNull(tx, companies, item.companyId),
-        courseId: existingIdOrNull(tx, courses, item.courseId),
+        courseId: resolvedCourseId,
         authorUserId:
           actor.role === 'company'
             ? actor.id
@@ -786,6 +849,7 @@ export function importEntityEnvelope(
           if (!isMgmt) throw new DaoError(403, 'FORBIDDEN', 'Only management can import lecturers')
           details.lecturers = importLecturerItemsInTx(
             tx,
+            actor,
             getItems('lecturers'),
             fallbackPasswordHash,
             nowIso,
@@ -833,6 +897,7 @@ export function importEntityEnvelope(
           if (isMgmt && Array.isArray(d.lecturers))
             details.lecturers = importLecturerItemsInTx(
               tx,
+              actor,
               d.lecturers,
               fallbackPasswordHash,
               nowIso,

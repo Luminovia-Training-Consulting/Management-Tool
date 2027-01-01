@@ -2,8 +2,12 @@
 import {
   resolveLabelTone as sharedResolveLabelTone,
   type AccessType,
+  type CancellationBillingMode,
+  type ClaimMode,
+  type ClientBillingStatus,
   type CoursePayoutMode,
   type CourseStatus,
+  type CurrencyCode,
   type LuminoviaTone,
 } from '#shared/schemas/common'
 import { resolvePlatformSharePercent as sharedResolvePlatformSharePercent } from '#shared/utils/money'
@@ -11,12 +15,33 @@ import { resolvePlatformSharePercent as sharedResolvePlatformSharePercent } from
 export interface CourseSessionItem {
   id: string
   courseId: string
+  lecturerId?: string | null
+  lecturerName?: string | null
   startDate: string
   endDate: string
   startTime: string
   endTime: string
   label: string
   sortOrder: number
+}
+
+export interface CourseApplicantItem {
+  lecturerId: string
+  lecturerName: string
+  lecturerEmail: string
+  lecturerAvatarFileId: string | null
+  appliedAt: string
+  note: string
+  status: 'pending' | 'rejected'
+  skills: string[]
+}
+
+export interface CoursePayoutSplitItem {
+  lecturerId: string
+  lecturerName: string
+  amountCents: number
+  days?: number
+  note?: string
 }
 
 export interface CourseItem {
@@ -35,6 +60,8 @@ export interface CourseItem {
   description: string
   className?: string
   labels?: string[]
+  currency?: CurrencyCode
+  claimMode?: ClaimMode
   status: CourseStatus
   requiresExam: boolean
   requiresCertification: boolean
@@ -44,10 +71,14 @@ export interface CourseItem {
   firstStartDate: string
   lastEndDate: string
   totalDays: number
+  freeCancellationUntil?: string | null
   termsConfirmedAt: string | null
   reminderSentAt: string | null
+  completedAt?: string | null
+  archivedAt?: string | null
   timeline: 'current' | 'upcoming' | 'past'
   sessions: CourseSessionItem[]
+  substituteCount?: number
   createdAt: string
   updatedAt: string
   companyPriceCents?: number
@@ -57,8 +88,20 @@ export interface CourseItem {
   marginCents?: number
   platformSharePercent?: number
   internalNotes?: string
+  clientBillingStatus?: ClientBillingStatus
+  clientInvoicedAt?: string | null
+  clientPaidAt?: string | null
+  cancellationBilling?: CancellationBillingMode
+  deliveryNote?: string
+  applicants?: CourseApplicantItem[]
+  applicationCount?: number
+  myApplicationStatus?: 'pending' | 'rejected' | null
+  payoutSplits?: CoursePayoutSplitItem[]
+  myPayoutSplit?: CoursePayoutSplitItem | null
+  matchedSkills?: string[]
   isOpenJob?: boolean
   hasConflict?: boolean
+  hasBlackoutConflict?: boolean
 }
 
 const props = withDefaults(
@@ -173,7 +216,7 @@ const resolvePlatformSharePercent = (course: CourseItem): number | null => {
       :class="[
         `tone-${cardTone(course)}`,
         selectable && isSelected(course.id)
-          ? 'ring-2 ring-[var(--lum-primary)] ring-offset-2 ring-offset-[var(--lum-bg)]'
+          ? 'ring-2 ring-[var(--lum-primary)] ring-offset-2 ring-offset-[var(--lum-canvas)]'
           : '',
       ]"
       class="surface-bento surface-bento-interactive group relative flex h-full w-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5 text-left"
@@ -267,6 +310,54 @@ const resolvePlatformSharePercent = (course: CourseItem): number | null => {
           >
             {{ locale === 'en' ? 'Conflict' : 'Konflikt' }}
           </UBadge>
+          <UBadge
+            v-if="course.hasBlackoutConflict"
+            color="warning"
+            variant="subtle"
+            size="sm"
+            icon="i-lucide-ban"
+            class="rounded-full"
+          >
+            {{ locale === 'en' ? 'Blackout' : 'Sperrzeit' }}
+          </UBadge>
+          <span
+            v-if="course.claimMode === 'apply' && course.isOpenJob"
+            class="lum-pill-tone tone-lilac inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold"
+          >
+            <UIcon name="i-lucide-send" class="size-3 shrink-0" aria-hidden="true" />
+            <span>{{ locale === 'en' ? '1-Click Apply' : '1-Klick-Bewerbung' }}</span>
+          </span>
+          <span
+            v-if="course.matchedSkills && course.matchedSkills.length > 0"
+            class="lum-pill-tone tone-mint inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold"
+          >
+            <UIcon name="i-lucide-sparkles" class="size-3 shrink-0" aria-hidden="true" />
+            <span
+              >{{ course.matchedSkills.length }} Skill{{
+                course.matchedSkills.length === 1 ? '' : 's'
+              }}</span
+            >
+          </span>
+          <CourseStatusBadge
+            v-if="
+              (isManagement || isCompany) &&
+              course.status === 'cancelled' &&
+              course.cancellationBilling &&
+              course.cancellationBilling !== 'none'
+            "
+            :status="
+              course.cancellationBilling === 'billable' ? 'cancelled_billable' : 'cancelled_free'
+            "
+          />
+          <CourseStatusBadge
+            v-if="
+              (isManagement || isCompany) &&
+              course.clientBillingStatus &&
+              course.clientBillingStatus !== 'unbilled' &&
+              course.status !== 'draft'
+            "
+            :status="course.clientBillingStatus"
+          />
         </div>
 
         <!-- Topic labels micro-pills -->
@@ -422,7 +513,11 @@ const resolvePlatformSharePercent = (course: CourseItem): number | null => {
             <div class="text-xs font-semibold tracking-wide text-[var(--lum-muted)] uppercase">
               {{ t('courses.companyPrice') }}
             </div>
-            <MoneyText :cents="course.companyPriceCents" class="text-base font-bold" />
+            <MoneyText
+              :cents="course.companyPriceCents"
+              :currency="course.currency ?? 'EUR'"
+              class="text-base font-bold"
+            />
           </div>
 
           <div
@@ -432,7 +527,11 @@ const resolvePlatformSharePercent = (course: CourseItem): number | null => {
             <div class="text-xs font-semibold tracking-wide text-[var(--lum-muted)] uppercase">
               {{ t('courses.lecturerFee') }}
             </div>
-            <MoneyText :cents="course.lecturerFeeCents" class="text-base font-bold" />
+            <MoneyText
+              :cents="course.lecturerFeeCents"
+              :currency="course.currency ?? 'EUR'"
+              class="text-base font-bold"
+            />
           </div>
 
           <div v-if="isManagement && typeof course.marginCents === 'number'" class="space-y-0.5">
@@ -442,6 +541,7 @@ const resolvePlatformSharePercent = (course: CourseItem): number | null => {
             <div class="flex items-center gap-1.5">
               <MoneyText
                 :cents="course.marginCents"
+                :currency="course.currency ?? 'EUR'"
                 class="text-base font-bold text-[var(--lum-success)]"
               />
               <span

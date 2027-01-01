@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { and, desc, eq, or } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
-import { companies, courses, ratings, users } from '../db/schema'
+import { companies, courses, courseSessions, ratings, users } from '../db/schema'
 import type { RatingRow } from '../db/schema'
 import type { CreateRatingInput, UpdateRatingInput } from '../../shared/schemas/finance'
 import { nowUtcIso } from '../../shared/utils/dates'
@@ -133,6 +133,9 @@ export function createRating(
   if (actor.role === 'lecturer') {
     throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot submit ratings')
   }
+  if (actor.id === input.lecturerId) {
+    throw new DaoError(403, 'FORBIDDEN', 'You cannot rate yourself')
+  }
   return db.transaction(
     (tx) => {
       const lecturer = tx
@@ -158,7 +161,21 @@ export function createRating(
         if (actor.role === 'company' && course.companyId !== actor.companyId) {
           throw new DaoError(403, 'FORBIDDEN', 'You can only rate courses for your own company')
         }
-        if (course.lecturerId !== input.lecturerId) {
+        const isSubstitute =
+          course.lecturerId !== input.lecturerId &&
+          Boolean(
+            tx
+              .select({ id: courseSessions.id })
+              .from(courseSessions)
+              .where(
+                and(
+                  eq(courseSessions.courseId, input.courseId),
+                  eq(courseSessions.lecturerId, input.lecturerId),
+                ),
+              )
+              .get(),
+          )
+        if (course.lecturerId !== input.lecturerId && !isSubstitute) {
           throw new DaoError(
             400,
             'LECTURER_COURSE_MISMATCH',

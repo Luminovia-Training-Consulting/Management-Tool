@@ -1,6 +1,13 @@
 import { relations } from 'drizzle-orm'
 import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
-import { LUMINOVIA_TONES } from '../../shared/schemas/common'
+import {
+  CALENDAR_EVENT_KINDS,
+  CANCELLATION_BILLING_MODES,
+  CLAIM_MODES,
+  CLIENT_BILLING_STATUSES,
+  LUMINOVIA_TONES,
+  SUPPORTED_CURRENCIES,
+} from '../../shared/schemas/common'
 
 export const companies = sqliteTable(
   'companies',
@@ -106,6 +113,8 @@ export const courseTemplates = sqliteTable(
     description: text('description').notNull(),
     className: text('class_name').notNull().default(''),
     labelsJson: text('labels_json').notNull().default('[]'),
+    currency: text('currency', { enum: SUPPORTED_CURRENCIES }).notNull().default('EUR'),
+    claimMode: text('claim_mode', { enum: CLAIM_MODES }).notNull().default('instant'),
     requiresExam: integer('requires_exam', { mode: 'boolean' }).notNull().default(false),
     requiresCertification: integer('requires_certification', { mode: 'boolean' })
       .notNull()
@@ -146,6 +155,9 @@ export const courses = sqliteTable(
     description: text('description').notNull(),
     className: text('class_name').notNull().default(''),
     labelsJson: text('labels_json').notNull().default('[]'),
+    currency: text('currency', { enum: SUPPORTED_CURRENCIES }).notNull().default('EUR'),
+    claimMode: text('claim_mode', { enum: CLAIM_MODES }).notNull().default('instant'),
+    applicantsJson: text('applicants_json').notNull().default('[]'),
     status: text('status', {
       enum: ['draft', 'published', 'assigned', 'completed', 'cancelled'],
     })
@@ -170,6 +182,19 @@ export const courses = sqliteTable(
       .default('auto'),
     lecturerPayoutValue: integer('lecturer_payout_value'),
     lecturerFeeCents: integer('lecturer_fee_cents').notNull().default(0),
+    payoutSplitsJson: text('payout_splits_json').notNull().default('[]'),
+    clientBillingStatus: text('client_billing_status', { enum: CLIENT_BILLING_STATUSES })
+      .notNull()
+      .default('unbilled'),
+    clientInvoicedAt: text('client_invoiced_at'),
+    clientPaidAt: text('client_paid_at'),
+    freeCancellationUntil: text('free_cancellation_until'),
+    cancellationBilling: text('cancellation_billing', { enum: CANCELLATION_BILLING_MODES })
+      .notNull()
+      .default('none'),
+    deliveryNote: text('delivery_note').notNull().default(''),
+    completedAt: text('completed_at'),
+    archivedAt: text('archived_at'),
     internalNotes: text('internal_notes').notNull().default(''),
     firstStartDate: text('first_start_date').notNull(),
     lastEndDate: text('last_end_date').notNull(),
@@ -186,6 +211,7 @@ export const courses = sqliteTable(
     index('courses_status_start_idx').on(table.status, table.firstStartDate),
     index('courses_start_created_idx').on(table.firstStartDate, table.createdAt),
     index('courses_template_idx').on(table.templateId),
+    index('courses_billing_status_idx').on(table.clientBillingStatus),
   ],
 )
 
@@ -196,6 +222,7 @@ export const courseSessions = sqliteTable(
     courseId: text('course_id')
       .notNull()
       .references(() => courses.id, { onDelete: 'cascade' }),
+    lecturerId: text('lecturer_id').references(() => users.id, { onDelete: 'set null' }),
     startDate: text('start_date').notNull(),
     endDate: text('end_date').notNull(),
     startTime: text('start_time').notNull().default('09:00'),
@@ -203,7 +230,10 @@ export const courseSessions = sqliteTable(
     label: text('label').notNull().default(''),
     sortOrder: integer('sort_order').notNull().default(0),
   },
-  (table) => [index('course_sessions_course_start_idx').on(table.courseId, table.startDate)],
+  (table) => [
+    index('course_sessions_course_start_idx').on(table.courseId, table.startDate),
+    index('course_sessions_lecturer_idx').on(table.lecturerId),
+  ],
 )
 
 export const files = sqliteTable(
@@ -245,12 +275,17 @@ export const invoices = sqliteTable(
       .references(() => users.id, { onDelete: 'cascade' }),
     courseId: text('course_id').references(() => courses.id, { onDelete: 'set null' }),
     fileId: text('file_id').references(() => files.id, { onDelete: 'set null' }),
+    currency: text('currency', { enum: SUPPORTED_CURRENCIES }).notNull().default('EUR'),
     amountCents: integer('amount_cents').notNull(),
-    status: text('status', { enum: ['open', 'paid', 'rejected'] })
+    status: text('status', { enum: ['open', 'checked', 'paid', 'rejected'] })
       .notNull()
       .default('open'),
     notes: text('notes').notNull().default(''),
     dueDate: text('due_date'),
+    checkedAt: text('checked_at'),
+    checkedByUserId: text('checked_by_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
     paidAt: text('paid_at'),
     paidByUserId: text('paid_by_user_id').references(() => users.id, { onDelete: 'set null' }),
     createdAt: text('created_at').notNull(),
@@ -435,10 +470,14 @@ export const calendarEvents = sqliteTable(
     startTime: text('start_time').notNull().default('09:00'),
     endTime: text('end_time').notNull().default('10:00'),
     tone: text('tone', { enum: LUMINOVIA_TONES }).notNull().default('sky'),
+    kind: text('kind', { enum: CALENDAR_EVENT_KINDS }).notNull().default('personal'),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },
-  (table) => [index('calendar_events_user_start_idx').on(table.userId, table.startDate)],
+  (table) => [
+    index('calendar_events_user_start_idx').on(table.userId, table.startDate),
+    index('calendar_events_user_kind_idx').on(table.userId, table.kind),
+  ],
 )
 
 export const companiesRelations = relations(companies, ({ many }) => ({
@@ -461,11 +500,13 @@ export const usersRelations = relations(users, ({ one, many }) => ({
     references: [lecturerProfiles.userId],
   }),
   assignedCourses: many(courses, { relationName: 'courseLecturer' }),
+  substituteSessions: many(courseSessions, { relationName: 'sessionLecturer' }),
   createdTemplates: many(courseTemplates, { relationName: 'templateCreator' }),
   lecturerBlocks: many(companyLecturerBlocks, { relationName: 'blockedLecturer' }),
   createdBlocks: many(companyLecturerBlocks, { relationName: 'blockCreator' }),
   files: many(files),
   lecturerInvoices: many(invoices, { relationName: 'invoiceLecturer' }),
+  checkedInvoices: many(invoices, { relationName: 'invoiceChecker' }),
   paidInvoices: many(invoices, { relationName: 'invoicePayer' }),
   receivedRatings: many(ratings, { relationName: 'ratedLecturer' }),
   authoredRatings: many(ratings, { relationName: 'ratingAuthor' }),
@@ -540,6 +581,11 @@ export const courseSessionsRelations = relations(courseSessions, ({ one }) => ({
     fields: [courseSessions.courseId],
     references: [courses.id],
   }),
+  lecturer: one(users, {
+    fields: [courseSessions.lecturerId],
+    references: [users.id],
+    relationName: 'sessionLecturer',
+  }),
 }))
 
 export const filesRelations = relations(files, ({ one, many }) => ({
@@ -567,6 +613,11 @@ export const invoicesRelations = relations(invoices, ({ one }) => ({
     fields: [invoices.lecturerId],
     references: [users.id],
     relationName: 'invoiceLecturer',
+  }),
+  checkedBy: one(users, {
+    fields: [invoices.checkedByUserId],
+    references: [users.id],
+    relationName: 'invoiceChecker',
   }),
   paidBy: one(users, {
     fields: [invoices.paidByUserId],

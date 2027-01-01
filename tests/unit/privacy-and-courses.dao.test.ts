@@ -935,13 +935,14 @@ describe('deadlines: 14-day lecturer cancel & 7-day company delete', () => {
         },
         w.db,
       )
-      expect(deleteCourse(w.companyActorA, pub7.id, w.db)).toEqual({
+      expectDaoError(() => deleteCourse(w.companyActorA, pub7.id, w.db), 409, 'POST_PUBLISH_LOCKED')
+      expect(deleteCourse(w.admin, pub7.id, w.db)).toEqual({
         deleted: true,
         id: pub7.id,
         storedFileNames: [],
       })
 
-      // Published 6 days away: company rejected with DELETE_DEADLINE_PASSED
+      // Published 6 days away: company rejected with POST_PUBLISH_LOCKED
       const pub6 = createCourse(
         w.companyActorA,
         {
@@ -968,11 +969,7 @@ describe('deadlines: 14-day lecturer cancel & 7-day company delete', () => {
         },
         w.db,
       )
-      expectDaoError(
-        () => deleteCourse(w.companyActorA, pub6.id, w.db),
-        409,
-        'DELETE_DEADLINE_PASSED',
-      )
+      expectDaoError(() => deleteCourse(w.companyActorA, pub6.id, w.db), 409, 'POST_PUBLISH_LOCKED')
 
       // Admin can delete anytime (even 6 days away)
       expect(deleteCourse(w.admin, pub6.id, w.db)).toEqual({
@@ -1506,14 +1503,19 @@ describe('company-lecturer blocking, reminders & ordering', () => {
         true,
       )
 
-      // Re-assign and delete as company (>= 7 days out) must email lecturer + admin
+      // Re-assign: company is locked out post-publish (409 POST_PUBLISH_LOCKED); admin delete must email lecturer + admin
       updateCourse(w.admin, draft.id, { status: 'assigned', lecturerId: w.lecFixed.id }, w.db)
-      deleteCourse(w.companyActorA, draft.id, w.db)
+      expectDaoError(
+        () => deleteCourse(w.companyActorA, draft.id, w.db),
+        409,
+        'POST_PUBLISH_LOCKED',
+      )
+      deleteCourse(w.admin, draft.id, w.db)
       const deletedMails = emailRecipients(w.db, 'Kurs gelöscht').map((e) => e.to)
       expect(deletedMails).toContain(w.lecFixed.email)
       expect(deletedMails).toContain(w.admin.email)
 
-      // Company cannot cancel a non-draft course inside 7 days
+      // Company cannot cancel a non-draft course directly (post-publish lock)
       const nearCourse = createCourse(
         w.admin,
         {
@@ -1544,7 +1546,7 @@ describe('company-lecturer blocking, reminders & ordering', () => {
       expectDaoError(
         () => updateCourse(w.companyActorA, nearCourse.id, { status: 'cancelled' }, w.db),
         409,
-        'DELETE_DEADLINE_PASSED',
+        'POST_PUBLISH_LOCKED',
       )
 
       // Management can force-reassign company & lecturer on a completed course and unassign without change request

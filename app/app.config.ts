@@ -32,6 +32,12 @@ export default defineAppConfig({
     select: {
       slots: {
         base: 'min-h-10 rounded-xl',
+        content: 'lum-glass-popover rounded-2xl',
+      },
+    },
+    popover: {
+      slots: {
+        content: 'lum-glass-popover rounded-2xl',
       },
     },
     textarea: {

@@ -17,6 +17,7 @@ export default defineEventHandler(async (event) => {
       throw createError({
         statusCode: 401,
         statusMessage: 'Invalid email or password',
+        data: { code: 'INVALID_CREDENTIALS' },
       })
     }
 
@@ -25,6 +26,7 @@ export default defineEventHandler(async (event) => {
       throw createError({
         statusCode: 401,
         statusMessage: 'Invalid email or password',
+        data: { code: 'INVALID_CREDENTIALS' },
       })
     }
 

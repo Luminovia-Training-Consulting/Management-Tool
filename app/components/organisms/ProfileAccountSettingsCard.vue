@@ -3,6 +3,7 @@ import type { AppLocale } from '#shared/i18n/messages'
 import { formatApiError } from '~/utils/error'
 
 const { locale, setLocale, t } = useLocale()
+const { currencies, displayCurrency, setDisplayCurrency, ratesSource, refreshRates } = useCurrency()
 const colorMode = useColorMode()
 const toast = useToast()
 
@@ -135,6 +136,47 @@ async function submitPasswordChange() {
           >
             <UIcon :name="opt.icon" class="size-4" aria-hidden="true" />
             <span class="max-w-full truncate">{{ opt.label }}</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Display Currency Segmented Glass Control -->
+      <div class="space-y-1.5">
+        <div
+          class="flex items-center justify-between gap-2 text-xs font-semibold text-[var(--lum-fg)]"
+        >
+          <span class="flex items-center gap-1.5">
+            <UIcon name="i-lucide-coins" class="size-3.5 text-[var(--tone)]" aria-hidden="true" />
+            <span>{{ locale === 'en' ? 'Display currency' : 'Anzeigewährung' }}</span>
+          </span>
+          <button
+            type="button"
+            class="cursor-pointer rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[var(--lum-muted)] hover:bg-[var(--lum-surface)] hover:text-[var(--lum-fg)]"
+            :title="locale === 'en' ? 'Refresh exchange rates' : 'Wechselkurse aktualisieren'"
+            @click="refreshRates()"
+          >
+            {{ ratesSource === 'live' ? 'Live' : 'Ref' }} ↻
+          </button>
+        </div>
+        <div
+          role="group"
+          :aria-label="locale === 'en' ? 'Display currency' : 'Anzeigewährung'"
+          class="grid grid-cols-4 gap-1.5 rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)]/70 p-1 backdrop-blur-sm"
+        >
+          <button
+            v-for="cur in currencies"
+            :key="cur"
+            type="button"
+            :aria-pressed="displayCurrency === cur"
+            class="font-mono-num cursor-pointer rounded-xl py-2 text-xs font-semibold transition-all focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)] focus-visible:outline-none"
+            :class="
+              displayCurrency === cur
+                ? 'bg-[var(--lum-surface)] text-[var(--lum-primary)] shadow-sm ring-1 ring-[var(--lum-hairline)]'
+                : 'text-[var(--lum-muted)] hover:text-[var(--lum-fg)]'
+            "
+            @click="setDisplayCurrency(cur)"
+          >
+            {{ cur }}
           </button>
         </div>
       </div>

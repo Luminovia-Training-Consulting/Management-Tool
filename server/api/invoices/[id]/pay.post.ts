@@ -1,4 +1,4 @@
-import { z } from 'zod'
+import { payInvoiceSchema } from '../../../../shared/schemas/finance'
 import { updateInvoiceStatus } from '../../../dao/finance.dao'
 import {
   handleApiError,
@@ -7,18 +7,12 @@ import {
   requireRouteParam,
 } from '../../../utils/api'
 
-const payInvoiceSchema = z
-  .object({
-    notes: z.string().trim().max(1000).optional(),
-  })
-  .optional()
-
 export default defineEventHandler(async (event) => {
   try {
     const actor = await requireManagementActor(event)
     const id = requireRouteParam(event, 'id')
-    const rawBody = await readBody(event).catch(() => undefined)
-    const input = parseWithSchema(payInvoiceSchema, rawBody)
+    const rawBody = await readBody(event).catch(() => ({}))
+    const input = parseWithSchema(payInvoiceSchema.optional(), rawBody)
     return updateInvoiceStatus(actor, id, {
       status: 'paid',
       notes: input?.notes,

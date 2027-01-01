@@ -1,7 +1,7 @@
 const INTERVAL_MS = 30_000
 
 export default defineNitroPlugin((nitroApp) => {
-  if (process.env.BUN_TEST || process.env.VITEST) {
+  if (process.env.BUN_TEST) {
     return
   }
 

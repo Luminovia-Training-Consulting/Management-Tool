@@ -58,24 +58,21 @@ export function addBerlinDays(ymd: string, days: number): string {
 
 /**
  * Checks whether two date/time sessions overlap.
- * Multi-day sessions overlap whenever their date ranges intersect.
- * Same-day single-day sessions with both times supplied compare HH:mm intervals.
+ * On intersecting date ranges, compares daily HH:mm time windows (defaulting to full-day
+ * 00:00..24:00 when times are omitted or inverted on multi-day spans).
  */
 export function sessionsOverlap(a: SessionDateRange, b: SessionDateRange): boolean {
   if (a.endDate < b.startDate || b.endDate < a.startDate) {
     return false
   }
-  const sameSingleDay =
-    a.startDate === a.endDate &&
-    b.startDate === b.endDate &&
-    a.startDate === b.startDate &&
-    Boolean(a.startTime && a.endTime && b.startTime && b.endTime)
-
-  if (sameSingleDay) {
-    return a.startTime! < b.endTime! && b.startTime! < a.endTime!
+  const resolveWindow = (s: SessionDateRange): [string, string] => {
+    if (!s.startTime || !s.endTime) return ['00:00', '24:00']
+    if (s.endDate > s.startDate && s.endTime <= s.startTime) return ['00:00', '24:00']
+    return [s.startTime, s.endTime]
   }
-
-  return true
+  const [aStart, aEnd] = resolveWindow(a)
+  const [bStart, bEnd] = resolveWindow(b)
+  return aStart < bEnd && bStart < aEnd
 }
 
 /**
@@ -108,4 +105,162 @@ export function formatDateBadge(
       .replace('.', '')
       .toUpperCase(),
   }
+}
+
+const ISO_YMD_RE = /^\d{4}-\d{2}-\d{2}$/
+const MAX_GENERATED_SPAN_DAYS = 732
+const holidayCache = new Map<number, ReadonlySet<string>>()
+
+export interface WorkdaySessionOptions {
+  skipWeekends: boolean
+  skipHolidays: boolean
+  mode: 'daily' | 'blocks'
+  labelPrefix?: string
+}
+
+export interface GeneratedWorkdaySession {
+  startDate: string
+  endDate: string
+  startTime: string
+  endTime: string
+  label: string
+}
+
+export function isWeekendIsoDate(isoDate: string): boolean {
+  if (!ISO_YMD_RE.test(isoDate)) return false
+  const day = parseYmdUtc(isoDate).getUTCDay()
+  return day === 0 || day === 6
+}
+
+export function easterSundayIso(year: number): string {
+  const a = year % 19
+  const b = Math.floor(year / 100)
+  const c = year % 100
+  const d = Math.floor(b / 4)
+  const e = b % 4
+  const f = Math.floor((b + 8) / 25)
+  const g = Math.floor((b - f + 1) / 3)
+  const h = (19 * a + b - d - g + 15) % 30
+  const i = Math.floor(c / 4)
+  const k = c % 4
+  const l = (32 + 2 * e + 2 * i - h - k) % 7
+  const m = Math.floor((a + 11 * h + 22 * l) / 451)
+  const month = Math.floor((h + l - 7 * m + 114) / 31)
+  const day = ((h + l - 7 * m + 114) % 31) + 1
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+}
+
+export function getGermanPublicHolidaysForYear(year: number): ReadonlySet<string> {
+  const cached = holidayCache.get(year)
+  if (cached) return cached
+  if (holidayCache.size > 32) holidayCache.clear()
+
+  const y = String(year).padStart(4, '0')
+  const easter = easterSundayIso(year)
+  const set = new Set<string>([
+    `${y}-01-01`, // Neujahr
+    addBerlinDays(easter, -2), // Karfreitag
+    addBerlinDays(easter, 1), // Ostermontag
+    `${y}-05-01`, // Tag der Arbeit
+    addBerlinDays(easter, 39), // Christi Himmelfahrt
+    addBerlinDays(easter, 50), // Pfingstmontag
+    `${y}-10-03`, // Tag der Deutschen Einheit
+    `${y}-12-25`, // 1. Weihnachtstag
+    `${y}-12-26`, // 2. Weihnachtstag
+  ])
+  holidayCache.set(year, set)
+  return set
+}
+
+export function isGermanPublicHoliday(isoDate: string): boolean {
+  if (!ISO_YMD_RE.test(isoDate)) return false
+  const year = Number(isoDate.slice(0, 4))
+  if (!Number.isInteger(year) || year < 1583) return false
+  return getGermanPublicHolidaysForYear(year).has(isoDate)
+}
+
+export function generateWorkdaySessions(
+  startDate: string,
+  endDate: string,
+  startTime = '09:00',
+  endTime = '17:00',
+  options: WorkdaySessionOptions = { skipWeekends: true, skipHolidays: true, mode: 'daily' },
+): GeneratedWorkdaySession[] {
+  if (!ISO_YMD_RE.test(startDate) || !ISO_YMD_RE.test(endDate) || endDate < startDate) {
+    return []
+  }
+  const span = Math.min(countInclusiveDays(startDate, endDate), MAX_GENERATED_SPAN_DAYS)
+  const activeDates: string[] = []
+  for (let i = 0; i < span; i++) {
+    const ymd = addBerlinDays(startDate, i)
+    if (options.skipWeekends && isWeekendIsoDate(ymd)) continue
+    if (options.skipHolidays && isGermanPublicHoliday(ymd)) continue
+    activeDates.push(ymd)
+  }
+  if (activeDates.length === 0) return []
+  const prefix = options.labelPrefix?.trim() || ''
+
+  if (options.mode === 'daily') {
+    return activeDates.map((ymd, idx) => ({
+      startDate: ymd,
+      endDate: ymd,
+      startTime,
+      endTime,
+      label: prefix ? `${prefix} ${idx + 1}` : '',
+    }))
+  }
+
+  const blocks: GeneratedWorkdaySession[] = []
+  let blockStart = activeDates[0]!
+  let blockEnd = blockStart
+  for (let i = 1; i < activeDates.length; i++) {
+    const next = activeDates[i]!
+    if (addBerlinDays(blockEnd, 1) === next) {
+      blockEnd = next
+    } else {
+      blocks.push({
+        startDate: blockStart,
+        endDate: blockEnd,
+        startTime,
+        endTime,
+        label: prefix ? `${prefix} ${blocks.length + 1}` : '',
+      })
+      blockStart = next
+      blockEnd = next
+    }
+  }
+  blocks.push({
+    startDate: blockStart,
+    endDate: blockEnd,
+    startTime,
+    endTime,
+    label: prefix ? `${prefix} ${blocks.length + 1}` : '',
+  })
+  return blocks
+}
+
+export function defaultFreeCancellationUntil(
+  firstStartDate: string,
+  daysBefore: number = LECTURER_CANCEL_MIN_DAYS_BEFORE,
+): string {
+  return addBerlinDays(firstStartDate, -Math.max(0, Math.trunc(daysBefore)))
+}
+
+export function resolveFreeCancellationUntil(
+  firstStartDate: string,
+  customUntil?: string | null,
+  daysBefore: number = LECTURER_CANCEL_MIN_DAYS_BEFORE,
+): string {
+  const trimmed = customUntil?.trim()
+  if (trimmed && ISO_YMD_RE.test(trimmed)) return trimmed
+  return defaultFreeCancellationUntil(firstStartDate, daysBefore)
+}
+
+export function isWithinFreeCancellationWindow(
+  firstStartDate: string,
+  customUntil?: string | null,
+  todayBerlin: string = formatBerlinDate(),
+  daysBefore: number = LECTURER_CANCEL_MIN_DAYS_BEFORE,
+): boolean {
+  return todayBerlin <= resolveFreeCancellationUntil(firstStartDate, customUntil, daysBefore)
 }

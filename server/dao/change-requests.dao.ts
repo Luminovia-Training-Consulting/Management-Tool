@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { and, eq, gte } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
-import { companies, companyLecturerBlocks, courses, users } from '../db/schema'
+import { companies, companyLecturerBlocks, courses, courseSessions, users } from '../db/schema'
 import { readChangeRequestsFile, writeChangeRequestsFile } from '../utils/audit-file'
 import { isManagementRole } from '../../shared/schemas/common'
 import type {
@@ -21,7 +21,13 @@ import {
   requireManagement,
 } from './audit.dao'
 import type { SessionActor } from './audit.dao'
-import { reopenAssignedCourseInTx } from './course-rules.dao'
+import {
+  computeCoursePublicDiff,
+  computeCourseSchedule,
+  hasLecturerOverlapInTx,
+  notifyCourseChangeInTx,
+  reopenAssignedCourseInTx,
+} from './course-rules.dao'
 
 const readAll = (db: AppDatabase) => readChangeRequestsFile<ChangeRequestDto>(db)
 const writeAll = (db: AppDatabase, items: ChangeRequestDto[]) =>
@@ -247,7 +253,7 @@ export function resolveChangeRequest(
       if (input.decision === 'approve') {
         if (req.requestType === 'remove_lecturer' && req.courseId) {
           const course = tx.select().from(courses).where(eq(courses.id, req.courseId)).get()
-          if (course && course.lecturerId) {
+          if (course && course.status === 'assigned' && course.lecturerId) {
             const prevLecturerId = course.lecturerId
             const prevLecturer = tx
               .select({ email: users.email })
@@ -307,7 +313,7 @@ export function resolveChangeRequest(
           }
         } else if (req.requestType === 'cancel_course' && req.courseId) {
           const course = tx.select().from(courses).where(eq(courses.id, req.courseId)).get()
-          if (course) {
+          if (course && course.status !== 'completed' && course.status !== 'cancelled') {
             const prevLecturer = course.lecturerId
               ? tx
                   .select({ email: users.email })
@@ -315,11 +321,16 @@ export function resolveChangeRequest(
                   .where(eq(users.id, course.lecturerId))
                   .get()
               : undefined
+            tx.update(courseSessions)
+              .set({ lecturerId: null })
+              .where(eq(courseSessions.courseId, course.id))
+              .run()
             tx.update(courses)
               .set({
                 status: 'cancelled',
                 lecturerId: null,
                 lecturerFeeCents: 0,
+                payoutSplitsJson: '[]',
                 termsConfirmedAt: null,
                 reminderSentAt: null,
                 startNotificationSentAt: null,
@@ -340,34 +351,87 @@ export function resolveChangeRequest(
           const course = tx.select().from(courses).where(eq(courses.id, req.courseId)).get()
           if (course) {
             const p = req.patch
-            tx.update(courses)
+            const beforeSessions = tx
+              .select()
+              .from(courseSessions)
+              .where(eq(courseSessions.courseId, course.id))
+              .all()
+            let nextFirst = course.firstStartDate
+            let nextLast = course.lastEndDate
+            let nextDays = course.totalDays
+            if (p.sessions && p.sessions.length > 0) {
+              const sched = computeCourseSchedule(p.sessions)
+              if (course.lecturerId && course.status === 'assigned') {
+                const conflict = hasLecturerOverlapInTx(
+                  tx,
+                  course.lecturerId,
+                  sched.sortedSessions,
+                  course.id,
+                )
+                if (conflict.overlap) {
+                  throw new DaoError(
+                    409,
+                    conflict.reason === 'blackout' ? 'BLACKOUT_CONFLICT' : 'CALENDAR_OVERLAP',
+                    'Proposed session dates overlap with the assigned lecturer schedule',
+                  )
+                }
+              }
+              nextFirst = sched.firstStartDate
+              nextLast = sched.lastEndDate
+              nextDays = sched.totalDays
+              tx.delete(courseSessions).where(eq(courseSessions.courseId, course.id)).run()
+              tx.insert(courseSessions)
+                .values(
+                  sched.sortedSessions.map((s) => ({
+                    id: randomUUID(),
+                    courseId: course.id,
+                    ...s,
+                  })),
+                )
+                .run()
+            }
+            const updatedCourse = tx
+              .update(courses)
               .set({
                 title: p.title !== undefined ? p.title : course.title,
                 description: p.description !== undefined ? p.description : course.description,
                 className: p.className !== undefined ? p.className : course.className,
+                accessType: p.accessType ?? course.accessType,
+                requiresExam: p.requiresExam ?? course.requiresExam,
+                requiresCertification: p.requiresCertification ?? course.requiresCertification,
                 meetingLink: p.meetingLink !== undefined ? p.meetingLink : course.meetingLink,
                 credentialsProvided:
                   p.credentialsProvided !== undefined
                     ? p.credentialsProvided
                     : course.credentialsProvided,
+                firstStartDate: nextFirst,
+                lastEndDate: nextLast,
+                totalDays: nextDays,
+                reminderSentAt: p.sessions ? null : course.reminderSentAt,
+                startNotificationSentAt: p.sessions ? null : course.startNotificationSentAt,
                 updatedAt: nowIso,
               })
               .where(eq(courses.id, course.id))
-              .run()
-            if (course.lecturerId) {
-              const lec = tx
-                .select({ email: users.email })
-                .from(users)
-                .where(eq(users.id, course.lecturerId))
-                .get()
-              if (lec) {
-                enqueueEmailInTx(tx, {
-                  to: lec.email,
-                  subject: `[Luminovia] Kurs aktualisiert: ${p.title ?? course.title} (${course.courseCode})`,
-                  text: `Die Details zum Kurs "${p.title ?? course.title}" (${course.courseCode}) wurden nach Genehmigung durch das Management aktualisiert.`,
-                  nowIso,
-                })
-              }
+              .returning()
+              .get()
+            const afterSessions = p.sessions
+              ? tx.select().from(courseSessions).where(eq(courseSessions.courseId, course.id)).all()
+              : beforeSessions
+            if (updatedCourse) {
+              const diffs = computeCoursePublicDiff(
+                course,
+                beforeSessions,
+                updatedCourse,
+                afterSessions,
+              )
+              notifyCourseChangeInTx(
+                tx,
+                updatedCourse,
+                company?.contactEmail,
+                actor.name,
+                nowIso,
+                diffs,
+              )
             }
           }
         }

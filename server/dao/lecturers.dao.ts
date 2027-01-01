@@ -446,7 +446,7 @@ export function updateLecturerProfile(
           : (existingProfile?.qualificationsText ?? '')
       const nextSkills =
         input.skills !== undefined
-          ? input.skills
+          ? [...new Set(input.skills.map((s) => s.trim()).filter(Boolean))]
           : safeJsonParse<string[]>(existingProfile?.skillsJson ?? '[]', [])
       const nextPhone = input.phone !== undefined ? input.phone : (existingProfile?.phone ?? '')
       const nextCity = input.city !== undefined ? input.city : (existingProfile?.city ?? '')
@@ -454,7 +454,17 @@ export function updateLecturerProfile(
         input.website !== undefined ? input.website : (existingProfile?.website ?? '')
 
       const nowIso = nowUtcIso()
-      const canUpdateBooking = isManagementRole(actor.role) && input.canBookCourses !== undefined
+      if (
+        actor.role === 'manager' &&
+        user.id === actor.id &&
+        input.canBookCourses !== undefined &&
+        input.canBookCourses !== user.canBookCourses
+      ) {
+        throw new DaoError(403, 'FORBIDDEN', 'Managers cannot modify their own booking permissions')
+      }
+      const canUpdateBooking =
+        (actor.role === 'admin' || (actor.role === 'manager' && user.id !== actor.id)) &&
+        input.canBookCourses !== undefined
       const nextCanBook = canUpdateBooking ? input.canBookCourses : user.canBookCourses
       const bumpSession = canUpdateBooking && nextCanBook !== user.canBookCourses
 
@@ -543,14 +553,11 @@ export function updateLecturerPayout(
       if (!user) {
         throw new DaoError(404, 'LECTURER_NOT_FOUND', 'Lecturer not found')
       }
-      if (
-        actor.role === 'manager' &&
-        (user.role === 'admin' || (user.role === 'manager' && user.id !== actor.id))
-      ) {
+      if (actor.role === 'manager' && (user.role === 'admin' || user.role === 'manager')) {
         throw new DaoError(
           403,
           'FORBIDDEN',
-          'Management cannot modify admin or peer manager accounts',
+          'Management cannot modify payout rules for admin or manager accounts',
         )
       }
       const nowIso = nowUtcIso()

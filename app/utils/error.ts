@@ -31,6 +31,26 @@ const CODE_MESSAGES: Record<string, { de: string; en: string }> = {
     de: 'Terminüberschneidung: In diesem Zeitraum bist du bereits für einen anderen Kurs eingeplant.',
     en: 'Calendar overlap: You are already assigned to another course during this period.',
   },
+  BLACKOUT_CONFLICT: {
+    de: 'Sperrzeit-Konflikt: In diesem Zeitraum liegt eine persönliche Sperrzeit (Nicht verfügbar) vor.',
+    en: 'Blackout conflict: A personal unavailable period overlaps with these dates.',
+  },
+  POST_PUBLISH_LOCKED: {
+    de: 'Nach der Veröffentlichung können Kurse vom Unternehmen nicht mehr direkt geändert oder gelöscht werden. Bitte reiche einen Änderungsantrag ein.',
+    en: 'Published courses are locked for direct company edits or deletions. Please submit a change request.',
+  },
+  COURSE_ALREADY_CLAIMED: {
+    de: 'Dieser Kurs wurde soeben bereits von einem anderen Dozenten übernommen.',
+    en: 'This course was just claimed by another lecturer.',
+  },
+  CLAIM_REQUIRES_APPLICATION: {
+    de: 'Dieser Kurs nutzt den Bewerbungsmodus. Bitte sende eine 1-Klick-Bewerbung statt Sofort-Übernahme.',
+    en: 'This course uses application mode. Please submit a 1-click application instead of instant claim.',
+  },
+  CANCELLATION_WINDOW_CLOSED: {
+    de: 'Die kostenfreie Stornofrist für diesen Kurs ist bereits abgelaufen.',
+    en: 'The free cancellation window for this course has already closed.',
+  },
   DELETE_DEADLINE_PASSED: {
     de: 'Löschfrist überschritten: Ein veröffentlichter oder vergebener Kurs kann nur bis 7 Tage vor Start gelöscht werden.',
     en: 'Delete deadline passed: Published or assigned courses can only be deleted at least 7 days before start.',

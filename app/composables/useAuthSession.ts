@@ -37,7 +37,6 @@ export function useAuthSession() {
   }
 
   async function logout() {
-    await $fetch('/api/auth/logout', { method: 'POST' }).catch(() => undefined)
     clearGlobalSearchCache()
     setSessionUser(null)
     await clear().catch(() => undefined)

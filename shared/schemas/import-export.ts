@@ -1,5 +1,13 @@
 import { z } from 'zod'
-import { accessTypeSchema, coursePayoutModeSchema } from './common'
+import {
+  accessTypeSchema,
+  cancellationBillingModeSchema,
+  claimModeSchema,
+  clientBillingStatusSchema,
+  coursePayoutModeSchema,
+  currencyCodeSchema,
+  isoDateSchema,
+} from './common'
 import { courseSessionSchema } from './courses'
 
 export const IMPORT_EXPORT_SCHEMA_VERSION = 'luminovia.v1' as const
@@ -55,6 +63,8 @@ export const importCourseItemSchema = z.object({
   description: z.string().trim().min(1).max(8000),
   className: z.string().trim().max(120).default(''),
   labels: z.array(z.string().trim().min(1).max(60)).max(20).default([]),
+  currency: currencyCodeSchema.default('EUR'),
+  claimMode: claimModeSchema.default('instant'),
   companyCode: z
     .string()
     .trim()
@@ -93,6 +103,11 @@ export const importCourseItemSchema = z.object({
   companyPriceCents: z.number().int().min(0).max(500_000_000).default(0),
   lecturerPayoutMode: coursePayoutModeSchema.default('auto'),
   lecturerPayoutValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
+  clientBillingStatus: clientBillingStatusSchema.optional(),
+  freeCancellationUntil: isoDateSchema.nullable().optional(),
+  cancellationBilling: cancellationBillingModeSchema.optional(),
+  deliveryNote: z.string().trim().max(2000).optional(),
+  archivedAt: z.string().nullable().optional(),
   internalNotes: z.string().trim().max(4000).default(''),
   sessions: z.array(courseSessionSchema).min(1),
   targetMode: importTargetModeSchema.optional(),

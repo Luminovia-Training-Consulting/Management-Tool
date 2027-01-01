@@ -20,7 +20,9 @@ const { locale, t } = useLocale()
 const { user, isManagement, isCompany, isLecturer, isDualLecturer } = useAuthSession()
 const toast = useToast()
 
-const activeTab = ref<'current' | 'upcoming' | 'past' | 'draft' | 'all' | 'templates'>('all')
+const activeTab = ref<'current' | 'upcoming' | 'past' | 'draft' | 'all' | 'templates' | 'archived'>(
+  'all',
+)
 const managementScope = ref<'all' | 'mine'>('all')
 const search = ref(typeof route.query.search === 'string' ? route.query.search : '')
 watch(
@@ -55,7 +57,10 @@ function onCoursesUpdated(updatedCourse?: CourseItem) {
     const isMineScope =
       isLecturer.value ||
       (isManagement.value && isDualLecturer.value && managementScope.value === 'mine')
-    if (isMineScope && updatedCourse.lecturerId !== user.value?.id) {
+    const assignedToMe =
+      updatedCourse.lecturerId === user.value?.id ||
+      updatedCourse.sessions.some((s) => s.lecturerId === user.value?.id)
+    if (isMineScope && !assignedToMe) {
       courses.value = courses.value.filter((c) => c.id !== updatedCourse.id)
       selectedCourseIds.value = selectedCourseIds.value.filter((id) => id !== updatedCourse.id)
       if (selectedCourse.value?.id === updatedCourse.id) selectedCourse.value = null
@@ -104,7 +109,7 @@ function onBulkDeleted(ids: string[]) {
 function openChangeRequest(payload: {
   courseId: string
   lecturerId: string | null
-  requestType: 'remove_lecturer' | 'cancel_course'
+  requestType: 'remove_lecturer' | 'cancel_course' | 'update_course'
 }) {
   detailOpen.value = false
   changeRequestPrefill.value = payload
@@ -141,6 +146,9 @@ const tabs = computed(() => {
   if (canManage.value) {
     base.push({ key: 'templates', label: t('courses.tabTemplates') })
   }
+  if (isManagement.value) {
+    base.push({ key: 'archived', label: locale.value === 'en' ? 'Archived' : 'Archiviert' })
+  }
   return base
 })
 
@@ -156,11 +164,17 @@ async function loadLabels() {
 async function loadAll() {
   loading.value = true
   try {
-    const courseQuery = isLecturer.value
-      ? { scope: 'mine' }
-      : isManagement.value && isDualLecturer.value && managementScope.value === 'mine'
-        ? { scope: 'mine' }
-        : undefined
+    const baseQuery: Record<string, string> = {}
+    if (
+      isLecturer.value ||
+      (isManagement.value && isDualLecturer.value && managementScope.value === 'mine')
+    ) {
+      baseQuery.scope = 'mine'
+    }
+    if (isManagement.value && activeTab.value === 'archived') {
+      baseQuery.archivedOnly = 'true'
+    }
+    const courseQuery = Object.keys(baseQuery).length > 0 ? baseQuery : undefined
     const reqs: Promise<unknown>[] = [
       $fetch<CourseItem[]>('/api/courses', { query: courseQuery }),
       $fetch<WizardLabelOption[]>('/api/labels').catch(() => []),
@@ -197,8 +211,11 @@ watch(managementScope, () => {
   loadAll()
 })
 
-watch(activeTab, () => {
+watch(activeTab, (next, prev) => {
   selectedCourseIds.value = []
+  if (isManagement.value && (next === 'archived' || prev === 'archived')) {
+    void loadAll()
+  }
 })
 
 async function applyRouteActions() {
@@ -218,7 +235,9 @@ async function applyRouteActions() {
         requestType:
           route.query.requestType === 'remove_lecturer' && target.lecturerId
             ? 'remove_lecturer'
-            : 'cancel_course',
+            : route.query.requestType === 'update_course'
+              ? 'update_course'
+              : 'cancel_course',
       }
       return
     }
@@ -715,6 +734,7 @@ async function handleDeleteLabel(id: string) {
       @deleted="onCourseDeleted"
       @edit="openEditWizard"
       @template-saved="loadAll"
+      @cloned="loadAll"
       @request-change="openChangeRequest"
     />
 

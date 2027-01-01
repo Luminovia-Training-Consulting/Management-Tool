@@ -1,5 +1,6 @@
-import { and, asc, eq, inArray, like } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, like, or } from 'drizzle-orm'
 import {
+  calendarEvents,
   companies,
   companyLecturerBlocks,
   courses,
@@ -11,8 +12,12 @@ import type { CompanyRow, CourseRow, CourseSessionRow, LecturerProfileRow } from
 import { isManagementRole } from '../../shared/schemas/common'
 import type {
   AccessType,
+  CancellationBillingMode,
+  ClaimMode,
+  ClientBillingStatus,
   CoursePayoutMode,
   CourseStatus,
+  CurrencyCode,
   LuminoviaTone,
 } from '../../shared/schemas/common'
 import type { CourseSessionInput } from '../../shared/schemas/courses'
@@ -26,16 +31,44 @@ import {
 import type { SessionDateRange } from '../../shared/utils/dates'
 import { computeLecturerFeeCents } from '../../shared/utils/money'
 import type { AppDatabase } from '../db/client'
-import {
-  DaoError,
-  enqueueEmailsInTx,
-  getActiveManagementEmailsInTx,
-  isLecturerUserSql,
-  nextSequentialCode,
-  safeJsonParse,
-} from './audit.dao'
+import { DaoError, isLecturerUserSql, nextSequentialCode, safeJsonParse } from './audit.dao'
 import type { DbOrTx, SessionActor } from './audit.dao'
+import { computeMatchedSkills } from './course-notifications.dao'
 import { getDefaultPlatformShareBps } from './settings.dao'
+
+export {
+  computeCoursePublicDiff,
+  computeMatchedSkills,
+  notifyAvailableLecturersInTx,
+  notifyCourseChangeInTx,
+  reopenAssignedCourseInTx,
+} from './course-notifications.dao'
+export type { CourseFieldChange } from './course-notifications.dao'
+
+export interface CourseApplicantRecord {
+  lecturerId: string
+  appliedAt: string
+  note: string
+  status: 'pending' | 'rejected'
+}
+
+export interface CourseApplicantDto extends CourseApplicantRecord {
+  lecturerName: string
+  lecturerEmail: string
+  lecturerAvatarFileId: string | null
+  skills: string[]
+}
+
+export interface CoursePayoutSplitRecord {
+  lecturerId: string
+  amountCents: number
+  days?: number
+  note?: string
+}
+
+export interface CoursePayoutSplitDto extends CoursePayoutSplitRecord {
+  lecturerName: string
+}
 
 export interface ComputedSchedule {
   firstStartDate: string
@@ -47,6 +80,7 @@ export interface ComputedSchedule {
     startTime: string
     endTime: string
     label: string
+    lecturerId: string | null
     sortOrder: number
   }>
 }
@@ -54,6 +88,8 @@ export interface ComputedSchedule {
 interface CourseSessionDto {
   id: string
   courseId: string
+  lecturerId: string | null
+  lecturerName: string | null
   startDate: string
   endDate: string
   startTime: string
@@ -78,6 +114,8 @@ export interface CourseDto {
   description: string
   className: string
   labels: string[]
+  currency: CurrencyCode
+  claimMode: ClaimMode
   status: CourseStatus
   requiresExam: boolean
   requiresCertification: boolean
@@ -87,10 +125,14 @@ export interface CourseDto {
   firstStartDate: string
   lastEndDate: string
   totalDays: number
+  freeCancellationUntil: string | null
   termsConfirmedAt: string | null
   reminderSentAt: string | null
+  completedAt: string | null
+  archivedAt: string | null
   timeline: 'current' | 'upcoming' | 'past'
   sessions: CourseSessionDto[]
+  substituteCount: number
   createdAt: string
   updatedAt: string
   companyPriceCents?: number
@@ -100,14 +142,27 @@ export interface CourseDto {
   marginCents?: number
   platformSharePercent?: number
   internalNotes?: string
+  clientBillingStatus?: ClientBillingStatus
+  clientInvoicedAt?: string | null
+  clientPaidAt?: string | null
+  cancellationBilling?: CancellationBillingMode
+  deliveryNote?: string
+  applicants?: CourseApplicantDto[]
+  applicationCount?: number
+  myApplicationStatus?: 'pending' | 'rejected' | null
+  payoutSplits?: CoursePayoutSplitDto[]
+  myPayoutSplit?: CoursePayoutSplitDto | null
+  matchedSkills?: string[]
   isOpenJob?: boolean
   hasConflict?: boolean
+  hasBlackoutConflict?: boolean
 }
 
 export interface LecturerPreviewContext {
   db: DbOrTx
   profile: LecturerProfileRow | undefined
-  assignedSessions: CourseSessionRow[]
+  assignedSessions: SessionDateRange[]
+  blackoutEvents: SessionDateRange[]
   defaultPlatformShareBps?: number
 }
 
@@ -165,6 +220,7 @@ export function computeCourseSchedule(sessions: CourseSessionInput[]): ComputedS
       startTime: s.startTime || '09:00',
       endTime: s.endTime || '17:00',
       label: s.label?.trim() ?? '',
+      lecturerId: s.lecturerId ?? null,
       sortOrder: idx,
     })),
   }
@@ -221,44 +277,105 @@ export function resolveCourseLecturerFeeInTx(
   })
 }
 
+export function parseApplicants(rawJson: string): CourseApplicantRecord[] {
+  const arr = safeJsonParse<unknown[]>(rawJson, [])
+  if (!Array.isArray(arr)) return []
+  return arr.filter(
+    (x): x is CourseApplicantRecord =>
+      Boolean(x) &&
+      typeof x === 'object' &&
+      typeof (x as CourseApplicantRecord).lecturerId === 'string',
+  )
+}
+
+export function parsePayoutSplits(rawJson: string): CoursePayoutSplitRecord[] {
+  const arr = safeJsonParse<unknown[]>(rawJson, [])
+  if (!Array.isArray(arr)) return []
+  return arr.filter(
+    (x): x is CoursePayoutSplitRecord =>
+      Boolean(x) &&
+      typeof x === 'object' &&
+      typeof (x as CoursePayoutSplitRecord).lecturerId === 'string' &&
+      typeof (x as CoursePayoutSplitRecord).amountCents === 'number',
+  )
+}
+
 export function hasLecturerOverlapInTx(
   tx: DbOrTx,
   lecturerId: string,
   candidateSessions: SessionDateRange[],
   excludeCourseId?: string,
-): { overlap: boolean; conflictingCourseCode?: string; conflictingTitle?: string } {
-  const assignedCourses = tx
-    .select({ id: courses.id, courseCode: courses.courseCode, title: courses.title })
-    .from(courses)
-    .where(and(eq(courses.lecturerId, lecturerId), eq(courses.status, 'assigned')))
-    .all()
-    .filter((c) => c.id !== excludeCourseId)
-  if (assignedCourses.length === 0) return { overlap: false }
+  excludeSessionIds?: readonly string[],
+): {
+  overlap: boolean
+  reason?: 'course' | 'blackout'
+  conflictingCourseCode?: string
+  conflictingTitle?: string
+} {
+  if (candidateSessions.length === 0) return { overlap: false }
+  const excludedSess = new Set(excludeSessionIds ?? [])
 
-  const courseById = new Map(assignedCourses.map((c) => [c.id, c]))
-  const existingSessions = tx
-    .select()
+  // Effective assigned sessions respect session-level substitute overrides (session.lecturerId ?? course.lecturerId).
+  const activeSessions = tx
+    .select({
+      sessionId: courseSessions.id,
+      courseId: courseSessions.courseId,
+      courseCode: courses.courseCode,
+      title: courses.title,
+      startDate: courseSessions.startDate,
+      endDate: courseSessions.endDate,
+      startTime: courseSessions.startTime,
+      endTime: courseSessions.endTime,
+    })
     .from(courseSessions)
+    .innerJoin(courses, eq(courseSessions.courseId, courses.id))
     .where(
-      inArray(
-        courseSessions.courseId,
-        assignedCourses.map((c) => c.id),
+      and(
+        eq(courses.status, 'assigned'),
+        isNull(courses.archivedAt),
+        or(
+          eq(courseSessions.lecturerId, lecturerId),
+          and(isNull(courseSessions.lecturerId), eq(courses.lecturerId, lecturerId)),
+        ),
       ),
     )
     .all()
 
-  for (const existing of existingSessions) {
+  for (const existing of activeSessions) {
+    if (excludeCourseId && existing.courseId === excludeCourseId) {
+      if (excludedSess.size === 0 || excludedSess.has(existing.sessionId)) continue
+    } else if (excludedSess.has(existing.sessionId)) {
+      continue
+    }
     for (const candidate of candidateSessions) {
       if (sessionsOverlap(existing, candidate)) {
-        const conflict = courseById.get(existing.courseId)
         return {
           overlap: true,
-          conflictingCourseCode: conflict?.courseCode,
-          conflictingTitle: conflict?.title,
+          reason: 'course',
+          conflictingCourseCode: existing.courseCode,
+          conflictingTitle: existing.title,
         }
       }
     }
   }
+
+  const blackouts = tx
+    .select()
+    .from(calendarEvents)
+    .where(and(eq(calendarEvents.userId, lecturerId), eq(calendarEvents.kind, 'blackout')))
+    .all()
+  for (const b of blackouts) {
+    for (const candidate of candidateSessions) {
+      if (sessionsOverlap(b, candidate)) {
+        return {
+          overlap: true,
+          reason: 'blackout',
+          conflictingTitle: b.title,
+        }
+      }
+    }
+  }
+
   return { overlap: false }
 }
 
@@ -286,6 +403,7 @@ export function validateAssignedLecturerInTx(
     checkOverlap: boolean
     sessions: SessionDateRange[]
     excludeCourseId?: string
+    excludeSessionIds?: readonly string[]
     notFoundMessage: string
     blockMessage: string
   },
@@ -305,8 +423,16 @@ export function validateAssignedLecturerInTx(
       opts.lecturerId,
       opts.sessions,
       opts.excludeCourseId,
+      opts.excludeSessionIds,
     )
     if (conflict.overlap) {
+      if (conflict.reason === 'blackout') {
+        throw new DaoError(
+          409,
+          'BLACKOUT_CONFLICT',
+          `Lecturer has a blackout period (${conflict.conflictingTitle ?? 'Unavailable'})`,
+        )
+      }
       throw new DaoError(
         409,
         'CALENDAR_OVERLAP',
@@ -314,141 +440,6 @@ export function validateAssignedLecturerInTx(
       )
     }
   }
-}
-
-export function notifyAvailableLecturersInTx(
-  tx: DbOrTx,
-  course: CourseRow,
-  company: CompanyRow,
-  sessions: SessionDateRange[],
-  nowIso: string,
-  excludeLecturerId?: string,
-): void {
-  const activeLecturers = tx
-    .select({ id: users.id, email: users.email })
-    .from(users)
-    .where(and(eq(users.isActive, true), eq(users.canBookCourses, true), isLecturerUserSql()))
-    .all()
-  const blockedIds = new Set(
-    tx
-      .select({ lecturerId: companyLecturerBlocks.lecturerId })
-      .from(companyLecturerBlocks)
-      .where(eq(companyLecturerBlocks.companyId, course.companyId))
-      .all()
-      .map((b) => b.lecturerId),
-  )
-  const candidates = activeLecturers.filter(
-    (lec) => lec.id !== excludeLecturerId && !blockedIds.has(lec.id),
-  )
-  if (candidates.length === 0) return
-
-  // Batch-load assigned courses & sessions for all candidates in 2 queries (zero N+1).
-  const candidateIds = candidates.map((c) => c.id)
-  const assignedCourses = tx
-    .select({ id: courses.id, lecturerId: courses.lecturerId })
-    .from(courses)
-    .where(and(inArray(courses.lecturerId, candidateIds), eq(courses.status, 'assigned')))
-    .all()
-    .filter((c) => c.id !== course.id && c.lecturerId !== null)
-
-  const courseToLecturer = new Map(assignedCourses.map((c) => [c.id, c.lecturerId!]))
-  const conflictingLecturers = new Set<string>()
-  if (assignedCourses.length > 0 && sessions.length > 0) {
-    const existingSessions = tx
-      .select({
-        courseId: courseSessions.courseId,
-        startDate: courseSessions.startDate,
-        endDate: courseSessions.endDate,
-        startTime: courseSessions.startTime,
-        endTime: courseSessions.endTime,
-      })
-      .from(courseSessions)
-      .where(
-        inArray(
-          courseSessions.courseId,
-          assignedCourses.map((c) => c.id),
-        ),
-      )
-      .all()
-    for (const existing of existingSessions) {
-      const lecId = courseToLecturer.get(existing.courseId)
-      if (!lecId || conflictingLecturers.has(lecId)) continue
-      if (sessions.some((cand) => sessionsOverlap(existing, cand))) {
-        conflictingLecturers.add(lecId)
-      }
-    }
-  }
-
-  const eligibleEmails = candidates
-    .filter((lec) => !conflictingLecturers.has(lec.id))
-    .map((lec) => lec.email)
-  if (eligibleEmails.length === 0) return
-  enqueueEmailsInTx(
-    tx,
-    eligibleEmails,
-    `[Luminovia] Neuer Kurs verfügbar: ${course.title} (${course.courseCode})`,
-    `Ein neuer Kurs wurde im Job Board veröffentlicht:\n\nKurs: ${course.title} (${course.courseCode})\nUnternehmen: ${company.name}\nZeitraum: ${course.firstStartDate} bis ${course.lastEndDate} (${course.totalDays} Tage)\n\nSie können diesen Kurs direkt im Portal übernehmen, da aktuell keine Terminüberschneidung vorliegt.`,
-    undefined,
-    nowIso,
-    { category: 'tender', link: '/board' },
-  )
-}
-
-export function notifyCourseChangeInTx(
-  tx: DbOrTx,
-  course: CourseRow,
-  companyEmail: string | undefined,
-  actorName: string,
-  nowIso: string,
-): void {
-  const recipients = [...getActiveManagementEmailsInTx(tx)]
-  if (companyEmail) recipients.push(companyEmail)
-  if (course.lecturerId) {
-    const lec = tx
-      .select({ email: users.email, isActive: users.isActive })
-      .from(users)
-      .where(eq(users.id, course.lecturerId))
-      .get()
-    if (lec?.isActive) recipients.push(lec.email)
-  }
-  const cancelled = course.status === 'cancelled'
-  enqueueEmailsInTx(
-    tx,
-    recipients,
-    `[Luminovia] Kurs ${cancelled ? 'storniert' : 'aktualisiert'}: ${course.title} (${course.courseCode})`,
-    `Der Kurs "${course.title}" (${course.courseCode}) wurde von ${actorName} ${cancelled ? 'storniert' : 'aktualisiert'}. Zeitraum: ${course.firstStartDate} bis ${course.lastEndDate}.`,
-    undefined,
-    nowIso,
-    { category: 'course', link: '/courses' },
-  )
-}
-
-export function reopenAssignedCourseInTx(
-  tx: DbOrTx,
-  course: CourseRow,
-  company: CompanyRow | undefined,
-  nowIso: string,
-  excludedLecturerId?: string,
-): void {
-  tx.update(courses)
-    .set({
-      status: 'published',
-      lecturerId: null,
-      lecturerFeeCents: 0,
-      termsConfirmedAt: null,
-      reminderSentAt: null,
-      startNotificationSentAt: null,
-      updatedAt: nowIso,
-    })
-    .where(eq(courses.id, course.id))
-    .run()
-  if (!company) return
-  const sessions = tx
-    .select()
-    .from(courseSessions)
-    .where(eq(courseSessions.courseId, course.id))
-    .all()
-  notifyAvailableLecturersInTx(tx, course, company, sessions, nowIso, excludedLecturerId)
 }
 
 export function mapCourseDto(
@@ -459,7 +450,18 @@ export function mapCourseDto(
   sessions: CourseSessionRow[],
   todayBerlin: string,
   lecturerContext?: LecturerPreviewContext,
+  userNames?: ReadonlyMap<string, { name: string; email: string; avatarFileId: string | null }>,
+  lecturerSkillsMap?: ReadonlyMap<string, string[]>,
 ): CourseDto {
+  const labels = safeJsonParse<string[]>(course.labelsJson, [])
+  const rawApplicants = parseApplicants(course.applicantsJson)
+  const rawSplits = parsePayoutSplits(course.payoutSplitsJson)
+  const substituteIds = new Set(
+    sessions
+      .map((s) => s.lecturerId)
+      .filter((id): id is string => Boolean(id && id !== course.lecturerId)),
+  )
+
   const base: CourseDto = {
     id: course.id,
     courseCode: course.courseCode,
@@ -475,7 +477,9 @@ export function mapCourseDto(
     title: course.title,
     description: course.description,
     className: course.className,
-    labels: safeJsonParse<string[]>(course.labelsJson, []),
+    labels,
+    currency: course.currency,
+    claimMode: course.claimMode,
     status: course.status,
     requiresExam: course.requiresExam,
     requiresCertification: course.requiresCertification,
@@ -485,12 +489,17 @@ export function mapCourseDto(
     firstStartDate: course.firstStartDate,
     lastEndDate: course.lastEndDate,
     totalDays: course.totalDays,
+    freeCancellationUntil: course.freeCancellationUntil,
     termsConfirmedAt: course.termsConfirmedAt,
     reminderSentAt: course.reminderSentAt,
+    completedAt: course.completedAt,
+    archivedAt: course.archivedAt,
     timeline: classifyCourseTimeline(course.firstStartDate, course.lastEndDate, todayBerlin),
     sessions: sessions.map((s) => ({
       id: s.id,
       courseId: s.courseId,
+      lecturerId: s.lecturerId ?? null,
+      lecturerName: s.lecturerId ? (userNames?.get(s.lecturerId)?.name ?? null) : null,
       startDate: s.startDate,
       endDate: s.endDate,
       startTime: s.startTime,
@@ -498,44 +507,89 @@ export function mapCourseDto(
       label: s.label,
       sortOrder: s.sortOrder,
     })),
+    substituteCount: substituteIds.size,
     createdAt: course.createdAt,
     updatedAt: course.updatedAt,
   }
 
   if (isManagementRole(actor.role)) {
-    const marginCents = course.companyPriceCents - course.lecturerFeeCents
+    const totalFee =
+      rawSplits.length > 0
+        ? rawSplits.reduce((sum, s) => sum + s.amountCents, 0)
+        : course.lecturerFeeCents
+    const marginCents = course.companyPriceCents - totalFee
     base.companyPriceCents = course.companyPriceCents
     base.lecturerPayoutMode = course.lecturerPayoutMode
     base.lecturerPayoutValue = course.lecturerPayoutValue
-    base.lecturerFeeCents = course.lecturerFeeCents
+    base.lecturerFeeCents = totalFee
     base.marginCents = marginCents
     base.platformSharePercent =
       course.companyPriceCents > 0
         ? Math.round((marginCents / course.companyPriceCents) * 1000) / 10
         : 100
     base.internalNotes = course.internalNotes
+    base.clientBillingStatus = course.clientBillingStatus
+    base.clientInvoicedAt = course.clientInvoicedAt
+    base.clientPaidAt = course.clientPaidAt
+    base.cancellationBilling = course.cancellationBilling
+    base.deliveryNote = course.deliveryNote
+    base.applicants = rawApplicants.map((a) => ({
+      ...a,
+      lecturerName: userNames?.get(a.lecturerId)?.name ?? a.lecturerId,
+      lecturerEmail: userNames?.get(a.lecturerId)?.email ?? '',
+      lecturerAvatarFileId: userNames?.get(a.lecturerId)?.avatarFileId ?? null,
+      skills: lecturerSkillsMap?.get(a.lecturerId) ?? [],
+    }))
+    base.applicationCount = rawApplicants.filter((a) => a.status === 'pending').length
+    base.payoutSplits = rawSplits.map((sp) => ({
+      ...sp,
+      lecturerName: userNames?.get(sp.lecturerId)?.name ?? sp.lecturerId,
+    }))
     if (actor.isLecturer) {
-      const isOpenJob = course.status === 'published' && course.lecturerId === null
+      const isOpenJob =
+        course.status === 'published' && course.lecturerId === null && !course.archivedAt
       base.isOpenJob = isOpenJob
+      base.myApplicationStatus =
+        rawApplicants.find((a) => a.lecturerId === actor.id)?.status ?? null
+      base.hasBlackoutConflict = isOpenJob
+        ? (lecturerContext?.blackoutEvents ?? []).some((b) =>
+            sessions.some((cand) => sessionsOverlap(b, cand)),
+          )
+        : false
       base.hasConflict = isOpenJob
-        ? (lecturerContext?.assignedSessions ?? []).some((ex) =>
+        ? base.hasBlackoutConflict ||
+          (lecturerContext?.assignedSessions ?? []).some((ex) =>
             sessions.some((cand) => sessionsOverlap(ex, cand)),
           )
         : false
     }
     return base
   }
+
   if (actor.role === 'company') {
     base.companyPriceCents = course.companyPriceCents
+    base.clientBillingStatus = course.clientBillingStatus
+    base.cancellationBilling = course.cancellationBilling
     return base
   }
 
-  const isOpenJob = course.status === 'published' && course.lecturerId === null
+  const isOpenJob =
+    course.status === 'published' && course.lecturerId === null && !course.archivedAt
   base.isOpenJob = isOpenJob
+  base.myApplicationStatus = rawApplicants.find((a) => a.lecturerId === actor.id)?.status ?? null
   if (isOpenJob) {
     base.meetingLink = null
+  } else {
+    base.deliveryNote = course.deliveryNote
   }
+  const ownSplit = rawSplits.find((sp) => sp.lecturerId === actor.id) ?? null
+  base.myPayoutSplit = ownSplit
+    ? { ...ownSplit, lecturerName: userNames?.get(ownSplit.lecturerId)?.name ?? actor.name }
+    : null
+
   if (isOpenJob && lecturerContext) {
+    const profileSkills = safeJsonParse<string[]>(lecturerContext.profile?.skillsJson ?? '[]', [])
+    base.matchedSkills = computeMatchedSkills(labels, profileSkills)
     base.lecturerFeeCents = resolveCourseLecturerFeeInTx(lecturerContext.db, {
       companyPriceCents: course.companyPriceCents,
       totalDays: course.totalDays,
@@ -546,27 +600,37 @@ export function mapCourseDto(
       defaultPlatformShareBps: lecturerContext.defaultPlatformShareBps,
       skipRoleLookup: true,
     })
-    base.hasConflict = lecturerContext.assignedSessions.some((existing) =>
-      sessions.some((cand) => sessionsOverlap(existing, cand)),
+    base.hasBlackoutConflict = lecturerContext.blackoutEvents.some((b) =>
+      sessions.some((cand) => sessionsOverlap(b, cand)),
     )
+    base.hasConflict =
+      base.hasBlackoutConflict ||
+      lecturerContext.assignedSessions.some((existing) =>
+        sessions.some((cand) => sessionsOverlap(existing, cand)),
+      )
   } else {
-    base.lecturerFeeCents = course.lecturerFeeCents
+    base.lecturerFeeCents = ownSplit
+      ? ownSplit.amountCents
+      : course.lecturerId === actor.id
+        ? course.lecturerFeeCents
+        : 0
     base.hasConflict = false
+    base.hasBlackoutConflict = false
   }
   return base
 }
 
-export function loadCourseDtoInTx(tx: DbOrTx, actor: SessionActor, courseId: string): CourseDto {
-  const course = tx.select().from(courses).where(eq(courses.id, courseId)).get()
+export function loadCourseDtoInTx(
+  tx: DbOrTx,
+  actor: SessionActor,
+  courseId: string,
+  preloadedCourse?: CourseRow,
+  preloadedCompany?: CompanyRow,
+): CourseDto {
+  const course = preloadedCourse ?? tx.select().from(courses).where(eq(courses.id, courseId)).get()
   if (!course) throw new DaoError(404, 'COURSE_NOT_FOUND', 'Course not found')
-  const company = tx.select().from(companies).where(eq(companies.id, course.companyId)).get()
-  const lecturer = course.lecturerId
-    ? (tx
-        .select({ name: users.name, avatarFileId: users.avatarFileId })
-        .from(users)
-        .where(eq(users.id, course.lecturerId))
-        .get() ?? null)
-    : null
+  const company =
+    preloadedCompany ?? tx.select().from(companies).where(eq(companies.id, course.companyId)).get()
   const sessions = tx
     .select()
     .from(courseSessions)
@@ -574,32 +638,97 @@ export function loadCourseDtoInTx(tx: DbOrTx, actor: SessionActor, courseId: str
     .orderBy(asc(courseSessions.sortOrder), asc(courseSessions.startDate))
     .all()
 
+  const applicants = parseApplicants(course.applicantsJson)
+  const splits = parsePayoutSplits(course.payoutSplitsJson)
+  const userIds = new Set<string>()
+  if (course.lecturerId) userIds.add(course.lecturerId)
+  for (const s of sessions) if (s.lecturerId) userIds.add(s.lecturerId)
+  if (isManagementRole(actor.role)) {
+    for (const a of applicants) userIds.add(a.lecturerId)
+    for (const sp of splits) userIds.add(sp.lecturerId)
+  } else if (actor.role === 'lecturer') {
+    if (splits.some((sp) => sp.lecturerId === actor.id)) userIds.add(actor.id)
+  }
+
+  const userRows =
+    userIds.size > 0
+      ? tx
+          .select({
+            id: users.id,
+            name: users.name,
+            email: users.email,
+            avatarFileId: users.avatarFileId,
+          })
+          .from(users)
+          .where(inArray(users.id, [...userIds]))
+          .all()
+      : []
+  const userNames = new Map(
+    userRows.map((u) => [u.id, { name: u.name, email: u.email, avatarFileId: u.avatarFileId }]),
+  )
+  const lecturer = course.lecturerId ? (userNames.get(course.lecturerId) ?? null) : null
+
+  const skillsMap = new Map<string, string[]>()
+  if (isManagementRole(actor.role) && applicants.length > 0) {
+    const profRows = tx
+      .select({ userId: lecturerProfiles.userId, skillsJson: lecturerProfiles.skillsJson })
+      .from(lecturerProfiles)
+      .where(
+        inArray(
+          lecturerProfiles.userId,
+          applicants.map((a) => a.lecturerId),
+        ),
+      )
+      .all()
+    for (const p of profRows) {
+      skillsMap.set(p.userId, safeJsonParse<string[]>(p.skillsJson, []))
+    }
+  }
+
+  const isOpenJob =
+    course.status === 'published' && course.lecturerId === null && !course.archivedAt
   let lecturerContext: LecturerPreviewContext | undefined
-  if (actor.role === 'lecturer' || actor.isLecturer) {
+  if ((actor.role === 'lecturer' || actor.isLecturer) && isOpenJob) {
     const profile = tx
       .select()
       .from(lecturerProfiles)
       .where(eq(lecturerProfiles.userId, actor.id))
       .get()
-    const assignedIds = tx
-      .select({ id: courses.id })
-      .from(courses)
-      .where(and(eq(courses.lecturerId, actor.id), eq(courses.status, 'assigned')))
+    const assignedSessions = tx
+      .select({
+        startDate: courseSessions.startDate,
+        endDate: courseSessions.endDate,
+        startTime: courseSessions.startTime,
+        endTime: courseSessions.endTime,
+      })
+      .from(courseSessions)
+      .innerJoin(courses, eq(courseSessions.courseId, courses.id))
+      .where(
+        and(
+          eq(courses.status, 'assigned'),
+          isNull(courses.archivedAt),
+          or(
+            eq(courseSessions.lecturerId, actor.id),
+            and(isNull(courseSessions.lecturerId), eq(courses.lecturerId, actor.id)),
+          ),
+        ),
+      )
       .all()
-      .filter((c) => c.id !== course.id)
-      .map((c) => c.id)
-    const assignedSessions =
-      assignedIds.length > 0
-        ? tx
-            .select()
-            .from(courseSessions)
-            .where(inArray(courseSessions.courseId, assignedIds))
-            .all()
-        : []
+    const blackoutEvents = tx
+      .select({
+        startDate: calendarEvents.startDate,
+        endDate: calendarEvents.endDate,
+        startTime: calendarEvents.startTime,
+        endTime: calendarEvents.endTime,
+      })
+      .from(calendarEvents)
+      .where(and(eq(calendarEvents.userId, actor.id), eq(calendarEvents.kind, 'blackout')))
+      .all()
     lecturerContext = {
       db: tx,
       profile,
       assignedSessions,
+      blackoutEvents,
       defaultPlatformShareBps:
         actor.role === 'lecturer' ? getDefaultPlatformShareBps(tx as AppDatabase) : undefined,
     }
@@ -612,5 +741,7 @@ export function loadCourseDtoInTx(tx: DbOrTx, actor: SessionActor, courseId: str
     sessions,
     formatBerlinDate(),
     lecturerContext,
+    userNames,
+    skillsMap,
   )
 }

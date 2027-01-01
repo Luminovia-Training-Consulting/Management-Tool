@@ -10,6 +10,7 @@ const emit = defineEmits<{
 const route = useRoute()
 const { locale, setLocale, t } = useLocale()
 const { user, isAdmin, roleLabel, logout } = useAuthSession()
+const { currencies, displayCurrency, setDisplayCurrency, fetchRates } = useCurrency()
 const { isInstalled, canInstall, promptInstall, triggerInstallOrGuide } = usePwaInstall()
 const colorMode = useColorMode()
 
@@ -128,6 +129,7 @@ function onGlobalKeydown(event: KeyboardEvent) {
 
 onMounted(() => {
   window.addEventListener('keydown', onGlobalKeydown)
+  if (user.value) void fetchRates(false)
 })
 
 onBeforeUnmount(() => {
@@ -320,6 +322,37 @@ onBeforeUnmount(() => {
                 >
                   <UIcon :name="opt.icon" class="size-3.5" aria-hidden="true" />
                   <span class="max-w-full truncate">{{ opt.label }}</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Display Currency Segmented Toggle -->
+            <div class="space-y-1.5 px-1">
+              <div
+                class="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-[var(--lum-muted)] uppercase"
+              >
+                <UIcon name="i-lucide-coins" class="size-3.5" aria-hidden="true" />
+                {{ locale === 'en' ? 'Currency' : 'Währung' }}
+              </div>
+              <div
+                role="group"
+                :aria-label="locale === 'en' ? 'Display currency' : 'Anzeigewährung'"
+                class="grid grid-cols-4 gap-1 rounded-xl border border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)] p-1"
+              >
+                <button
+                  v-for="cur in currencies"
+                  :key="cur"
+                  type="button"
+                  :aria-pressed="displayCurrency === cur"
+                  class="font-mono-num cursor-pointer rounded-lg py-1 text-xs font-semibold transition-all focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)] focus-visible:outline-none"
+                  :class="
+                    displayCurrency === cur
+                      ? 'bg-[var(--lum-surface)] text-[var(--lum-primary)] shadow-sm ring-1 ring-[var(--lum-hairline)] dark:bg-[var(--lum-elevated)]'
+                      : 'text-[var(--lum-muted)] hover:text-[var(--lum-fg)]'
+                  "
+                  @click="setDisplayCurrency(cur)"
+                >
+                  {{ cur }}
                 </button>
               </div>
             </div>

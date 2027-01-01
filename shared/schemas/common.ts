@@ -42,6 +42,26 @@ export const FILE_CATEGORIES = ['cv', 'qualification', 'invoice', 'material', 'a
 export type FileCategory = (typeof FILE_CATEGORIES)[number]
 export const fileCategorySchema = z.enum(FILE_CATEGORIES)
 
+export const SUPPORTED_CURRENCIES = ['EUR', 'USD', 'AUD', 'CHF'] as const
+export type CurrencyCode = (typeof SUPPORTED_CURRENCIES)[number]
+export const currencyCodeSchema = z.enum(SUPPORTED_CURRENCIES)
+
+export const CLAIM_MODES = ['instant', 'apply'] as const
+export type ClaimMode = (typeof CLAIM_MODES)[number]
+export const claimModeSchema = z.enum(CLAIM_MODES)
+
+export const CLIENT_BILLING_STATUSES = ['unbilled', 'invoiced', 'paid'] as const
+export type ClientBillingStatus = (typeof CLIENT_BILLING_STATUSES)[number]
+export const clientBillingStatusSchema = z.enum(CLIENT_BILLING_STATUSES)
+
+export const CANCELLATION_BILLING_MODES = ['none', 'billable', 'no_fee'] as const
+export type CancellationBillingMode = (typeof CANCELLATION_BILLING_MODES)[number]
+export const cancellationBillingModeSchema = z.enum(CANCELLATION_BILLING_MODES)
+
+export const CALENDAR_EVENT_KINDS = ['personal', 'blackout'] as const
+export type CalendarEventKind = (typeof CALENDAR_EVENT_KINDS)[number]
+export const calendarEventKindSchema = z.enum(CALENDAR_EVENT_KINDS)
+
 /**
  * Coerces a euro form input (number or localized string such as "1.450,50", "1450,50", "1450.50")
  * into a safe non-negative integer cent amount (e.g. 145050).

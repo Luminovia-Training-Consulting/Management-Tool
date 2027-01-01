@@ -1,7 +1,7 @@
 import { z } from 'zod'
-import { isoDateSchema } from './common'
+import { currencyCodeSchema, isoDateSchema } from './common'
 
-export const INVOICE_STATUSES = ['open', 'paid', 'rejected'] as const
+export const INVOICE_STATUSES = ['open', 'checked', 'paid', 'rejected'] as const
 export type InvoiceStatus = (typeof INVOICE_STATUSES)[number]
 export const invoiceStatusSchema = z.enum(INVOICE_STATUSES)
 
@@ -9,11 +9,16 @@ export const createInvoiceSchema = z.object({
   invoiceNumber: z.string().trim().min(1).max(80),
   courseId: z.string().trim().min(1).nullable().optional(),
   fileId: z.string().trim().min(1).nullable().optional(),
+  currency: currencyCodeSchema.optional(),
   amountCents: z.number().int().min(1, 'Invoice amount must be greater than zero').max(500_000_000),
   dueDate: isoDateSchema.nullable().optional(),
   notes: z.string().trim().max(1000).default(''),
 })
 export type CreateInvoiceInput = z.infer<typeof createInvoiceSchema>
+
+export const payInvoiceSchema = z.object({
+  notes: z.string().trim().max(1000).optional(),
+})
 
 export const updateInvoiceStatusSchema = z.object({
   status: invoiceStatusSchema,
@@ -24,6 +29,7 @@ export type UpdateInvoiceStatusInput = z.infer<typeof updateInvoiceStatusSchema>
 export const updateInvoiceSchema = z
   .object({
     invoiceNumber: z.string().trim().min(1).max(80).optional(),
+    currency: currencyCodeSchema.optional(),
     amountCents: z
       .number()
       .int()
@@ -38,6 +44,7 @@ export const updateInvoiceSchema = z
   .refine(
     (data) =>
       data.invoiceNumber !== undefined ||
+      data.currency !== undefined ||
       data.amountCents !== undefined ||
       data.courseId !== undefined ||
       data.dueDate !== undefined ||

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, asc, desc, eq, gte, inArray, lte } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, inArray, lte, or } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import { calendarEvents, companies, courses, courseSessions, users } from '../db/schema'
@@ -9,10 +9,10 @@ import type {
   UpdateCalendarEventInput,
 } from '../../shared/schemas/courses'
 import { isManagementRole, resolveAutoTone } from '../../shared/schemas/common'
-import type { CourseStatus, LuminoviaTone } from '../../shared/schemas/common'
+import type { CalendarEventKind, CourseStatus, LuminoviaTone } from '../../shared/schemas/common'
 import { nowUtcIso } from '../../shared/utils/dates'
 import { DaoError, insertAuditLogInTx } from './audit.dao'
-import type { SessionActor } from './audit.dao'
+import type { DbOrTx, SessionActor } from './audit.dao'
 
 export interface IcsCourseDto {
   id: string
@@ -36,6 +36,8 @@ export interface CalendarEventDto {
   startTime: string
   endTime: string
   tone: LuminoviaTone
+  kind: CalendarEventKind
+  isBlackout: boolean
   createdAt: string
   updatedAt: string
 }
@@ -43,6 +45,13 @@ export interface CalendarEventDto {
 export interface CalendarEventFilters {
   from?: string
   to?: string
+  kind?: CalendarEventKind
+}
+
+function resolveKind(input: { kind?: CalendarEventKind; isBlackout?: boolean }): CalendarEventKind {
+  if (input.kind) return input.kind
+  if (input.isBlackout === true) return 'blackout'
+  return 'personal'
 }
 
 function mapCalendarEventDto(row: CalendarEventRow): CalendarEventDto {
@@ -56,9 +65,23 @@ function mapCalendarEventDto(row: CalendarEventRow): CalendarEventDto {
     startTime: row.startTime,
     endTime: row.endTime,
     tone: row.tone,
+    kind: row.kind,
+    isBlackout: row.kind === 'blackout',
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   }
+}
+
+export function listBlackoutEventsForUsersInTx(
+  tx: DbOrTx,
+  userIds: readonly string[],
+): CalendarEventRow[] {
+  if (userIds.length === 0) return []
+  return tx
+    .select()
+    .from(calendarEvents)
+    .where(and(inArray(calendarEvents.userId, [...userIds]), eq(calendarEvents.kind, 'blackout')))
+    .all()
 }
 
 export function findUserByIcsToken(
@@ -106,10 +129,25 @@ export function listCoursesForIcs(
   user: SessionActor,
   db: AppDatabase = getDb().db,
 ): IcsCourseDto[] {
+  const substituteCourseIds =
+    user.role === 'lecturer'
+      ? db
+          .select({ courseId: courseSessions.courseId })
+          .from(courseSessions)
+          .where(eq(courseSessions.lecturerId, user.id))
+          .all()
+          .map((r) => r.courseId)
+      : []
+
   const whereClause = isManagementRole(user.role)
     ? inArray(courses.status, ['published', 'assigned', 'completed'])
     : user.role === 'lecturer'
-      ? and(eq(courses.lecturerId, user.id), inArray(courses.status, ['assigned', 'completed']))
+      ? and(
+          inArray(courses.status, ['assigned', 'completed']),
+          substituteCourseIds.length > 0
+            ? or(eq(courses.lecturerId, user.id), inArray(courses.id, substituteCourseIds))
+            : eq(courses.lecturerId, user.id),
+        )
       : user.role === 'company' && user.companyId
         ? and(
             eq(courses.companyId, user.companyId),
@@ -129,17 +167,23 @@ export function listCoursesForIcs(
     })
     .sync()
 
-  return courseRows.map((c) => ({
-    id: c.id,
-    courseCode: c.courseCode,
-    title: c.title,
-    description: c.description,
-    status: c.status,
-    companyName: c.company?.name ?? 'Luminovia',
-    accessType: c.accessType,
-    meetingLink: c.meetingLink,
-    sessions: c.sessions,
-  }))
+  return courseRows
+    .filter((c) => !c.archivedAt)
+    .map((c) => ({
+      id: c.id,
+      courseCode: c.courseCode,
+      title: c.title,
+      description: c.description,
+      status: c.status,
+      companyName: c.company?.name ?? 'Luminovia',
+      accessType: c.accessType,
+      meetingLink: c.meetingLink,
+      sessions:
+        user.role === 'lecturer'
+          ? c.sessions.filter((s) => (s.lecturerId ?? c.lecturerId) === user.id)
+          : c.sessions,
+    }))
+    .filter((c) => c.sessions.length > 0)
 }
 
 export function listCalendarEvents(
@@ -155,6 +199,9 @@ export function listCalendarEvents(
     conditions.push(gte(calendarEvents.endDate, filters.from))
   } else if (filters?.to) {
     conditions.push(lte(calendarEvents.startDate, filters.to))
+  }
+  if (filters?.kind) {
+    conditions.push(eq(calendarEvents.kind, filters.kind))
   }
 
   const rows = db
@@ -175,11 +222,15 @@ export function createCalendarEvent(
   if (input.endDate < input.startDate) {
     throw new DaoError(400, 'INVALID_DATE_RANGE', 'End date must be on or after start date')
   }
+  if (input.endDate === input.startDate && input.endTime <= input.startTime) {
+    throw new DaoError(400, 'INVALID_DATE_RANGE', 'End time must be after start time')
+  }
 
   return db.transaction(
     (tx) => {
       const nowIso = nowUtcIso()
       const id = randomUUID()
+      const kind = resolveKind(input)
       const inserted = tx
         .insert(calendarEvents)
         .values({
@@ -191,7 +242,8 @@ export function createCalendarEvent(
           endDate: input.endDate,
           startTime: input.startTime,
           endTime: input.endTime,
-          tone: input.tone ?? resolveAutoTone(input.title.trim()),
+          tone: input.tone ?? (kind === 'blackout' ? 'pink' : resolveAutoTone(input.title.trim())),
+          kind,
           createdAt: nowIso,
           updatedAt: nowIso,
         })
@@ -204,11 +256,14 @@ export function createCalendarEvent(
 
       insertAuditLogInTx(tx, {
         actor,
-        action: 'calendar_event.created',
+        action: kind === 'blackout' ? 'calendar_blackout.created' : 'calendar_event.created',
         entityType: 'calendar_event',
         entityId: id,
-        summary: `Created personal calendar event "${inserted.title}"`,
-        details: { startDate: inserted.startDate, endDate: inserted.endDate },
+        summary:
+          kind === 'blackout'
+            ? `Created blackout window "${inserted.title}"`
+            : `Created personal calendar event "${inserted.title}"`,
+        details: { startDate: inserted.startDate, endDate: inserted.endDate, kind },
         nowIso,
       })
 
@@ -236,9 +291,21 @@ export function updateCalendarEvent(
 
       const nextStartDate = input.startDate ?? existing.startDate
       const nextEndDate = input.endDate ?? existing.endDate
+      const nextStartTime = input.startTime ?? existing.startTime
+      const nextEndTime = input.endTime ?? existing.endTime
       if (nextEndDate < nextStartDate) {
         throw new DaoError(400, 'INVALID_DATE_RANGE', 'End date must be on or after start date')
       }
+      if (nextEndDate === nextStartDate && nextEndTime <= nextStartTime) {
+        throw new DaoError(400, 'INVALID_DATE_RANGE', 'End time must be after start time')
+      }
+      const nextKind: CalendarEventKind =
+        input.kind ??
+        (input.isBlackout !== undefined
+          ? input.isBlackout
+            ? 'blackout'
+            : 'personal'
+          : existing.kind)
 
       const nowIso = nowUtcIso()
       const updated = tx
@@ -249,11 +316,16 @@ export function updateCalendarEvent(
             input.description !== undefined ? input.description.trim() : existing.description,
           startDate: nextStartDate,
           endDate: nextEndDate,
-          startTime: input.startTime ?? existing.startTime,
-          endTime: input.endTime ?? existing.endTime,
+          startTime: nextStartTime,
+          endTime: nextEndTime,
+          kind: nextKind,
           tone:
             input.tone ??
-            (input.title !== undefined ? resolveAutoTone(input.title.trim()) : existing.tone),
+            (nextKind === 'blackout'
+              ? 'pink'
+              : input.title !== undefined
+                ? resolveAutoTone(input.title.trim())
+                : existing.tone),
           updatedAt: nowIso,
         })
         .where(and(eq(calendarEvents.id, id), eq(calendarEvents.userId, actor.id)))
@@ -266,11 +338,11 @@ export function updateCalendarEvent(
 
       insertAuditLogInTx(tx, {
         actor,
-        action: 'calendar_event.updated',
+        action: nextKind === 'blackout' ? 'calendar_blackout.updated' : 'calendar_event.updated',
         entityType: 'calendar_event',
         entityId: id,
-        summary: `Updated personal calendar event "${updated.title}"`,
-        details: { startDate: updated.startDate, endDate: updated.endDate },
+        summary: `Updated calendar event "${updated.title}"`,
+        details: { startDate: updated.startDate, endDate: updated.endDate, kind: nextKind },
         nowIso,
       })
 
@@ -309,7 +381,7 @@ export function deleteCalendarEvent(
         entityType: 'calendar_event',
         entityId: id,
         summary: `Deleted personal calendar event "${existing.title}"`,
-        details: { ownerUserId: existing.userId },
+        details: { ownerUserId: existing.userId, kind: existing.kind },
       })
 
       return { deleted: true as const, id }

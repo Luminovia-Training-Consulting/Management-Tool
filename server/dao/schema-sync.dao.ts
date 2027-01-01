@@ -191,8 +191,6 @@ export function ensureDefaultWikiArticlesInTx(tx: DbOrTx, nowIso = nowUtcIso()):
 }
 
 export function ensureDefaultWikiArticles(db: AppDatabase = getDb().db): { inserted: number } {
-  const anyExisting = db.select({ id: wikiArticles.id }).from(wikiArticles).limit(1).get()
-  if (anyExisting) return { inserted: 0 }
   return db.transaction((tx) => ({ inserted: ensureDefaultWikiArticlesInTx(tx) }), {
     behavior: 'immediate',
   })

@@ -524,6 +524,18 @@ export function updateUserByAdmin(
           if (actor.id === existing.id && nextRole !== existing.role) {
             throw new DaoError(403, 'FORBIDDEN', 'Managers cannot change their own role')
           }
+          if (
+            actor.id === existing.id &&
+            ((input.isLecturer !== undefined && input.isLecturer !== existing.isLecturer) ||
+              (input.canBookCourses !== undefined &&
+                input.canBookCourses !== existing.canBookCourses))
+          ) {
+            throw new DaoError(
+              403,
+              'FORBIDDEN',
+              'Managers cannot modify their own lecturer or booking permissions',
+            )
+          }
           if (nextRole !== existing.role && nextRole === 'manager') {
             throw new DaoError(403, 'FORBIDDEN', 'Only admins can grant the manager role')
           }

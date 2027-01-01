@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import {
+  SUPPORTED_CURRENCIES,
   euroToCentsSchema,
   type AccessType,
+  type ClaimMode,
   type CoursePayoutMode,
   type CourseStatus,
+  type CurrencyCode,
 } from '#shared/schemas/common'
 import { addBerlinDays, countInclusiveDays, formatBerlinDate } from '#shared/utils/dates'
 import { centsToEuroInput, computeLecturerFeeCents, parsePayoutInput } from '#shared/utils/money'
@@ -67,6 +70,9 @@ const f = reactive({
   accessType: 'company_credentials' as AccessType,
   credentialsProvided: false,
   meetingLink: '',
+  currency: 'EUR' as CurrencyCode,
+  claimMode: 'instant' as ClaimMode,
+  freeCancellationUntil: '',
   companyPriceEuro: '2500,00',
   lecturerPayoutMode: 'auto' as CoursePayoutMode,
   lecturerPayoutRaw: '50',
@@ -129,6 +135,9 @@ function hydrateSource(
     description: string
     className?: string
     labels?: string[]
+    currency?: CurrencyCode
+    claimMode?: ClaimMode
+    freeCancellationUntil?: string | null
     requiresExam: boolean
     requiresCertification: boolean
     accessType: AccessType
@@ -148,6 +157,9 @@ function hydrateSource(
     className: src.className ?? '',
     labels: [...(src.labels ?? [])],
     ...(applyMgmtCompany ? { companyId: src.companyId } : {}),
+    currency: src.currency ?? 'EUR',
+    claimMode: src.claimMode ?? 'instant',
+    freeCancellationUntil: src.freeCancellationUntil ?? '',
     requiresExam: src.requiresExam,
     requiresCertification: src.requiresCertification,
     accessType: src.accessType,
@@ -218,6 +230,9 @@ function resetForm() {
     labels: [],
     companyId: nextCompanyId,
     sessions: [makeDefaultSession()],
+    currency: 'EUR' as CurrencyCode,
+    claimMode: 'instant' as ClaimMode,
+    freeCancellationUntil: '',
     requiresExam: false,
     requiresCertification: false,
     accessType: 'company_credentials' as AccessType,
@@ -290,16 +305,25 @@ const lecturerItems = computed(() => [
   { label: tr('— Offen (Stellenbörse) —', '— Unassigned (Job Board) —'), value: NONE },
   ...props.lecturers.map((l) => ({ label: `${l.name} (${l.email})`, value: l.id })),
 ])
-const accessTypeItems = computed(() => [
-  { label: t('courses.accessCredentials'), value: 'company_credentials' },
-  { label: t('courses.accessMeetingLink'), value: 'meeting_link' },
+const currencyItems = computed(() =>
+  SUPPORTED_CURRENCIES.map((code) => ({ label: code, value: code })),
+)
+const claimModeItems = computed(() => [
+  {
+    label: tr('Sofort-Übernahme (Instant Claim)', 'Instant claim'),
+    value: 'instant' as ClaimMode,
+  },
+  {
+    label: tr('1-Klick-Bewerbung (Admin bestätigt)', '1-Click apply (Admin confirms)'),
+    value: 'apply' as ClaimMode,
+  },
 ])
 const statusOptions = computed(() => [
   { label: t('courses.saveDraft'), value: 'draft' },
   { label: t('courses.publishNow'), value: 'published' },
-  { label: t('courses.assignDirect'), value: 'assigned' },
   ...(isManagement.value
     ? [
+        { label: t('courses.assignDirect'), value: 'assigned' },
         { label: t('statuses.completed'), value: 'completed' },
         { label: t('statuses.cancelled'), value: 'cancelled' },
       ]
@@ -343,23 +367,6 @@ const feePreviewCents = computed<number | null>(() => {
     totalDays: totalDaysPreview.value,
   })
 })
-
-function addSession() {
-  const last = f.sessions[f.sessions.length - 1]
-  const nextStart = last?.endDate
-    ? addBerlinDays(last.endDate, 7)
-    : addBerlinDays(formatBerlinDate(), 21)
-  f.sessions.push({
-    startDate: nextStart,
-    endDate: nextStart,
-    startTime: '09:00',
-    endTime: '17:00',
-    label: tr(`Modul ${f.sessions.length + 1}`, `Module ${f.sessions.length + 1}`),
-  })
-}
-function removeSession(index: number) {
-  if (f.sessions.length > 1) f.sessions.splice(index, 1)
-}
 
 function validateStep(current: 1 | 2 | 3): string | null {
   if (current === 1) {
@@ -425,12 +432,17 @@ async function handleSubmit() {
     description: f.description.trim(),
     className: f.className.trim(),
     labels: f.labels,
+    currency: f.currency,
+    claimMode: f.claimMode,
     requiresExam: f.requiresExam,
     requiresCertification: f.requiresCertification,
     accessType: f.accessType,
     credentialsProvided: f.accessType === 'company_credentials' ? f.credentialsProvided : false,
     meetingLink: f.accessType === 'meeting_link' ? f.meetingLink.trim() || null : null,
     companyPriceCents: parsedPriceCents.value ?? 0,
+    ...(!isTemplateMode.value
+      ? { freeCancellationUntil: f.freeCancellationUntil.trim() || null }
+      : {}),
   }
   const payoutVal = f.lecturerPayoutMode === 'auto' ? null : parsedPayoutValue.value
 
@@ -624,112 +636,41 @@ const stepBadgeClass = (n: 1 | 2 | 3) =>
           </UFormField>
         </div>
 
-        <!-- Step 2: Sessions & Access -->
-        <div v-show="step === 2" class="space-y-5">
-          <div class="space-y-3">
-            <div class="flex items-center justify-between gap-2">
-              <div>
-                <h3 class="font-display text-sm font-bold text-[var(--lum-fg)]">
-                  {{ t('courses.sessions') }}
-                </h3>
-                <p class="font-mono-num text-xs text-[var(--lum-muted)]">
-                  {{ t('courses.daysCount', { count: totalDaysPreview }) }}
-                </p>
-              </div>
-              <UButton
-                color="primary"
-                variant="soft"
-                size="sm"
-                icon="i-lucide-plus"
-                @click="addSession"
-                >{{ t('courses.addSession') }}</UButton
-              >
-            </div>
+        <!-- Step 2: Workday Generator, Sessions & Access -->
+        <CourseWizardSessionsStep
+          v-show="step === 2"
+          v-model:sessions="f.sessions"
+          v-model:requires-exam="f.requiresExam"
+          v-model:requires-certification="f.requiresCertification"
+          v-model:access-type="f.accessType"
+          v-model:credentials-provided="f.credentialsProvided"
+          v-model:meeting-link="f.meetingLink"
+          :total-days-preview="totalDaysPreview"
+        />
 
-            <div
-              v-for="(session, idx) in f.sessions"
-              :key="idx"
-              class="space-y-3 rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)] p-4"
+        <!-- Step 3: Compensation, Currency, Claim Mode & Publish -->
+        <div v-show="step === 3" class="space-y-4">
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <UFormField
+              :label="`${t('courses.companyPrice')} (${f.currency})`"
+              required
+              class="sm:col-span-2"
             >
-              <div class="flex items-center justify-between gap-2">
-                <span class="font-mono-num text-xs font-semibold text-[var(--lum-muted)]"
-                  >#{{ idx + 1 }}</span
-                >
-                <UButton
-                  v-if="f.sessions.length > 1"
-                  color="error"
-                  variant="ghost"
-                  size="xs"
-                  icon="i-lucide-trash-2"
-                  :aria-label="t('common.delete')"
-                  @click="removeSession(idx)"
-                />
-              </div>
-
-              <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <UFormField :label="t('courses.startDate')" required
-                  ><UInput v-model="session.startDate" type="date" class="font-mono-num w-full"
-                /></UFormField>
-                <UFormField :label="t('courses.endDate')" required
-                  ><UInput v-model="session.endDate" type="date" class="font-mono-num w-full"
-                /></UFormField>
-              </div>
-
-              <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <UFormField :label="t('courses.startTime')"
-                  ><UInput v-model="session.startTime" type="time" class="font-mono-num w-full"
-                /></UFormField>
-                <UFormField :label="t('courses.endTime')"
-                  ><UInput v-model="session.endTime" type="time" class="font-mono-num w-full"
-                /></UFormField>
-                <UFormField :label="t('courses.sessionLabel')"
-                  ><UInput v-model="session.label" class="w-full"
-                /></UFormField>
-              </div>
-            </div>
-          </div>
-
-          <div
-            class="grid grid-cols-1 gap-3 rounded-2xl border border-[var(--lum-hairline)] p-4 sm:grid-cols-2"
-          >
-            <UCheckbox v-model="f.requiresExam" :label="t('courses.examRequired')" />
-            <UCheckbox v-model="f.requiresCertification" :label="t('courses.certRequired')" />
-          </div>
-
-          <div class="space-y-3 rounded-2xl border border-[var(--lum-hairline)] p-4">
-            <UFormField :label="t('courses.accessType')">
+              <UInput
+                v-model="f.companyPriceEuro"
+                class="font-mono-num w-full"
+                placeholder="2.500,00"
+              />
+            </UFormField>
+            <UFormField :label="tr('Währung', 'Currency')">
               <USelect
-                v-model="f.accessType"
-                :items="accessTypeItems"
+                v-model="f.currency"
+                :items="currencyItems"
                 value-key="value"
                 class="w-full"
               />
             </UFormField>
-            <UCheckbox
-              v-if="f.accessType === 'company_credentials'"
-              v-model="f.credentialsProvided"
-              :label="t('courses.credentialsProvided')"
-            />
-            <UFormField v-else :label="t('courses.meetingLink')">
-              <UInput
-                v-model="f.meetingLink"
-                type="url"
-                class="w-full"
-                placeholder="https://meet.luminovia.example/..."
-              />
-            </UFormField>
           </div>
-        </div>
-
-        <!-- Step 3: Compensation & Publish -->
-        <div v-show="step === 3" class="space-y-4">
-          <UFormField :label="`${t('courses.companyPrice')} (€)`" required>
-            <UInput
-              v-model="f.companyPriceEuro"
-              class="font-mono-num w-full"
-              placeholder="2.500,00"
-            />
-          </UFormField>
 
           <CourseWizardQuickCompany
             v-if="isManagement"
@@ -739,6 +680,23 @@ const stepBadgeClass = (n: 1 | 2 | 3) =>
             :price-cents="parsedPriceCents"
             :fee-cents="feePreviewCents"
           />
+
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <UFormField :label="tr('Vergabemodus', 'Claim mode')">
+              <USelect
+                v-model="f.claimMode"
+                :items="claimModeItems"
+                value-key="value"
+                class="w-full"
+              />
+            </UFormField>
+            <UFormField
+              v-if="!isTemplateMode"
+              :label="tr('Kostenfreie Stornofrist bis', 'Free cancellation until')"
+            >
+              <UInput v-model="f.freeCancellationUntil" type="date" class="font-mono-num w-full" />
+            </UFormField>
+          </div>
 
           <UFormField v-if="!isTemplateMode" :label="t('common.status')">
             <USelect

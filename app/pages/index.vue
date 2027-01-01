@@ -5,7 +5,6 @@ import {
   formatBerlinDate,
   formatDateBadge as sharedFormatDateBadge,
 } from '#shared/utils/dates'
-import { formatEuroCents } from '#shared/utils/money'
 import type { CourseItem } from '~/components/organisms/CourseCardGrid.vue'
 
 interface FinanceSummary {
@@ -28,6 +27,7 @@ interface FinanceSummary {
 
 const { locale, t, tr } = useLocale()
 const { user, isManagement, isLecturer, isCompany, isDualLecturer } = useAuthSession()
+const { formatAmount, fetchRates } = useCurrency()
 
 interface PendingChangeRequest {
   id: string
@@ -51,6 +51,7 @@ const detailOpen = ref(false)
 
 async function loadDashboard() {
   loading.value = true
+  void fetchRates()
   try {
     const isPureLecturer = !isManagement.value && isLecturer.value
     const [courseRes, summaryRes, invRes, crRes] = await Promise.all([
@@ -293,6 +294,8 @@ const workflowTasks = computed<WorkflowTask[]>(() => {
   return tasks
 })
 
+const fmtEur = (cents: number) => formatAmount(cents, 'EUR', { forceDisplayOnly: true }).primary
+
 const kpis = computed(() => {
   const s = summary.value
   const avgLabel =
@@ -311,7 +314,7 @@ const kpis = computed(() => {
       },
       {
         label: t('dashboard.totalRevenue'),
-        value: formatEuroCents(s?.totalRevenueCents ?? 0, locale.value),
+        value: fmtEur(s?.totalRevenueCents ?? 0),
         sub: allYearsLabel,
         icon: 'i-lucide-trending-up',
         tone: 'mint' as const,
@@ -319,7 +322,7 @@ const kpis = computed(() => {
       },
       {
         label: t('dashboard.totalProfit'),
-        value: formatEuroCents(s?.totalProfitCents ?? 0, locale.value),
+        value: fmtEur(s?.totalProfitCents ?? 0),
         sub: t('finance.profit'),
         icon: 'i-lucide-wallet',
         tone: 'lilac' as const,
@@ -356,7 +359,7 @@ const kpis = computed(() => {
       },
       {
         label: t('dashboard.totalEarnings'),
-        value: formatEuroCents(s?.totalEarnedCents ?? 0, locale.value),
+        value: fmtEur(s?.totalEarnedCents ?? 0),
         sub: `${(s?.utilizationPercent ?? 0).toFixed(1)}% · ${allYearsLabel}`,
         icon: 'i-lucide-wallet',
         tone: 'mint' as const,
@@ -392,7 +395,7 @@ const kpis = computed(() => {
     },
     {
       label: t('dashboard.totalCost'),
-      value: formatEuroCents(s?.totalSpendCents ?? 0, locale.value),
+      value: fmtEur(s?.totalSpendCents ?? 0),
       sub: allYearsLabel,
       icon: 'i-lucide-wallet',
       tone: 'lilac' as const,

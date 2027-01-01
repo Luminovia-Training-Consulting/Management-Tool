@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 
 test.describe('Compact storage, audit.jsonl, change-requests & template materials E2E', () => {
-  test('OpenAPI exposes 100 operations, /logs shows audit.jsonl pill, and change-request resolves cleanly', async ({
+  test('OpenAPI exposes 108 operations, /logs shows audit.jsonl pill, and change-request resolves cleanly', async ({
     page,
   }) => {
     const openapiRes = await page.request.get('/api/openapi.json')
@@ -13,7 +13,7 @@ test.describe('Compact storage, audit.jsonl, change-requests & template material
       (sum, item) => sum + Object.keys(item).length,
       0,
     )
-    expect(opCount).toBe(100)
+    expect(opCount).toBe(108)
 
     // Login as admin and check /logs shows file-backed audit.jsonl pill
     await page.goto('/login')

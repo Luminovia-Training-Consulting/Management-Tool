@@ -18,6 +18,8 @@ export interface PersonalCalendarEvent {
   startTime: string
   endTime: string
   tone: LuminoviaTone
+  kind?: 'personal' | 'blackout'
+  isBlackout?: boolean
   createdAt: string
   updatedAt: string
 }
@@ -516,7 +518,11 @@ function handleDeletePersonalEvent(ev: PersonalCalendarEvent) {
 
                     <div
                       v-else
-                      :class="`tone-${item.event.tone}`"
+                      :class="
+                        item.event.kind === 'blackout' || item.event.isBlackout
+                          ? 'tone-peach'
+                          : `tone-${item.event.tone}`
+                      "
                       class="lum-event-pill space-y-1 rounded-2xl border-dashed px-2.5 py-2 text-xs leading-tight hover:brightness-97"
                       @click.stop="emit('editEvent', item.event)"
                     >
@@ -524,7 +530,15 @@ function handleDeletePersonalEvent(ev: PersonalCalendarEvent) {
                         <span
                           class="font-mono-num inline-flex items-center gap-1 text-xs font-semibold opacity-90"
                         >
-                          <UIcon name="i-lucide-user" class="size-3 shrink-0" aria-hidden="true" />
+                          <UIcon
+                            :name="
+                              item.event.kind === 'blackout' || item.event.isBlackout
+                                ? 'i-lucide-ban'
+                                : 'i-lucide-user'
+                            "
+                            class="size-3 shrink-0"
+                            aria-hidden="true"
+                          />
                           {{ item.event.startTime }} – {{ item.event.endTime }}
                         </span>
                       </div>
@@ -548,11 +562,23 @@ function handleDeletePersonalEvent(ev: PersonalCalendarEvent) {
                     </div>
                     <div
                       v-else
-                      :class="`tone-${item.event.tone}`"
+                      :class="
+                        item.event.kind === 'blackout' || item.event.isBlackout
+                          ? 'tone-peach'
+                          : `tone-${item.event.tone}`
+                      "
                       class="lum-event-pill flex items-center gap-1 rounded-full border-dashed px-1.5 py-0.5 text-xs leading-tight font-semibold sm:px-2"
                       @click.stop="emit('editEvent', item.event)"
                     >
-                      <UIcon name="i-lucide-user" class="size-3 shrink-0" aria-hidden="true" />
+                      <UIcon
+                        :name="
+                          item.event.kind === 'blackout' || item.event.isBlackout
+                            ? 'i-lucide-ban'
+                            : 'i-lucide-user'
+                        "
+                        class="size-3 shrink-0"
+                        aria-hidden="true"
+                      />
                       <span class="truncate">{{ item.event.title }}</span>
                     </div>
                   </template>
@@ -668,12 +694,18 @@ function handleDeletePersonalEvent(ev: PersonalCalendarEvent) {
             <div
               v-for="ev in selectedDayPersonal"
               :key="ev.id"
-              :class="`tone-${ev.tone}`"
+              :class="ev.kind === 'blackout' || ev.isBlackout ? 'tone-peach' : `tone-${ev.tone}`"
               class="surface-tile space-y-2.5 rounded-2xl p-4"
             >
               <div class="flex items-start justify-between gap-2">
                 <div class="flex min-w-0 items-center gap-2">
-                  <ToneAvatarOrb icon="i-lucide-user" :tone="ev.tone" size="sm" />
+                  <ToneAvatarOrb
+                    :icon="
+                      ev.kind === 'blackout' || ev.isBlackout ? 'i-lucide-ban' : 'i-lucide-user'
+                    "
+                    :tone="ev.kind === 'blackout' || ev.isBlackout ? 'peach' : ev.tone"
+                    size="sm"
+                  />
                   <div class="min-w-0">
                     <h3 class="font-display truncate text-sm font-bold text-[var(--lum-fg)]">
                       {{ ev.title }}

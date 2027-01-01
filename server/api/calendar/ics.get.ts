@@ -63,7 +63,7 @@ export default defineEventHandler(async (event) => {
         start: `${ev.startDate}T${startTime}:00`,
         end: `${ev.endDate}T${endTime}:00`,
         timezone: BERLIN_TIMEZONE,
-        summary: ev.title,
+        summary: ev.isBlackout ? `[Sperrzeit] ${ev.title}` : ev.title,
         description: ev.description || undefined,
       })
     }

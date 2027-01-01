@@ -30,11 +30,19 @@ const form = reactive<{
   lecturerId: string | null
   requestType: ChangeRequestType
   reason: string
+  patchTitle: string
+  patchClassName: string
+  patchDescription: string
+  patchMeetingLink: string
 }>({
   courseId: null,
   lecturerId: null,
   requestType: 'remove_lecturer',
   reason: '',
+  patchTitle: '',
+  patchClassName: '',
+  patchDescription: '',
+  patchMeetingLink: '',
 })
 
 const typeItems = computed<Array<{ label: string; value: ChangeRequestType; disabled?: boolean }>>(
@@ -90,6 +98,10 @@ watch(
         ? 'cancel_course'
         : requestedType
     form.reason = ''
+    form.patchTitle = ''
+    form.patchClassName = ''
+    form.patchDescription = ''
+    form.patchMeetingLink = ''
     createOpen.value = true
   },
 )
@@ -101,6 +113,23 @@ function closeModal() {
 
 async function submitRequest() {
   if (form.reason.trim().length < 3) return
+  const patch: Record<string, unknown> = {}
+  if (form.requestType === 'update_course') {
+    if (form.patchTitle.trim()) patch.title = form.patchTitle.trim()
+    if (form.patchClassName.trim()) patch.className = form.patchClassName.trim()
+    if (form.patchDescription.trim()) patch.description = form.patchDescription.trim()
+    if (form.patchMeetingLink.trim()) patch.meetingLink = form.patchMeetingLink.trim()
+    if (Object.keys(patch).length === 0) {
+      toast.add({
+        color: 'error',
+        title:
+          locale.value === 'en'
+            ? 'Please specify at least one updated course field.'
+            : 'Bitte mindestens ein zu änderndes Feld angeben.',
+      })
+      return
+    }
+  }
   submitting.value = true
   try {
     await $fetch('/api/change-requests', {
@@ -110,6 +139,7 @@ async function submitRequest() {
         lecturerId: form.lecturerId || null,
         requestType: form.requestType,
         reason: form.reason.trim(),
+        ...(form.requestType === 'update_course' ? { patch } : {}),
       },
     })
     toast.add({
@@ -211,6 +241,18 @@ async function withdrawRequest(req: ChangeRequestDto) {
             {{ locale === 'en' ? 'Lecturer' : 'Dozent' }}: {{ req.lecturerName }}
           </p>
           <p class="text-xs text-[var(--lum-fg)]">{{ req.reason }}</p>
+          <div
+            v-if="req.patch && Object.keys(req.patch).length > 0"
+            class="flex flex-wrap gap-1 pt-0.5"
+          >
+            <span
+              v-for="(val, key) in req.patch"
+              :key="String(key)"
+              class="rounded-md bg-[var(--lum-surface)]/80 px-2 py-0.5 font-mono text-[11px] text-[var(--lum-muted)]"
+            >
+              {{ key }}: {{ typeof val === 'object' ? JSON.stringify(val) : String(val) }}
+            </span>
+          </div>
         </div>
 
         <div v-if="isManagement" class="flex flex-wrap items-center gap-2">
@@ -261,19 +303,42 @@ async function withdrawRequest(req: ChangeRequestDto) {
     v-model:open="createOpen"
     :title="locale === 'en' ? 'Submit change request' : 'Änderungsantrag stellen'"
     :ui="{ content: 'sm:max-w-lg rounded-3xl surface-glass-modal' }"
+    @update:open="(val) => !val && emit('clearPrefill')"
   >
     <template #body>
       <div class="space-y-4">
         <p class="text-xs text-[var(--lum-muted)]">
           {{
             locale === 'en'
-              ? 'Less than 7 days before course start, changes require Management approval.'
-              : 'Weniger als 7 Tage vor Kursstart werden Änderungen durch das Management geprüft.'
+              ? 'Published or near-term courses require Management approval for direct changes.'
+              : 'Veröffentlichte oder fristnahe Kurse erfordern bei Änderungen eine Freigabe durch das Management.'
           }}
         </p>
         <UFormField :label="locale === 'en' ? 'Request type' : 'Art des Antrags'">
           <USelect v-model="form.requestType" :items="typeItems" value-key="value" class="w-full" />
         </UFormField>
+        <template v-if="form.requestType === 'update_course'">
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <UFormField
+              :label="locale === 'en' ? 'New title (optional)' : 'Neuer Titel (optional)'"
+            >
+              <UInput v-model="form.patchTitle" class="w-full" />
+            </UFormField>
+            <UFormField :label="locale === 'en' ? 'Class (optional)' : 'Klasse (optional)'">
+              <UInput v-model="form.patchClassName" class="w-full" />
+            </UFormField>
+          </div>
+          <UFormField
+            :label="locale === 'en' ? 'Meeting link (optional)' : 'Meeting-Link (optional)'"
+          >
+            <UInput v-model="form.patchMeetingLink" type="url" class="w-full" />
+          </UFormField>
+          <UFormField
+            :label="locale === 'en' ? 'New description (optional)' : 'Neue Beschreibung (optional)'"
+          >
+            <UTextarea v-model="form.patchDescription" :rows="2" class="w-full" />
+          </UFormField>
+        </template>
         <UFormField :label="locale === 'en' ? 'Reason' : 'Begründung'" required>
           <UTextarea
             v-model="form.reason"

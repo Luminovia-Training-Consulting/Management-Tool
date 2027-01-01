@@ -10,7 +10,13 @@ import type {
   PublishTemplateInput,
 } from '../../shared/schemas/courses'
 import { isManagementRole } from '../../shared/schemas/common'
-import type { AccessType, CoursePayoutMode, LuminoviaTone } from '../../shared/schemas/common'
+import type {
+  AccessType,
+  ClaimMode,
+  CoursePayoutMode,
+  CurrencyCode,
+  LuminoviaTone,
+} from '../../shared/schemas/common'
 import { nowUtcIso } from '../../shared/utils/dates'
 import {
   DaoError,
@@ -35,6 +41,8 @@ export interface CourseTemplateDto {
   description: string
   className: string
   labels: string[]
+  currency: CurrencyCode
+  claimMode: ClaimMode
   requiresExam: boolean
   requiresCertification: boolean
   accessType: AccessType
@@ -66,6 +74,8 @@ function mapTemplateDto(
     description: row.description,
     className: row.className,
     labels: safeJsonParse<string[]>(row.labelsJson, []),
+    currency: row.currency,
+    claimMode: row.claimMode,
     requiresExam: row.requiresExam,
     requiresCertification: row.requiresCertification,
     accessType: row.accessType,
@@ -148,6 +158,8 @@ export function createTemplateInTx(
       labelsJson: JSON.stringify(normalizedLabels),
       requiresExam: input.requiresExam,
       requiresCertification: input.requiresCertification,
+      currency: input.currency ?? 'EUR',
+      claimMode: input.claimMode ?? 'instant',
       accessType: input.accessType,
       credentialsProvided: input.credentialsProvided,
       meetingLink: input.meetingLink?.trim() || null,
@@ -230,7 +242,15 @@ export function updateTemplate(
       const nowIso = nowUtcIso()
       const nextLabelsJson =
         input.labels !== undefined
-          ? JSON.stringify(ensureLabelsExistInTx(tx, input.labels, nextCompanyId, actor.id, nowIso))
+          ? JSON.stringify(
+              ensureLabelsExistInTx(
+                tx,
+                input.labels,
+                isMgmt ? null : nextCompanyId,
+                actor.id,
+                nowIso,
+              ),
+            )
           : existing.labelsJson
       const updated = tx
         .update(courseTemplates)
@@ -241,6 +261,8 @@ export function updateTemplate(
             input.description !== undefined ? input.description.trim() : existing.description,
           className: input.className !== undefined ? input.className.trim() : existing.className,
           labelsJson: nextLabelsJson,
+          currency: input.currency ?? existing.currency,
+          claimMode: input.claimMode ?? existing.claimMode,
           requiresExam:
             input.requiresExam !== undefined ? input.requiresExam : existing.requiresExam,
           requiresCertification:
@@ -433,6 +455,8 @@ export function publishTemplate(
           description: tpl.description,
           className: tpl.className,
           labels: safeJsonParse<string[]>(tpl.labelsJson, []),
+          currency: tpl.currency,
+          claimMode: tpl.claimMode,
           status: input.status,
           requiresExam: tpl.requiresExam,
           requiresCertification: tpl.requiresCertification,

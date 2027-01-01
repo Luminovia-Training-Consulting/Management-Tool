@@ -1,4 +1,4 @@
-import { z } from 'zod'
+import { cancelCourseSchema } from '../../../../shared/schemas/courses'
 import { cancelCourseByLecturer } from '../../../dao/courses.dao'
 import {
   handleApiError,
@@ -7,18 +7,12 @@ import {
   requireRouteParam,
 } from '../../../utils/api'
 
-const cancelCourseSchema = z
-  .object({
-    reason: z.string().trim().max(500).optional(),
-  })
-  .optional()
-
 export default defineEventHandler(async (event) => {
   try {
     const actor = await requireActor(event)
     const id = requireRouteParam(event, 'id')
-    const rawBody = await readBody(event).catch(() => undefined)
-    const input = parseWithSchema(cancelCourseSchema, rawBody)
+    const rawBody = await readBody(event).catch(() => ({}))
+    const input = parseWithSchema(cancelCourseSchema.optional(), rawBody ?? {})
     return cancelCourseByLecturer(actor, id, input?.reason ?? '')
   } catch (error) {
     handleApiError(error)
