@@ -236,7 +236,7 @@ const exportCards = computed(() => {
         v-for="card in exportCards"
         :key="card.entity"
         :class="`tone-${card.tone}`"
-        class="surface-tile surface-tile-interactive relative flex flex-col justify-between gap-4 overflow-hidden rounded-3xl p-6"
+        class="surface-bento surface-bento-interactive relative flex flex-col justify-between gap-4 overflow-hidden rounded-3xl p-6"
       >
         <div class="relative space-y-3">
           <div class="flex items-start justify-between gap-3">

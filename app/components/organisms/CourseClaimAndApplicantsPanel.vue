@@ -211,7 +211,7 @@ async function resolveApplicant(lecturerId: string, decision: 'approve' | 'rejec
     <!-- Management Applicants Review Panel -->
     <div
       v-if="props.isManagement && applicants.length > 0"
-      class="tone-lilac surface-tile space-y-3 rounded-2xl p-4"
+      class="tone-lilac surface-bento space-y-3 rounded-2xl p-4"
     >
       <div class="flex items-center justify-between gap-2">
         <h4 class="font-display text-sm font-bold text-[var(--lum-fg)]">
@@ -233,14 +233,14 @@ async function resolveApplicant(lecturerId: string, decision: 'approve' | 'rejec
             />
             <div class="min-w-0">
               <div class="truncate font-semibold text-[var(--lum-fg)]">{{ app.lecturerName }}</div>
-              <div v-if="app.note" class="truncate text-[11px] text-[var(--lum-muted)]">
+              <div v-if="app.note" class="truncate text-xs text-[var(--lum-muted)]">
                 {{ app.note }}
               </div>
               <div v-if="app.skills.length > 0" class="mt-1 flex flex-wrap gap-1">
                 <span
                   v-for="sk in app.skills.slice(0, 4)"
                   :key="sk"
-                  class="lum-pill-tone tone-mint rounded-full px-1.5 py-0.5 text-[10px] font-semibold"
+                  class="lum-pill-tone tone-mint rounded-full px-1.5 py-0.5 text-xs font-semibold"
                 >
                   {{ sk }}
                 </span>

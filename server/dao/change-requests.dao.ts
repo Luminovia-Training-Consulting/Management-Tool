@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, eq, gte } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import { companies, companyLecturerBlocks, courses, courseSessions, users } from '../db/schema'
@@ -21,12 +21,14 @@ import {
   requireManagement,
 } from './audit.dao'
 import type { SessionActor } from './audit.dao'
+import { cleanupBlockedLecturerForCompanyInTx } from './cascade-cleanup.dao'
 import {
   computeCoursePublicDiff,
   computeCourseSchedule,
   hasLecturerOverlapInTx,
   notifyCourseChangeInTx,
   reopenAssignedCourseInTx,
+  resolveCourseLecturerFeeInTx,
 } from './course-rules.dao'
 
 const readAll = (db: AppDatabase) => readChangeRequestsFile<ChangeRequestDto>(db)
@@ -292,25 +294,20 @@ export function resolveChangeRequest(
             .onConflictDoNothing()
             .run()
           const todayBerlin = formatBerlinDate()
-          const affected = tx
-            .select()
-            .from(courses)
-            .where(
-              and(
-                eq(courses.companyId, req.companyId),
-                eq(courses.lecturerId, req.lecturerId),
-                eq(courses.status, 'assigned'),
-                gte(courses.lastEndDate, todayBerlin),
-              ),
-            )
-            .all()
+          const { reopenedCourses } = cleanupBlockedLecturerForCompanyInTx(
+            tx,
+            company,
+            req.companyId,
+            req.lecturerId,
+            todayBerlin,
+            nowIso,
+          )
           const lec = tx
             .select({ email: users.email })
             .from(users)
             .where(eq(users.id, req.lecturerId))
             .get()
-          for (const course of affected) {
-            reopenAssignedCourseInTx(tx, course, company, nowIso, req.lecturerId)
+          for (const course of reopenedCourses) {
             if (lec) {
               enqueueEmailInTx(tx, {
                 to: lec.email,
@@ -368,6 +365,8 @@ export function resolveChangeRequest(
             let nextFirst = course.firstStartDate
             let nextLast = course.lastEndDate
             let nextDays = course.totalDays
+            let nextFee = course.lecturerFeeCents
+            const sessionsChanged = Boolean(p.sessions && p.sessions.length > 0)
             if (p.sessions && p.sessions.length > 0) {
               const sched = computeCourseSchedule(p.sessions)
               if (course.lecturerId && course.status === 'assigned') {
@@ -388,6 +387,18 @@ export function resolveChangeRequest(
               nextFirst = sched.firstStartDate
               nextLast = sched.lastEndDate
               nextDays = sched.totalDays
+              if (course.lecturerId) {
+                nextFee = resolveCourseLecturerFeeInTx(tx, {
+                  companyPriceCents: course.companyPriceCents,
+                  totalDays: nextDays,
+                  lecturerPayoutMode: course.lecturerPayoutMode,
+                  lecturerPayoutValue: course.lecturerPayoutValue,
+                  seniorLecturerPayoutValue: course.seniorLecturerPayoutValue,
+                  companyId: course.companyId,
+                  company,
+                  lecturerId: course.lecturerId,
+                })
+              }
               tx.delete(courseSessions).where(eq(courseSessions.courseId, course.id)).run()
               tx.insert(courseSessions)
                 .values(
@@ -416,6 +427,7 @@ export function resolveChangeRequest(
                 firstStartDate: nextFirst,
                 lastEndDate: nextLast,
                 totalDays: nextDays,
+                ...(sessionsChanged ? { lecturerFeeCents: nextFee, payoutSplitsJson: '[]' } : {}),
                 reminderSentAt: p.sessions ? null : course.reminderSentAt,
                 startNotificationSentAt: p.sessions ? null : course.startNotificationSentAt,
                 updatedAt: nowIso,

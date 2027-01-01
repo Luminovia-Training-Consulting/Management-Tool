@@ -443,7 +443,7 @@ function handleDeletePersonalEvent(ev: PersonalCalendarEvent) {
 
           <div v-if="loading" class="grid grid-cols-7 gap-1 sm:gap-2">
             <div
-              v-for="n in viewMode === 'month' ? 35 : 7"
+              v-for="n in viewMode === 'month' ? 42 : 7"
               :key="n"
               class="rounded-2xl border border-[var(--lum-hairline)]/60 bg-[var(--lum-surface)]/80 p-1.5 sm:p-2"
               :class="viewMode === 'month' ? 'min-h-22 sm:min-h-28' : 'min-h-56 sm:min-h-72'"
@@ -506,7 +506,7 @@ function handleDeletePersonalEvent(ev: PersonalCalendarEvent) {
                           {{ item.entry.startTime }} – {{ item.entry.endTime }}
                         </span>
                         <span
-                          class="lum-pill-tone font-mono-num hidden rounded-full px-1.5 py-0.5 text-[9px] font-bold xl:inline-flex"
+                          class="lum-pill-tone font-mono-num hidden rounded-full px-1.5 py-0.5 text-xs font-bold xl:inline-flex"
                         >
                           {{ item.entry.course.companyCode }}
                         </span>
@@ -524,7 +524,6 @@ function handleDeletePersonalEvent(ev: PersonalCalendarEvent) {
                           : `tone-${item.event.tone}`
                       "
                       class="lum-event-pill space-y-1 rounded-2xl border-dashed px-2.5 py-2 text-xs leading-tight hover:brightness-97"
-                      @click.stop="emit('editEvent', item.event)"
                     >
                       <div class="flex items-center justify-between gap-1">
                         <span
@@ -568,7 +567,6 @@ function handleDeletePersonalEvent(ev: PersonalCalendarEvent) {
                           : `tone-${item.event.tone}`
                       "
                       class="lum-event-pill flex items-center gap-1 rounded-full border-dashed px-1.5 py-0.5 text-xs leading-tight font-semibold sm:px-2"
-                      @click.stop="emit('editEvent', item.event)"
                     >
                       <UIcon
                         :name="
@@ -695,7 +693,7 @@ function handleDeletePersonalEvent(ev: PersonalCalendarEvent) {
               v-for="ev in selectedDayPersonal"
               :key="ev.id"
               :class="ev.kind === 'blackout' || ev.isBlackout ? 'tone-peach' : `tone-${ev.tone}`"
-              class="surface-tile space-y-2.5 rounded-2xl p-4"
+              class="lum-card space-y-2.5 rounded-2xl p-4"
             >
               <div class="flex items-start justify-between gap-2">
                 <div class="flex min-w-0 items-center gap-2">
@@ -760,7 +758,7 @@ function handleDeletePersonalEvent(ev: PersonalCalendarEvent) {
               v-for="(entry, idx) in selectedDayEntries"
               :key="`${entry.course.id}-${idx}`"
               :class="`tone-${entry.course.companyTone}`"
-              class="surface-tile space-y-3 rounded-2xl p-4"
+              class="lum-card space-y-3 rounded-2xl p-4"
             >
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="flex min-w-0 items-center gap-2">

@@ -45,6 +45,10 @@ export function getDatabaseHealth(): DatabaseHealth {
   return getDb().readHealth()
 }
 
+export function closeDatabaseCleanly(): void {
+  getDb().close()
+}
+
 export async function syncDatabaseSchema(
   dbInstance: AppDatabase = getDb().db,
 ): Promise<{ appliedStatements: number; droppedTables: string[] }> {
@@ -56,6 +60,16 @@ export async function syncDatabaseSchema(
     return { appliedStatements: cachedFreshStatements.length, droppedTables: [] }
   }
 
+  let preSyncBackup: string | null = null
+  const ensurePreSyncBackup = () => {
+    if (!adapter || existingTables.length === 0 || preSyncBackup !== null) return
+    preSyncBackup = adapter.createPreSyncBackup()
+  }
+
+  const hasObsoleteTables = existingTables.some((name) => !ACTIVE_TABLE_NAMES.has(name))
+  if (hasObsoleteTables) {
+    ensurePreSyncBackup()
+  }
   const droppedTables = adapter ? adapter.dropObsoleteTables(ACTIVE_TABLE_NAMES) : []
 
   let totalApplied = 0
@@ -80,6 +94,7 @@ export async function syncDatabaseSchema(
       break
     }
 
+    ensurePreSyncBackup()
     if (adapter) {
       adapter.applyStatements(plan.statementsToExecute)
     } else {
@@ -90,6 +105,9 @@ export async function syncDatabaseSchema(
 
   if ((totalApplied > 0 || droppedTables.length > 0) && existingTables.length > 0 && adapter) {
     adapter.compactDatabase()
+  }
+  if (preSyncBackup && adapter) {
+    adapter.removePreSyncBackup(preSyncBackup)
   }
 
   return { appliedStatements: totalApplied, droppedTables }
@@ -151,27 +169,28 @@ export function syncStorageDirectoryLayout(
   }
 
   // Move physical files outside SQLite transactions (AGENTS.md invariant #3).
-  let relocatedFiles = 0
+  const relocated: typeof pending = []
   for (const item of pending) {
     if (relocateStoredFile(effectiveFilesDir, item.from, item.to)) {
-      relocatedFiles += 1
+      relocated.push(item)
     }
   }
 
-  db.transaction(
-    (tx) => {
-      for (const item of pending) {
-        tx.update(files).set({ storedName: item.to }).where(eq(files.id, item.id)).run()
-      }
-    },
-    { behavior: 'immediate' },
-  )
-
-  if (relocatedFiles > 0 && dbPath !== ':memory:') {
-    prunedDirs += ensureCanonicalDataDirectories(dirname(dbPath), effectiveFilesDir)
+  if (relocated.length > 0) {
+    db.transaction(
+      (tx) => {
+        for (const item of relocated) {
+          tx.update(files).set({ storedName: item.to }).where(eq(files.id, item.id)).run()
+        }
+      },
+      { behavior: 'immediate' },
+    )
+    if (dbPath !== ':memory:') {
+      prunedDirs += ensureCanonicalDataDirectories(dirname(dbPath), effectiveFilesDir)
+    }
   }
 
-  return { relocatedFiles, updatedRecords: pending.length, prunedDirs }
+  return { relocatedFiles: relocated.length, updatedRecords: relocated.length, prunedDirs }
 }
 
 export function ensureDefaultWikiArticlesInTx(tx: DbOrTx, nowIso = nowUtcIso()): number {

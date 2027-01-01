@@ -96,38 +96,52 @@ const companyCodeSchema = z
   .max(24)
   .regex(/^[A-Za-z0-9-]+$/, 'Code may only contain letters, digits, and hyphens')
 
-export const createCompanySchema = z.object({
-  code: companyCodeSchema,
-  name: z.string().trim().min(2).max(160),
-  labelTone: luminoviaToneSchema.optional(),
-  contactPerson: z.string().trim().min(2).max(120),
-  contactEmail: z.string().trim().email(),
-  phone: z.string().trim().max(60).default(''),
-  website: z.string().trim().max(300).nullable().optional(),
-  address: z.string().trim().max(300).nullable().optional(),
-  description: z.string().trim().max(2000).default(''),
-  defaultHasCredentials: z.boolean().default(false),
-  defaultLecturerPayoutMode: coursePayoutModeSchema.default('auto'),
-  defaultLecturerPayoutValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
-  defaultSeniorPayoutValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
-})
+export const createCompanySchema = z
+  .object({
+    code: companyCodeSchema,
+    name: z.string().trim().min(2).max(160),
+    labelTone: luminoviaToneSchema.optional(),
+    contactPerson: z.string().trim().min(2).max(120),
+    contactEmail: z.string().trim().email(),
+    phone: z.string().trim().max(60).default(''),
+    website: z.string().trim().max(300).nullable().optional(),
+    address: z.string().trim().max(300).nullable().optional(),
+    description: z.string().trim().max(2000).default(''),
+    defaultHasCredentials: z.boolean().default(false),
+    defaultLecturerPayoutMode: coursePayoutModeSchema.default('auto'),
+    defaultLecturerPayoutValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
+    defaultSeniorPayoutValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
+  })
+  .refine(
+    (v) =>
+      v.defaultLecturerPayoutMode !== 'percent' ||
+      ((v.defaultLecturerPayoutValue ?? 0) <= 10000 && (v.defaultSeniorPayoutValue ?? 0) <= 10000),
+    'Percentage payout values cannot exceed 100% (10000 bps)',
+  )
 export type CreateCompanyInput = z.infer<typeof createCompanySchema>
 
-export const updateCompanySchema = z.object({
-  code: companyCodeSchema.optional(),
-  name: z.string().trim().min(2).max(160).optional(),
-  labelTone: luminoviaToneSchema.optional(),
-  contactPerson: z.string().trim().min(2).max(120).optional(),
-  contactEmail: z.string().trim().email().optional(),
-  phone: z.string().trim().max(60).optional(),
-  website: z.string().trim().max(300).nullable().optional(),
-  address: z.string().trim().max(300).nullable().optional(),
-  description: z.string().trim().max(2000).optional(),
-  defaultHasCredentials: z.boolean().optional(),
-  defaultLecturerPayoutMode: coursePayoutModeSchema.optional(),
-  defaultLecturerPayoutValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
-  defaultSeniorPayoutValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
-})
+export const updateCompanySchema = z
+  .object({
+    code: companyCodeSchema.optional(),
+    name: z.string().trim().min(2).max(160).optional(),
+    labelTone: luminoviaToneSchema.optional(),
+    contactPerson: z.string().trim().min(2).max(120).optional(),
+    contactEmail: z.string().trim().email().optional(),
+    phone: z.string().trim().max(60).optional(),
+    website: z.string().trim().max(300).nullable().optional(),
+    address: z.string().trim().max(300).nullable().optional(),
+    description: z.string().trim().max(2000).optional(),
+    defaultHasCredentials: z.boolean().optional(),
+    defaultLecturerPayoutMode: coursePayoutModeSchema.optional(),
+    defaultLecturerPayoutValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
+    defaultSeniorPayoutValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
+  })
+  .refine(
+    (v) =>
+      v.defaultLecturerPayoutMode !== 'percent' ||
+      ((v.defaultLecturerPayoutValue ?? 0) <= 10000 && (v.defaultSeniorPayoutValue ?? 0) <= 10000),
+    'Percentage payout values cannot exceed 100% (10000 bps)',
+  )
 export type UpdateCompanyInput = z.infer<typeof updateCompanySchema>
 
 export const blockLecturerSchema = z.object({

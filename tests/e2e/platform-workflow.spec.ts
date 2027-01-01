@@ -26,7 +26,7 @@ async function signOut(page: Page) {
 }
 
 async function navigateViaSidebar(page: Page, linkName: string, expectedUrl: RegExp) {
-  const sidebar = page.getByRole('complementary', { name: 'Luminovia' })
+  const sidebar = page.getByRole('complementary', { name: 'Luminovia CMS' })
   if (linkName === 'Mein Profil') {
     await sidebar.locator('a[href="/profile"]').click()
   } else {
@@ -117,7 +117,7 @@ test('multi-role platform workflow from import through claim, rating, and invoic
     await expect(page.getByRole('heading', { name: /Guten Tag, Dr\. Elena Vance/ })).toBeVisible()
 
     // /logs must be blocked / redirected for lecturers
-    const sidebar = page.getByRole('complementary', { name: 'Luminovia' })
+    const sidebar = page.getByRole('complementary', { name: 'Luminovia CMS' })
     await expect(sidebar.getByRole('link', { name: 'Protokolle', exact: true })).toHaveCount(0)
     await page.goto('/logs')
     await expect(page).toHaveURL(/\/$/)

@@ -186,6 +186,7 @@ async function executeDatasetReset() {
     resetFeedback.value = { ok: true, text: msg }
     resetConfirmText.value = ''
     toast.add({ color: 'success', title: msg })
+    clearGlobalSearchCache()
     await loadSettings()
   } catch (err) {
     const msg = formatApiError(err, locale.value)
@@ -236,7 +237,7 @@ async function executeDatasetReset() {
     />
 
     <div v-else-if="loading" class="grid grid-cols-1 gap-5">
-      <div v-for="n in 3" :key="n" class="tone-slate surface-bento space-y-3 rounded-3xl p-6">
+      <div v-for="n in 3" :key="n" class="lum-card space-y-3 rounded-3xl p-6">
         <div class="shimmer-bar h-5 w-1/3 rounded-full" />
         <div class="shimmer-bar h-12 rounded-2xl" />
         <div class="shimmer-bar h-12 rounded-2xl" />
@@ -245,7 +246,7 @@ async function executeDatasetReset() {
 
     <div v-else class="space-y-6">
       <!-- Card 1: SMTP & E-Mail-Server -->
-      <section class="tone-blue surface-bento space-y-5 rounded-3xl p-6">
+      <section class="lum-card space-y-5 rounded-3xl p-6">
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div class="flex items-start gap-3">
             <ToneAvatarOrb icon="i-lucide-mail" tone="blue" size="lg" />
@@ -404,7 +405,7 @@ async function executeDatasetReset() {
       </section>
 
       <!-- Card 2: Design-System & Onboarding-Standards -->
-      <section class="tone-lilac surface-bento space-y-5 rounded-3xl p-6">
+      <section class="lum-card space-y-5 rounded-3xl p-6">
         <div class="flex items-start gap-3">
           <ToneAvatarOrb icon="i-lucide-palette" tone="lilac" size="lg" />
           <div>
@@ -493,7 +494,7 @@ async function executeDatasetReset() {
       </section>
 
       <!-- Card 3: Dataset Management & Plattform-Reset -->
-      <section class="tone-pink surface-bento space-y-5 rounded-3xl p-6">
+      <section class="lum-card space-y-5 rounded-3xl p-6">
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div class="flex items-start gap-3">
             <ToneAvatarOrb icon="i-lucide-database-backup" tone="pink" size="lg" />

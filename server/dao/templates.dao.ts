@@ -261,6 +261,25 @@ export function updateTemplate(
               ),
             )
           : existing.labelsJson
+      const nextMode =
+        isMgmt && input.lecturerPayoutOverrideMode !== undefined
+          ? input.lecturerPayoutOverrideMode
+          : existing.lecturerPayoutOverrideMode
+      const nextVal =
+        isMgmt && input.lecturerPayoutOverrideValue !== undefined
+          ? input.lecturerPayoutOverrideValue
+          : existing.lecturerPayoutOverrideValue
+      const nextSen =
+        isMgmt && input.seniorLecturerPayoutOverrideValue !== undefined
+          ? input.seniorLecturerPayoutOverrideValue
+          : existing.seniorLecturerPayoutOverrideValue
+      if (nextMode === 'percent' && ((nextVal ?? 0) > 10000 || (nextSen ?? 0) > 10000)) {
+        throw new DaoError(
+          400,
+          'INVALID_PAYOUT_PERCENT',
+          'Percentage payout values cannot exceed 100% (10000 bps)',
+        )
+      }
       const updated = tx
         .update(courseTemplates)
         .set({

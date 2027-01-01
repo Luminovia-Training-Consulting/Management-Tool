@@ -79,22 +79,32 @@ interface TicketLite {
 
 const INDEX_TTL_MS = 60_000
 
-const cachedItems = ref<GlobalSearchItem[]>([])
-const cachedForKey = ref('')
-const cachedAt = ref(0)
-const isLoading = ref(false)
 let inFlight: Promise<void> | null = null
+let indexSeq = 0
+
+function useGlobalSearchState() {
+  return {
+    cachedItems: useState<GlobalSearchItem[]>('lum_gsearch_items', () => []),
+    cachedForKey: useState<string>('lum_gsearch_key', () => ''),
+    cachedAt: useState<number>('lum_gsearch_at', () => 0),
+    isLoading: useState<boolean>('lum_gsearch_loading', () => false),
+  }
+}
 
 export function clearGlobalSearchCache() {
+  const { cachedItems, cachedForKey, cachedAt, isLoading } = useGlobalSearchState()
+  indexSeq += 1
   cachedItems.value = []
   cachedForKey.value = ''
   cachedAt.value = 0
+  isLoading.value = false
   inFlight = null
 }
 
 export function useGlobalSearch() {
   const { user, isManagement, isLecturer } = useAuthSession()
   const { locale, t } = useLocale()
+  const { cachedItems, cachedForKey, cachedAt, isLoading } = useGlobalSearchState()
 
   const allowedRoutes = computed(() => {
     const role = user.value?.role as UserRole | undefined
@@ -123,6 +133,7 @@ export function useGlobalSearch() {
   )
 
   async function ensureIndex(force = false) {
+    if (import.meta.server) return
     const currentUser = user.value
     if (!currentUser) {
       clearGlobalSearchCache()
@@ -135,6 +146,7 @@ export function useGlobalSearch() {
     }
     if (inFlight && !force) return inFlight
 
+    const mySeq = ++indexSeq
     isLoading.value = true
     const run = (async () => {
       try {
@@ -157,6 +169,8 @@ export function useGlobalSearch() {
             $fetch<WikiLite[]>('/api/wiki').catch(() => []),
             $fetch<TicketLite[]>('/api/support/tickets').catch(() => []),
           ])
+
+        if (mySeq !== indexSeq || user.value?.id !== currentUser.id) return
 
         const next: GlobalSearchItem[] = []
 
@@ -269,12 +283,15 @@ export function useGlobalSearch() {
           })
         }
 
+        if (mySeq !== indexSeq || user.value?.id !== currentUser.id) return
         cachedItems.value = next
         cachedForKey.value = key
         cachedAt.value = now
       } finally {
-        isLoading.value = false
-        inFlight = null
+        if (mySeq === indexSeq) {
+          isLoading.value = false
+          inFlight = null
+        }
       }
     })()
     inFlight = run
@@ -293,7 +310,9 @@ export function useGlobalSearch() {
 
     // Matching routes MUST always rank first so keyboard navigation & E2E jump tests stay deterministic.
     const matchedRoutes = routeItems.value.filter(matchesTokens)
-    const matchedEntities = cachedItems.value.filter(matchesTokens)
+    const activeKey = user.value ? `${user.value.id}:${user.value.role}:${locale.value}` : ''
+    const matchedEntities =
+      activeKey && cachedForKey.value === activeKey ? cachedItems.value.filter(matchesTokens) : []
     return [...matchedRoutes, ...matchedEntities].slice(0, limit)
   }
 

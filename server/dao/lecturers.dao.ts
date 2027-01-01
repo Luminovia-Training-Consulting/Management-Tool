@@ -6,6 +6,7 @@ import {
   companyLecturerBlocks,
   courses,
   files,
+  invoices,
   lecturerProfiles,
   ratings,
   users,
@@ -318,6 +319,19 @@ export function getLecturerDetail(
           .orderBy(desc(files.createdAt))
           .all()
 
+  const queryFileIds = fileQueryRows.map((f) => f.id)
+  const linkedInvoiceFileIds = new Set(
+    actor.role !== 'admin' && queryFileIds.length > 0
+      ? db
+          .select({ fileId: invoices.fileId })
+          .from(invoices)
+          .where(inArray(invoices.fileId, queryFileIds))
+          .all()
+          .map((i) => i.fileId)
+          .filter((id): id is string => Boolean(id))
+      : [],
+  )
+
   const courseIds = [
     ...new Set(ratingRows.map((r) => r.courseId).filter((id): id is string => Boolean(id))),
   ]
@@ -376,8 +390,8 @@ export function getLecturerDetail(
       courseId: f.courseId,
       canDelete:
         actor.role === 'admin' ||
-        f.ownerUserId === actor.id ||
-        (actor.role === 'manager' && f.category === 'material'),
+        (!linkedInvoiceFileIds.has(f.id) &&
+          (f.ownerUserId === actor.id || (actor.role === 'manager' && f.category === 'material'))),
       createdAt: f.createdAt,
     })),
   }

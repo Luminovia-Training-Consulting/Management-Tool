@@ -30,6 +30,7 @@ export function getInviteTargetUser(
       email: users.email,
       name: users.name,
       role: users.role,
+      companyId: users.companyId,
       isActive: users.isActive,
     })
     .from(users)
@@ -38,7 +39,12 @@ export function getInviteTargetUser(
   if (!row) throw new DaoError(404, 'USER_NOT_FOUND', 'Benutzer wurde nicht gefunden.')
   if (actor.role !== 'admin' && (row.role === 'admin' || row.role === 'manager'))
     throw new DaoError(403, 'FORBIDDEN', 'Only admins can invite admin or manager accounts')
-  return row
+  if (!row.isActive) throw new DaoError(409, 'USER_INACTIVE', 'Benutzerkonto ist deaktiviert.')
+  if (row.role === 'company' && (!row.companyId || !isCompanyActive(db, row.companyId)))
+    throw new DaoError(409, 'COMPANY_INACTIVE', 'Zugehöriges Unternehmen ist deaktiviert.')
+  if (row.companyId && !isCompanyActive(db, row.companyId))
+    throw new DaoError(409, 'COMPANY_INACTIVE', 'Zugehöriges Unternehmen ist deaktiviert.')
+  return { id: row.id, email: row.email, name: row.name, role: row.role, isActive: row.isActive }
 }
 
 export function enqueueInviteEmail(
@@ -52,13 +58,27 @@ export function enqueueInviteEmail(
   db.transaction(
     (tx) => {
       const target = tx
-        .select({ id: users.id, email: users.email, name: users.name, role: users.role })
+        .select({
+          id: users.id,
+          email: users.email,
+          name: users.name,
+          role: users.role,
+          companyId: users.companyId,
+          isActive: users.isActive,
+        })
         .from(users)
         .where(eq(users.id, userId))
         .get()
       if (!target) throw new DaoError(404, 'USER_NOT_FOUND', 'Benutzer wurde nicht gefunden.')
       if (actor.role !== 'admin' && (target.role === 'admin' || target.role === 'manager'))
         throw new DaoError(403, 'FORBIDDEN', 'Only admins can invite admin or manager accounts')
+      if (!target.isActive)
+        throw new DaoError(409, 'USER_INACTIVE', 'Benutzerkonto ist deaktiviert.')
+      if (
+        (target.role === 'company' && !target.companyId) ||
+        !isCompanyActive(tx, target.companyId)
+      )
+        throw new DaoError(409, 'COMPANY_INACTIVE', 'Zugehöriges Unternehmen ist deaktiviert.')
       const nowIso = nowUtcIso()
       const note = hasDefaultPassword
         ? 'Hinweis: Alternativ wurde ein vorläufiges Startpasswort eingerichtet. Sie können Ihr Passwort jederzeit über den Link unten selbst festlegen.'
@@ -93,7 +113,13 @@ export function getPublicInviteUser(
   db: AppDatabase = getDb().db,
 ): { id: string; email: string; name: string; role: UserRole } | null {
   const row = db.select().from(users).where(eq(users.id, userId)).get()
-  if (!row || !row.isActive || !isCompanyActive(db, row.companyId)) return null
+  if (
+    !row ||
+    !row.isActive ||
+    (row.role === 'company' && !row.companyId) ||
+    !isCompanyActive(db, row.companyId)
+  )
+    return null
   return { id: row.id, email: row.email, name: row.name, role: row.role }
 }
 
@@ -109,7 +135,10 @@ export function activateUserWithPassword(
       if (!existing || !existing.isActive) {
         throw new DaoError(404, 'INVITE_USER_INVALID', 'Benutzerkonto ist nicht aktiv.')
       }
-      if (!isCompanyActive(tx, existing.companyId)) {
+      if (
+        (existing.role === 'company' && !existing.companyId) ||
+        !isCompanyActive(tx, existing.companyId)
+      ) {
         throw new DaoError(403, 'COMPANY_INACTIVE', 'Zugehöriges Unternehmen ist deaktiviert.')
       }
       const nowIso = nowUtcIso()
@@ -146,7 +175,13 @@ export function changeOwnPassword(
   return db.transaction(
     (tx) => {
       const existing = tx.select().from(users).where(eq(users.id, actor.id)).get()
-      if (!existing) throw new DaoError(404, 'USER_NOT_FOUND', 'Benutzer wurde nicht gefunden.')
+      if (!existing || !existing.isActive)
+        throw new DaoError(403, 'ACCOUNT_LOCKED', 'Benutzerkonto ist nicht aktiv.')
+      if (
+        (existing.role === 'company' && !existing.companyId) ||
+        !isCompanyActive(tx, existing.companyId)
+      )
+        throw new DaoError(403, 'COMPANY_INACTIVE', 'Zugehöriges Unternehmen ist deaktiviert.')
       const nowIso = nowUtcIso()
       const nextVersion = existing.sessionVersion + 1
       tx.update(users)

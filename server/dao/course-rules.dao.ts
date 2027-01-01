@@ -34,12 +34,14 @@ import { computeLecturerFeeCents } from '../../shared/utils/money'
 import type { AppDatabase } from '../db/client'
 import { DaoError, isLecturerUserSql, nextSequentialCode, safeJsonParse } from './audit.dao'
 import type { DbOrTx, SessionActor } from './audit.dao'
+import { prorateSplitsBySessionDays } from './cascade-cleanup.dao'
 import { computeMatchedSkills } from './course-notifications.dao'
 import { getDefaultPlatformShareBps } from './settings.dao'
 
 export {
   computeCoursePublicDiff,
   computeMatchedSkills,
+  dispatchCourseUpdateNotificationsInTx,
   notifyAvailableLecturersInTx,
   notifyCourseChangeInTx,
   reopenAssignedCourseInTx,
@@ -208,7 +210,10 @@ export function computeCourseSchedule(sessions: CourseSessionInput[]): ComputedS
     if (s.endDate > lastEndDate) lastEndDate = s.endDate
     const days = countInclusiveDays(s.startDate, s.endDate)
     if (days > 366 || useFallback) {
-      useFallback = true
+      if (!useFallback) {
+        useFallback = true
+        fallbackTotal = uniqueDates.size
+      }
       fallbackTotal += days
     } else {
       for (let i = 0; i < days; i++) uniqueDates.add(addBerlinDays(s.startDate, i))
@@ -815,4 +820,78 @@ export function loadCourseDtoInTx(
     userNames,
     skillsMap,
   )
+}
+
+export function reconcileCourseSubstitutesAndSplitsInTx(
+  tx: DbOrTx,
+  params: {
+    courseId: string
+    companyId: string
+    primaryLecturerId: string | null
+    status: CourseStatus
+    nextFeeCents: number
+    previousFeeCents: number
+    lecturerChanged: boolean
+    sessionsReplaced: boolean
+    previousSplitsJson: string
+    sessions: ReadonlyArray<{
+      startDate: string
+      endDate: string
+      startTime: string
+      endTime: string
+      lecturerId?: string | null
+    }>
+  },
+): string {
+  if (!params.primaryLecturerId || params.status === 'cancelled') return '[]'
+  const subsByLecturer = new Map<string, SessionDateRange[]>()
+  for (const s of params.sessions) {
+    if (s.lecturerId && s.lecturerId !== params.primaryLecturerId) {
+      const list = subsByLecturer.get(s.lecturerId) ?? []
+      list.push({
+        startDate: s.startDate,
+        endDate: s.endDate,
+        startTime: s.startTime,
+        endTime: s.endTime,
+      })
+      subsByLecturer.set(s.lecturerId, list)
+    }
+  }
+  if (params.status === 'assigned') {
+    for (const [subId, subSessions] of subsByLecturer) {
+      validateAssignedLecturerInTx(tx, {
+        companyId: params.companyId,
+        lecturerId: subId,
+        checkBlock: true,
+        checkOverlap: true,
+        sessions: subSessions,
+        excludeCourseId: params.courseId,
+        notFoundMessage: 'Substitute lecturer not found or inactive',
+        blockMessage: 'Substitute lecturer is blocked by this company',
+      })
+    }
+  }
+  if (subsByLecturer.size === 0) {
+    if (params.lecturerChanged || params.sessionsReplaced) return '[]'
+    const existing = parsePayoutSplits(params.previousSplitsJson)
+    if (existing.length === 1 && existing[0]?.lecturerId === params.primaryLecturerId) return '[]'
+    return params.previousSplitsJson
+  }
+  const existingSplits = parsePayoutSplits(params.previousSplitsJson)
+  if (
+    params.lecturerChanged ||
+    params.sessionsReplaced ||
+    params.nextFeeCents !== params.previousFeeCents ||
+    existingSplits.length === 0
+  ) {
+    const normalized = params.sessions.map((s) => ({
+      startDate: s.startDate,
+      endDate: s.endDate,
+      lecturerId: s.lecturerId ?? null,
+    }))
+    return JSON.stringify(
+      prorateSplitsBySessionDays(params.nextFeeCents, params.primaryLecturerId, normalized),
+    )
+  }
+  return params.previousSplitsJson
 }

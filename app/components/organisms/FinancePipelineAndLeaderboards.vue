@@ -150,7 +150,7 @@ const cumChart = computed(() => {
                   : tr('Kundenseite (AR-Pipeline)', 'Client Receivables (AR)')
               }}
             </h3>
-            <p class="text-[11px] text-[var(--lum-muted)]">
+            <p class="text-xs text-[var(--lum-muted)]">
               {{ tr('Nicht gestellt → Rechnung gestellt → Bezahlt', 'Unbilled → Invoiced → Paid') }}
             </p>
           </div>
@@ -182,7 +182,7 @@ const cumChart = computed(() => {
             <h3 class="font-display text-sm font-bold text-[var(--lum-fg)]">
               {{ tr('Dozentenseite (AP-Rechnungen)', 'Lecturer Payables (AP)') }}
             </h3>
-            <p class="text-[11px] text-[var(--lum-muted)]">
+            <p class="text-xs text-[var(--lum-muted)]">
               {{ tr('Offen → Geprüft → Bezahlt / Abgelehnt', 'Open → Checked → Paid / Rejected') }}
             </p>
           </div>
@@ -234,10 +234,7 @@ const cumChart = computed(() => {
               }}
             </h3>
           </div>
-          <div
-            v-if="props.role === 'admin'"
-            class="flex items-center gap-3 text-[11px] font-medium"
-          >
+          <div v-if="props.role === 'admin'" class="flex items-center gap-3 text-xs font-medium">
             <span class="flex items-center gap-1.5 text-[var(--lum-muted)]">
               <span class="size-2 rounded-full bg-blue-500" />
               {{ tr('Umsatz', 'Revenue') }}
@@ -310,7 +307,7 @@ const cumChart = computed(() => {
           >
             <div>
               <span class="font-mono-num font-bold text-[var(--lum-fg)]">{{ cur.currency }}</span>
-              <span class="ml-1.5 text-[11px] text-[var(--lum-muted)]">
+              <span class="ml-1.5 text-xs text-[var(--lum-muted)]">
                 {{ cur.coursesCount }} {{ tr('Kurse', 'courses') }}
               </span>
             </div>
@@ -338,7 +335,7 @@ const cumChart = computed(() => {
           </div>
           <div class="grid grid-cols-2 gap-2 text-xs">
             <div class="lum-subtile rounded-xl p-2">
-              <div class="text-[11px] text-[var(--lum-muted)]">
+              <div class="text-xs text-[var(--lum-muted)]">
                 {{ tr('Berechenbar', 'Billable') }}
               </div>
               <div class="font-mono-num font-bold text-[var(--lum-fg)]">
@@ -346,7 +343,7 @@ const cumChart = computed(() => {
               </div>
             </div>
             <div class="lum-subtile rounded-xl p-2">
-              <div class="text-[11px] text-[var(--lum-muted)]">
+              <div class="text-xs text-[var(--lum-muted)]">
                 {{ tr('Kostenfrei', 'No fee') }}
               </div>
               <div class="font-mono-num font-bold text-[var(--lum-fg)]">
@@ -354,7 +351,7 @@ const cumChart = computed(() => {
               </div>
             </div>
           </div>
-          <div class="text-[11px] text-[var(--lum-muted)]">
+          <div class="text-xs text-[var(--lum-muted)]">
             {{ tr('Archivierte Kurse:', 'Archived courses:') }}
             <span class="font-mono-num font-semibold text-[var(--lum-fg)]">
               {{ props.stornoSummary.archivedCount }}

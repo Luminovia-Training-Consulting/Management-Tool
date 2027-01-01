@@ -11,6 +11,7 @@ import type { CompanyRow, CourseRow, CourseSessionRow } from '../db/schema'
 import { sessionsOverlap } from '../../shared/utils/dates'
 import type { SessionDateRange } from '../../shared/utils/dates'
 import {
+  enqueueEmailInTx,
   enqueueEmailsInTx,
   getActiveManagementEmailsInTx,
   isLecturerUserSql,
@@ -298,4 +299,128 @@ export function reopenAssignedCourseInTx(
     nowIso,
     excludedLecturerId,
   )
+}
+
+export function dispatchCourseUpdateNotificationsInTx(
+  tx: DbOrTx,
+  params: {
+    actorName: string
+    existing: CourseRow
+    updated: CourseRow
+    company: CompanyRow
+    previousCompany: Pick<CompanyRow, 'name' | 'contactEmail'> | undefined
+    companyChanged: boolean
+    sortedSessions: SessionDateRange[]
+    publicDiffs: CourseFieldChange[]
+    nowIso: string
+  },
+): void {
+  const {
+    actorName,
+    existing,
+    updated,
+    company,
+    previousCompany,
+    companyChanged,
+    sortedSessions,
+    publicDiffs,
+    nowIso,
+  } = params
+  if (companyChanged && previousCompany?.contactEmail && existing.status !== 'draft') {
+    enqueueEmailInTx(tx, {
+      to: previousCompany.contactEmail,
+      subject: `[Luminovia] Kurszuordnung geändert: ${updated.title} (${updated.courseCode})`,
+      text: `Der Kurs "${updated.title}" (${updated.courseCode}) wurde von ${actorName} aus Ihrem Unternehmenskonto (${previousCompany.name}) entfernt.`,
+      nowIso,
+      category: 'course',
+      link: '/courses',
+    })
+  }
+  let notified = false
+  if (existing.status === 'draft' && updated.status === 'published' && !updated.lecturerId) {
+    enqueueEmailsInTx(
+      tx,
+      [...getActiveManagementEmailsInTx(tx), company.contactEmail],
+      `[Luminovia] Kurs veröffentlicht: ${updated.title} (${updated.courseCode})`,
+      `Der Kurs "${updated.title}" (${updated.courseCode}) wurde im Job Board veröffentlicht.`,
+      undefined,
+      nowIso,
+    )
+    notifyAvailableLecturersInTx(tx, updated, company, sortedSessions, nowIso)
+    notified = true
+  } else if (
+    (updated.status === 'assigned' || updated.status === 'completed') &&
+    updated.lecturerId &&
+    (existing.lecturerId !== updated.lecturerId ||
+      (existing.status !== 'assigned' && existing.status !== 'completed'))
+  ) {
+    const assignedLecturer = tx
+      .select({ email: users.email, name: users.name })
+      .from(users)
+      .where(eq(users.id, updated.lecturerId))
+      .get()
+    if (assignedLecturer) {
+      enqueueEmailInTx(tx, {
+        to: assignedLecturer.email,
+        subject: `[Luminovia] Kurs zugewiesen: ${updated.title} (${updated.courseCode})`,
+        text: `Hallo ${assignedLecturer.name},\n\nIhnen wurde der Kurs "${updated.title}" (${updated.courseCode}) bei ${company.name} verbindlich zugewiesen.\nZeitraum: ${updated.firstStartDate} bis ${updated.lastEndDate} (${updated.totalDays} Tage).`,
+        nowIso,
+      })
+    }
+    if (existing.status === 'draft') {
+      enqueueEmailsInTx(
+        tx,
+        [...getActiveManagementEmailsInTx(tx), company.contactEmail],
+        `[Luminovia] Kurs angelegt & zugewiesen: ${updated.title} (${updated.courseCode})`,
+        `Der Kurs "${updated.title}" (${updated.courseCode}) wurde für ${company.name} angelegt und direkt an ${assignedLecturer?.name ?? updated.lecturerId} zugewiesen.`,
+        undefined,
+        nowIso,
+      )
+    }
+    if (existing.lecturerId && existing.lecturerId !== updated.lecturerId) {
+      const prev = tx
+        .select({ email: users.email })
+        .from(users)
+        .where(eq(users.id, existing.lecturerId))
+        .get()
+      if (prev) {
+        enqueueEmailInTx(tx, {
+          to: prev.email,
+          subject: `[Luminovia] Kurszuweisung aufgehoben: ${updated.title} (${updated.courseCode})`,
+          text: `Ihre Zuweisung für den Kurs "${updated.title}" (${updated.courseCode}) wurde aufgehoben.`,
+          nowIso,
+        })
+      }
+    }
+    notified = true
+  } else if (existing.lecturerId && !updated.lecturerId) {
+    const prev = tx
+      .select({ email: users.email })
+      .from(users)
+      .where(eq(users.id, existing.lecturerId))
+      .get()
+    if (prev) {
+      enqueueEmailInTx(tx, {
+        to: prev.email,
+        subject: `[Luminovia] Kurszuweisung aufgehoben: ${updated.title} (${updated.courseCode})`,
+        text: `Ihre Zuweisung für den Kurs "${updated.title}" (${updated.courseCode}) wurde aufgehoben.`,
+        nowIso,
+      })
+    }
+    notifyCourseChangeInTx(tx, updated, company.contactEmail, actorName, nowIso, publicDiffs)
+    if (updated.status === 'published') {
+      notifyAvailableLecturersInTx(
+        tx,
+        updated,
+        company,
+        sortedSessions,
+        nowIso,
+        existing.lecturerId,
+      )
+    }
+    notified = true
+  }
+  if (!notified && existing.status !== 'draft') {
+    notifyCourseChangeInTx(tx, updated, company.contactEmail, actorName, nowIso, publicDiffs)
+  }
 }

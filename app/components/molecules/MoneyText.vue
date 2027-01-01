@@ -34,7 +34,7 @@ const display = computed(() =>
     :title="display.converted ? `≈ ${display.converted}` : undefined"
   >
     <span>{{ display.primary }}</span>
-    <span v-if="display.converted" class="text-[11px] font-medium text-[var(--lum-muted)]">
+    <span v-if="display.converted" class="text-xs font-medium text-[var(--lum-muted)]">
       (≈ {{ display.converted }})
     </span>
   </span>

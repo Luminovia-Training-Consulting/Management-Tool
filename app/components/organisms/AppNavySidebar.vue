@@ -8,6 +8,7 @@ const mobileOpen = defineModel<boolean>('mobileOpen', { default: false })
 const route = useRoute()
 const { t } = useLocale()
 const { user, isCompany, roleLabel } = useAuthSession()
+const { hasUnseenChangelog, openChangelog } = useChangelog()
 
 const collapsed = useCookie<boolean>('lum_sidebar_collapsed', {
   default: () => false,
@@ -211,22 +212,38 @@ onBeforeUnmount(() => {
         </template>
       </NuxtLink>
 
-      <div
+      <button
         v-if="!collapsed"
+        type="button"
         data-testid="sidebar-version"
-        class="mt-1.5 flex items-center justify-between rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1 text-[10px] text-white/55"
+        class="mt-1.5 flex w-full cursor-pointer items-center justify-between rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1 text-[10px] text-white/55 transition-colors hover:border-white/25 hover:bg-white/[0.09] hover:text-white/90 focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-none"
+        @click="openChangelog()"
       >
-        <span>{{ t('brand.version') }}</span>
+        <span class="inline-flex items-center gap-1.5">
+          <span
+            v-if="hasUnseenChangelog"
+            class="size-1.5 rounded-full bg-emerald-400"
+            aria-hidden="true"
+          />
+          <span>{{ t('brand.version') }}</span>
+        </span>
         <code class="font-mono-num tracking-wider text-white/85">{{ commitHash }}</code>
-      </div>
-      <div
+      </button>
+      <button
         v-else
+        type="button"
         data-testid="sidebar-version"
-        class="font-mono-num mt-1.5 rounded-lg border border-white/10 bg-white/[0.04] py-1 text-center text-[9px] tracking-tight text-white/70"
+        class="font-mono-num relative mt-1.5 w-full cursor-pointer rounded-lg border border-white/10 bg-white/[0.04] py-1 text-center text-[9px] tracking-tight text-white/70 transition-colors hover:border-white/25 hover:bg-white/[0.09] hover:text-white focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-none"
         :title="`${t('brand.version')} ${commitHash}`"
+        @click="openChangelog()"
       >
+        <span
+          v-if="hasUnseenChangelog"
+          class="absolute top-1 right-1 size-1.5 rounded-full bg-emerald-400"
+          aria-hidden="true"
+        />
         {{ commitHash }}
-      </div>
+      </button>
     </div>
   </aside>
 
@@ -331,13 +348,27 @@ onBeforeUnmount(() => {
             />
           </NuxtLink>
 
-          <div
+          <button
+            type="button"
             data-testid="sidebar-version-mobile"
-            class="mt-1.5 flex items-center justify-between rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1 text-[10px] text-white/55"
+            class="mt-1.5 flex w-full cursor-pointer items-center justify-between rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1 text-[10px] text-white/55 transition-colors hover:border-white/25 hover:bg-white/[0.09] hover:text-white/90 focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-none"
+            @click="
+              () => {
+                mobileOpen = false
+                openChangelog()
+              }
+            "
           >
-            <span>{{ t('brand.version') }}</span>
+            <span class="inline-flex items-center gap-1.5">
+              <span
+                v-if="hasUnseenChangelog"
+                class="size-1.5 rounded-full bg-emerald-400"
+                aria-hidden="true"
+              />
+              <span>{{ t('brand.version') }}</span>
+            </span>
             <code class="font-mono-num tracking-wider text-white/85">{{ commitHash }}</code>
-          </div>
+          </button>
         </div>
       </div>
     </template>

@@ -225,6 +225,7 @@ export function deleteLabel(
         tx,
         [deleted.name],
         nowIso,
+        actor.role === 'company' ? deleted.companyId : null,
       )
 
       insertAuditLogInTx(tx, {
@@ -268,13 +269,22 @@ export function ensureLabelsExistInTx(
 
   if (cleanedUnique.length === 0) return []
 
-  const existingByKey = new Map<string, string>()
+  const existingByKey = new Map<string, { id: string; name: string; companyId: string | null }>()
   const usedTones: string[] = []
   for (const row of tx
-    .select({ name: courseLabels.name, tone: courseLabels.tone })
+    .select({
+      id: courseLabels.id,
+      name: courseLabels.name,
+      tone: courseLabels.tone,
+      companyId: courseLabels.companyId,
+    })
     .from(courseLabels)
     .all()) {
-    existingByKey.set(row.name.toLowerCase(), row.name)
+    existingByKey.set(row.name.toLowerCase(), {
+      id: row.id,
+      name: row.name,
+      companyId: row.companyId,
+    })
     usedTones.push(row.tone)
   }
 
@@ -282,9 +292,16 @@ export function ensureLabelsExistInTx(
   const toInsert: Array<typeof courseLabels.$inferInsert> = []
   for (const name of cleanedUnique) {
     const key = name.toLowerCase()
-    const existingName = existingByKey.get(key)
-    if (existingName) {
-      canonicalNames.push(existingName)
+    const existing = existingByKey.get(key)
+    if (existing) {
+      if (companyId !== null && existing.companyId !== null && existing.companyId !== companyId) {
+        tx.update(courseLabels)
+          .set({ companyId: null })
+          .where(eq(courseLabels.id, existing.id))
+          .run()
+        existing.companyId = null
+      }
+      canonicalNames.push(existing.name)
       continue
     }
 
@@ -297,7 +314,7 @@ export function ensureLabelsExistInTx(
       createdByUserId: actorId,
       createdAt: nowIso,
     })
-    existingByKey.set(key, name)
+    existingByKey.set(key, { id: '', name, companyId })
     usedTones.push(tone)
     canonicalNames.push(name)
   }

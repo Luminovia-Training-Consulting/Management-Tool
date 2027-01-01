@@ -5,7 +5,11 @@ import { companies, courses, courseSessions, invoices, ratings, users } from '..
 import type { CourseRow, InvoiceRow } from '../db/schema'
 import { isLecturerRole, isManagementRole } from '../../shared/schemas/common'
 import type { CurrencyCode } from '../../shared/schemas/common'
-import { formatBerlinDate, STANDARD_WORKING_DAYS_PER_YEAR } from '../../shared/utils/dates'
+import {
+  countInclusiveDays,
+  formatBerlinDate,
+  STANDARD_WORKING_DAYS_PER_YEAR,
+} from '../../shared/utils/dates'
 import { computeAvgRating } from '../../shared/utils/money'
 import { isLecturerUserSql, safeJsonParse } from './audit.dao'
 import type { SessionActor } from './audit.dao'
@@ -25,10 +29,28 @@ function utilizationPct(taughtDays: number, yearSpan = 1): number {
   return Math.min(100, Math.round((taughtDays / denom) * 1000) / 10)
 }
 
-function parseSplitAmountForLecturer(raw: string, lecturerId: string): number | null {
-  const splits = safeJsonParse<Array<{ lecturerId?: string; amountCents?: number }>>(raw, [])
-  const match = splits.find((s) => s.lecturerId === lecturerId)
-  return typeof match?.amountCents === 'number' ? match.amountCents : null
+export function resolveExpectedAmount(
+  course:
+    | {
+        lecturerId: string | null
+        currency: CurrencyCode
+        lecturerFeeCents: number
+        payoutSplitsJson: string
+      }
+    | null
+    | undefined,
+  lecturerId: string,
+): number | null {
+  if (!course) return null
+  const splits = safeJsonParse<Array<{ lecturerId?: string; amountCents?: number }>>(
+    course.payoutSplitsJson,
+    [],
+  )
+  if (splits.length > 0) {
+    const own = splits.find((s) => s.lecturerId === lecturerId)
+    return typeof own?.amountCents === 'number' ? own.amountCents : null
+  }
+  return course.lecturerId === lecturerId ? course.lecturerFeeCents : null
 }
 
 function invoiceMismatchCount(
@@ -40,10 +62,8 @@ function invoiceMismatchCount(
     if (inv.status === 'rejected' || !inv.courseId) continue
     const course = courseById.get(inv.courseId)
     if (!course || inv.currency !== course.currency) continue
-    const expected =
-      parseSplitAmountForLecturer(course.payoutSplitsJson, inv.lecturerId) ??
-      course.lecturerFeeCents
-    if (inv.amountCents !== expected) count += 1
+    const expected = resolveExpectedAmount(course, inv.lecturerId)
+    if (expected !== null && inv.amountCents !== expected) count += 1
   }
   return count
 }
@@ -251,15 +271,60 @@ function buildAdminSummary(
     }
   })
 
+  const lecStats = new Map<
+    string,
+    { coursesCount: number; taughtDays: number; totalFeeCents: number; courses: CourseRow[] }
+  >()
+  for (const c of billable) {
+    const splits = safeJsonParse<
+      Array<{ lecturerId?: string; amountCents?: number; days?: number }>
+    >(c.payoutSplitsJson, [])
+    if (splits.length > 0) {
+      const totalSplitDays = sumBy(splits, (s) => (typeof s.days === 'number' ? s.days : 0))
+      for (const s of splits) {
+        if (!s.lecturerId) continue
+        const bucket = lecStats.get(s.lecturerId) ?? {
+          coursesCount: 0,
+          taughtDays: 0,
+          totalFeeCents: 0,
+          courses: [],
+        }
+        bucket.coursesCount += 1
+        bucket.taughtDays +=
+          typeof s.days === 'number'
+            ? s.days
+            : totalSplitDays === 0
+              ? Math.round(c.totalDays / splits.length)
+              : 0
+        bucket.totalFeeCents += typeof s.amountCents === 'number' ? s.amountCents : 0
+        bucket.courses.push(c)
+        lecStats.set(s.lecturerId, bucket)
+      }
+    } else if (c.lecturerId) {
+      const bucket = lecStats.get(c.lecturerId) ?? {
+        coursesCount: 0,
+        taughtDays: 0,
+        totalFeeCents: 0,
+        courses: [],
+      }
+      bucket.coursesCount += 1
+      bucket.taughtDays += c.totalDays
+      bucket.totalFeeCents += c.lecturerFeeCents
+      bucket.courses.push(c)
+      lecStats.set(c.lecturerId, bucket)
+    }
+  }
+
   const perLecturer = db
     .select()
     .from(users)
     .where(isLecturerUserSql())
     .all()
     .map((lec) => {
-      const lecCourses = billable.filter((c) => c.lecturerId === lec.id)
-      const taughtDays = sumBy(lecCourses, (c) => c.totalDays)
-      const totalFeeCents = sumBy(lecCourses, (c) => c.lecturerFeeCents)
+      const stats = lecStats.get(lec.id)
+      const lecCourses = stats?.courses ?? []
+      const taughtDays = stats?.taughtDays ?? 0
+      const totalFeeCents = stats?.totalFeeCents ?? 0
       const lecInvs = allInvoices.filter((i) => i.lecturerId === lec.id)
       const stars = allRatings.filter((r) => r.lecturerId === lec.id).map((r) => r.stars)
       return {
@@ -267,7 +332,7 @@ function buildAdminSummary(
         lecturerName: lec.name,
         lecturerEmail: lec.email,
         lecturerAvatarFileId: lec.avatarFileId ?? null,
-        coursesCount: lecCourses.length,
+        coursesCount: stats?.coursesCount ?? 0,
         taughtDays,
         totalFeeCents,
         paidCents: sumBy(
@@ -470,15 +535,23 @@ export function getFinanceSummary(
       .where(whereAll(and(courseOwnerFilter, isNull(courses.archivedAt)), courseYear))
       .all()
     const ownCourseIds = ownCourses.map((c) => c.id)
-    const sessByCourse = new Map<string, Array<{ lecturerId: string | null }>>()
+    const sessByCourse = new Map<
+      string,
+      Array<{ lecturerId: string | null; startDate: string; endDate: string }>
+    >()
     if (ownCourseIds.length > 0) {
       for (const s of db
-        .select({ courseId: courseSessions.courseId, lecturerId: courseSessions.lecturerId })
+        .select({
+          courseId: courseSessions.courseId,
+          lecturerId: courseSessions.lecturerId,
+          startDate: courseSessions.startDate,
+          endDate: courseSessions.endDate,
+        })
         .from(courseSessions)
         .where(inArray(courseSessions.courseId, ownCourseIds))
         .all()) {
         const list = sessByCourse.get(s.courseId) ?? []
-        list.push({ lecturerId: s.lecturerId })
+        list.push({ lecturerId: s.lecturerId, startDate: s.startDate, endDate: s.endDate })
         sessByCourse.set(s.courseId, list)
       }
     }
@@ -489,9 +562,9 @@ export function getFinanceSummary(
       if (splits.length > 0) {
         const own = splits.find((s) => s.lecturerId === actor.id)
         const feeCents = typeof own?.amountCents === 'number' ? own.amountCents : 0
-        const sessDays = (sessByCourse.get(c.id) ?? []).filter(
-          (s) => (s.lecturerId ?? c.lecturerId) === actor.id,
-        ).length
+        const sessDays = (sessByCourse.get(c.id) ?? [])
+          .filter((s) => (s.lecturerId ?? c.lecturerId) === actor.id)
+          .reduce((sum, s) => sum + countInclusiveDays(s.startDate, s.endDate), 0)
         const days = typeof own?.days === 'number' ? own.days : Math.max(0, sessDays)
         return { feeCents, days }
       }

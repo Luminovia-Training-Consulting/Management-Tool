@@ -5,8 +5,9 @@ import type { AppDatabase } from '../db/client'
 import { companies, courses, files, invoices, users } from '../db/schema'
 import { createZipArchive } from '../../shared/utils/zip'
 import { resolveFilesDir, resolveSafeStoredFilePath } from '../utils/file-storage'
-import { requireManagement, safeJsonParse } from './audit.dao'
+import { requireManagement } from './audit.dao'
 import type { SessionActor } from './audit.dao'
+import { resolveExpectedAmount } from './finance-analytics.dao'
 
 const UTF8_BOM = '\uFEFF'
 
@@ -137,16 +138,7 @@ export function exportMonthlyAccountingPackage(
   const invoiceCsvRows = invRows.map((inv) => {
     const lec = userMap.get(inv.lecturerId)
     const course = inv.courseId ? courseById.get(inv.courseId) : undefined
-    let expectedCents: number | null = null
-    if (course) {
-      const splits = safeJsonParse<Array<{ lecturerId?: string; amountCents?: number }>>(
-        course.payoutSplitsJson,
-        [],
-      )
-      const split = splits.find((s) => s.lecturerId === inv.lecturerId)
-      expectedCents =
-        typeof split?.amountCents === 'number' ? split.amountCents : course.lecturerFeeCents
-    }
+    const expectedCents = course ? resolveExpectedAmount(course, inv.lecturerId) : null
     const mismatch =
       course && expectedCents !== null && inv.currency === course.currency
         ? inv.amountCents !== expectedCents

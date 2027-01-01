@@ -327,7 +327,7 @@ async function confirmDeletePersonalEvent() {
                     : 'Schreibgeschütztes Kalender-Abo (.ics)'
                 }}
               </div>
-              <p class="text-[11px] text-[var(--lum-muted)]">
+              <p class="text-xs text-[var(--lum-muted)]">
                 {{
                   locale === 'en'
                     ? 'Paste into Google, Apple, or Outlook Calendar for live updates.'

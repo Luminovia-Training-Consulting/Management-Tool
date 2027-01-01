@@ -92,14 +92,14 @@ function applyWorkdayGenerator() {
   <div class="space-y-5">
     <!-- Workday Date-Range Session Generator (labels intentionally "Zeitraum von/bis"!) -->
     <div
-      class="tone-sky surface-tile space-y-3 rounded-2xl border border-[var(--lum-hairline)] p-4"
+      class="tone-sky surface-bento space-y-3 rounded-2xl border border-[var(--lum-hairline)] p-4"
     >
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-2 text-xs font-bold text-[var(--lum-fg)]">
           <UIcon name="i-lucide-calendar-range" class="size-4 text-[var(--tone)]" />
           <span>{{ tr('Termin-Generator (Werktage)', 'Workday session generator') }}</span>
         </div>
-        <span class="text-[11px] text-[var(--lum-muted)]">
+        <span class="text-xs text-[var(--lum-muted)]">
           {{ tr('Überspringt optional Wochenenden & Feiertage', 'Skips weekends & DE holidays') }}
         </span>
       </div>

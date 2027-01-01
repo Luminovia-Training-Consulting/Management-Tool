@@ -36,17 +36,19 @@ import type { DbOrTx, SessionActor } from './audit.dao'
 import {
   computeCoursePublicDiff,
   computeCourseSchedule,
+  dispatchCourseUpdateNotificationsInTx,
   generateCourseCodeInTx,
   loadCourseDtoInTx,
   mapCourseDto,
   notifyAvailableLecturersInTx,
-  notifyCourseChangeInTx,
   parseApplicants,
   parsePayoutSplits,
+  reconcileCourseSubstitutesAndSplitsInTx,
   resolveCourseLecturerFeeInTx,
   validateAssignedLecturerInTx,
 } from './course-rules.dao'
 import type { ComputedSchedule, CourseDto } from './course-rules.dao'
+import { rejectPendingApplicantsJson } from './cascade-cleanup.dao'
 import { ensureLabelsExistInTx } from './labels.dao'
 import { getDefaultPlatformShareBps } from './settings.dao'
 
@@ -722,6 +724,16 @@ export function updateCourse(
         isMgmt && input.internalNotes !== undefined
           ? input.internalNotes.trim()
           : existing.internalNotes
+      if (
+        nextPayoutMode === 'percent' &&
+        ((nextPayoutValue ?? 0) > 10000 || (nextSeniorPayoutValue ?? 0) > 10000)
+      ) {
+        throw new DaoError(
+          400,
+          'INVALID_PAYOUT_PERCENT',
+          'Percentage payout values cannot exceed 100% (10000 bps)',
+        )
+      }
       const nextFee = !nextLecturerId
         ? 0
         : resolveCourseLecturerFeeInTx(tx, {
@@ -733,6 +745,25 @@ export function updateCourse(
             companyId: nextCompanyId,
             lecturerId: nextLecturerId,
           })
+      const nextSplitsJson = reconcileCourseSubstitutesAndSplitsInTx(tx, {
+        courseId,
+        companyId: nextCompanyId,
+        primaryLecturerId: nextLecturerId,
+        status: nextStatus,
+        nextFeeCents: nextFee,
+        previousFeeCents: existing.lecturerFeeCents,
+        lecturerChanged,
+        sessionsReplaced: Boolean(input.sessions),
+        previousSplitsJson: existing.payoutSplitsJson,
+        sessions: schedule.sortedSessions,
+      })
+      const nextApplicantsJson =
+        existing.status === 'published' && (nextStatus === 'assigned' || nextStatus === 'cancelled')
+          ? rejectPendingApplicantsJson(
+              existing.applicantsJson,
+              nextStatus === 'assigned' ? nextLecturerId : null,
+            )
+          : existing.applicantsJson
 
       const nowIso = nowUtcIso()
       const nextLabelsJson =
@@ -797,7 +828,8 @@ export function updateCourse(
           firstStartDate: schedule.firstStartDate,
           lastEndDate: schedule.lastEndDate,
           totalDays: schedule.totalDays,
-          ...(nextStatus === 'cancelled' || !nextLecturerId ? { payoutSplitsJson: '[]' } : {}),
+          payoutSplitsJson: nextSplitsJson,
+          applicantsJson: nextApplicantsJson,
           termsConfirmedAt: !nextLecturerId
             ? null
             : lecturerChanged
@@ -845,105 +877,17 @@ export function updateCourse(
         nowIso,
       })
 
-      if (companyChanged && previousCompany?.contactEmail && existing.status !== 'draft') {
-        enqueueEmailInTx(tx, {
-          to: previousCompany.contactEmail,
-          subject: `[Luminovia] Kurszuordnung geändert: ${updated.title} (${updated.courseCode})`,
-          text: `Der Kurs "${updated.title}" (${updated.courseCode}) wurde von ${actor.name} aus Ihrem Unternehmenskonto (${previousCompany.name}) entfernt.`,
-          nowIso,
-          category: 'course',
-          link: '/courses',
-        })
-      }
-
-      let notified = false
-      if (existing.status === 'draft' && updated.status === 'published' && !updated.lecturerId) {
-        enqueueEmailsInTx(
-          tx,
-          [...getActiveManagementEmailsInTx(tx), company.contactEmail],
-          `[Luminovia] Kurs veröffentlicht: ${updated.title} (${updated.courseCode})`,
-          `Der Kurs "${updated.title}" (${updated.courseCode}) wurde im Job Board veröffentlicht.`,
-          undefined,
-          nowIso,
-        )
-        notifyAvailableLecturersInTx(tx, updated, company, schedule.sortedSessions, nowIso)
-        notified = true
-      } else if (
-        (updated.status === 'assigned' || updated.status === 'completed') &&
-        updated.lecturerId &&
-        (existing.lecturerId !== updated.lecturerId ||
-          (existing.status !== 'assigned' && existing.status !== 'completed'))
-      ) {
-        const assignedLecturer = tx
-          .select({ email: users.email, name: users.name })
-          .from(users)
-          .where(eq(users.id, updated.lecturerId))
-          .get()
-        if (assignedLecturer) {
-          enqueueEmailInTx(tx, {
-            to: assignedLecturer.email,
-            subject: `[Luminovia] Kurs zugewiesen: ${updated.title} (${updated.courseCode})`,
-            text: `Hallo ${assignedLecturer.name},\n\nIhnen wurde der Kurs "${updated.title}" (${updated.courseCode}) bei ${company.name} verbindlich zugewiesen.\nZeitraum: ${updated.firstStartDate} bis ${updated.lastEndDate} (${updated.totalDays} Tage).`,
-            nowIso,
-          })
-        }
-        if (existing.status === 'draft') {
-          enqueueEmailsInTx(
-            tx,
-            [...getActiveManagementEmailsInTx(tx), company.contactEmail],
-            `[Luminovia] Kurs angelegt & zugewiesen: ${updated.title} (${updated.courseCode})`,
-            `Der Kurs "${updated.title}" (${updated.courseCode}) wurde für ${company.name} angelegt und direkt an ${assignedLecturer?.name ?? updated.lecturerId} zugewiesen.`,
-            undefined,
-            nowIso,
-          )
-        }
-        if (existing.lecturerId && existing.lecturerId !== updated.lecturerId) {
-          const prev = tx
-            .select({ email: users.email })
-            .from(users)
-            .where(eq(users.id, existing.lecturerId))
-            .get()
-          if (prev) {
-            enqueueEmailInTx(tx, {
-              to: prev.email,
-              subject: `[Luminovia] Kurszuweisung aufgehoben: ${updated.title} (${updated.courseCode})`,
-              text: `Ihre Zuweisung für den Kurs "${updated.title}" (${updated.courseCode}) wurde aufgehoben.`,
-              nowIso,
-            })
-          }
-        }
-        notified = true
-      } else if (existing.lecturerId && !updated.lecturerId) {
-        const prev = tx
-          .select({ email: users.email })
-          .from(users)
-          .where(eq(users.id, existing.lecturerId))
-          .get()
-        if (prev) {
-          enqueueEmailInTx(tx, {
-            to: prev.email,
-            subject: `[Luminovia] Kurszuweisung aufgehoben: ${updated.title} (${updated.courseCode})`,
-            text: `Ihre Zuweisung für den Kurs "${updated.title}" (${updated.courseCode}) wurde aufgehoben.`,
-            nowIso,
-          })
-        }
-        notifyCourseChangeInTx(tx, updated, company.contactEmail, actor.name, nowIso, publicDiffs)
-        if (updated.status === 'published') {
-          notifyAvailableLecturersInTx(
-            tx,
-            updated,
-            company,
-            schedule.sortedSessions,
-            nowIso,
-            existing.lecturerId,
-          )
-        }
-        notified = true
-      }
-
-      if (!notified && existing.status !== 'draft') {
-        notifyCourseChangeInTx(tx, updated, company.contactEmail, actor.name, nowIso, publicDiffs)
-      }
+      dispatchCourseUpdateNotificationsInTx(tx, {
+        actorName: actor.name,
+        existing,
+        updated,
+        company,
+        previousCompany,
+        companyChanged,
+        sortedSessions: schedule.sortedSessions,
+        publicDiffs,
+        nowIso,
+      })
       return loadCourseDtoInTx(tx, actor, courseId, updated, company)
     },
     { behavior: 'immediate' },

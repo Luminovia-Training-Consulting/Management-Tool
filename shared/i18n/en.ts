@@ -1,6 +1,6 @@
 export const en = {
   brand: {
-    name: 'Luminovia',
+    name: 'Luminovia CMS',
     subtitle: 'Luminovia CMS',
     version: 'Version',
   },

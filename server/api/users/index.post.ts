@@ -3,7 +3,12 @@ import { createUserSchema } from '../../../shared/schemas/auth'
 import { getDefaultOnboardingPassword } from '../../dao/settings.dao'
 import { enqueueInviteEmail } from '../../dao/user-onboarding.dao'
 import { createUser } from '../../dao/users.dao'
-import { handleApiError, parseWithSchema, requireManagementActor } from '../../utils/api'
+import {
+  handleApiError,
+  parseWithSchema,
+  requireManagementActor,
+  resolvePublicAppBaseUrl,
+} from '../../utils/api'
 import { issueInviteToken } from '../../utils/invite-tokens'
 
 export default defineEventHandler(async (event) => {
@@ -28,13 +33,7 @@ export default defineEventHandler(async (event) => {
     let inviteExpiresAt: string | undefined
     if (input.sendInvite || !hasExplicitPassword) {
       const entry = issueInviteToken(created.id, created.email, created.name)
-      const config = useRuntimeConfig()
-      const baseUrl = String(
-        process.env.APP_URL ||
-          config.public.appUrl ||
-          getRequestURL(event).origin ||
-          'http://localhost:3000',
-      ).replace(/\/+$/, '')
+      const baseUrl = resolvePublicAppBaseUrl()
       inviteUrl = `${baseUrl}/activate?token=${entry.token}`
       inviteExpiresAt = new Date(entry.expiresAt).toISOString()
       enqueueInviteEmail(actor, created.id, inviteUrl, hasExplicitPassword || usedDefaultPassword)

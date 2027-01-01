@@ -4,6 +4,7 @@ import {
   UNIVERSAL_IMPORT_ENTITIES,
   type UniversalImportEntity,
 } from '#shared/schemas/import-export'
+import { formatApiError } from '~/utils/error'
 
 interface ImportEntityResult {
   entity: string
@@ -237,11 +238,10 @@ async function runUniversalImport() {
         entity: normalized.entity,
       }),
     })
+    clearGlobalSearchCache()
     emit('imported', normalized)
   } catch (err) {
-    const e = err as { data?: { message?: string; statusMessage?: string }; message?: string }
-    errorMsg.value =
-      e?.data?.message ?? e?.data?.statusMessage ?? e?.message ?? 'Universal import failed'
+    errorMsg.value = formatApiError(err, locale.value)
     toast.add({ color: 'error', title: errorMsg.value })
   } finally {
     submitting.value = false
@@ -250,7 +250,7 @@ async function runUniversalImport() {
 </script>
 
 <template>
-  <div class="tone-lilac surface-bento space-y-5 rounded-3xl p-5 sm:p-6">
+  <div class="lum-card space-y-5 rounded-3xl p-5 sm:p-6">
     <div class="flex flex-wrap items-start justify-between gap-3">
       <div class="space-y-1">
         <h2 class="font-display text-lg font-bold text-[var(--lum-fg)]">
@@ -261,7 +261,7 @@ async function runUniversalImport() {
         </p>
       </div>
       <span
-        class="tone-lilac lum-pill-tone font-mono-num inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold"
+        class="tone-slate lum-pill-tone font-mono-num inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold"
       >
         <UIcon name="i-lucide-file-code" class="size-3.5" aria-hidden="true" />
         luminovia.v1
@@ -305,10 +305,10 @@ async function runUniversalImport() {
 
     <!-- File Picker & Quick Samples -->
     <div
-      class="tone-lilac surface-bento relative flex flex-wrap items-center justify-between gap-4 overflow-hidden rounded-3xl p-5"
+      class="lum-card relative flex flex-wrap items-center justify-between gap-4 rounded-2xl border-dashed bg-[var(--lum-surface-muted)]/40 p-5"
     >
       <div class="relative flex min-w-0 flex-wrap items-center gap-3">
-        <ToneAvatarOrb icon="i-lucide-database" tone="lilac" size="md" />
+        <ToneAvatarOrb icon="i-lucide-database" tone="slate" size="md" />
         <input
           id="universal-json-file"
           ref="fileInputRef"

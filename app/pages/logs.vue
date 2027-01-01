@@ -310,8 +310,7 @@ async function deleteJob(job: JobRow) {
           <article
             v-for="entry in auditLogs"
             :key="entry.id"
-            :class="`tone-${auditEntityTone(entry.entityType)}`"
-            class="surface-bento flex flex-col justify-between gap-3 rounded-3xl p-4 sm:p-5"
+            class="lum-card flex flex-col justify-between gap-3 rounded-3xl p-4 sm:p-5"
           >
             <div class="flex flex-wrap items-start justify-between gap-2">
               <div class="flex min-w-0 flex-wrap items-center gap-2">
@@ -351,13 +350,13 @@ async function deleteJob(job: JobRow) {
               >
                 <span class="font-mono font-semibold text-[var(--lum-muted)]">{{ ch.field }}:</span>
                 <span
-                  class="rounded-md bg-rose-500/12 px-1.5 py-0.5 font-mono text-[11px] text-[var(--lum-danger)] line-through"
+                  class="rounded-md bg-rose-500/12 px-1.5 py-0.5 font-mono text-xs text-[var(--lum-danger)] line-through"
                 >
                   {{ ch.before === null || ch.before === undefined ? '—' : String(ch.before) }}
                 </span>
                 <span class="text-[var(--lum-muted)]">→</span>
                 <span
-                  class="rounded-md bg-emerald-500/14 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--lum-success)]"
+                  class="rounded-md bg-emerald-500/14 px-1.5 py-0.5 font-mono text-xs font-semibold text-[var(--lum-success)]"
                 >
                   {{ ch.after === null || ch.after === undefined ? '—' : String(ch.after) }}
                 </span>
@@ -408,7 +407,7 @@ async function deleteJob(job: JobRow) {
           tabindex="0"
           role="region"
           :aria-label="t('logs.tabJobs')"
-          class="lum-table-region tone-sky surface-bento overflow-x-auto rounded-3xl p-3 sm:p-4"
+          class="lum-table-region lum-card overflow-x-auto rounded-3xl p-3 sm:p-4"
         >
           <div class="rounded-2xl bg-[var(--lum-surface)] p-2 sm:p-3">
             <table

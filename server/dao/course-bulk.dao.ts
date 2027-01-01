@@ -99,6 +99,9 @@ export function publishDraftCoursesBulk(
             totalDays: course.totalDays,
             lecturerPayoutMode: course.lecturerPayoutMode,
             lecturerPayoutValue: course.lecturerPayoutValue,
+            seniorLecturerPayoutValue: course.seniorLecturerPayoutValue,
+            companyId: course.companyId,
+            company,
             lecturerId: course.lecturerId,
           })
         }

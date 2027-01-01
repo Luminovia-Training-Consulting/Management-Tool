@@ -36,7 +36,7 @@ async function signOut(page: Page) {
 }
 
 async function navigateViaSidebar(page: Page, linkName: string, expectedUrl: RegExp) {
-  const sidebar = page.getByRole('complementary', { name: 'Luminovia' })
+  const sidebar = page.getByRole('complementary', { name: 'Luminovia CMS' })
   if (linkName === 'Mein Profil') {
     await sidebar.locator('a[href="/profile"]').click()
   } else {
@@ -706,7 +706,7 @@ test('full feature coverage across OpenAPI, wizard, templates, ZIP/JSON import, 
     const paletteInput = paletteDialog.getByPlaceholder('Suchen oder Seite wählen…')
     await expect(paletteInput).toBeVisible()
     await paletteInput.fill('Finanzen')
-    await expect(paletteDialog.getByRole('button', { name: /Finanzen & Rechnungen/ })).toBeVisible()
+    await expect(paletteDialog.getByRole('option', { name: /Finanzen & Rechnungen/ })).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(paletteDialog).toBeHidden()
 

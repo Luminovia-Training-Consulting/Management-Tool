@@ -58,113 +58,120 @@ export const IMPORT_TARGET_MODES = ['draft', 'published', 'assigned', 'template'
 export type ImportTargetMode = (typeof IMPORT_TARGET_MODES)[number]
 const importTargetModeSchema = z.enum(IMPORT_TARGET_MODES)
 
-export const importCourseItemSchema = z.object({
-  clientKey: z.string().trim().min(1).max(120).optional(),
-  sourceFile: z.string().trim().max(260).optional(),
-  courseCode: z.string().trim().max(40).optional(),
-  title: z.string().trim().min(2).max(200),
-  description: z.string().trim().min(1).max(8000),
-  className: z.string().trim().max(120).default(''),
-  labels: z.array(z.string().trim().min(1).max(60)).max(20).default([]),
-  currency: currencyCodeSchema.default('EUR'),
-  claimMode: claimModeSchema.default('instant'),
-  companyCode: z
-    .string()
-    .trim()
-    .max(40)
-    .nullable()
-    .optional()
-    .transform((v) => v ?? undefined),
-  companyName: z
-    .string()
-    .trim()
-    .max(160)
-    .nullable()
-    .optional()
-    .transform((v) => v ?? undefined),
-  companyId: z.string().trim().min(1).nullable().optional(),
-  lecturerEmail: z
-    .string()
-    .trim()
-    .email()
-    .nullable()
-    .optional()
-    .transform((v) => v ?? undefined),
-  lecturerName: z
-    .string()
-    .trim()
-    .max(160)
-    .nullable()
-    .optional()
-    .transform((v) => v ?? undefined),
-  lecturerId: z.string().trim().min(1).nullable().optional(),
-  companyContactPerson: z
-    .string()
-    .trim()
-    .max(160)
-    .nullable()
-    .optional()
-    .transform((v) => v ?? undefined),
-  companyContactEmail: z
-    .string()
-    .trim()
-    .email()
-    .max(200)
-    .nullable()
-    .optional()
-    .transform((v) => v ?? undefined),
-  companyPhone: z
-    .string()
-    .trim()
-    .max(80)
-    .nullable()
-    .optional()
-    .transform((v) => v ?? undefined),
-  companyAddress: z
-    .string()
-    .trim()
-    .max(300)
-    .nullable()
-    .optional()
-    .transform((v) => v ?? undefined),
-  lecturerRole: z
-    .enum(['lecturer', 'senior_lecturer'])
-    .nullable()
-    .optional()
-    .transform((v) => v ?? undefined),
-  lecturerPhone: z
-    .string()
-    .trim()
-    .max(80)
-    .nullable()
-    .optional()
-    .transform((v) => v ?? undefined),
-  lecturerBio: z
-    .string()
-    .trim()
-    .max(4000)
-    .nullable()
-    .optional()
-    .transform((v) => v ?? undefined),
-  lecturerSkills: z.array(z.string().trim().min(1).max(80)).max(30).optional(),
-  requiresExam: z.boolean().default(false),
-  requiresCertification: z.boolean().default(false),
-  accessType: accessTypeSchema.default('company_credentials'),
-  credentialsProvided: z.boolean().default(false),
-  meetingLink: z.string().trim().max(500).nullable().optional(),
-  companyPriceCents: z.number().int().min(0).max(500_000_000).default(0),
-  lecturerPayoutMode: coursePayoutModeSchema.default('auto'),
-  lecturerPayoutValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
-  seniorLecturerPayoutValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
-  clientBillingStatus: clientBillingStatusSchema.optional(),
-  freeCancellationUntil: isoDateSchema.nullable().optional(),
-  cancellationBilling: cancellationBillingModeSchema.optional(),
-  deliveryNote: z.string().trim().max(2000).optional(),
-  archivedAt: z.string().nullable().optional(),
-  internalNotes: z.string().trim().max(4000).default(''),
-  sessions: z.array(courseSessionSchema).min(1),
-  targetMode: importTargetModeSchema.optional(),
-})
+export const importCourseItemSchema = z
+  .object({
+    clientKey: z.string().trim().min(1).max(120).optional(),
+    sourceFile: z.string().trim().max(260).optional(),
+    courseCode: z.string().trim().max(40).optional(),
+    title: z.string().trim().min(2).max(200),
+    description: z.string().trim().min(1).max(8000),
+    className: z.string().trim().max(120).default(''),
+    labels: z.array(z.string().trim().min(1).max(60)).max(20).default([]),
+    currency: currencyCodeSchema.default('EUR'),
+    claimMode: claimModeSchema.default('instant'),
+    companyCode: z
+      .string()
+      .trim()
+      .max(40)
+      .nullable()
+      .optional()
+      .transform((v) => v ?? undefined),
+    companyName: z
+      .string()
+      .trim()
+      .max(160)
+      .nullable()
+      .optional()
+      .transform((v) => v ?? undefined),
+    companyId: z.string().trim().min(1).nullable().optional(),
+    lecturerEmail: z
+      .string()
+      .trim()
+      .email()
+      .nullable()
+      .optional()
+      .transform((v) => v ?? undefined),
+    lecturerName: z
+      .string()
+      .trim()
+      .max(160)
+      .nullable()
+      .optional()
+      .transform((v) => v ?? undefined),
+    lecturerId: z.string().trim().min(1).nullable().optional(),
+    companyContactPerson: z
+      .string()
+      .trim()
+      .max(160)
+      .nullable()
+      .optional()
+      .transform((v) => v ?? undefined),
+    companyContactEmail: z
+      .string()
+      .trim()
+      .email()
+      .max(200)
+      .nullable()
+      .optional()
+      .transform((v) => v ?? undefined),
+    companyPhone: z
+      .string()
+      .trim()
+      .max(80)
+      .nullable()
+      .optional()
+      .transform((v) => v ?? undefined),
+    companyAddress: z
+      .string()
+      .trim()
+      .max(300)
+      .nullable()
+      .optional()
+      .transform((v) => v ?? undefined),
+    lecturerRole: z
+      .enum(['lecturer', 'senior_lecturer'])
+      .nullable()
+      .optional()
+      .transform((v) => v ?? undefined),
+    lecturerPhone: z
+      .string()
+      .trim()
+      .max(80)
+      .nullable()
+      .optional()
+      .transform((v) => v ?? undefined),
+    lecturerBio: z
+      .string()
+      .trim()
+      .max(4000)
+      .nullable()
+      .optional()
+      .transform((v) => v ?? undefined),
+    lecturerSkills: z.array(z.string().trim().min(1).max(80)).max(30).optional(),
+    requiresExam: z.boolean().default(false),
+    requiresCertification: z.boolean().default(false),
+    accessType: accessTypeSchema.default('company_credentials'),
+    credentialsProvided: z.boolean().default(false),
+    meetingLink: z.string().trim().max(500).nullable().optional(),
+    companyPriceCents: z.number().int().min(0).max(500_000_000).default(0),
+    lecturerPayoutMode: coursePayoutModeSchema.default('auto'),
+    lecturerPayoutValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
+    seniorLecturerPayoutValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
+    clientBillingStatus: clientBillingStatusSchema.optional(),
+    freeCancellationUntil: isoDateSchema.nullable().optional(),
+    cancellationBilling: cancellationBillingModeSchema.optional(),
+    deliveryNote: z.string().trim().max(2000).optional(),
+    archivedAt: z.string().nullable().optional(),
+    internalNotes: z.string().trim().max(4000).default(''),
+    sessions: z.array(courseSessionSchema).min(1),
+    targetMode: importTargetModeSchema.optional(),
+  })
+  .refine(
+    (v) =>
+      v.lecturerPayoutMode !== 'percent' ||
+      ((v.lecturerPayoutValue ?? 0) <= 10000 && (v.seniorLecturerPayoutValue ?? 0) <= 10000),
+    'Percentage payout values cannot exceed 100% (10000 bps)',
+  )
 export type ImportCourseItem = z.infer<typeof importCourseItemSchema>
 
 export const importParseErrorSchema = z.object({
@@ -357,20 +364,25 @@ export const importLogItemSchema = z.object({
   createdAt: z.string().optional(),
 })
 
-export const importLecturerItemSchema = z.object({
-  id: optId,
-  email: z.string().trim().email().max(200),
-  name: z.string().trim().min(2).max(160),
-  role: z.enum(['lecturer', 'senior_lecturer']).default('lecturer'),
-  isActive: z.boolean().default(true),
-  canBookCourses: z.boolean().optional(),
-  headline: z.string().trim().max(240).default(''),
-  bio: z.string().trim().max(4000).default(''),
-  qualificationsText: z.string().trim().max(4000).default(''),
-  skills: z.array(z.string().trim().min(1).max(80)).default([]),
-  phone: z.string().trim().max(80).default(''),
-  city: z.string().trim().max(120).default(''),
-  website: z.string().trim().max(300).default(''),
-  payoutMode: payoutModeSchema.default('percent'),
-  payoutValue: z.number().int().min(0).max(100_000_000).optional(),
-})
+export const importLecturerItemSchema = z
+  .object({
+    id: optId,
+    email: z.string().trim().email().max(200),
+    name: z.string().trim().min(2).max(160),
+    role: z.enum(['lecturer', 'senior_lecturer']).default('lecturer'),
+    isActive: z.boolean().default(true),
+    canBookCourses: z.boolean().optional(),
+    headline: z.string().trim().max(240).default(''),
+    bio: z.string().trim().max(4000).default(''),
+    qualificationsText: z.string().trim().max(4000).default(''),
+    skills: z.array(z.string().trim().min(1).max(80)).default([]),
+    phone: z.string().trim().max(80).default(''),
+    city: z.string().trim().max(120).default(''),
+    website: z.string().trim().max(300).default(''),
+    payoutMode: payoutModeSchema.default('percent'),
+    payoutValue: z.number().int().min(0).max(100_000_000).optional(),
+  })
+  .refine(
+    (v) => v.payoutMode !== 'percent' || (v.payoutValue ?? 0) <= 10000,
+    'Percentage payout value cannot exceed 100% (10000 bps)',
+  )

@@ -1,15 +1,26 @@
 import ical from 'ical-generator'
 import { BERLIN_TIMEZONE } from '../../../shared/utils/dates'
 import { findUserByIcsToken, listCalendarEvents, listCoursesForIcs } from '../../dao/calendar.dao'
-import { handleApiError, requireActor } from '../../utils/api'
+import {
+  assertRateLimit,
+  getRateLimitClientIp,
+  handleApiError,
+  recordRateLimitFailure,
+  requireActor,
+} from '../../utils/api'
 
 export default defineEventHandler(async (event) => {
   try {
     const query = getQuery(event)
     const token = typeof query.token === 'string' ? query.token.trim() : ''
+    const rateKey = `ics-token:${getRateLimitClientIp(event)}`
+    if (token) {
+      assertRateLimit(rateKey, 20, 10 * 60 * 1000)
+    }
 
     const user = token ? findUserByIcsToken(token) : await requireActor(event)
     if (!user) {
+      if (token) recordRateLimitFailure(rateKey)
       throw createError({
         statusCode: 401,
         statusMessage: 'Invalid calendar token',
@@ -19,7 +30,7 @@ export default defineEventHandler(async (event) => {
     const courses = listCoursesForIcs(user)
     const personalEvents = listCalendarEvents(user)
     const calendar = ical({
-      name: 'Luminovia Schedule',
+      name: 'Luminovia CMS',
       timezone: BERLIN_TIMEZONE,
     })
 

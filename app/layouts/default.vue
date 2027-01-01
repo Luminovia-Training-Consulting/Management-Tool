@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import AppGlassTopbar from '~/components/organisms/AppGlassTopbar.vue'
 import AppNavySidebar from '~/components/organisms/AppNavySidebar.vue'
+import ChangelogModal from '~/components/organisms/ChangelogModal.vue'
 import PwaInstallBanner from '~/components/molecules/PwaInstallBanner.vue'
 
 const VISIBILITY_REFRESH_THRESHOLD_MS = 15 * 60 * 1000
@@ -67,5 +68,7 @@ onBeforeUnmount(() => {
         <slot />
       </main>
     </div>
+
+    <ChangelogModal />
   </div>
 </template>

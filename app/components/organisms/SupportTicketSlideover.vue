@@ -148,31 +148,40 @@ async function ensureManagementUsers() {
 }
 
 async function loadTicket() {
-  if (!props.ticketId) {
+  const targetId = props.ticketId
+  if (!targetId) {
     ticket.value = null
     return
   }
   loading.value = true
   try {
     const [res] = await Promise.all([
-      $fetch<TicketDetailItem>(`/api/support/tickets/${props.ticketId}`),
+      $fetch<TicketDetailItem>(`/api/support/tickets/${targetId}`),
       ensureManagementUsers(),
     ])
+    if (props.ticketId !== targetId) return
     ticket.value = res
     syncMeta(res)
   } catch (err) {
+    if (props.ticketId === targetId) ticket.value = null
     toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   } finally {
-    loading.value = false
+    if (props.ticketId === targetId) loading.value = false
   }
 }
 
 watch(
   () => [open.value, props.ticketId],
   ([isOpen]) => {
+    if (!isOpen || ticket.value?.id !== props.ticketId) {
+      ticket.value = null
+      deleteConfirmOpen.value = false
+      deleteMsgConfirmOpen.value = false
+      msgToDelete.value = null
+      editMetaOpen.value = false
+    }
     if (isOpen && props.ticketId) {
       replyBody.value = ''
-      editMetaOpen.value = false
       loadTicket()
     }
   },

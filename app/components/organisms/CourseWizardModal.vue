@@ -287,8 +287,34 @@ watch(
 )
 watch(
   () => f.selectedTemplateId,
-  (nextId) => {
-    if (!open.value || isEditing.value || isTemplateMode.value || nextId === NONE) return
+  (nextId, prevId) => {
+    if (!open.value || isEditing.value || isTemplateMode.value) return
+    if (nextId === NONE) {
+      if (prevId && prevId !== NONE) {
+        const matched = effectiveCompanies.value.find((co) => co.id === f.companyId)
+        Object.assign(f, {
+          title: '',
+          description: '',
+          className: '',
+          labels: [],
+          sessions: [makeDefaultSession()],
+          currency: 'EUR' as CurrencyCode,
+          claimMode: 'instant' as ClaimMode,
+          freeCancellationUntil: '',
+          requiresExam: false,
+          requiresCertification: false,
+          accessType: 'company_credentials' as AccessType,
+          credentialsProvided: Boolean(matched?.defaultHasCredentials),
+          meetingLink: '',
+          companyPriceEuro: '2500,00',
+          lecturerPayoutMode: 'auto' as CoursePayoutMode,
+          lecturerPayoutRaw: '50',
+          seniorLecturerPayoutRaw: '',
+          internalNotes: '',
+        })
+      }
+      return
+    }
     const tpl = props.templates.find((item) => item.id === nextId)
     if (tpl) applyTemplate(tpl)
   },
@@ -385,6 +411,14 @@ const feePreviewCents = computed<number | null>(() => {
       totalDays: totalDaysPreview.value,
     })
   }
+  if (
+    lec &&
+    (lec.role === 'admin' || lec.role === 'manager') &&
+    (lec.payoutMode ?? 'fixed') === 'fixed' &&
+    (lec.payoutValue ?? 0) === 0
+  ) {
+    return 0
+  }
   const comp = effectiveCompanies.value.find((c) => c.id === f.companyId)
   if (
     comp?.defaultLecturerPayoutMode &&
@@ -433,6 +467,13 @@ function validateStep(current: 1 | 2 | 3): string | null {
     if (parsedPriceCents.value === null) return tr('Ungültiger Betrag.', 'Invalid amount.')
     if (isManagement.value && f.lecturerPayoutMode !== 'auto' && parsedPayoutValue.value === null)
       return tr('Ungültige Vergütung.', 'Invalid payout.')
+    if (
+      isManagement.value &&
+      f.lecturerPayoutMode !== 'auto' &&
+      f.seniorLecturerPayoutRaw.trim() &&
+      parsedSeniorPayoutValue.value === null
+    )
+      return tr('Ungültige Senior-Vergütung.', 'Invalid senior payout.')
     if (!isTemplateMode.value && f.targetStatus === 'assigned' && f.lecturerId === NONE)
       return tr('Dozent wählen.', 'Select a lecturer.')
   }
@@ -728,6 +769,7 @@ const stepBadgeClass = (n: 1 | 2 | 3) =>
             mode="payout"
             :price-cents="parsedPriceCents"
             :fee-cents="feePreviewCents"
+            :currency="f.currency"
           />
 
           <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">

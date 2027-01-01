@@ -3,6 +3,7 @@ import { formatBytes as formatSize } from '#shared/utils/money'
 import type { PreviewableFile } from '~/components/molecules/FilePreviewModal.vue'
 import type { FilterChipItem } from '~/components/molecules/GlassFilterBar.vue'
 import type { LuminoviaTone } from '#shared/schemas/common'
+import { formatApiError } from '~/utils/error'
 
 interface MaterialFileRow {
   id: string
@@ -74,6 +75,13 @@ const courseFilterItems = computed(() => [
   })),
 ])
 
+watch(courseFilterItems, (items) => {
+  if (loading.value || selectedCourseFilter.value === '__all__') return
+  if (!items.some((i) => i.value === selectedCourseFilter.value)) {
+    selectedCourseFilter.value = '__all__'
+  }
+})
+
 const categoryFilterItems = computed<Array<{ label: string; value: MaterialFormatCategory }>>(
   () => [
     {
@@ -106,24 +114,22 @@ const activeChips = computed<FilterChipItem[]>(() => {
   if (selectedCourseFilter.value !== '__all__') {
     if (selectedCourseFilter.value.startsWith('tpl:')) {
       const tpl = templates.value.find((x) => `tpl:${x.id}` === selectedCourseFilter.value)
-      if (tpl) {
-        list.push({
-          key: 'course',
-          label: `${locale.value === 'en' ? 'Template' : 'Vorlage'} · ${tpl.title}`,
-          tone: 'lilac',
-          icon: 'i-lucide-bookmark',
-        })
-      }
+      list.push({
+        key: 'course',
+        label: tpl
+          ? `${locale.value === 'en' ? 'Template' : 'Vorlage'} · ${tpl.title}`
+          : selectedCourseFilter.value,
+        tone: 'slate',
+        icon: 'i-lucide-bookmark',
+      })
     } else {
       const course = courses.value.find((c) => c.id === selectedCourseFilter.value)
-      if (course) {
-        list.push({
-          key: 'course',
-          label: `${course.courseCode} · ${course.title}`,
-          tone: 'sky',
-          icon: 'i-lucide-book-open',
-        })
-      }
+      list.push({
+        key: 'course',
+        label: course ? `${course.courseCode} · ${course.title}` : selectedCourseFilter.value,
+        tone: 'slate',
+        icon: 'i-lucide-book-open',
+      })
     }
   }
   if (selectedCategoryFilter.value !== '__all__') {
@@ -132,7 +138,7 @@ const activeChips = computed<FilterChipItem[]>(() => {
       list.push({
         key: 'category',
         label: cat.label,
-        tone: 'mint',
+        tone: 'slate',
         icon: 'i-lucide-file-text',
       })
     }
@@ -216,10 +222,11 @@ async function loadMaterials() {
       if (courses.value[0]) uploadTarget.value = `course:${courses.value[0].id}`
       else if (templates.value[0]) uploadTarget.value = `tpl:${templates.value[0].id}`
     }
-  } catch {
+  } catch (err) {
     files.value = []
     courses.value = []
     templates.value = []
+    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   } finally {
     loading.value = false
   }
@@ -264,11 +271,7 @@ async function uploadMaterial() {
     else await loadMaterials()
     toast.add({ color: 'success', title: t('materials.uploaded') })
   } catch (err) {
-    const e = err as { data?: { message?: string; statusMessage?: string }; message?: string }
-    toast.add({
-      color: 'error',
-      title: e?.data?.message ?? e?.data?.statusMessage ?? e?.message ?? 'Upload failed',
-    })
+    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   } finally {
     uploading.value = false
   }
@@ -295,8 +298,7 @@ async function confirmDelete() {
     deleteOpen.value = false
     deleteTarget.value = null
   } catch (err) {
-    const e = err as { data?: { message?: string }; message?: string }
-    toast.add({ color: 'error', title: e?.data?.message ?? e?.message ?? 'Delete failed' })
+    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   } finally {
     deleting.value = false
   }
@@ -309,7 +311,7 @@ async function confirmDelete() {
       :eyebrow="t('materials.eyebrow')"
       :title="t('materials.title')"
       :subtitle="t('materials.subtitle')"
-      tone="sky"
+      tone="slate"
     />
 
     <section class="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
@@ -317,27 +319,27 @@ async function confirmDelete() {
         :label="locale === 'en' ? 'Documents & scripts' : 'Unterlagen & Skripte'"
         :value="files.length"
         icon="i-lucide-files"
-        tone="sky"
+        tone="slate"
         mono
       />
       <KpiToneTile
         :label="locale === 'en' ? 'Courses & templates' : 'Kurse & Vorlagen'"
         :value="courses.length + templates.length"
         icon="i-lucide-book-open"
-        tone="lilac"
+        tone="slate"
         mono
       />
       <KpiToneTile
         :label="locale === 'en' ? 'Total size' : 'Gesamtvolumen'"
         :value="formatSize(files.reduce((acc, f) => acc + f.sizeBytes, 0))"
         icon="i-lucide-hard-drive"
-        tone="mint"
+        tone="slate"
         mono
       />
     </section>
 
     <!-- Upload Card -->
-    <section class="tone-sky surface-bento space-y-4 rounded-3xl p-6">
+    <section class="lum-card space-y-4 rounded-3xl p-6">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h2 class="font-display text-lg font-bold text-[var(--lum-fg)]">
           {{ t('materials.uploadTitle') }}
@@ -437,7 +439,7 @@ async function confirmDelete() {
 
     <!-- Materials Bento Grid -->
     <div v-if="loading" class="grid grid-cols-1 gap-4 @2xl:grid-cols-2 @5xl:grid-cols-3">
-      <div v-for="n in 6" :key="n" class="tone-slate surface-bento space-y-3 rounded-3xl p-5">
+      <div v-for="n in 6" :key="n" class="lum-card space-y-3 rounded-3xl p-5">
         <div class="shimmer-bar h-5 w-2/3 rounded-full" />
         <div class="shimmer-bar h-12 rounded-2xl" />
       </div>
@@ -454,8 +456,7 @@ async function confirmDelete() {
       <article
         v-for="file in filteredFiles"
         :key="file.id"
-        :class="`tone-${fileFormatTone(file)}`"
-        class="surface-tile surface-tile-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
+        class="lum-card lum-card-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
       >
         <div class="relative space-y-3">
           <div class="flex items-start justify-between gap-3">

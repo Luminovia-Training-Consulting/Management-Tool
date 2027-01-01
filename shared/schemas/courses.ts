@@ -33,64 +33,78 @@ export const courseSessionSchema = z
   })
 export type CourseSessionInput = z.infer<typeof courseSessionSchema>
 
-export const createCourseSchema = z.object({
-  courseCode: z.string().trim().max(40).optional(),
-  companyId: z.string().trim().min(1).optional(),
-  lecturerId: z.string().trim().min(1).nullable().optional(),
-  templateId: z.string().trim().min(1).nullable().optional(),
-  cloneFromCourseId: z.string().trim().min(1).nullable().optional(),
-  title: z.string().trim().min(2).max(200),
-  description: z.string().trim().min(1).max(8000),
-  className: z.string().trim().max(120).default(''),
-  labels: z.array(z.string().trim().min(1).max(60)).max(20).default([]),
-  status: courseStatusSchema.default('draft'),
-  currency: currencyCodeSchema.default('EUR'),
-  claimMode: claimModeSchema.default('instant'),
-  requiresExam: z.boolean().default(false),
-  requiresCertification: z.boolean().default(false),
-  accessType: accessTypeSchema.default('company_credentials'),
-  credentialsProvided: z.boolean().default(false),
-  meetingLink: z.string().trim().max(500).nullable().optional(),
-  companyPriceCents: z.number().int().min(0).max(500_000_000).default(0),
-  lecturerPayoutMode: coursePayoutModeSchema.default('auto'),
-  lecturerPayoutValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
-  seniorLecturerPayoutValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
-  clientBillingStatus: clientBillingStatusSchema.optional(),
-  freeCancellationUntil: isoDateSchema.nullable().optional(),
-  cancellationBilling: cancellationBillingModeSchema.optional(),
-  deliveryNote: z.string().trim().max(2000).optional(),
-  internalNotes: z.string().trim().max(4000).default(''),
-  sessions: z.array(courseSessionSchema).min(1, 'At least one session date range is required'),
-  saveAsTemplate: z.boolean().default(false),
-})
+export const createCourseSchema = z
+  .object({
+    courseCode: z.string().trim().max(40).optional(),
+    companyId: z.string().trim().min(1).optional(),
+    lecturerId: z.string().trim().min(1).nullable().optional(),
+    templateId: z.string().trim().min(1).nullable().optional(),
+    cloneFromCourseId: z.string().trim().min(1).nullable().optional(),
+    title: z.string().trim().min(2).max(200),
+    description: z.string().trim().min(1).max(8000),
+    className: z.string().trim().max(120).default(''),
+    labels: z.array(z.string().trim().min(1).max(60)).max(20).default([]),
+    status: courseStatusSchema.default('draft'),
+    currency: currencyCodeSchema.default('EUR'),
+    claimMode: claimModeSchema.default('instant'),
+    requiresExam: z.boolean().default(false),
+    requiresCertification: z.boolean().default(false),
+    accessType: accessTypeSchema.default('company_credentials'),
+    credentialsProvided: z.boolean().default(false),
+    meetingLink: z.string().trim().max(500).nullable().optional(),
+    companyPriceCents: z.number().int().min(0).max(500_000_000).default(0),
+    lecturerPayoutMode: coursePayoutModeSchema.default('auto'),
+    lecturerPayoutValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
+    seniorLecturerPayoutValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
+    clientBillingStatus: clientBillingStatusSchema.optional(),
+    freeCancellationUntil: isoDateSchema.nullable().optional(),
+    cancellationBilling: cancellationBillingModeSchema.optional(),
+    deliveryNote: z.string().trim().max(2000).optional(),
+    internalNotes: z.string().trim().max(4000).default(''),
+    sessions: z.array(courseSessionSchema).min(1, 'At least one session date range is required'),
+    saveAsTemplate: z.boolean().default(false),
+  })
+  .refine(
+    (v) =>
+      v.lecturerPayoutMode !== 'percent' ||
+      ((v.lecturerPayoutValue ?? 0) <= 10000 && (v.seniorLecturerPayoutValue ?? 0) <= 10000),
+    'Percentage payout values cannot exceed 100% (10000 bps)',
+  )
 export type CreateCourseInput = z.infer<typeof createCourseSchema>
 
-export const updateCourseSchema = z.object({
-  companyId: z.string().trim().min(1).optional(),
-  lecturerId: z.string().trim().min(1).nullable().optional(),
-  title: z.string().trim().min(2).max(200).optional(),
-  description: z.string().trim().min(1).max(8000).optional(),
-  className: z.string().trim().max(120).optional(),
-  labels: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
-  status: courseStatusSchema.optional(),
-  currency: currencyCodeSchema.optional(),
-  claimMode: claimModeSchema.optional(),
-  requiresExam: z.boolean().optional(),
-  requiresCertification: z.boolean().optional(),
-  accessType: accessTypeSchema.optional(),
-  credentialsProvided: z.boolean().optional(),
-  meetingLink: z.string().trim().max(500).nullable().optional(),
-  companyPriceCents: z.number().int().min(0).max(500_000_000).optional(),
-  lecturerPayoutMode: coursePayoutModeSchema.optional(),
-  lecturerPayoutValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
-  seniorLecturerPayoutValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
-  clientBillingStatus: clientBillingStatusSchema.optional(),
-  freeCancellationUntil: isoDateSchema.nullable().optional(),
-  cancellationBilling: cancellationBillingModeSchema.optional(),
-  deliveryNote: z.string().trim().max(2000).optional(),
-  internalNotes: z.string().trim().max(4000).optional(),
-  sessions: z.array(courseSessionSchema).min(1).optional(),
-})
+export const updateCourseSchema = z
+  .object({
+    companyId: z.string().trim().min(1).optional(),
+    lecturerId: z.string().trim().min(1).nullable().optional(),
+    title: z.string().trim().min(2).max(200).optional(),
+    description: z.string().trim().min(1).max(8000).optional(),
+    className: z.string().trim().max(120).optional(),
+    labels: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
+    status: courseStatusSchema.optional(),
+    currency: currencyCodeSchema.optional(),
+    claimMode: claimModeSchema.optional(),
+    requiresExam: z.boolean().optional(),
+    requiresCertification: z.boolean().optional(),
+    accessType: accessTypeSchema.optional(),
+    credentialsProvided: z.boolean().optional(),
+    meetingLink: z.string().trim().max(500).nullable().optional(),
+    companyPriceCents: z.number().int().min(0).max(500_000_000).optional(),
+    lecturerPayoutMode: coursePayoutModeSchema.optional(),
+    lecturerPayoutValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
+    seniorLecturerPayoutValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
+    clientBillingStatus: clientBillingStatusSchema.optional(),
+    freeCancellationUntil: isoDateSchema.nullable().optional(),
+    cancellationBilling: cancellationBillingModeSchema.optional(),
+    deliveryNote: z.string().trim().max(2000).optional(),
+    internalNotes: z.string().trim().max(4000).optional(),
+    sessions: z.array(courseSessionSchema).min(1).optional(),
+  })
+  .refine(
+    (v) =>
+      v.lecturerPayoutMode !== 'percent' ||
+      ((v.lecturerPayoutValue ?? 0) <= 10000 && (v.seniorLecturerPayoutValue ?? 0) <= 10000),
+    'Percentage payout values cannot exceed 100% (10000 bps)',
+  )
 export type UpdateCourseInput = z.infer<typeof updateCourseSchema>
 
 export const bulkDeleteCoursesSchema = z.object({
@@ -164,26 +178,40 @@ export const rejectLecturerSchema = z.object({
 })
 export type RejectLecturerInput = z.infer<typeof rejectLecturerSchema>
 
-export const courseTemplateSchema = z.object({
-  companyId: z.string().trim().min(1).optional(),
-  title: z.string().trim().min(2).max(200),
-  description: z.string().trim().min(1).max(8000),
-  className: z.string().trim().max(120).default(''),
-  labels: z.array(z.string().trim().min(1).max(60)).max(20).default([]),
-  currency: currencyCodeSchema.default('EUR'),
-  claimMode: claimModeSchema.default('instant'),
-  requiresExam: z.boolean().default(false),
-  requiresCertification: z.boolean().default(false),
-  accessType: accessTypeSchema.default('company_credentials'),
-  credentialsProvided: z.boolean().default(false),
-  meetingLink: z.string().trim().max(500).nullable().optional(),
-  companyPriceCents: z.number().int().min(0).max(500_000_000).default(0),
-  lecturerPayoutOverrideMode: coursePayoutModeSchema.default('auto'),
-  lecturerPayoutOverrideValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
-  seniorLecturerPayoutOverrideValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
-  defaultSessions: z.array(courseSessionSchema).default([]),
-  internalNotes: z.string().trim().max(4000).default(''),
-})
+export const courseTemplateSchema = z
+  .object({
+    companyId: z.string().trim().min(1).optional(),
+    title: z.string().trim().min(2).max(200),
+    description: z.string().trim().min(1).max(8000),
+    className: z.string().trim().max(120).default(''),
+    labels: z.array(z.string().trim().min(1).max(60)).max(20).default([]),
+    currency: currencyCodeSchema.default('EUR'),
+    claimMode: claimModeSchema.default('instant'),
+    requiresExam: z.boolean().default(false),
+    requiresCertification: z.boolean().default(false),
+    accessType: accessTypeSchema.default('company_credentials'),
+    credentialsProvided: z.boolean().default(false),
+    meetingLink: z.string().trim().max(500).nullable().optional(),
+    companyPriceCents: z.number().int().min(0).max(500_000_000).default(0),
+    lecturerPayoutOverrideMode: coursePayoutModeSchema.default('auto'),
+    lecturerPayoutOverrideValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
+    seniorLecturerPayoutOverrideValue: z
+      .number()
+      .int()
+      .min(0)
+      .max(100_000_000)
+      .nullable()
+      .optional(),
+    defaultSessions: z.array(courseSessionSchema).default([]),
+    internalNotes: z.string().trim().max(4000).default(''),
+  })
+  .refine(
+    (v) =>
+      v.lecturerPayoutOverrideMode !== 'percent' ||
+      ((v.lecturerPayoutOverrideValue ?? 0) <= 10000 &&
+        (v.seniorLecturerPayoutOverrideValue ?? 0) <= 10000),
+    'Percentage payout values cannot exceed 100% (10000 bps)',
+  )
 export type CourseTemplateInput = z.infer<typeof courseTemplateSchema>
 
 export const updateCourseTemplateSchema = z
@@ -216,6 +244,13 @@ export const updateCourseTemplateSchema = z
   .refine(
     (obj) => Object.values(obj).some((v) => v !== undefined),
     'At least one template field must be provided',
+  )
+  .refine(
+    (v) =>
+      v.lecturerPayoutOverrideMode !== 'percent' ||
+      ((v.lecturerPayoutOverrideValue ?? 0) <= 10000 &&
+        (v.seniorLecturerPayoutOverrideValue ?? 0) <= 10000),
+    'Percentage payout values cannot exceed 100% (10000 bps)',
   )
 
 export const publishTemplateSchema = z.object({

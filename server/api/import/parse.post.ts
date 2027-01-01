@@ -9,7 +9,13 @@ import {
   enrichCoursesWithCompanionEntities,
   previewCourseImportResolution,
 } from '../../dao/course-import.dao'
-import { handleApiError, requireActor, safeFilename, toHttpStatusMessage } from '../../utils/api'
+import {
+  assertMaxContentLength,
+  handleApiError,
+  requireActor,
+  safeFilename,
+  toHttpStatusMessage,
+} from '../../utils/api'
 
 const MAX_IMPORT_BYTES = 20 * 1024 * 1024
 const COMPANION_ENTITIES = new Set([
@@ -170,6 +176,7 @@ export default defineEventHandler(async (event) => {
     const parseErrors: ParseErrorEntry[] = []
 
     if (contentType.includes('multipart/form-data')) {
+      assertMaxContentLength(event, MAX_IMPORT_BYTES + 2 * 1024 * 1024)
       const parts = await readMultipartFormData(event)
       const filePart = parts?.find((p) => p.name === 'file' && Boolean(p.filename))
       if (!filePart || !filePart.filename) {
@@ -205,7 +212,17 @@ export default defineEventHandler(async (event) => {
         badRequest('Only .zip and .json files are supported for import')
       }
     } else {
-      const body = await readBody(event).catch(() => undefined)
+      assertMaxContentLength(event, MAX_IMPORT_BYTES)
+      const rawBuf = await readRawBody(event, false).catch(() => undefined)
+      if (rawBuf && rawBuf.byteLength > MAX_IMPORT_BYTES) {
+        badRequest('Import payload exceeds maximum allowed size of 20 MB')
+      }
+      let body: unknown
+      try {
+        body = rawBuf ? JSON.parse(rawBuf.toString('utf8')) : undefined
+      } catch {
+        badRequest('Invalid JSON request body')
+      }
       if (!isPlainObject(body) || !('json' in body)) {
         badRequest('Expected multipart file upload or JSON body with "json" field')
       }

@@ -7,6 +7,7 @@ import {
   type ImportParseError,
   type ImportTargetMode,
 } from '#shared/schemas/import-export'
+import { formatApiError } from '~/utils/error'
 
 interface ImportCompanyOption {
   id: string
@@ -222,8 +223,7 @@ async function onFileSelected(event: Event) {
       })
     }
   } catch (err) {
-    const e = err as { data?: { message?: string }; message?: string }
-    errorMsg.value = e?.data?.message ?? e?.message ?? 'Failed to parse file'
+    errorMsg.value = formatApiError(err, locale.value)
     toast.add({ color: 'error', title: errorMsg.value })
   } finally {
     parsing.value = false
@@ -271,8 +271,7 @@ async function loadSampleJson() {
       title: t('importExport.parsedSummary', { count: items.length }),
     })
   } catch (err) {
-    const e = err as { data?: { message?: string }; message?: string }
-    errorMsg.value = e?.data?.message ?? e?.message ?? 'Failed to load sample JSON'
+    errorMsg.value = formatApiError(err, locale.value)
     toast.add({ color: 'error', title: errorMsg.value })
   } finally {
     parsing.value = false
@@ -388,10 +387,10 @@ async function runImport() {
         templates: templatesCount,
       }),
     })
+    clearGlobalSearchCache()
     emit('imported', res.importedCount)
   } catch (err) {
-    const e = err as { data?: { message?: string }; message?: string }
-    errorMsg.value = e?.data?.message ?? e?.message ?? 'Import failed'
+    errorMsg.value = formatApiError(err, locale.value)
     toast.add({ color: 'error', title: errorMsg.value })
   } finally {
     executing.value = false
@@ -419,7 +418,7 @@ const steps = computed(() => [
 </script>
 
 <template>
-  <div class="tone-blue surface-bento space-y-6 rounded-3xl p-5 sm:p-6">
+  <div class="lum-card space-y-6 rounded-3xl p-5 sm:p-6">
     <!-- 4-step stepper -->
     <ol class="grid grid-cols-1 gap-2.5 @xl:grid-cols-2 @4xl:grid-cols-4">
       <li v-for="s in steps" :key="s.num">
@@ -429,7 +428,7 @@ const steps = computed(() => [
           style="border-radius: 1rem"
           :class="
             step === s.num
-              ? 'tone-blue surface-tile text-[var(--lum-fg)] shadow-xs'
+              ? 'tone-blue surface-bento text-[var(--lum-fg)] shadow-xs'
               : step > s.num
                 ? 'tone-mint surface-bento text-[var(--lum-fg)]'
                 : 'border border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)]/60 text-[var(--lum-muted)]'
@@ -480,11 +479,10 @@ const steps = computed(() => [
     <!-- Step 1: Upload / Sample -->
     <div v-show="step === 1" class="space-y-4">
       <div
-        class="tone-peach surface-hero relative flex flex-col items-center justify-center gap-5 overflow-hidden rounded-3xl p-8 text-center sm:p-10"
-        style="border: 2px dashed color-mix(in oklab, var(--tone) 45%, var(--lum-hairline))"
+        class="lum-card relative flex flex-col items-center justify-center gap-5 overflow-hidden rounded-3xl border-2 border-dashed border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)]/45 p-8 text-center sm:p-10"
       >
         <div
-          class="lum-orb relative grid size-16 place-items-center rounded-full ring-4 ring-[var(--lum-surface)]/80"
+          class="tone-blue lum-orb relative grid size-16 place-items-center rounded-full ring-4 ring-[var(--lum-surface)]/80"
           aria-hidden="true"
         >
           <UIcon name="i-lucide-file-up" class="size-7" />

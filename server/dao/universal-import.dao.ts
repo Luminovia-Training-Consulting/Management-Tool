@@ -253,6 +253,9 @@ function importCompanyItemsInTx(tx: DbOrTx, rawItems: unknown[], nowIso: string)
       website: input.website?.trim() || null,
       address: input.address?.trim() || null,
       defaultHasCredentials: input.defaultHasCredentials,
+      defaultLecturerPayoutMode: input.defaultLecturerPayoutMode ?? 'auto',
+      defaultLecturerPayoutValue: input.defaultLecturerPayoutValue ?? null,
+      defaultSeniorPayoutValue: input.defaultSeniorPayoutValue ?? null,
       updatedAt: nowIso,
     }
     if (existing) {
@@ -483,6 +486,7 @@ function importCourseItemsInTx(tx: DbOrTx, actor: SessionActor, rawItems: unknow
       companyPriceCents: item.companyPriceCents,
       lecturerPayoutMode: isMgmt ? item.lecturerPayoutMode : 'auto',
       lecturerPayoutValue: isMgmt ? (item.lecturerPayoutValue ?? null) : null,
+      seniorLecturerPayoutValue: isMgmt ? (item.seniorLecturerPayoutValue ?? null) : null,
       internalNotes: isMgmt ? item.internalNotes : '',
       sessions: item.sessions,
       saveAsTemplate: false,
@@ -624,28 +628,51 @@ function importRatingItemsInTx(
       throw new DaoError(403, 'FORBIDDEN', `Rating item #${i + 1}: self-rating is not allowed`)
     }
     const resolvedCourseId = existingIdOrNull(tx, courses, item.courseId)
-    if (actor.role === 'company' && resolvedCourseId) {
+    let resolvedCompanyId =
+      actor.role === 'company' ? actor.companyId : existingIdOrNull(tx, companies, item.companyId)
+    if (resolvedCourseId) {
       const cRow = tx
-        .select({ companyId: courses.companyId })
+        .select({ companyId: courses.companyId, status: courses.status })
         .from(courses)
         .where(eq(courses.id, resolvedCourseId))
         .get()
-      if (cRow && cRow.companyId !== actor.companyId) {
-        throw new DaoError(
-          403,
-          'FORBIDDEN',
-          `Rating item #${i + 1}: cannot rate another company's course`,
-        )
+      if (cRow) {
+        if (actor.role === 'company' && cRow.companyId !== actor.companyId) {
+          throw new DaoError(
+            403,
+            'FORBIDDEN',
+            `Rating item #${i + 1}: cannot rate another company's course`,
+          )
+        }
+        if (cRow.status !== 'assigned' && cRow.status !== 'completed') {
+          throw new DaoError(
+            409,
+            'INVALID_COURSE_STATUS',
+            `Rating item #${i + 1}: course must be assigned or completed`,
+          )
+        }
+        resolvedCompanyId = resolvedCompanyId ?? cRow.companyId
       }
+      const duplicate = tx
+        .select({ id: ratings.id })
+        .from(ratings)
+        .where(
+          and(
+            eq(ratings.courseId, resolvedCourseId),
+            eq(ratings.lecturerId, lecturerId),
+            resolvedCompanyId
+              ? eq(ratings.companyId, resolvedCompanyId)
+              : eq(ratings.authorUserId, actor.id),
+          ),
+        )
+        .get()
+      if (duplicate) continue
     }
     tx.insert(ratings)
       .values({
         id: item.id ?? randomUUID(),
         lecturerId,
-        companyId:
-          actor.role === 'company'
-            ? actor.companyId
-            : existingIdOrNull(tx, companies, item.companyId),
+        companyId: resolvedCompanyId,
         courseId: resolvedCourseId,
         authorUserId:
           actor.role === 'company'

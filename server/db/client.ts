@@ -1,5 +1,5 @@
 import { Database } from 'bun:sqlite'
-import { mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, rmSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { drizzle } from 'drizzle-orm/bun-sqlite'
 import type { BunSQLiteDatabase } from 'drizzle-orm/bun-sqlite'
@@ -14,6 +14,8 @@ interface DbSchemaSyncAdapter {
   applyStatements: (statements: string[]) => void
   compactDatabase: () => void
   optimizeDatabase: () => void
+  createPreSyncBackup: () => string | null
+  removePreSyncBackup: (backupPath: string | null) => void
 }
 
 export interface DatabaseHealth {
@@ -284,6 +286,18 @@ export function createDbClient(dbPath: string): DbClient {
     optimizeDatabase: () => {
       sqlite.exec('PRAGMA optimize;')
     },
+    createPreSyncBackup: () => {
+      if (dbPath === ':memory:' || !existsSync(dbPath)) return null
+      const snap = `${dbPath}.pre-sync`
+      rmSync(snap, { force: true })
+      const escapedSnap = snap.replaceAll('"', '""')
+      sqlite.exec(`VACUUM INTO "${escapedSnap}";`)
+      return snap
+    },
+    removePreSyncBackup: (backupPath) => {
+      if (!backupPath) return
+      rmSync(backupPath, { force: true })
+    },
   })
 
   return {
@@ -306,6 +320,9 @@ export function createDbClient(dbPath: string): DbClient {
     close: () => {
       try {
         sqlite.exec('PRAGMA optimize;')
+        if (dbPath !== ':memory:') {
+          sqlite.exec('PRAGMA wal_checkpoint(TRUNCATE);')
+        }
       } catch {
         // Ignore if connection already closed
       }

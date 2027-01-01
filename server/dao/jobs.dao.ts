@@ -174,7 +174,7 @@ export function markJobCompleted(db: AppDatabase, id: string, nowIso: string): J
       tx
         .update(jobs)
         .set({ status: 'completed', lockedUntil: null, lastError: null, updatedAt: nowIso })
-        .where(eq(jobs.id, id))
+        .where(and(eq(jobs.id, id), eq(jobs.status, 'processing')))
         .returning()
         .get(),
     { behavior: 'immediate' },
@@ -191,7 +191,7 @@ export function markJobFailed(
   return db.transaction(
     (tx) => {
       const existing = tx.select().from(jobs).where(eq(jobs.id, id)).get()
-      if (!existing) return undefined
+      if (!existing || existing.status !== 'processing') return undefined
       const exhausted = existing.attempts >= existing.maxAttempts
       return tx
         .update(jobs)
@@ -202,7 +202,7 @@ export function markJobFailed(
           lastError: errorMessage,
           updatedAt: nowIso,
         })
-        .where(eq(jobs.id, id))
+        .where(and(eq(jobs.id, id), eq(jobs.status, 'processing')))
         .returning()
         .get()
     },
@@ -255,6 +255,13 @@ export function retryJobByAdmin(
     (tx) => {
       const existing = requireJob(tx, jobId)
       const nowIso = nowUtcIso()
+      if (
+        existing.status === 'processing' &&
+        existing.lockedUntil &&
+        existing.lockedUntil > nowIso
+      ) {
+        throw new DaoError(409, 'JOB_PROCESSING', 'Auftrag wird aktuell verarbeitet.')
+      }
       const updated = tx
         .update(jobs)
         .set({
@@ -294,6 +301,13 @@ export function deleteJobByAdmin(
     (tx) => {
       const existing = requireJob(tx, jobId)
       const nowIso = nowUtcIso()
+      if (
+        existing.status === 'processing' &&
+        existing.lockedUntil &&
+        existing.lockedUntil > nowIso
+      ) {
+        throw new DaoError(409, 'JOB_PROCESSING', 'Auftrag wird aktuell verarbeitet.')
+      }
       tx.delete(jobs).where(eq(jobs.id, jobId)).run()
       insertAuditLogInTx(tx, {
         actor,

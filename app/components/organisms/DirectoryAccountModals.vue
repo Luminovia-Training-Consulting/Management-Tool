@@ -128,7 +128,8 @@ watch(
       userForm.isLecturer = false
       userForm.canBookCourses = false
       userForm.payoutMode = 'percent'
-      userForm.payoutRaw = nextRole === 'senior_lecturer' ? '62.5' : '50'
+      userForm.payoutRaw =
+        nextRole === 'senior_lecturer' ? (locale.value === 'en' ? '62.5' : '62,5') : '50'
     } else if (nextRole === 'admin' || nextRole === 'manager') {
       if (userForm.isLecturer) {
         userForm.canBookCourses = true
@@ -210,22 +211,6 @@ const dualLecturerCheckboxLabel = computed(() =>
   locale.value === 'en'
     ? 'Also active as lecturer (dual role, e.g. €0 fee / 100% platform)'
     : 'Auch als Dozent aktiv (Dual-Account, z. B. 0 € Eigenanteil / 100 % Plattform)',
-)
-
-watch(
-  () => userForm.role,
-  (next, prev) => {
-    if (!editingUserId.value && userForm.payoutMode === 'percent') {
-      if (next === 'senior_lecturer' && (prev === 'lecturer' || userForm.payoutRaw === '50')) {
-        userForm.payoutRaw = '62,5'
-      } else if (
-        next === 'lecturer' &&
-        (prev === 'senior_lecturer' || userForm.payoutRaw === '62,5')
-      ) {
-        userForm.payoutRaw = '50'
-      }
-    }
-  },
 )
 
 function openCreateUser() {
@@ -466,10 +451,30 @@ async function submitCompany() {
     const mode = companyForm.defaultLecturerPayoutMode
     const stdParsed =
       mode === 'auto' ? null : parsePayoutInput(mode, companyForm.defaultLecturerPayoutRaw)
+    if (mode !== 'auto' && (!stdParsed || !stdParsed.ok)) {
+      toast.add({
+        color: 'error',
+        title:
+          locale.value === 'en'
+            ? 'Invalid default lecturer payout'
+            : 'Ungültige Standard-Dozentenvergütung',
+      })
+      return
+    }
     const senParsed =
       mode !== 'auto' && companyForm.defaultSeniorPayoutRaw.trim()
         ? parsePayoutInput(mode, companyForm.defaultSeniorPayoutRaw)
         : null
+    if (senParsed && !senParsed.ok) {
+      toast.add({
+        color: 'error',
+        title:
+          locale.value === 'en'
+            ? 'Invalid senior lecturer payout'
+            : 'Ungültige Senior-Dozentenvergütung',
+      })
+      return
+    }
     const payload = {
       code: companyForm.code.trim().toUpperCase(),
       name: companyForm.name.trim(),

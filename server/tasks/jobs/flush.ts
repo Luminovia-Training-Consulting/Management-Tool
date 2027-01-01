@@ -12,6 +12,7 @@ import {
 } from '../../dao/jobs.dao'
 import { getEffectiveSmtpConfig } from '../../dao/settings.dao'
 import { getDb, getDbSchemaSyncAdapter } from '../../db/client'
+import { safeFilename } from '../../utils/api'
 import { resolveFilesDir, resolveSafeStoredFilePath } from '../../utils/file-storage'
 import { createSmtpTransport, sanitizeSmtpError } from '../../utils/mailer'
 
@@ -53,10 +54,7 @@ function resolveEmailAttachments(
     if (!row) continue
     const fullPath = resolveSafeAttachmentPath(filesDir, row.storedName)
     if (!fullPath) continue
-    const safeName = (ref.filename?.trim() || row.originalName || 'attachment')
-      .replaceAll('\\', '/')
-      .split('/')
-      .pop()
+    const safeName = safeFilename(ref.filename?.trim() || row.originalName || 'attachment')
     resolved.push({
       filename: safeName || 'attachment',
       path: fullPath,
@@ -185,6 +183,12 @@ async function runFlushOnce(): Promise<{ result: Record<string, unknown> }> {
       completed,
       failed,
     },
+  }
+}
+
+export async function waitForInFlightFlush(): Promise<void> {
+  if (flushInFlight) {
+    await flushInFlight.catch(() => {})
   }
 }
 

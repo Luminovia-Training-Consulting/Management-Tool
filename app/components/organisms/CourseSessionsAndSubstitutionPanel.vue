@@ -20,7 +20,11 @@ const toast = useToast()
 const subOpen = ref(false)
 const selectedSessionIds = ref<string[]>([])
 const substituteLecturerId = ref('')
-const lecturerOptions = ref<Array<{ label: string; value: string }>>([])
+const fetchedLecturers = ref<Array<{ id: string; name: string; email: string }>>([])
+const lecturerOptions = computed(() => [
+  { label: tr('— Vertretung entfernen —', '— Clear substitute —'), value: '__clear__' },
+  ...fetchedLecturers.value.map((l) => ({ label: `${l.name} (${l.email})`, value: l.id })),
+])
 const savingSub = ref(false)
 
 watch(
@@ -41,16 +45,13 @@ const canSubstitute = computed(
 
 async function toggleSubstituteEditor() {
   subOpen.value = !subOpen.value
-  if (subOpen.value && lecturerOptions.value.length === 0) {
+  if (subOpen.value && fetchedLecturers.value.length === 0) {
     try {
       const list =
         await $fetch<Array<{ id: string; name: string; email: string }>>('/api/lecturers')
-      lecturerOptions.value = [
-        { label: tr('— Vertretung entfernen —', '— Clear substitute —'), value: '__clear__' },
-        ...list.map((l) => ({ label: `${l.name} (${l.email})`, value: l.id })),
-      ]
+      fetchedLecturers.value = Array.isArray(list) ? list : []
     } catch (err) {
-      lecturerOptions.value = []
+      fetchedLecturers.value = []
       toast.add({ color: 'error', title: formatApiError(err, locale.value) })
     }
   }
@@ -150,7 +151,7 @@ const currency = computed<CurrencyCode>(() => props.course.currency ?? 'EUR')
           </span>
           <span
             v-if="session.lecturerId && session.lecturerId !== props.course.lecturerId"
-            class="lum-pill-tone tone-peach rounded-full px-2 py-0.5 text-[11px] font-semibold"
+            class="lum-pill-tone tone-peach rounded-full px-2 py-0.5 text-xs font-semibold"
           >
             {{ tr('Vertretung:', 'Sub:') }} {{ session.lecturerName || session.lecturerId }}
           </span>
@@ -164,7 +165,7 @@ const currency = computed<CurrencyCode>(() => props.course.currency ?? 'EUR')
     <!-- Management Substitute Action Drawer -->
     <div
       v-if="subOpen && canSubstitute"
-      class="tone-peach surface-tile space-y-3 rounded-2xl p-3.5 text-xs"
+      class="tone-peach surface-bento space-y-3 rounded-2xl p-3.5 text-xs"
     >
       <p class="font-semibold text-[var(--lum-fg)]">
         {{

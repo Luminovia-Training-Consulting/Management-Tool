@@ -1,10 +1,261 @@
-import { eq, like, ne, or } from 'drizzle-orm'
-import { courses, courseSessions, courseTemplates } from '../db/schema'
-import { safeJsonParse } from './audit.dao'
+import { and, eq, gte, inArray, like, ne, or } from 'drizzle-orm'
+import { courses, courseSessions, courseTemplates, supportTickets } from '../db/schema'
+import type { CompanyRow } from '../db/schema'
+import {
+  COMPANY_DELETE_MIN_DAYS_BEFORE,
+  countInclusiveDays,
+  daysBetweenBerlinDates,
+} from '../../shared/utils/dates'
+import { DaoError, safeJsonParse } from './audit.dao'
 import type { DbOrTx } from './audit.dao'
+import { reopenAssignedCourseInTx } from './course-notifications.dao'
 
 interface LecturerRefEntry {
   lecturerId?: string
+}
+
+interface SplitEntry {
+  lecturerId?: string
+  amountCents?: number
+  days?: number
+}
+
+interface ApplicantEntry {
+  lecturerId?: string
+  appliedAt?: string
+  note?: string
+  status?: 'pending' | 'rejected'
+}
+
+export function prorateSplitsBySessionDays(
+  totalFeeCents: number,
+  primaryLecturerId: string,
+  sessions: ReadonlyArray<{ startDate: string; endDate: string; lecturerId: string | null }>,
+): Array<{ lecturerId: string; amountCents: number; days: number }> {
+  const daysByLecturer = new Map<string, number>()
+  const addDays = (lid: string, d: number) => {
+    daysByLecturer.set(lid, (daysByLecturer.get(lid) ?? 0) + Math.max(1, d))
+  }
+  for (const s of sessions) {
+    addDays(s.lecturerId ?? primaryLecturerId, countInclusiveDays(s.startDate, s.endDate))
+  }
+  if (daysByLecturer.size <= 1) return []
+  const orderedIds = [
+    ...(daysByLecturer.has(primaryLecturerId) ? [primaryLecturerId] : []),
+    ...[...daysByLecturer.keys()].filter((id) => id !== primaryLecturerId),
+  ]
+  const totalDays = orderedIds.reduce((sum, id) => sum + (daysByLecturer.get(id) ?? 0), 0)
+  if (totalDays <= 0) return []
+  let allocated = 0
+  const result = orderedIds.map((lid, idx) => {
+    const days = daysByLecturer.get(lid) ?? 0
+    const amountCents =
+      idx === orderedIds.length - 1
+        ? Math.max(0, totalFeeCents - allocated)
+        : Math.round((totalFeeCents * days) / totalDays)
+    allocated += amountCents
+    return { lecturerId: lid, amountCents, days }
+  })
+  return result
+}
+
+export function rejectPendingApplicantsJson(
+  rawApplicantsJson: string,
+  winnerLecturerId: string | null,
+): string {
+  const parsed = safeJsonParse<ApplicantEntry[]>(rawApplicantsJson, [])
+  if (!Array.isArray(parsed) || parsed.length === 0) return '[]'
+  const next = parsed
+    .filter((a) => a?.lecturerId && a.lecturerId !== winnerLecturerId)
+    .map((a) => ({
+      ...a,
+      status: a.status === 'pending' ? ('rejected' as const) : (a.status ?? ('rejected' as const)),
+    }))
+  return JSON.stringify(next)
+}
+
+export function rejectLecturerPendingApplicationsInTx(
+  tx: DbOrTx,
+  lecturerId: string,
+  nowIso: string,
+  companyId?: string,
+): number {
+  const pattern = `%${lecturerId}%`
+  const conds = [eq(courses.status, 'published'), like(courses.applicantsJson, pattern)]
+  if (companyId) conds.push(eq(courses.companyId, companyId))
+  const candidates = tx
+    .select({ id: courses.id, applicantsJson: courses.applicantsJson })
+    .from(courses)
+    .where(and(...conds))
+    .all()
+  let updated = 0
+  for (const row of candidates) {
+    const parsed = safeJsonParse<ApplicantEntry[]>(row.applicantsJson, [])
+    if (!Array.isArray(parsed)) continue
+    let changed = false
+    const next = parsed.map((entry) => {
+      if (entry?.lecturerId === lecturerId && entry.status === 'pending') {
+        changed = true
+        return { ...entry, status: 'rejected' as const }
+      }
+      return entry
+    })
+    if (!changed) continue
+    tx.update(courses)
+      .set({ applicantsJson: JSON.stringify(next), updatedAt: nowIso })
+      .where(eq(courses.id, row.id))
+      .run()
+    updated += 1
+  }
+  return updated
+}
+
+export function unassignOpenSupportTicketsForUserInTx(
+  tx: DbOrTx,
+  userId: string,
+  nowIso: string,
+): void {
+  tx.update(supportTickets)
+    .set({ assignedToUserId: null, updatedAt: nowIso })
+    .where(
+      and(
+        eq(supportTickets.assignedToUserId, userId),
+        or(eq(supportTickets.status, 'open'), eq(supportTickets.status, 'in_progress')),
+      ),
+    )
+    .run()
+}
+
+export function assertNoShortNoticeCompanyRemovalInTx(
+  tx: DbOrTx,
+  companyId: string,
+  lecturerId: string,
+  todayBerlin: string,
+  options?: { excludeCourseId?: string; errorCode?: string; message?: string },
+): void {
+  const companyAssigned = tx
+    .select({
+      id: courses.id,
+      lecturerId: courses.lecturerId,
+      firstStartDate: courses.firstStartDate,
+      lastEndDate: courses.lastEndDate,
+    })
+    .from(courses)
+    .where(
+      and(
+        eq(courses.companyId, companyId),
+        eq(courses.status, 'assigned'),
+        gte(courses.lastEndDate, todayBerlin),
+      ),
+    )
+    .all()
+    .filter((c) => c.id !== options?.excludeCourseId)
+  if (companyAssigned.length === 0) return
+
+  const ids = companyAssigned.map((c) => c.id)
+  const subCourseIds = new Set(
+    tx
+      .select({ courseId: courseSessions.courseId })
+      .from(courseSessions)
+      .where(and(inArray(courseSessions.courseId, ids), eq(courseSessions.lecturerId, lecturerId)))
+      .all()
+      .map((s) => s.courseId),
+  )
+
+  const hasSoonCourse = companyAssigned.some(
+    (c) =>
+      (c.lecturerId === lecturerId || subCourseIds.has(c.id)) &&
+      daysBetweenBerlinDates(todayBerlin, c.firstStartDate) < COMPANY_DELETE_MIN_DAYS_BEFORE,
+  )
+  if (hasSoonCourse) {
+    throw new DaoError(
+      409,
+      options?.errorCode ?? 'BLOCK_DEADLINE_PASSED',
+      options?.message ??
+        'Dieser Dozent unterrichtet einen Kurs Ihres Unternehmens mit Start in weniger als 7 Tagen. Bitte stellen Sie einen Änderungsantrag an das Management.',
+    )
+  }
+}
+
+export function cleanupBlockedLecturerForCompanyInTx(
+  tx: DbOrTx,
+  company: CompanyRow | undefined,
+  companyId: string,
+  lecturerId: string,
+  todayBerlin: string,
+  nowIso: string,
+  excludeCourseId?: string,
+): { reopenedCourses: typeof activeAssigned } {
+  const activeAssigned = tx
+    .select()
+    .from(courses)
+    .where(
+      and(
+        eq(courses.companyId, companyId),
+        eq(courses.status, 'assigned'),
+        gte(courses.lastEndDate, todayBerlin),
+      ),
+    )
+    .all()
+    .filter((c) => c.id !== excludeCourseId)
+
+  const reopenedCourses: typeof activeAssigned = []
+  const subCourseCandidates: typeof activeAssigned = []
+  for (const c of activeAssigned) {
+    if (c.lecturerId === lecturerId) {
+      reopenAssignedCourseInTx(tx, c, company, nowIso, lecturerId)
+      reopenedCourses.push(c)
+    } else {
+      subCourseCandidates.push(c)
+    }
+  }
+
+  if (subCourseCandidates.length > 0) {
+    const subIds = subCourseCandidates.map((c) => c.id)
+    const affectedSessionRows = tx
+      .select({ id: courseSessions.id, courseId: courseSessions.courseId })
+      .from(courseSessions)
+      .where(
+        and(inArray(courseSessions.courseId, subIds), eq(courseSessions.lecturerId, lecturerId)),
+      )
+      .all()
+    if (affectedSessionRows.length > 0) {
+      tx.update(courseSessions)
+        .set({ lecturerId: null })
+        .where(
+          inArray(
+            courseSessions.id,
+            affectedSessionRows.map((r) => r.id),
+          ),
+        )
+        .run()
+      const affectedIds = new Set(affectedSessionRows.map((r) => r.courseId))
+      for (const course of subCourseCandidates) {
+        if (!affectedIds.has(course.id) || !course.lecturerId) continue
+        const sessions = tx
+          .select({
+            startDate: courseSessions.startDate,
+            endDate: courseSessions.endDate,
+            lecturerId: courseSessions.lecturerId,
+          })
+          .from(courseSessions)
+          .where(eq(courseSessions.courseId, course.id))
+          .all()
+        const nextSplits = prorateSplitsBySessionDays(
+          course.lecturerFeeCents,
+          course.lecturerId,
+          sessions,
+        )
+        tx.update(courses)
+          .set({ payoutSplitsJson: JSON.stringify(nextSplits), updatedAt: nowIso })
+          .where(eq(courses.id, course.id))
+          .run()
+      }
+    }
+  }
+
+  rejectLecturerPendingApplicationsInTx(tx, lecturerId, nowIso, companyId)
+  return { reopenedCourses }
 }
 
 /**
@@ -34,7 +285,7 @@ export function stripLecturerFromCourseJsonInTx(
 
   let updatedCourses = 0
   for (const row of candidates) {
-    const parsedSplits = safeJsonParse<LecturerRefEntry[]>(row.payoutSplitsJson, [])
+    const parsedSplits = safeJsonParse<SplitEntry[]>(row.payoutSplitsJson, [])
     const nextSplits = Array.isArray(parsedSplits)
       ? parsedSplits.filter((entry) => entry?.lecturerId !== lecturerId)
       : []
@@ -71,6 +322,7 @@ export function stripLabelsFromCoursesAndTemplatesInTx(
   tx: DbOrTx,
   labelNames: readonly string[],
   nowIso: string,
+  scopeCompanyId?: string | null,
 ): { updatedCourses: number; updatedTemplates: number } {
   const dropSet = new Set(labelNames.map((n) => n.trim().toLowerCase()).filter(Boolean))
   if (dropSet.size === 0) return { updatedCourses: 0, updatedTemplates: 0 }
@@ -86,10 +338,13 @@ export function stripLabelsFromCoursesAndTemplatesInTx(
   }
 
   let updatedCourses = 0
+  const courseCond = scopeCompanyId
+    ? and(ne(courses.labelsJson, '[]'), eq(courses.companyId, scopeCompanyId))
+    : ne(courses.labelsJson, '[]')
   const courseRows = tx
     .select({ id: courses.id, labelsJson: courses.labelsJson })
     .from(courses)
-    .where(ne(courses.labelsJson, '[]'))
+    .where(courseCond)
     .all()
   for (const row of courseRows) {
     const filtered = filterNames(row.labelsJson)
@@ -102,10 +357,13 @@ export function stripLabelsFromCoursesAndTemplatesInTx(
   }
 
   let updatedTemplates = 0
+  const templateCond = scopeCompanyId
+    ? and(ne(courseTemplates.labelsJson, '[]'), eq(courseTemplates.companyId, scopeCompanyId))
+    : ne(courseTemplates.labelsJson, '[]')
   const templateRows = tx
     .select({ id: courseTemplates.id, labelsJson: courseTemplates.labelsJson })
     .from(courseTemplates)
-    .where(ne(courseTemplates.labelsJson, '[]'))
+    .where(templateCond)
     .all()
   for (const row of templateRows) {
     const filtered = filterNames(row.labelsJson)

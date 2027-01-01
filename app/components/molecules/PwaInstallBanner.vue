@@ -60,7 +60,7 @@ const installCtaLabel = computed(() => {
 
       <div class="min-w-0 flex-1">
         <div class="font-display truncate text-sm font-bold text-[var(--lum-fg)]">
-          {{ locale === 'en' ? 'Install Luminovia App' : 'Luminovia als App installieren' }}
+          {{ locale === 'en' ? 'Install Luminovia CMS' : 'Luminovia CMS als App installieren' }}
         </div>
         <p class="mt-0.5 line-clamp-2 text-xs leading-snug text-[var(--lum-muted)]">
           {{ bannerSubtitle }}
@@ -91,18 +91,18 @@ const installCtaLabel = computed(() => {
 
   <UModal
     v-model:open="guideOpen"
-    :title="locale === 'en' ? 'Install Luminovia as an App' : 'Luminovia als App installieren'"
+    :title="locale === 'en' ? 'Install Luminovia CMS' : 'Luminovia CMS als App installieren'"
     :description="
       locale === 'en'
-        ? 'Use the portal fullscreen from your home screen or desktop dock.'
-        : 'Nutze das Portal im Vollbild direkt vom Startbildschirm oder Desktop-Dock.'
+        ? 'Use Luminovia CMS fullscreen from your home screen or desktop dock.'
+        : 'Nutze Luminovia CMS im Vollbild direkt vom Startbildschirm oder Desktop-Dock.'
     "
     :ui="{ content: 'sm:max-w-lg' }"
   >
     <template #body>
       <div class="space-y-3">
         <div
-          class="surface-tile tone-slate rounded-2xl p-4"
+          class="lum-card rounded-2xl p-4"
           :class="platform === 'chromium' && isMobile ? 'ring-2 ring-[var(--lum-primary)]/40' : ''"
         >
           <div class="flex items-center gap-2.5">
@@ -128,7 +128,7 @@ const installCtaLabel = computed(() => {
         </div>
 
         <div
-          class="surface-tile tone-slate rounded-2xl p-4"
+          class="lum-card rounded-2xl p-4"
           :class="platform === 'ios' ? 'ring-2 ring-[var(--lum-primary)]/40' : ''"
         >
           <div class="flex items-center gap-2.5">
@@ -156,7 +156,7 @@ const installCtaLabel = computed(() => {
         </div>
 
         <div
-          class="surface-tile tone-slate rounded-2xl p-4"
+          class="lum-card rounded-2xl p-4"
           :class="platform === 'chromium' && !isMobile ? 'ring-2 ring-[var(--lum-primary)]/40' : ''"
         >
           <div class="flex items-center gap-2.5">
@@ -176,8 +176,8 @@ const installCtaLabel = computed(() => {
             <li>
               {{
                 locale === 'en'
-                  ? 'Confirm “Install” to launch Luminovia in its own window.'
-                  : 'Bestätige „Installieren“, um Luminovia im eigenen App-Fenster zu starten.'
+                  ? 'Confirm “Install” to launch Luminovia CMS in its own window.'
+                  : 'Bestätige „Installieren“, um Luminovia CMS im eigenen App-Fenster zu starten.'
               }}
             </li>
           </ol>

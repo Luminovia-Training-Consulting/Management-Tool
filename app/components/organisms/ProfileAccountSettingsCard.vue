@@ -68,7 +68,7 @@ async function submitPasswordChange() {
 </script>
 
 <template>
-  <div class="tone-lilac surface-tile relative space-y-5 overflow-hidden rounded-3xl p-6">
+  <div class="lum-card relative space-y-5 overflow-hidden rounded-3xl p-6">
     <div class="relative flex items-center gap-3">
       <ToneAvatarOrb icon="i-lucide-sliders-horizontal" tone="lilac" size="lg" />
       <div class="min-w-0">
@@ -151,7 +151,7 @@ async function submitPasswordChange() {
           </span>
           <button
             type="button"
-            class="cursor-pointer rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[var(--lum-muted)] hover:bg-[var(--lum-surface)] hover:text-[var(--lum-fg)]"
+            class="cursor-pointer rounded-md px-1.5 py-0.5 text-xs font-medium text-[var(--lum-muted)] hover:bg-[var(--lum-surface)] hover:text-[var(--lum-fg)]"
             :title="locale === 'en' ? 'Refresh exchange rates' : 'Wechselkurse aktualisieren'"
             @click="refreshRates()"
           >

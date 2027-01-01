@@ -48,7 +48,7 @@ flowchart LR
 
 ## Datenmodell (ER-Diagramm — 18 Tabellen)
 
-Alle 18 Tabellen und Relationen (`relations(...)`) sind in [`server/db/schema.ts`](../server/db/schema.ts) mit **Drizzle ORM** definiert und werden beim Start deklarativ über `syncDatabaseSchema` (`pushSQLiteSchema`) synchronisiert — ganz ohne `.sql`-Migrationsdateien oder Raw SQL. Audit-Logs liegen außerhalb von SQLite in `/data/logs/audit.jsonl` und offene Firmen-Änderungsanträge in `/data/logs/change-requests.json`.
+Alle 18 Tabellen und Relationen (`relations(...)`) sind in [`server/db/schema.ts`](../server/db/schema.ts) mit **Drizzle ORM** definiert und werden beim Start deklarativ über `syncDatabaseSchema` (`pushSQLiteSchema`) synchronisiert — ganz ohne `.sql`-Migrationsdateien oder Raw SQL. Vor destruktiven Schema-Änderungen erstellt `schema-sync.dao.ts` automatisch einen atomaren `VACUUM INTO`-Snapshot (`*.pre-sync`) und entfernt ihn erst nach erfolgreichem `compactDatabase()`. Bei `SIGTERM`/`SIGINT` führt `02.scheduler.ts` einen geordneten Shutdown inkl. `waitForInFlightFlush()` und `PRAGMA wal_checkpoint(TRUNCATE)` durch. Kurs-Benachrichtigungen liegen modular in `server/dao/course-notifications.dao.ts`, Release-Notes für das integrierte Update-Log in `shared/data/changelog.ts`. Audit-Logs liegen außerhalb von SQLite in `/data/logs/audit.jsonl` und offene Firmen-Änderungsanträge in `/data/logs/change-requests.json`.
 
 ```mermaid
 erDiagram

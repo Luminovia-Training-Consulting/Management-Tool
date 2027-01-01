@@ -2,6 +2,7 @@ import { extname } from 'node:path'
 import { fileCategorySchema, isManagementRole } from '../../../shared/schemas/common'
 import { createFileRecord, resolveUploadStorageTarget } from '../../dao/files.dao'
 import {
+  assertMaxContentLength,
   getSafeFilesDir,
   handleApiError,
   parseWithSchema,
@@ -51,6 +52,7 @@ export default defineEventHandler(async (event) => {
 
   try {
     const actor = await requireActor(event)
+    assertMaxContentLength(event, MAX_UPLOAD_BYTES + 2 * 1024 * 1024)
     const parts = await readMultipartFormData(event)
     if (!parts || parts.length === 0) {
       throw createError({ statusCode: 400, statusMessage: 'Expected multipart form-data upload' })
@@ -78,15 +80,17 @@ export default defineEventHandler(async (event) => {
       })
     }
 
-    const originalName = safeFilename(filePart.filename)
-    const safeExt = extname(originalName).toLowerCase()
-    const allowedMimes = ALLOWED_EXTENSION_MIMES[safeExt]
+    const rawBase = (filePart.filename.replaceAll('\\', '/').split('/').pop() ?? '').trim()
+    const rawExt = extname(rawBase).toLowerCase()
+    const allowedMimes = ALLOWED_EXTENSION_MIMES[rawExt]
     if (!allowedMimes) {
       throw createError({
         statusCode: 400,
-        statusMessage: `Unsupported file extension: ${safeExt || '(none)'}`,
+        statusMessage: `Unsupported file extension: ${rawExt || '(none)'}`,
       })
     }
+    const originalName = safeFilename(filePart.filename)
+    const safeExt = rawExt
 
     const rawMime = filePart.type?.split(';')[0]?.trim().toLowerCase()
     if (rawMime && rawMime !== 'application/octet-stream' && !allowedMimes.includes(rawMime)) {
@@ -134,8 +138,8 @@ export default defineEventHandler(async (event) => {
     })
 
     // Write file to disk outside the synchronous SQLite transaction.
-    writeStoredFile(filesDir, storedName, filePart.data)
     writtenStoredName = storedName
+    writeStoredFile(filesDir, storedName, filePart.data)
 
     const created = createFileRecord(actor, {
       ownerUserId,

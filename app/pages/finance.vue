@@ -41,6 +41,14 @@ const toast = useToast()
 const SENTINEL_NONE = '__none__'
 const financeScope = ref<'platform' | 'personal'>('platform')
 const selectedYear = ref('all')
+const invoiceSearch = ref(typeof route.query.search === 'string' ? route.query.search : '')
+
+watch(
+  () => route.query.search,
+  (val) => {
+    if (typeof val === 'string') invoiceSearch.value = val
+  },
+)
 
 const isPersonalLecturerView = computed(
   () =>
@@ -50,12 +58,6 @@ const isPersonalLecturerView = computed(
 const isPlatformManagementView = computed(() => isManagement.value && !isPersonalLecturerView.value)
 const canSubmitInvoices = computed(() => isLecturer.value || isManagement.value)
 
-const yearOptions = computed(() => [
-  { label: t('finance.allYears'), value: 'all' },
-  { label: '2026', value: '2026' },
-  { label: '2027', value: '2027' },
-  { label: '2028', value: '2028' },
-])
 const currencyOptions = SUPPORTED_CURRENCIES.map((c) => ({ label: c, value: c }))
 
 const loading = ref(true)
@@ -63,6 +65,22 @@ const summary = ref<FinanceChartSummary | null>(null)
 const invoices = ref<InvoiceItem[]>([])
 const selectableCourses = ref<CourseItem[]>([])
 const adminLecturers = ref<LecturerOption[]>([])
+
+const yearOptions = computed(() => {
+  const years = new Set<string>(['2026', '2027', '2028', String(new Date().getFullYear())])
+  for (const c of selectableCourses.value) {
+    const y = c.firstStartDate?.slice(0, 4)
+    if (y && /^\d{4}$/.test(y)) years.add(y)
+  }
+  for (const i of invoices.value) {
+    const y = i.createdAt?.slice(0, 4)
+    if (y && /^\d{4}$/.test(y)) years.add(y)
+  }
+  return [
+    { label: t('finance.allYears'), value: 'all' },
+    ...[...years].sort().map((y) => ({ label: y, value: y })),
+  ]
+})
 
 const uploadOpen = ref(false)
 const uploading = ref(false)
@@ -100,7 +118,7 @@ const displayedInvoices = computed(() => {
     isManagement.value && isDualLecturer.value && financeScope.value === 'personal'
       ? invoices.value.filter((inv) => inv.lecturerId === user.value?.id)
       : invoices.value
-  const q = typeof route.query.search === 'string' ? route.query.search.trim().toLowerCase() : ''
+  const q = invoiceSearch.value.trim().toLowerCase()
   if (!q) return scoped
   return scoped.filter((inv) =>
     `${inv.invoiceNumber} ${inv.courseCode ?? ''} ${inv.courseTitle ?? ''} ${inv.lecturerName ?? ''}`
@@ -130,15 +148,22 @@ const invoicedCourseIds = computed(() => {
   )
 })
 
+function isLecturerOnCourse(c: CourseItem, lecturerId: string): boolean {
+  return (
+    c.lecturerId === lecturerId ||
+    (c.payoutSplits ?? []).some((s) => s.lecturerId === lecturerId) ||
+    c.sessions.some((s) => s.lecturerId === lecturerId)
+  )
+}
+
 const eligibleCourses = computed(() =>
   selectableCourses.value.filter((c) => {
     if (c.status !== 'assigned' && c.status !== 'completed') return false
     if (isPersonalLecturerView.value && user.value?.id) {
-      return (
-        c.lecturerId === user.value.id ||
-        Boolean(c.myPayoutSplit) ||
-        c.sessions.some((s) => s.lecturerId === user.value?.id)
-      )
+      return Boolean(c.myPayoutSplit) || isLecturerOnCourse(c, user.value.id)
+    }
+    if (isPlatformManagementView.value && invoiceLecturerId.value !== SENTINEL_NONE) {
+      return isLecturerOnCourse(c, invoiceLecturerId.value)
     }
     return true
   }),
@@ -164,12 +189,47 @@ const lecturerOptions = computed(() => [
   ...adminLecturers.value.map((l) => ({ label: `${l.name} (${l.email})`, value: l.id })),
 ])
 
+watch(invoiceLecturerId, (lecId) => {
+  if (!isPlatformManagementView.value || invoiceCourseId.value === SENTINEL_NONE) return
+  const matched = selectableCourses.value.find((c) => c.id === invoiceCourseId.value)
+  if (!matched) return
+  if (lecId !== SENTINEL_NONE && !isLecturerOnCourse(matched, lecId)) {
+    invoiceCourseId.value = SENTINEL_NONE
+    return
+  }
+  const splitAmount =
+    lecId !== SENTINEL_NONE
+      ? (matched.payoutSplits ?? []).find((s) => s.lecturerId === lecId)?.amountCents
+      : undefined
+  const feeCents = splitAmount ?? matched.lecturerFeeCents
+  if (
+    typeof feeCents === 'number' &&
+    (!invoiceAmountEuro.value.trim() || invoiceAmountEuro.value === lastAutoAmount.value)
+  ) {
+    const formatted = formatFeeInput(feeCents)
+    invoiceAmountEuro.value = formatted
+    lastAutoAmount.value = formatted
+  }
+})
+
 watch(invoiceCourseId, (courseId) => {
   if (courseId === SENTINEL_NONE) return
   const matched = selectableCourses.value.find((c) => c.id === courseId)
   if (!matched) return
   if (matched.currency) invoiceCurrency.value = matched.currency
-  const feeCents = matched.myPayoutSplit?.amountCents ?? matched.lecturerFeeCents
+  const keepSelectedLec =
+    isPlatformManagementView.value &&
+    invoiceLecturerId.value !== SENTINEL_NONE &&
+    isLecturerOnCourse(matched, invoiceLecturerId.value)
+  const targetLecId = keepSelectedLec
+    ? invoiceLecturerId.value
+    : isPlatformManagementView.value
+      ? matched.lecturerId
+      : user.value?.id
+  const splitFee = targetLecId
+    ? (matched.payoutSplits ?? []).find((s) => s.lecturerId === targetLecId)?.amountCents
+    : undefined
+  const feeCents = splitFee ?? matched.myPayoutSplit?.amountCents ?? matched.lecturerFeeCents
   if (
     typeof feeCents === 'number' &&
     (!invoiceAmountEuro.value.trim() || invoiceAmountEuro.value === lastAutoAmount.value)
@@ -183,7 +243,7 @@ watch(invoiceCourseId, (courseId) => {
     invoiceNumber.value = suggested
     lastAutoNumber.value = suggested
   }
-  if (isPlatformManagementView.value && matched.lecturerId) {
+  if (isPlatformManagementView.value && !keepSelectedLec && matched.lecturerId) {
     invoiceLecturerId.value = matched.lecturerId
   }
 })
@@ -693,14 +753,40 @@ const companyPerLecturer = computed<CompanyPerLecturer[]>(() =>
 
     <!-- Invoices Table + Slideover -->
     <section v-if="isManagement || isLecturer" class="space-y-3">
-      <h2 class="font-display text-lg font-bold text-[var(--lum-fg)]">
-        {{ tr('Rechnungen', 'Invoices') }}
-      </h2>
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <h2 class="font-display text-lg font-bold text-[var(--lum-fg)]">
+          {{ tr('Rechnungen', 'Invoices') }}
+        </h2>
+        <div class="flex w-full items-center gap-2 sm:w-72">
+          <UInput
+            v-model="invoiceSearch"
+            icon="i-lucide-search"
+            :placeholder="t('common.search')"
+            class="w-full"
+            :ui="{ base: 'rounded-full' }"
+          />
+          <UButton
+            v-if="invoiceSearch"
+            color="neutral"
+            variant="ghost"
+            size="xs"
+            icon="i-lucide-x"
+            class="rounded-full"
+            :aria-label="t('common.reset')"
+            @click="invoiceSearch = ''"
+          />
+        </div>
+      </div>
       <InvoiceTableSlideover
         :invoices="displayedInvoices"
         :loading="loading"
         :personal-view="isPersonalLecturerView"
-        @updated="loadFinance"
+        @updated="
+          () => {
+            clearGlobalSearchCache()
+            loadFinance()
+          }
+        "
       />
     </section>
 

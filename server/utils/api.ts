@@ -134,9 +134,10 @@ export async function requireActor(event: H3Event): Promise<SessionActor> {
       message: 'Authentication required',
     })
   }
-  const session = await requireUserSession(event)
+  const session = (await getUserSession(event).catch(() => ({}))) as SessionStateLike
   const user = session.user
   if (!user) {
+    await clearUserSession(event).catch(() => {})
     throw createError({
       statusCode: 401,
       statusMessage: 'Authentication required',
@@ -161,7 +162,7 @@ export async function requireActor(event: H3Event): Promise<SessionActor> {
   }
   ctx._verifiedSessionUser = verified
 
-  await resealSessionIfNeeded(event, session as SessionStateLike, verified)
+  await resealSessionIfNeeded(event, session, verified)
 
   return {
     id: verified.id,
@@ -280,14 +281,17 @@ export function getSafeFilesDir(): string {
 }
 
 export function safeFilename(raw: string): string {
-  // Strip path separators, ASCII control characters, quotes, and semicolons for safe storage & headers.
-  const withoutPaths = raw.replaceAll('\\', '/').split('/').pop() ?? ''
+  const withoutPaths = (raw.replaceAll('\\', '/').split('/').pop() ?? '').toWellFormed()
   let withoutControls = ''
   for (const ch of withoutPaths) {
-    const code = ch.charCodeAt(0)
-    if (code >= 0x20 && code !== 0x7f) {
-      withoutControls += ch
-    }
+    const cp = ch.codePointAt(0) ?? 0
+    const isControl = cp <= 0x1f || (cp >= 0x7f && cp <= 0x9f)
+    const isBidi =
+      cp === 0x200e ||
+      cp === 0x200f ||
+      (cp >= 0x202a && cp <= 0x202e) ||
+      (cp >= 0x2066 && cp <= 0x2069)
+    if (!isControl && !isBidi) withoutControls += ch
   }
   const cleaned = withoutControls
     .replace(/["';<>|:*?]/g, '')
@@ -295,6 +299,73 @@ export function safeFilename(raw: string): string {
     .trim()
     .replace(/^\.+/, '')
     .replace(/\.+$/, '')
-    .slice(0, 180)
-  return cleaned || 'file'
+  if (!cleaned) return 'file'
+  const dotIdx = cleaned.lastIndexOf('.')
+  const hasExt = dotIdx > 0 && cleaned.length - dotIdx <= 15
+  const ext = hasExt ? Array.from(cleaned.slice(dotIdx)).slice(0, 15).join('') : ''
+  const stem = Array.from(hasExt ? cleaned.slice(0, dotIdx) : cleaned)
+    .slice(0, 180 - ext.length)
+    .join('')
+    .replace(/\.+$/, '')
+  return `${stem || 'file'}${ext}`
+}
+
+const rateBuckets = new Map<string, number[]>()
+
+export function getRateLimitClientIp(event: H3Event): string {
+  const fwd = getRequestHeader(event, 'x-forwarded-for')?.split(',')[0]?.trim()
+  return fwd || event.node?.req?.socket?.remoteAddress || 'unknown'
+}
+
+export function assertRateLimit(key: string, maxFailures = 15, windowMs = 10 * 60 * 1000): void {
+  const now = Date.now()
+  const list = (rateBuckets.get(key) ?? []).filter((ts) => now - ts < windowMs)
+  if (list.length === 0) {
+    rateBuckets.delete(key)
+    return
+  }
+  rateBuckets.set(key, list)
+  if (list.length >= maxFailures) {
+    throw createError({
+      statusCode: 429,
+      statusMessage: 'Too many requests',
+      message: 'Zu viele Versuche. Bitte warten Sie einen Moment.',
+    })
+  }
+}
+
+export function recordRateLimitFailure(key: string, windowMs = 10 * 60 * 1000): void {
+  const now = Date.now()
+  if (rateBuckets.size > 5000) {
+    for (const [k, v] of rateBuckets) {
+      if (v.every((ts) => now - ts >= windowMs)) rateBuckets.delete(k)
+    }
+  }
+  const list = (rateBuckets.get(key) ?? []).filter((ts) => now - ts < windowMs)
+  list.push(now)
+  rateBuckets.set(key, list)
+}
+
+export function assertMaxContentLength(event: H3Event, maxBytes: number): void {
+  const rawLen = Number(getRequestHeader(event, 'content-length') ?? '')
+  if (Number.isFinite(rawLen) && rawLen > maxBytes) {
+    throw createError({
+      statusCode: 413,
+      statusMessage: 'Payload Too Large',
+      message: `Request exceeds maximum allowed size (${Math.round(maxBytes / (1024 * 1024))} MB)`,
+    })
+  }
+}
+
+export function resolvePublicAppBaseUrl(): string {
+  const envAppUrl = process.env.APP_URL?.trim()
+  if (envAppUrl) return envAppUrl.replace(/\/+$/, '')
+  const firstDomain = process.env.SITE_DOMAIN?.split(',')[0]?.trim().replace(/^"|"$/g, '')
+  if (firstDomain && !/^localhost(?::\d+)?$/i.test(firstDomain)) {
+    return /^https?:\/\//i.test(firstDomain)
+      ? firstDomain.replace(/\/+$/, '')
+      : `https://${firstDomain.replace(/\/+$/, '')}`
+  }
+  const config = useRuntimeConfig()
+  return String(config.public.appUrl || 'http://localhost:3000').replace(/\/+$/, '')
 }

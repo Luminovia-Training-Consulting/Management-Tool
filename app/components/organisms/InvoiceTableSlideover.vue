@@ -194,6 +194,21 @@ function openInvoice(inv: InvoiceItem) {
   inspectorOpen.value = true
 }
 
+watch(
+  () => props.invoices,
+  (list) => {
+    if (!selected.value) return
+    const fresh = list.find((i) => i.id === selected.value?.id)
+    if (fresh) {
+      selected.value = fresh
+    } else {
+      selected.value = null
+      inspectorOpen.value = false
+      deleteConfirmOpen.value = false
+    }
+  },
+)
+
 async function saveInvoiceChanges() {
   if (!selected.value || !isManagement.value) return
   const parsedAmount = euroToCentsSchema.safeParse(editAmountEuro.value)
@@ -486,7 +501,7 @@ function statusTone(status: InvoiceStatus): 'yellow' | 'mint' | 'pink' | 'slate'
                 <MoneyText :cents="inv.amountCents" :currency="inv.currency ?? 'EUR'" />
                 <span
                   v-if="showManagementControls && inv.amountMismatch"
-                  class="lum-pill-tone tone-peach rounded-full px-2 py-0.5 text-[10px] font-semibold whitespace-nowrap"
+                  class="lum-pill-tone tone-peach rounded-full px-2 py-0.5 text-xs font-semibold whitespace-nowrap"
                 >
                   {{ locale === 'en' ? 'Mismatch' : 'Abweichung' }}
                 </span>
@@ -647,7 +662,7 @@ function statusTone(status: InvoiceStatus): 'yellow' | 'mint' | 'pink' | 'slate'
 
           <div
             :class="`tone-${statusTone(selected.status)}`"
-            class="surface-tile space-y-2.5 rounded-2xl p-4 text-sm"
+            class="lum-card space-y-2.5 rounded-2xl p-4 text-sm"
           >
             <div class="flex justify-between gap-2">
               <span class="text-[var(--lum-muted)]">{{ t('courses.lecturer') }}</span>

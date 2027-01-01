@@ -404,7 +404,7 @@ const inspectedCompany = computed(() => {
 
         <!-- Radial Plattform-Eigenanteil % Ring -->
         <div
-          class="tone-mint surface-tile relative flex flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5 sm:p-6 @5xl:col-span-4"
+          class="tone-mint surface-bento relative flex flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5 sm:p-6 @5xl:col-span-4"
         >
           <div>
             <h2 class="font-display text-base font-bold text-[var(--lum-fg)] sm:text-lg">
@@ -779,7 +779,7 @@ const inspectedCompany = computed(() => {
 
         <div
           v-if="summary.role === 'lecturer'"
-          class="tone-sky surface-tile relative flex flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5 sm:p-6 @5xl:col-span-4"
+          class="tone-sky surface-bento relative flex flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5 sm:p-6 @5xl:col-span-4"
         >
           <div>
             <h2 class="font-display text-base font-bold text-[var(--lum-fg)] sm:text-lg">

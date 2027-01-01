@@ -77,6 +77,7 @@ function onCoursesUpdated(updatedCourse?: CourseItem) {
 }
 
 function onCourseDeleted(deletedId?: string) {
+  clearGlobalSearchCache()
   if (deletedId) {
     courses.value = courses.value.filter((c) => c.id !== deletedId)
     selectedCourseIds.value = selectedCourseIds.value.filter((id) => id !== deletedId)
@@ -91,11 +92,13 @@ function onCourseDeleted(deletedId?: string) {
 }
 
 function onBulkPublished(updatedCourses: CourseItem[]) {
+  clearGlobalSearchCache()
   const byId = new Map(updatedCourses.map((c) => [c.id, c]))
   courses.value = courses.value.map((c) => byId.get(c.id) ?? c)
 }
 
 function onBulkDeleted(ids: string[]) {
+  clearGlobalSearchCache()
   const removed = new Set(ids)
   courses.value = courses.value.filter((c) => !removed.has(c.id))
   selectedCourseIds.value = selectedCourseIds.value.filter((id) => !removed.has(id))
@@ -220,8 +223,18 @@ watch(activeTab, (next, prev) => {
 
 async function applyRouteActions() {
   if (!canManage.value) return
+  const router = useRouter()
+  const stripConsumedQuery = () => {
+    const nextQuery = { ...route.query }
+    delete nextQuery.new
+    delete nextQuery.edit
+    delete nextQuery.requestChangeCourseId
+    delete nextQuery.requestType
+    void router.replace({ query: nextQuery })
+  }
   if (route.query.new === '1') {
     openCreateWizard()
+    stripConsumedQuery()
     return
   }
   const reqCourseId =
@@ -239,6 +252,7 @@ async function applyRouteActions() {
               ? 'update_course'
               : 'cancel_course',
       }
+      stripConsumedQuery()
       return
     }
   }
@@ -251,10 +265,11 @@ async function applyRouteActions() {
   activeTab.value = 'all'
   const target = courses.value.find((c) => c.id === editId)
   if (target) openEditWizard(target)
+  stripConsumedQuery()
 }
 
 watch(
-  () => [route.query.edit, route.query.requestChangeCourseId],
+  () => [route.query.new, route.query.edit, route.query.requestChangeCourseId],
   () => {
     void applyRouteActions()
   },
@@ -329,18 +344,38 @@ const classSelectItems = computed(() => [
   ...classFilters.value.map((cls) => ({ label: cls, value: cls })),
 ])
 
+watch([companyFilters, labelFilters, classFilters], () => {
+  if (loading.value) return
+  if (
+    selectedCompanyId.value !== 'all' &&
+    !companyFilters.value.some((c) => c.id === selectedCompanyId.value)
+  ) {
+    selectedCompanyId.value = 'all'
+  }
+  if (
+    selectedLabel.value !== 'all' &&
+    !labelFilters.value.some((l) => l.toLowerCase() === selectedLabel.value.toLowerCase())
+  ) {
+    selectedLabel.value = 'all'
+  }
+  if (
+    selectedClassName.value !== 'all' &&
+    !classFilters.value.some((cls) => cls === selectedClassName.value)
+  ) {
+    selectedClassName.value = 'all'
+  }
+})
+
 const activeChips = computed<FilterChipItem[]>(() => {
   const list: FilterChipItem[] = []
   if (selectedCompanyId.value !== 'all') {
     const comp = companyFilters.value.find((c) => c.id === selectedCompanyId.value)
-    if (comp) {
-      list.push({
-        key: 'company',
-        label: `${comp.code} · ${comp.name}`,
-        tone: comp.tone,
-        icon: 'i-lucide-building-2',
-      })
-    }
+    list.push({
+      key: 'company',
+      label: comp ? `${comp.code} · ${comp.name}` : selectedCompanyId.value,
+      tone: comp?.tone ?? 'slate',
+      icon: 'i-lucide-building-2',
+    })
   }
   if (selectedLabel.value !== 'all') {
     list.push({

@@ -77,7 +77,16 @@ export function resolveSafeStoredFilePath(filesDir: string, storedName: string):
 export function writeStoredFile(filesDir: string, storedName: string, data: Uint8Array): string {
   const fullPath = resolveSafeStoredFilePath(filesDir, storedName)
   mkdirSync(dirname(fullPath), { recursive: true })
-  writeFileSync(fullPath, data)
+  const tmpPath = `${fullPath}.${randomUUID()}.tmp`
+  try {
+    writeFileSync(tmpPath, data)
+    renameSync(tmpPath, fullPath)
+  } catch (error) {
+    try {
+      rmSync(tmpPath, { force: true })
+    } catch {}
+    throw error
+  }
   return fullPath
 }
 
@@ -115,6 +124,8 @@ export function relocateStoredFile(
     mkdirSync(dirname(toPath), { recursive: true })
     if (!existsSync(toPath)) {
       renameSync(fromPath, toPath)
+    } else {
+      rmSync(fromPath, { force: true })
     }
     pruneEmptyParents(filesDir, dirname(fromPath))
     return true

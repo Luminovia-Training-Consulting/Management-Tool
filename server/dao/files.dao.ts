@@ -8,7 +8,11 @@ import { isLecturerRole, isManagementRole } from '../../shared/schemas/common'
 import type { FileCategory } from '../../shared/schemas/common'
 import type { UpdateFileMetadataInput } from '../../shared/schemas/settings'
 import { nowUtcIso } from '../../shared/utils/dates'
-import { buildCanonicalStoredPath, relocateStoredFile } from '../utils/file-storage'
+import {
+  buildCanonicalStoredPath,
+  relocateStoredFile,
+  resolveFilesDir as resolveDefaultFilesDir,
+} from '../utils/file-storage'
 import { DaoError, insertAuditLogInTx } from './audit.dao'
 import type { DbOrTx, SessionActor } from './audit.dao'
 import {
@@ -551,8 +555,22 @@ export function updateFileRecord(
         ) {
           throw new DaoError(
             409,
-            'INVALID_CATEGORY_CHANGE',
+            'FILE_ATTACHED_TO_INVOICE',
             'Invoice-linked files cannot be reclassified',
+          )
+        }
+      }
+      if (
+        (input.courseId !== undefined && input.courseId !== existing.courseId) ||
+        (input.templateId !== undefined && input.templateId !== existing.templateId)
+      ) {
+        if (
+          tx.select({ id: invoices.id }).from(invoices).where(eq(invoices.fileId, fileId)).get()
+        ) {
+          throw new DaoError(
+            409,
+            'FILE_ATTACHED_TO_INVOICE',
+            'Invoice-linked files cannot be reassigned to another course or template',
           )
         }
       }
@@ -659,13 +677,24 @@ export function updateFileRecord(
     { behavior: 'immediate' },
   )
 
-  if (
-    filesDir &&
-    previousStoredName &&
-    targetStoredName &&
-    previousStoredName !== targetStoredName
-  ) {
-    relocateStoredFile(filesDir, previousStoredName, targetStoredName)
+  if (previousStoredName && targetStoredName && previousStoredName !== targetStoredName) {
+    const moved = relocateStoredFile(
+      filesDir || resolveDefaultFilesDir(),
+      previousStoredName,
+      targetStoredName,
+    )
+    if (!moved) {
+      db.transaction(
+        (tx) => {
+          tx.update(files)
+            .set({ storedName: previousStoredName! })
+            .where(eq(files.id, fileId))
+            .run()
+        },
+        { behavior: 'immediate' },
+      )
+      throw new DaoError(500, 'FILE_RELOCATE_FAILED', 'Failed to relocate file on disk')
+    }
   }
   return dto
 }
@@ -681,6 +710,20 @@ export function deleteFileRecord(
       if (!existing) throw new DaoError(404, 'FILE_NOT_FOUND', 'File not found')
       if (!canActorDeleteFile(actor, existing)) {
         throw new DaoError(403, 'FORBIDDEN', 'You can only delete your own files')
+      }
+      if (actor.role !== 'admin') {
+        const linkedInvoice = tx
+          .select({ id: invoices.id })
+          .from(invoices)
+          .where(eq(invoices.fileId, fileId))
+          .get()
+        if (linkedInvoice) {
+          throw new DaoError(
+            409,
+            'FILE_ATTACHED_TO_INVOICE',
+            'Files attached to an invoice cannot be deleted directly',
+          )
+        }
       }
 
       const courseRef = existing.courseId

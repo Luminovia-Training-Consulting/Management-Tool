@@ -248,7 +248,7 @@ async function withdrawRequest(req: ChangeRequestDto) {
             <span
               v-for="(val, key) in req.patch"
               :key="String(key)"
-              class="rounded-md bg-[var(--lum-surface)]/80 px-2 py-0.5 font-mono text-[11px] text-[var(--lum-muted)]"
+              class="rounded-md bg-[var(--lum-surface)]/80 px-2 py-0.5 font-mono text-xs text-[var(--lum-muted)]"
             >
               {{ key }}: {{ typeof val === 'object' ? JSON.stringify(val) : String(val) }}
             </span>

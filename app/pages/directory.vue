@@ -343,6 +343,7 @@ async function patchActiveStatus(
 ) {
   try {
     await $fetch(url, { method: 'PATCH', body: { isActive: nextActive } })
+    clearGlobalSearchCache()
     toast.add({ color: 'success', title: nextActive ? unlockedTitle : lockedTitle })
     await loadDirectory()
   } catch (err) {
@@ -402,6 +403,7 @@ async function executeDelete() {
   delModal.loading = true
   try {
     await $fetch(delModal.url, { method: 'DELETE' })
+    clearGlobalSearchCache()
     toast.add({ color: 'success', title: delModal.successMsg })
     delModal.open = false
     await loadDirectory()
@@ -563,7 +565,7 @@ const safeTone = (tone: LuminoviaTone | undefined): LuminoviaTone => sharedSafeT
                   ? 'tone-mint'
                   : 'tone-yellow'
           "
-          class="surface-tile surface-tile-interactive group relative flex h-full w-full cursor-pointer flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5 text-left"
+          class="surface-bento surface-bento-interactive group relative flex h-full w-full cursor-pointer flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5 text-left"
           @click="openLecturer(lec.id)"
         >
           <div class="relative space-y-3">
@@ -729,7 +731,7 @@ const safeTone = (tone: LuminoviaTone | undefined): LuminoviaTone => sharedSafeT
           v-for="comp in filteredCompanies"
           :key="comp.id"
           :class="`tone-${safeTone(comp.labelTone)}`"
-          class="surface-tile surface-tile-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
+          class="surface-bento surface-bento-interactive relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5"
         >
           <div class="relative flex items-start justify-between gap-3">
             <div class="flex min-w-0 items-center gap-3">

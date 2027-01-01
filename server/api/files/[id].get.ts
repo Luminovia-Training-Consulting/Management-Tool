@@ -46,16 +46,27 @@ export default defineEventHandler(async (event) => {
     const disposition = wantInline && INLINE_SAFE_MIMES.has(mimeType) ? 'inline' : 'attachment'
 
     const downloadName = safeFilename(record.originalName)
+    const encodedName = encodeURIComponent(downloadName.toWellFormed()).replace(
+      /['()*]/g,
+      (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
+    )
     const asciiFallback = toHttpStatusMessage(downloadName, 'file').replaceAll('"', '_')
     const size = statSync(fullPath).size
     setResponseHeader(event, 'Content-Type', mimeType)
     setResponseHeader(event, 'Content-Length', size)
     setResponseHeader(event, 'X-Content-Type-Options', 'nosniff')
-    setResponseHeader(event, 'Cache-Control', 'private, max-age=60')
+    setResponseHeader(event, 'Cache-Control', 'private, no-cache, no-store, must-revalidate')
+    if (disposition === 'inline') {
+      setResponseHeader(
+        event,
+        'Content-Security-Policy',
+        "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox",
+      )
+    }
     setResponseHeader(
       event,
       'Content-Disposition',
-      `${disposition}; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(downloadName)}`,
+      `${disposition}; filename="${asciiFallback}"; filename*=UTF-8''${encodedName}`,
     )
     return sendStream(event, createReadStream(fullPath))
   } catch (error) {

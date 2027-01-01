@@ -452,7 +452,7 @@ async function handleSubmitCourseRating() {
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div
             v-if="(isManagement || isCompany) && typeof course.companyPriceCents === 'number'"
-            class="surface-tile tone-blue rounded-2xl p-4"
+            class="surface-bento tone-blue rounded-2xl p-4"
           >
             <div class="text-xs font-semibold text-[var(--lum-muted)]">
               {{ t('courses.companyPrice') }}
@@ -468,7 +468,7 @@ async function handleSubmitCourseRating() {
 
           <div
             v-if="(isManagement || isLecturer) && typeof course.lecturerFeeCents === 'number'"
-            class="surface-tile tone-mint rounded-2xl p-4"
+            class="surface-bento tone-mint rounded-2xl p-4"
           >
             <div class="text-xs font-semibold text-[var(--lum-muted)]">
               {{ t('courses.lecturerFee') }}
@@ -495,7 +495,7 @@ async function handleSubmitCourseRating() {
 
           <div
             v-if="isManagement && typeof course.marginCents === 'number'"
-            class="surface-tile tone-lilac rounded-2xl p-4"
+            class="surface-bento tone-lilac rounded-2xl p-4"
           >
             <div
               class="flex items-center justify-between gap-2 text-xs font-semibold text-[var(--lum-muted)]"
@@ -652,7 +652,7 @@ async function handleSubmitCourseRating() {
         <!-- Optional inline delivery sign-off note for 1-click completion -->
         <div
           v-if="canMarkCompleted"
-          class="tone-mint surface-tile flex flex-wrap items-center gap-2 rounded-2xl p-3"
+          class="tone-mint surface-bento flex flex-wrap items-center gap-2 rounded-2xl p-3"
         >
           <UInput
             v-model="ui.deliveryNote"

@@ -149,11 +149,22 @@ export function createRating(
       let resolvedCompanyId: string | null = actor.role === 'company' ? actor.companyId : null
       if (input.courseId) {
         const course = tx
-          .select({ companyId: courses.companyId, lecturerId: courses.lecturerId })
+          .select({
+            companyId: courses.companyId,
+            lecturerId: courses.lecturerId,
+            status: courses.status,
+          })
           .from(courses)
           .where(eq(courses.id, input.courseId))
           .get()
         if (!course) throw new DaoError(404, 'COURSE_NOT_FOUND', 'Course not found')
+        if (course.status !== 'assigned' && course.status !== 'completed') {
+          throw new DaoError(
+            409,
+            'INVALID_COURSE_STATUS',
+            'Ratings can only be submitted for assigned or completed courses',
+          )
+        }
         if (actor.role === 'company' && course.companyId !== actor.companyId) {
           throw new DaoError(403, 'FORBIDDEN', 'You can only rate courses for your own company')
         }
@@ -179,6 +190,26 @@ export function createRating(
           )
         }
         resolvedCompanyId = resolvedCompanyId ?? course.companyId
+        const existingRating = tx
+          .select({ id: ratings.id })
+          .from(ratings)
+          .where(
+            and(
+              eq(ratings.courseId, input.courseId),
+              eq(ratings.lecturerId, input.lecturerId),
+              resolvedCompanyId
+                ? eq(ratings.companyId, resolvedCompanyId)
+                : eq(ratings.authorUserId, actor.id),
+            ),
+          )
+          .get()
+        if (existingRating) {
+          throw new DaoError(
+            409,
+            'RATING_ALREADY_EXISTS',
+            'A rating for this lecturer and course already exists',
+          )
+        }
       }
 
       const id = randomUUID()

@@ -21,6 +21,7 @@ interface NotificationResponse {
 }
 
 const { locale, t } = useLocale()
+const { user } = useAuthSession()
 const toast = useToast()
 
 const open = ref(false)
@@ -33,6 +34,8 @@ const unreadCount = ref(0)
 let pollTimer: ReturnType<typeof setInterval> | null = null
 let lastFetchedAt = 0
 let inFlight: Promise<void> | null = null
+let inFlightLimit = 0
+let fetchSeq = 0
 const SILENT_FETCH_COOLDOWN_MS = 10_000
 
 const hasReadItems = computed(() => items.value.some((n) => n.isRead))
@@ -91,28 +94,58 @@ function formatTimestamp(iso: string): string {
 }
 
 async function loadNotifications(silent = true) {
-  if (silent && Date.now() - lastFetchedAt < SILENT_FETCH_COOLDOWN_MS) return
-  if (inFlight) return inFlight
+  const targetUserId = user.value?.id
+  if (!targetUserId) return
+  const requestedLimit = open.value ? 50 : 1
+  if (silent && requestedLimit === 1 && Date.now() - lastFetchedAt < SILENT_FETCH_COOLDOWN_MS) {
+    return
+  }
+  if (inFlight) {
+    if (inFlightLimit >= requestedLimit) return inFlight
+    await inFlight
+  }
+  if (user.value?.id !== targetUserId) return
   if (!silent && items.value.length === 0) loading.value = true
-  inFlight = (async () => {
+  const mySeq = ++fetchSeq
+  inFlightLimit = requestedLimit
+  const run = (async () => {
     try {
       const res = await $fetch<NotificationResponse>('/api/notifications', {
-        query: { limit: open.value ? 50 : 1 },
+        query: { limit: requestedLimit },
       })
-      if (open.value) {
+      if (user.value?.id !== targetUserId) return
+      if (requestedLimit > 1) {
         items.value = Array.isArray(res?.items) ? res.items : []
       }
       unreadCount.value = Number(res?.unreadCount ?? 0)
       lastFetchedAt = Date.now()
     } catch {
-      if (!silent && items.value.length === 0) items.value = []
+      if (user.value?.id === targetUserId && !silent && items.value.length === 0) {
+        items.value = []
+      }
     } finally {
       if (loading.value) loading.value = false
-      inFlight = null
+      if (fetchSeq === mySeq) {
+        inFlight = null
+        inFlightLimit = 0
+      }
     }
   })()
-  return inFlight
+  inFlight = run
+  return run
 }
+
+watch(
+  () => user.value?.id,
+  (nextId, prevId) => {
+    if (nextId !== prevId) {
+      items.value = []
+      unreadCount.value = 0
+      lastFetchedAt = 0
+      if (nextId) void loadNotifications(false)
+    }
+  },
+)
 
 async function toggleRead(item: NotificationItem) {
   if (busy.value) return
@@ -323,7 +356,7 @@ onBeforeUnmount(() => {
             v-for="item in filteredItems"
             :key="item.id"
             :class="[`tone-${categoryTone(item.category)}`, item.isRead ? 'opacity-75' : '']"
-            class="surface-tile relative rounded-2xl p-3.5 transition-all"
+            class="surface-bento relative rounded-2xl p-3.5 transition-all"
           >
             <div class="flex items-start gap-3">
               <ToneAvatarOrb

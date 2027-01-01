@@ -206,7 +206,8 @@ function syncProfileFromDetail(data: LecturerDetail) {
 }
 
 async function fetchDetail() {
-  if (!props.lecturerId) {
+  const targetId = props.lecturerId
+  if (!targetId) {
     detail.value = null
     return
   }
@@ -214,22 +215,33 @@ async function fetchDetail() {
   ui.errorMsg = null
   ui.profileEditOpen = false
   try {
-    const res = await $fetch<LecturerDetail>(`/api/lecturers/${props.lecturerId}`)
+    const res = await $fetch<LecturerDetail>(`/api/lecturers/${targetId}`)
+    if (props.lecturerId !== targetId) return
     detail.value = res
     syncPayoutFromDetail(res)
     syncProfileFromDetail(res)
     ui.blockCompanyId =
       props.companies.find((c) => !(res.blockedByCompanyIds ?? []).includes(c.id))?.id ?? ''
   } catch (err) {
-    ui.errorMsg = formatApiError(err, locale.value)
+    if (props.lecturerId === targetId) {
+      detail.value = null
+      ui.errorMsg = formatApiError(err, locale.value)
+    }
   } finally {
-    ui.loading = false
+    if (props.lecturerId === targetId) ui.loading = false
   }
 }
 
 watch(
   () => [open.value, props.lecturerId],
   ([isOpen]) => {
+    if (!isOpen || detail.value?.id !== props.lecturerId) {
+      detail.value = null
+      ui.errorMsg = null
+      ui.deleteConfirmOpen = false
+      ui.previewOpen = false
+      ui.profileEditOpen = false
+    }
     if (isOpen && props.lecturerId) fetchDetail()
   },
 )

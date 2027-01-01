@@ -76,6 +76,7 @@ interface EmailOutboxInput {
   link?: string
   skipInApp?: boolean
   notifiedUserIds?: Set<string>
+  allowInactiveRecipient?: boolean
 }
 
 export function safeJsonParse<T>(raw: string, fallback: T): T {
@@ -284,15 +285,24 @@ function mirrorEmailsToNotificationsInTx(
   }
 }
 
-export function enqueueEmailInTx(tx: DbOrTx, input: EmailOutboxInput): JobRow {
+export function enqueueEmailInTx(tx: DbOrTx, input: EmailOutboxInput): JobRow | null {
+  const email = input.to.trim()
   const nowIso = input.nowIso ?? nowUtcIso()
+  if (!input.allowInactiveRecipient && email) {
+    const recipient = tx
+      .select({ isActive: users.isActive })
+      .from(users)
+      .where(eq(users.email, email.toLowerCase()))
+      .get()
+    if (recipient && !recipient.isActive) return null
+  }
   const row = tx
     .insert(jobs)
     .values({
       id: randomUUID(),
       type: 'email:send',
       payloadJson: JSON.stringify({
-        to: input.to.trim(),
+        to: email,
         subject: input.subject,
         text: input.text,
         html: input.html,
@@ -317,7 +327,7 @@ export function enqueueEmailInTx(tx: DbOrTx, input: EmailOutboxInput): JobRow {
   }
 
   if (!input.skipInApp) {
-    mirrorEmailsToNotificationsInTx(tx, [input.to], input, nowIso)
+    mirrorEmailsToNotificationsInTx(tx, [email], input, nowIso)
   }
 
   return row
@@ -335,6 +345,7 @@ export function enqueueEmailsInTx(
     link?: string
     skipInApp?: boolean
     attachments?: EmailAttachmentRef[]
+    allowInactiveRecipient?: boolean
   },
 ): number {
   const seen = new Set<string>()
@@ -349,10 +360,28 @@ export function enqueueEmailsInTx(
   }
   if (uniqueEmails.length === 0) return 0
 
+  let activeRecipients = uniqueEmails
+  if (!options?.allowInactiveRecipient) {
+    const lowerSet = uniqueEmails.map((e) => e.toLowerCase())
+    const inactiveSet = new Set(
+      tx
+        .select({ email: users.email, isActive: users.isActive })
+        .from(users)
+        .where(inArray(users.email, lowerSet))
+        .all()
+        .filter((u) => !u.isActive)
+        .map((u) => u.email.toLowerCase()),
+    )
+    if (inactiveSet.size > 0) {
+      activeRecipients = uniqueEmails.filter((e) => !inactiveSet.has(e.toLowerCase()))
+    }
+  }
+  if (activeRecipients.length === 0) return 0
+
   const ts = nowIso ?? nowUtcIso()
   const attachments =
     options?.attachments && options.attachments.length > 0 ? options.attachments : undefined
-  const jobRows = uniqueEmails.map((email) => ({
+  const jobRows = activeRecipients.map((email) => ({
     id: randomUUID(),
     type: 'email:send',
     payloadJson: JSON.stringify({
@@ -376,12 +405,12 @@ export function enqueueEmailsInTx(
   if (!options?.skipInApp) {
     mirrorEmailsToNotificationsInTx(
       tx,
-      uniqueEmails,
+      activeRecipients,
       { subject, text, category: options?.category, link: options?.link },
       ts,
     )
   }
-  return uniqueEmails.length
+  return activeRecipients.length
 }
 
 export function getActiveManagementEmailsInTx(tx: DbOrTx): string[] {

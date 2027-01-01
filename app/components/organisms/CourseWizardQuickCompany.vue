@@ -4,9 +4,10 @@ import {
   resolveLabelTone,
   type AccessType,
   type CoursePayoutMode,
+  type CurrencyCode,
   type LuminoviaTone,
 } from '#shared/schemas/common'
-import { formatEuroCents } from '#shared/utils/money'
+import { formatMoneyCents } from '#shared/utils/money'
 import { formatApiError } from '~/utils/error'
 
 export interface WizardCompanyOption {
@@ -79,6 +80,7 @@ const props = withDefaults(
     availableLabels?: WizardLabelOption[]
     priceCents?: number | null
     feeCents?: number | null
+    currency?: CurrencyCode
   }>(),
   {
     mode: 'company',
@@ -86,6 +88,7 @@ const props = withDefaults(
     availableLabels: () => [],
     priceCents: null,
     feeCents: null,
+    currency: 'EUR',
   },
 )
 
@@ -157,19 +160,19 @@ const financialPreviewCards = computed(() => {
   return [
     {
       label: t('courses.companyPrice'),
-      amount: formatEuroCents(props.priceCents, locale.value),
+      amount: formatMoneyCents(props.priceCents, props.currency, locale.value),
       tone: 'tone-blue',
       pct: null,
     },
     {
       label: t('courses.lecturerFee'),
-      amount: formatEuroCents(props.feeCents, locale.value),
+      amount: formatMoneyCents(props.feeCents, props.currency, locale.value),
       tone: 'tone-mint',
       pct: null,
     },
     {
       label: t('courses.platformShare'),
-      amount: formatEuroCents(margin, locale.value),
+      amount: formatMoneyCents(margin, props.currency, locale.value),
       tone: 'tone-lilac',
       pct,
     },
@@ -322,7 +325,7 @@ async function handleQuickCreate() {
         v-for="card in financialPreviewCards"
         :key="card.label"
         :class="card.tone"
-        class="surface-tile rounded-xl p-3"
+        class="surface-bento rounded-xl p-3"
       >
         <div class="text-xs font-semibold tracking-wider text-[var(--lum-muted)] uppercase">
           {{ card.label }}

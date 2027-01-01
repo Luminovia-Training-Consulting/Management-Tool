@@ -51,8 +51,7 @@ test('unauthenticated users redirect to login without demo quick-login cards and
   await expect(page).toHaveURL(/\/login$/)
 
   // 2027 Design System branding and login form
-  await expect(page.getByText('Luminovia', { exact: true })).toBeVisible()
-  await expect(page.getByText('Luminovia CMS')).toBeVisible()
+  await expect(page.getByText('Luminovia CMS').first()).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Willkommen zurück' })).toBeVisible()
 
   await expect(page.getByLabel(/E-Mail-Adresse/)).toBeVisible()
@@ -140,12 +139,18 @@ test('admin settings save, dataset reset confirmation guard, and RAM invite onbo
   expect(sessionCookie!.sameSite).toBe('Lax')
   expect(sessionCookie!.expires).toBeGreaterThan(Date.now() / 1000 + 86400 * 20)
 
-  // Verify desktop sidebar footer displays the exact 6-char commit signature from /api/health
+  // Verify desktop sidebar footer displays the exact 6-char commit signature and opens Update-Log
   const sidebarVersion = page
-    .getByRole('complementary', { name: 'Luminovia' })
+    .getByRole('complementary', { name: 'Luminovia CMS' })
     .getByTestId('sidebar-version')
   await expect(sidebarVersion).toBeVisible()
   await expect(sidebarVersion.locator('code')).toHaveText(health.version)
+  await sidebarVersion.click()
+  const changelogDialog = page.getByRole('dialog')
+  await expect(changelogDialog.getByText('Update-Log & Neuigkeiten')).toBeVisible()
+  await expect(changelogDialog.getByText('v2027.3.0').first()).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(changelogDialog).toBeHidden()
 
   // Verify Topbar Notification Bell opens, renders controls, and can mark notifications read
   const bellButton = page.getByRole('button', { name: 'Benachrichtigungen' })
@@ -175,7 +180,7 @@ test('admin settings save, dataset reset confirmation guard, and RAM invite onbo
   // Verify PWA Install Banner appears immediately on desktop Chrome and upgrades CTA on beforeinstallprompt
   const pwaBanner = page.getByRole('region', { name: 'App installieren' })
   await expect(pwaBanner).toBeVisible()
-  await expect(pwaBanner.getByText('Luminovia als App installieren')).toBeVisible()
+  await expect(pwaBanner.getByText('Luminovia CMS als App installieren')).toBeVisible()
   await expect(pwaBanner.getByRole('button', { name: 'Anleitung' })).toBeVisible()
 
   await page.evaluate(() => {

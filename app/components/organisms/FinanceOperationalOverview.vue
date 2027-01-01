@@ -62,11 +62,11 @@ function currencyOf(c: OperationalCourseItem): CurrencyCode {
           class="lum-subtile flex items-start justify-between gap-2 rounded-2xl p-2.5 text-xs"
         >
           <div class="min-w-0">
-            <div class="font-mono-num text-[11px] font-semibold text-[var(--tone)]">
+            <div class="font-mono-num text-xs font-semibold text-[var(--tone)]">
               {{ c.courseCode }}
             </div>
             <div class="truncate font-semibold text-[var(--lum-fg)]">{{ c.title }}</div>
-            <div class="truncate text-[11px] text-[var(--lum-muted)]">
+            <div class="truncate text-xs text-[var(--lum-muted)]">
               {{ props.role === 'company' ? c.lecturerName || '—' : c.companyName }} ·
               {{ formatShortDate(c.firstStartDate) }}–{{ formatShortDate(c.lastEndDate) }}
             </div>
@@ -121,17 +121,17 @@ function currencyOf(c: OperationalCourseItem): CurrencyCode {
           class="lum-subtile flex items-start justify-between gap-2 rounded-2xl p-2.5 text-xs"
         >
           <div class="min-w-0">
-            <div class="font-mono-num text-[11px] font-semibold text-[var(--tone)]">
+            <div class="font-mono-num text-xs font-semibold text-[var(--tone)]">
               {{ c.courseCode }}
             </div>
             <div class="truncate font-semibold text-[var(--lum-fg)]">{{ c.title }}</div>
-            <div class="truncate text-[11px] text-[var(--lum-muted)]">
+            <div class="truncate text-xs text-[var(--lum-muted)]">
               {{ formatShortDate(c.firstStartDate) }} · {{ c.totalDays }}
               {{ tr('Tg.', 'd') }}
               <span v-if="c.lecturerName"> · {{ c.lecturerName }}</span>
             </div>
           </div>
-          <span class="font-mono-num shrink-0 text-[11px] font-semibold text-[var(--lum-muted)]">
+          <span class="font-mono-num shrink-0 text-xs font-semibold text-[var(--lum-muted)]">
             {{ currencyOf(c) }}
           </span>
         </li>
@@ -166,11 +166,11 @@ function currencyOf(c: OperationalCourseItem): CurrencyCode {
           class="lum-subtile flex items-center justify-between gap-2 rounded-2xl p-2.5 text-xs"
         >
           <div class="min-w-0">
-            <div class="font-mono-num text-[11px] font-semibold text-[var(--tone)]">
+            <div class="font-mono-num text-xs font-semibold text-[var(--tone)]">
               {{ c.courseCode }}
             </div>
             <div class="truncate font-semibold text-[var(--lum-fg)]">{{ c.title }}</div>
-            <div class="truncate text-[11px] text-[var(--lum-muted)]">{{ c.companyName }}</div>
+            <div class="truncate text-xs text-[var(--lum-muted)]">{{ c.companyName }}</div>
           </div>
           <UButton
             size="xs"

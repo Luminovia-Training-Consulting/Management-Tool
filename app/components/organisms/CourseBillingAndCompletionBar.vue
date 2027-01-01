@@ -138,7 +138,7 @@ async function handleArchive(payload: {
 
       <span
         v-if="props.course.freeCancellationUntil"
-        class="font-mono-num text-[11px] text-[var(--lum-muted)]"
+        class="font-mono-num text-xs text-[var(--lum-muted)]"
       >
         {{ tr('Stornofrist:', 'Free cancel until:') }} {{ props.course.freeCancellationUntil }}
       </span>

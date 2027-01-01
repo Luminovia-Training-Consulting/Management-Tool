@@ -1,5 +1,10 @@
 import { enqueueInviteEmail, getInviteTargetUser } from '../../../dao/user-onboarding.dao'
-import { handleApiError, requireManagementActor, requireRouteParam } from '../../../utils/api'
+import {
+  handleApiError,
+  requireManagementActor,
+  requireRouteParam,
+  resolvePublicAppBaseUrl,
+} from '../../../utils/api'
 import { issueInviteToken } from '../../../utils/invite-tokens'
 
 export default defineEventHandler(async (event) => {
@@ -8,13 +13,7 @@ export default defineEventHandler(async (event) => {
     const id = requireRouteParam(event, 'id')
     const target = getInviteTargetUser(actor, id)
     const entry = issueInviteToken(target.id, target.email, target.name)
-    const config = useRuntimeConfig()
-    const baseUrl = String(
-      process.env.APP_URL ||
-        config.public.appUrl ||
-        getRequestURL(event).origin ||
-        'http://localhost:3000',
-    ).replace(/\/+$/, '')
+    const baseUrl = resolvePublicAppBaseUrl()
     const inviteUrl = `${baseUrl}/activate?token=${entry.token}`
     const expiresAt = new Date(entry.expiresAt).toISOString()
     enqueueInviteEmail(actor, target.id, inviteUrl, false)

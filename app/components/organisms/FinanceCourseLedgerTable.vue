@@ -45,7 +45,7 @@ function currencyOf(c: CourseItem): CurrencyCode {
 </script>
 
 <template>
-  <div class="surface-tile overflow-hidden rounded-3xl">
+  <div class="surface-bento overflow-hidden rounded-3xl">
     <div
       class="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--lum-hairline)] px-5 py-4"
     >
@@ -84,7 +84,7 @@ function currencyOf(c: CourseItem): CurrencyCode {
     <div v-else class="overflow-x-auto">
       <table class="w-full min-w-[780px] text-left text-xs">
         <thead class="border-b border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)]/60">
-          <tr class="text-[11px] font-semibold tracking-wide text-[var(--lum-muted)] uppercase">
+          <tr class="text-xs font-semibold tracking-wide text-[var(--lum-muted)] uppercase">
             <th class="px-4 py-3">{{ tr('Kurs', 'Course') }}</th>
             <th class="px-4 py-3">{{ tr('Unternehmen / Dozent', 'Company / Lecturer') }}</th>
             <th class="px-4 py-3">{{ tr('Zeitraum', 'Dates') }}</th>
@@ -101,7 +101,7 @@ function currencyOf(c: CourseItem): CurrencyCode {
             class="transition-colors hover:bg-[var(--lum-surface-muted)]/40"
           >
             <td class="px-4 py-3">
-              <div class="font-mono-num text-[11px] font-semibold text-[var(--lum-primary)]">
+              <div class="font-mono-num text-xs font-semibold text-[var(--lum-primary)]">
                 {{ c.courseCode }}
               </div>
               <div class="max-w-52 truncate font-semibold text-[var(--lum-fg)]">
@@ -110,7 +110,7 @@ function currencyOf(c: CourseItem): CurrencyCode {
             </td>
             <td class="px-4 py-3">
               <div class="font-medium text-[var(--lum-fg)]">{{ c.companyName }}</div>
-              <div class="text-[11px] text-[var(--lum-muted)]">{{ c.lecturerName || '—' }}</div>
+              <div class="text-xs text-[var(--lum-muted)]">{{ c.lecturerName || '—' }}</div>
             </td>
             <td class="px-4 py-3 whitespace-nowrap text-[var(--lum-muted)]">
               {{ formatDate(c.firstStartDate) }}–{{ formatDate(c.lastEndDate) }}

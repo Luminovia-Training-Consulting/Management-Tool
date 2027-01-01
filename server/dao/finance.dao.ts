@@ -34,7 +34,8 @@ export type {
   OperationalCourseItem,
   PipelineBucket,
 } from './finance-analytics.dao'
-export { getFinanceSummary } from './finance-analytics.dao'
+import { getFinanceSummary, resolveExpectedAmount } from './finance-analytics.dao'
+export { getFinanceSummary, resolveExpectedAmount }
 export type { MonthlyAccountingExportResult } from './finance-export.dao'
 export { exportMonthlyAccountingPackage } from './finance-export.dao'
 
@@ -93,30 +94,6 @@ export function computeInvoiceUrgency(
   if (days <= 7) return 'due_soon'
   if (days <= 14) return 'important'
   return 'normal'
-}
-
-function resolveExpectedAmount(
-  course:
-    | {
-        lecturerId: string | null
-        currency: CurrencyCode
-        lecturerFeeCents: number
-        payoutSplitsJson: string
-      }
-    | null
-    | undefined,
-  lecturerId: string,
-): number | null {
-  if (!course) return null
-  const splits = safeJsonParse<Array<{ lecturerId?: string; amountCents?: number }>>(
-    course.payoutSplitsJson,
-    [],
-  )
-  if (splits.length > 0) {
-    const own = splits.find((s) => s.lecturerId === lecturerId)
-    return typeof own?.amountCents === 'number' ? own.amountCents : null
-  }
-  return course.lecturerId === lecturerId ? course.lecturerFeeCents : null
 }
 
 function buildInvoiceDto(
@@ -309,6 +286,7 @@ export function createInvoice(
             id: courses.id,
             lecturerId: courses.lecturerId,
             currency: courses.currency,
+            status: courses.status,
             payoutSplitsJson: courses.payoutSplitsJson,
           })
           .from(courses)
@@ -316,6 +294,13 @@ export function createInvoice(
           .get()
         if (!course) {
           throw new DaoError(404, 'COURSE_NOT_FOUND', 'Linked course not found')
+        }
+        if (course.status !== 'assigned' && course.status !== 'completed') {
+          throw new DaoError(
+            409,
+            'INVALID_COURSE_STATUS',
+            'Invoices can only be linked to assigned or completed courses',
+          )
         }
         const splits = safeJsonParse<Array<{ lecturerId?: string }>>(course.payoutSplitsJson, [])
         const inSplit = splits.some((s) => s.lecturerId === actor.id)
@@ -519,11 +504,18 @@ export function updateInvoiceByAdmin(
       const nextCourseId = input.courseId !== undefined ? input.courseId : existing.courseId
       if (nextCourseId) {
         const course = tx
-          .select({ id: courses.id })
+          .select({ id: courses.id, status: courses.status })
           .from(courses)
           .where(eq(courses.id, nextCourseId))
           .get()
         if (!course) throw new DaoError(404, 'COURSE_NOT_FOUND', 'Linked course not found')
+        if (course.status !== 'assigned' && course.status !== 'completed') {
+          throw new DaoError(
+            409,
+            'INVALID_COURSE_STATUS',
+            'Invoices can only be linked to assigned or completed courses',
+          )
+        }
         if (nextStatus !== 'rejected') {
           const duplicate = tx
             .select({ id: invoices.id })

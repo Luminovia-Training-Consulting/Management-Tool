@@ -36,7 +36,11 @@ import {
 import type { DbOrTx, SessionActor } from './audit.dao'
 import { purgeAccessRemindersForCourses } from '../utils/audit-file'
 import { revokeInviteTokensForUsers } from '../utils/invite-tokens'
-import { stripLecturerFromCourseJsonInTx } from './cascade-cleanup.dao'
+import {
+  rejectLecturerPendingApplicationsInTx,
+  stripLecturerFromCourseJsonInTx,
+  unassignOpenSupportTicketsForUserInTx,
+} from './cascade-cleanup.dao'
 import { mapCompanyDto } from './companies.dao'
 import type { CompanyDto } from './companies.dao'
 import { purgeChangeRequestsForScope } from './change-requests.dao'
@@ -204,7 +208,12 @@ export function findUserForLogin(
     ...mapSessionUser(joined.user),
     passwordHash: joined.user.passwordHash,
     isActive: joined.user.isActive,
-    companyIsActive: joined.user.companyId ? Boolean(joined.companyIsActive) : true,
+    companyIsActive:
+      joined.user.role === 'company'
+        ? Boolean(joined.user.companyId && joined.companyIsActive)
+        : joined.user.companyId
+          ? Boolean(joined.companyIsActive)
+          : true,
   }
 }
 
@@ -220,6 +229,7 @@ export function verifySessionUser(
     .where(eq(users.id, userId))
     .get()
   if (!joined || !joined.user.isActive || joined.user.sessionVersion !== sessionVersion) return null
+  if (joined.user.role === 'company' && !joined.user.companyId) return null
   if (joined.user.companyId && !joined.companyIsActive) return null
   return mapSessionUser(joined.user)
 }
@@ -610,6 +620,13 @@ export function updateUserByAdmin(
           .get()
         if (!updated) throw new DaoError(500, 'USER_UPDATE_FAILED', 'Failed to update user')
 
+        if (!nextIsLecturer || !nextCanBookCourses) {
+          rejectLecturerPendingApplicationsInTx(tx, userId, nowIso)
+        }
+        if (isManagementRole(existing.role) && !isManagementRole(nextRole)) {
+          unassignOpenSupportTicketsForUserInTx(tx, userId, nowIso)
+        }
+
         let payoutMode: PayoutModeType | undefined
         let payoutValue: number | undefined
         if (nextIsLecturer) {
@@ -724,6 +741,12 @@ export function updateUserStatus(
         .get()
       if (!updated) throw new DaoError(500, 'USER_UPDATE_FAILED', 'Failed to update user status')
 
+      if (!isActive) {
+        revokeInviteTokensForUsers([userId])
+        rejectLecturerPendingApplicationsInTx(tx, userId, nowIso)
+        unassignOpenSupportTicketsForUserInTx(tx, userId, nowIso)
+      }
+
       insertAuditLogInTx(tx, {
         actor,
         action: isActive ? 'user.activated' : 'user.deactivated',
@@ -740,6 +763,7 @@ export function updateUserStatus(
         nowIso,
         category: 'system',
         link: '/profile',
+        allowInactiveRecipient: !isActive,
       })
       return mapSafeUserDto(updated)
     },

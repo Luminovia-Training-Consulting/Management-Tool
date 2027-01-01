@@ -12,6 +12,7 @@ const { locale, setLocale, t } = useLocale()
 const { user, isAdmin, roleLabel, logout } = useAuthSession()
 const { currencies, displayCurrency, setDisplayCurrency, fetchRates } = useCurrency()
 const { isInstalled, canInstall, promptInstall, triggerInstallOrGuide } = usePwaInstall()
+const { hasUnseenChangelog, latestVersion, openChangelog } = useChangelog()
 const colorMode = useColorMode()
 
 const {
@@ -72,7 +73,9 @@ watch(query, (val) => {
 })
 
 watch(paletteOpen, (isOpen) => {
-  if (!isOpen) {
+  if (isOpen) {
+    void ensureSearchIndex()
+  } else {
     query.value = ''
     activeIndex.value = 0
   }
@@ -98,6 +101,14 @@ async function selectRoute(to: string) {
   await navigateTo(to)
 }
 
+function scrollActiveSearchOption() {
+  void nextTick(() => {
+    document.getElementById(`lum-cmd-item-${activeIndex.value}`)?.scrollIntoView({
+      block: 'nearest',
+    })
+  })
+}
+
 function onSearchKeydown(event: KeyboardEvent) {
   if (event.isComposing) return
   const list = filteredResults.value
@@ -105,11 +116,13 @@ function onSearchKeydown(event: KeyboardEvent) {
     event.preventDefault()
     if (list.length > 0) {
       activeIndex.value = (activeIndex.value + 1) % list.length
+      scrollActiveSearchOption()
     }
   } else if (event.key === 'ArrowUp') {
     event.preventDefault()
     if (list.length > 0) {
       activeIndex.value = (activeIndex.value - 1 + list.length) % list.length
+      scrollActiveSearchOption()
     }
   } else if (event.key === 'Enter') {
     const selected = list[activeIndex.value]
@@ -399,6 +412,37 @@ onBeforeUnmount(() => {
               </NuxtLink>
 
               <button
+                type="button"
+                data-testid="changelog-menu-item"
+                class="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-medium text-[var(--lum-fg)] transition-colors hover:bg-[var(--lum-accent)]/60 focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)] focus-visible:outline-none"
+                @click="
+                  () => {
+                    close()
+                    openChangelog()
+                  }
+                "
+              >
+                <UIcon
+                  name="i-lucide-sparkles"
+                  class="size-4 text-[var(--lum-primary)]"
+                  aria-hidden="true"
+                />
+                <span>{{
+                  locale === 'en' ? "What's new (Update log)" : 'Update-Log & Neuigkeiten'
+                }}</span>
+                <span class="ml-auto inline-flex items-center gap-1.5">
+                  <span
+                    v-if="hasUnseenChangelog"
+                    class="size-1.5 rounded-full bg-emerald-500"
+                    aria-hidden="true"
+                  />
+                  <span class="font-mono-num text-xs text-[var(--lum-muted)]">{{
+                    latestVersion
+                  }}</span>
+                </span>
+              </button>
+
+              <button
                 v-if="!isInstalled"
                 type="button"
                 class="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-medium text-[var(--lum-fg)] transition-colors hover:bg-[var(--lum-accent)]/60 focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)] focus-visible:outline-none"
@@ -463,12 +507,16 @@ onBeforeUnmount(() => {
 
         <ul
           v-if="filteredResults.length > 0"
+          role="listbox"
           :aria-label="t('common.search')"
           class="lum-scrollbar max-h-80 space-y-1 overflow-y-auto pr-0.5"
         >
-          <li v-for="(item, index) in filteredResults" :key="item.id">
+          <li v-for="(item, index) in filteredResults" :key="item.id" role="none">
             <button
+              :id="`lum-cmd-item-${index}`"
               type="button"
+              role="option"
+              :aria-selected="index === activeIndex"
               class="flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-sm transition-colors"
               :class="
                 index === activeIndex

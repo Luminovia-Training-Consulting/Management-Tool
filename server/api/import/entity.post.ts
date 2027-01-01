@@ -1,6 +1,6 @@
 import { isLecturerRole, isPlainObject } from '../../../shared/schemas/common'
 import { importEntityEnvelope } from '../../dao/universal-import.dao'
-import { handleApiError, requireActor, safeFilename } from '../../utils/api'
+import { assertMaxContentLength, handleApiError, requireActor, safeFilename } from '../../utils/api'
 
 const MAX_IMPORT_BYTES = 20 * 1024 * 1024
 
@@ -17,6 +17,7 @@ export default defineEventHandler(async (event) => {
     let parsed: unknown
 
     if (contentType.includes('multipart/form-data')) {
+      assertMaxContentLength(event, MAX_IMPORT_BYTES + 2 * 1024 * 1024)
       const parts = await readMultipartFormData(event)
       const filePart = parts?.find((p) => p.name === 'file' && Boolean(p.filename))
       if (!filePart || !filePart.filename) {
@@ -55,7 +56,23 @@ export default defineEventHandler(async (event) => {
         })
       }
     } else {
-      const body = await readBody(event).catch(() => undefined)
+      assertMaxContentLength(event, MAX_IMPORT_BYTES)
+      const rawBuf = await readRawBody(event, false).catch(() => undefined)
+      if (rawBuf && rawBuf.byteLength > MAX_IMPORT_BYTES) {
+        throw createError({
+          statusCode: 413,
+          statusMessage: 'Import payload exceeds maximum allowed size of 20 MB',
+        })
+      }
+      let body: unknown
+      try {
+        body = rawBuf ? JSON.parse(rawBuf.toString('utf8')) : undefined
+      } catch {
+        throw createError({
+          statusCode: 400,
+          statusMessage: 'Invalid JSON request body',
+        })
+      }
       if (!isPlainObject(body)) {
         throw createError({
           statusCode: 400,

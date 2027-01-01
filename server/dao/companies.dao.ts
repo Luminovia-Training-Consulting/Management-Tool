@@ -22,12 +22,7 @@ import type {
 } from '../../shared/schemas/auth'
 import { isLecturerRole, isManagementRole, resolveAutoTone } from '../../shared/schemas/common'
 import type { CoursePayoutMode, LuminoviaTone } from '../../shared/schemas/common'
-import {
-  COMPANY_DELETE_MIN_DAYS_BEFORE,
-  daysBetweenBerlinDates,
-  formatBerlinDate,
-  nowUtcIso,
-} from '../../shared/utils/dates'
+import { formatBerlinDate, nowUtcIso } from '../../shared/utils/dates'
 import {
   DaoError,
   enqueueEmailsInTx,
@@ -41,9 +36,12 @@ import {
 import type { SessionActor } from './audit.dao'
 import { purgeAccessRemindersForCourses } from '../utils/audit-file'
 import { revokeInviteTokensForUsers } from '../utils/invite-tokens'
-import { stripLabelsFromCoursesAndTemplatesInTx } from './cascade-cleanup.dao'
+import {
+  assertNoShortNoticeCompanyRemovalInTx,
+  cleanupBlockedLecturerForCompanyInTx,
+  stripLabelsFromCoursesAndTemplatesInTx,
+} from './cascade-cleanup.dao'
 import { purgeChangeRequestsForScope } from './change-requests.dao'
-import { reopenAssignedCourseInTx } from './course-rules.dao'
 
 export interface CompanyDto {
   id: string
@@ -390,6 +388,25 @@ export function updateCompany(
             )
           }
         }
+        const nextDefMode =
+          isMgmt && input.defaultLecturerPayoutMode !== undefined
+            ? input.defaultLecturerPayoutMode
+            : existing.defaultLecturerPayoutMode
+        const nextDefVal =
+          isMgmt && input.defaultLecturerPayoutValue !== undefined
+            ? input.defaultLecturerPayoutValue
+            : existing.defaultLecturerPayoutValue
+        const nextDefSen =
+          isMgmt && input.defaultSeniorPayoutValue !== undefined
+            ? input.defaultSeniorPayoutValue
+            : existing.defaultSeniorPayoutValue
+        if (nextDefMode === 'percent' && ((nextDefVal ?? 0) > 10000 || (nextDefSen ?? 0) > 10000)) {
+          throw new DaoError(
+            400,
+            'INVALID_PAYOUT_PERCENT',
+            'Percentage payout values cannot exceed 100% (10000 bps)',
+          )
+        }
         const updated = tx
           .update(companies)
           .set({
@@ -511,6 +528,9 @@ export function updateCompanyStatus(
             .where(eq(users.id, u.id))
             .run()
           revokedUsers += 1
+        }
+        if (companyUsers.length > 0) {
+          revokeInviteTokensForUsers(companyUsers.map((u) => u.id))
         }
       }
 
@@ -685,30 +705,7 @@ export function blockLecturerForCompany(
       }
 
       if (actor.role === 'company') {
-        const todayBerlin = formatBerlinDate()
-        const activeCourses = tx
-          .select({ firstStartDate: courses.firstStartDate, lastEndDate: courses.lastEndDate })
-          .from(courses)
-          .where(
-            and(
-              eq(courses.companyId, companyId),
-              eq(courses.lecturerId, input.lecturerId),
-              eq(courses.status, 'assigned'),
-            ),
-          )
-          .all()
-        const hasSoonCourse = activeCourses.some(
-          (c) =>
-            c.lastEndDate >= todayBerlin &&
-            daysBetweenBerlinDates(todayBerlin, c.firstStartDate) < COMPANY_DELETE_MIN_DAYS_BEFORE,
-        )
-        if (hasSoonCourse) {
-          throw new DaoError(
-            409,
-            'BLOCK_DEADLINE_PASSED',
-            'Dieser Dozent unterrichtet einen Kurs Ihres Unternehmens mit Start in weniger als 7 Tagen. Bitte stellen Sie einen Änderungsantrag an das Management.',
-          )
-        }
+        assertNoShortNoticeCompanyRemovalInTx(tx, companyId, input.lecturerId, formatBerlinDate())
       }
 
       const existing = tx
@@ -756,40 +753,14 @@ export function blockLecturerForCompany(
         .onConflictDoNothing()
         .run()
 
-      const todayBerlin = formatBerlinDate()
-      const affectedCourses = tx
-        .select()
-        .from(courses)
-        .where(
-          and(
-            eq(courses.companyId, companyId),
-            eq(courses.lecturerId, input.lecturerId),
-            eq(courses.status, 'assigned'),
-          ),
-        )
-        .all()
-        .filter((c) => c.lastEndDate >= todayBerlin)
-      for (const c of affectedCourses) {
-        reopenAssignedCourseInTx(tx, c, company, nowIso, input.lecturerId)
-      }
-      const companyAssignedIds = tx
-        .select({ id: courses.id })
-        .from(courses)
-        .where(and(eq(courses.companyId, companyId), eq(courses.status, 'assigned')))
-        .all()
-        .filter((c) => c.id)
-        .map((c) => c.id)
-      if (companyAssignedIds.length > 0) {
-        tx.update(courseSessions)
-          .set({ lecturerId: null })
-          .where(
-            and(
-              inArray(courseSessions.courseId, companyAssignedIds),
-              eq(courseSessions.lecturerId, input.lecturerId),
-            ),
-          )
-          .run()
-      }
+      const { reopenedCourses: affectedCourses } = cleanupBlockedLecturerForCompanyInTx(
+        tx,
+        company,
+        companyId,
+        input.lecturerId,
+        formatBerlinDate(),
+        nowIso,
+      )
 
       insertAuditLogInTx(tx, {
         actor,

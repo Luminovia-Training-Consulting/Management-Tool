@@ -213,6 +213,7 @@ async function saveProfile() {
           }
         : trimFields(adminForm)
     await $fetch('/api/profile', { method: 'PUT', body })
+    clearGlobalSearchCache()
     await refreshSession()
     toast.add({ color: 'success', title: t('profile.savedSuccess') })
     await loadProfile()
@@ -301,13 +302,29 @@ async function uploadDocument() {
   }
 }
 
-async function removeFile(id: string) {
+const deleteFileTarget = ref<UserFile | null>(null)
+const deleteFileOpen = ref(false)
+const deletingFile = ref(false)
+
+function askRemoveFile(file: UserFile) {
+  deleteFileTarget.value = file
+  deleteFileOpen.value = true
+}
+
+async function confirmRemoveFile() {
+  if (!deleteFileTarget.value) return
+  const targetId = deleteFileTarget.value.id
+  deletingFile.value = true
   try {
-    await $fetch(`/api/files/${id}`, { method: 'DELETE' })
-    myFiles.value = myFiles.value.filter((f) => f.id !== id)
+    await $fetch(`/api/files/${targetId}`, { method: 'DELETE' })
+    myFiles.value = myFiles.value.filter((f) => f.id !== targetId)
     toast.add({ color: 'success', title: t('profile.fileDeleted') })
+    deleteFileOpen.value = false
+    deleteFileTarget.value = null
   } catch (err) {
     toast.add({ color: 'error', title: formatApiError(err, locale.value) })
+  } finally {
+    deletingFile.value = false
   }
 }
 
@@ -373,7 +390,7 @@ const fileActions = (file: UserFile) => [
     icon: 'i-lucide-trash-2',
     label: t('common.delete'),
     to: undefined,
-    run: () => removeFile(file.id),
+    run: () => askRemoveFile(file),
   },
 ]
 </script>
@@ -407,7 +424,7 @@ const fileActions = (file: UserFile) => [
     <div v-else-if="profileData" class="grid grid-cols-1 gap-6 @4xl:grid-cols-3">
       <div class="space-y-6 @4xl:col-span-2">
         <!-- Role-toned Identity Header Card -->
-        <div :class="`tone-${identityTone}`" class="surface-tile rounded-3xl p-6">
+        <div :class="`tone-${identityTone}`" class="surface-bento rounded-3xl p-6">
           <div class="flex flex-wrap items-center justify-between gap-4">
             <div class="flex min-w-0 items-center gap-4">
               <div class="relative shrink-0">
@@ -674,8 +691,7 @@ const fileActions = (file: UserFile) => [
             <article
               v-for="file in myFiles"
               :key="file.id"
-              :class="`tone-${fileCategoryTone(file.category)}`"
-              class="surface-tile surface-tile-interactive flex items-center justify-between gap-3 rounded-2xl p-3.5"
+              class="lum-card lum-card-interactive flex items-center justify-between gap-3 rounded-2xl p-3.5"
             >
               <div class="flex min-w-0 items-center gap-3">
                 <ToneAvatarOrb
@@ -712,6 +728,19 @@ const fileActions = (file: UserFile) => [
         </div>
 
         <FilePreviewModal v-model:open="previewOpen" :file="previewFile" />
+
+        <ConfirmActionModal
+          v-model:open="deleteFileOpen"
+          :title="t('common.confirmDeleteTitle')"
+          :description="
+            deleteFileTarget
+              ? `${deleteFileTarget.label || deleteFileTarget.originalName} — ${t('common.confirmDeleteDesc')}`
+              : t('common.confirmDeleteDesc')
+          "
+          danger
+          :loading="deletingFile"
+          @confirm="confirmRemoveFile"
+        />
 
         <!-- Lecturer & Dual-Role Received Ratings Bento Section -->
         <section
@@ -789,7 +818,7 @@ const fileActions = (file: UserFile) => [
             <article
               v-for="r in myRatings"
               :key="r.id"
-              class="tone-yellow surface-tile flex h-full flex-col justify-between gap-3 rounded-2xl p-4"
+              class="tone-yellow surface-bento flex h-full flex-col justify-between gap-3 rounded-2xl p-4"
             >
               <div class="space-y-2.5">
                 <div class="flex items-start justify-between gap-2">
@@ -841,7 +870,7 @@ const fileActions = (file: UserFile) => [
 
       <!-- Right: ICS Calendar Feed Card & Preferences -->
       <aside class="space-y-4">
-        <div class="tone-sky surface-tile space-y-4 rounded-3xl p-6">
+        <div class="lum-card space-y-4 rounded-3xl p-6">
           <div class="flex items-center gap-3">
             <ToneAvatarOrb icon="i-lucide-calendar-days" tone="sky" size="lg" />
             <h2 class="font-display text-base font-bold text-[var(--lum-fg)]">

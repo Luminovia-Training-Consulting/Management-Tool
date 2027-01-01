@@ -59,13 +59,21 @@ const { isAdmin, isManagement } = useAuthSession()
 const toast = useToast()
 
 const activeTab = ref<'wiki' | 'tickets'>(route.query.tab === 'tickets' ? 'tickets' : 'wiki')
-const wikiSearch = ref(typeof route.query.search === 'string' ? route.query.search : '')
+const wikiSearch = ref(
+  route.query.tab !== 'tickets' && typeof route.query.search === 'string' ? route.query.search : '',
+)
+const ticketSearch = ref(
+  route.query.tab === 'tickets' && typeof route.query.search === 'string' ? route.query.search : '',
+)
 
 watch(
   () => [route.query.tab, route.query.search],
   ([tabVal, searchVal]) => {
     if (tabVal === 'wiki' || tabVal === 'tickets') activeTab.value = tabVal
-    if (typeof searchVal === 'string' && activeTab.value === 'wiki') wikiSearch.value = searchVal
+    if (typeof searchVal === 'string') {
+      if (activeTab.value === 'tickets') ticketSearch.value = searchVal
+      else wikiSearch.value = searchVal
+    }
   },
 )
 const wikiCategory = ref<string>('all')
@@ -236,6 +244,21 @@ const filteredArticles = computed(() => {
   )
 })
 
+const filteredTickets = computed(() => {
+  const q = ticketSearch.value.trim().toLowerCase()
+  if (!q) return tickets.value
+  return tickets.value.filter((tk) =>
+    [
+      tk.ticketCode,
+      tk.subject,
+      tk.authorName,
+      tk.assignedToName ?? '',
+      tk.category,
+      tk.status,
+    ].some((s) => s.toLowerCase().includes(q)),
+  )
+})
+
 const wikiFilterChips = computed(() => [
   { label: t('common.all'), value: 'all', count: articles.value.length },
   ...wikiCategoryItems.value.map((c) => ({ ...c, count: categoryCount(c.value) })),
@@ -336,6 +359,7 @@ async function saveArticle() {
         ? `/api/wiki/${editingArticleId.value}`
         : '/api/wiki'
     await $fetch(url, { method: editingArticle.value ? 'PUT' : 'POST', body: payload })
+    clearGlobalSearchCache()
     toast.add({ color: 'success', title: tr('Wiki-Artikel gespeichert.', 'Wiki article saved.') })
     articleFormOpen.value = false
     await loadWiki()
@@ -356,6 +380,7 @@ async function confirmDeleteArticle() {
   deletingArticle.value = true
   try {
     await $fetch(`/api/wiki/${deleteArticleTarget.value.id}`, { method: 'DELETE' })
+    clearGlobalSearchCache()
     toast.add({ color: 'success', title: tr('Artikel gelöscht.', 'Article deleted.') })
     deleteArticleOpen.value = false
     articleModalOpen.value = false
@@ -389,6 +414,7 @@ async function submitTicket() {
         body: ticketForm.body.trim(),
       },
     })
+    clearGlobalSearchCache()
     toast.add({ color: 'success', title: tr('Support-Ticket eröffnet.', 'Support ticket opened.') })
     newTicketOpen.value = false
     await loadTickets()
@@ -547,6 +573,31 @@ async function submitTicket() {
         />
       </div>
 
+      <search
+        v-if="tickets.length > 0 || ticketSearch"
+        class="lum-glass-panel flex flex-col gap-3 rounded-3xl p-4 sm:flex-row sm:items-center sm:justify-between"
+      >
+        <div class="flex w-full items-center gap-2 sm:max-w-sm">
+          <UInput
+            v-model="ticketSearch"
+            icon="i-lucide-search"
+            :placeholder="t('common.search')"
+            class="w-full"
+            :ui="{ base: 'rounded-full' }"
+          />
+          <UButton
+            v-if="ticketSearch"
+            color="neutral"
+            variant="ghost"
+            size="xs"
+            icon="i-lucide-x"
+            class="rounded-full"
+            :aria-label="t('common.reset')"
+            @click="ticketSearch = ''"
+          />
+        </div>
+      </search>
+
       <EmptyStateCard
         v-if="!loading && tickets.length === 0"
         icon="i-lucide-life-buoy"
@@ -560,12 +611,19 @@ async function submitTicket() {
         </template>
       </EmptyStateCard>
 
+      <EmptyStateCard
+        v-else-if="!loading && filteredTickets.length === 0"
+        icon="i-lucide-search-x"
+        :title="t('common.noResults')"
+        tone="slate"
+      />
+
       <div
         v-else
         tabindex="0"
         role="region"
         :aria-label="t('support.tabTickets')"
-        class="lum-table-region tone-lilac surface-bento overflow-x-auto rounded-3xl p-3 sm:p-4"
+        class="lum-table-region lum-card overflow-x-auto rounded-3xl p-3 sm:p-4"
       >
         <div class="rounded-2xl bg-[var(--lum-surface)] p-2 sm:p-3">
           <table class="w-full min-w-[740px] border-separate border-spacing-y-2 text-left text-sm">
@@ -584,7 +642,7 @@ async function submitTicket() {
             </thead>
             <tbody>
               <tr
-                v-for="tk in tickets"
+                v-for="tk in filteredTickets"
                 :key="tk.id"
                 class="group cursor-pointer"
                 @click="openTicket(tk.id)"
@@ -592,7 +650,13 @@ async function submitTicket() {
                 <td
                   :class="`${tdBase} font-mono-num border-l text-xs font-semibold whitespace-nowrap text-[var(--lum-primary)] first:rounded-l-2xl`"
                 >
-                  {{ tk.ticketCode }}
+                  <button
+                    type="button"
+                    class="cursor-pointer font-semibold text-[var(--lum-primary)] hover:underline focus-visible:ring-2 focus-visible:ring-[var(--lum-primary)] focus-visible:outline-none"
+                    @click.stop="openTicket(tk.id)"
+                  >
+                    {{ tk.ticketCode }}
+                  </button>
                 </td>
                 <td :class="tdBase">
                   <div class="flex items-center gap-3">

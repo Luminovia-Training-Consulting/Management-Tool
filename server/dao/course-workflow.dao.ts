@@ -38,6 +38,11 @@ import {
 } from './audit.dao'
 import type { DbOrTx, SessionActor } from './audit.dao'
 import {
+  assertNoShortNoticeCompanyRemovalInTx,
+  cleanupBlockedLecturerForCompanyInTx,
+  rejectPendingApplicantsJson,
+} from './cascade-cleanup.dao'
+import {
   hasLecturerOverlapInTx,
   isLecturerBlockedInTx,
   loadCourseDtoInTx,
@@ -78,17 +83,7 @@ function finalizeCourseAssignmentInTx(
     companyId: course.companyId,
     lecturerId: targetUser.id,
   })
-  const existingApplicants = parseApplicants(course.applicantsJson)
-  const nextApplicants = existingApplicants.map((a) =>
-    a.lecturerId === targetUser.id ? { ...a, status: 'rejected' as const } : a,
-  )
-  const updatedApplicantsJson = options.requireInstantCas
-    ? course.applicantsJson
-    : JSON.stringify(
-        nextApplicants
-          .filter((a) => a.lecturerId !== targetUser.id)
-          .map((a) => ({ ...a, status: 'rejected' as const })),
-      )
+  const updatedApplicantsJson = rejectPendingApplicantsJson(course.applicantsJson, targetUser.id)
 
   // Statement-level CAS prevents concurrent double-claims even beyond BEGIN IMMEDIATE serialization.
   const whereClause = options.requireInstantCas
@@ -335,6 +330,13 @@ export function applyForCourse(
       if (course.archivedAt || course.status !== 'published' || course.lecturerId !== null) {
         throw new DaoError(409, 'APPLICATION_CLOSED', 'Course is not accepting applications')
       }
+      if (!input.withdraw && course.claimMode !== 'apply') {
+        throw new DaoError(
+          409,
+          'CLAIM_MODE_INSTANT',
+          'This course uses instant booking mode; please claim it directly.',
+        )
+      }
       if (isLecturerBlockedInTx(tx, course.companyId, actor.id)) {
         throw new DaoError(403, 'LECTURER_BLOCKED', 'You are not eligible to apply for this course')
       }
@@ -451,12 +453,25 @@ export function resolveCourseApplicant(
       if (!entry) throw new DaoError(404, 'APPLICATION_NOT_FOUND', 'Application not found')
 
       const targetUser = tx
-        .select({ id: users.id, name: users.name, email: users.email, isActive: users.isActive })
+        .select({
+          id: users.id,
+          name: users.name,
+          email: users.email,
+          isActive: users.isActive,
+          canBookCourses: users.canBookCourses,
+        })
         .from(users)
         .where(eq(users.id, input.lecturerId))
         .get()
       if (!targetUser || !targetUser.isActive) {
         throw new DaoError(404, 'LECTURER_NOT_FOUND', 'Lecturer not found or inactive')
+      }
+      if (input.decision === 'approve' && !targetUser.canBookCourses) {
+        throw new DaoError(
+          403,
+          'BOOKING_NOT_ENABLED',
+          'Applicant is not enabled for course bookings',
+        )
       }
       const nowIso = nowUtcIso()
 
@@ -806,30 +821,18 @@ export function rejectLecturerFromCourse(
       let newlyBlocked = false
       if (input.blockLecturer && !isLecturerBlockedInTx(tx, course.companyId, rejectedLecturerId)) {
         const todayBerlin = formatBerlinDate()
-        const otherAssigned = tx
-          .select()
-          .from(courses)
-          .where(
-            and(
-              eq(courses.companyId, course.companyId),
-              eq(courses.lecturerId, rejectedLecturerId),
-              eq(courses.status, 'assigned'),
-            ),
-          )
-          .all()
-          .filter((c) => c.id !== course.id && c.lastEndDate >= todayBerlin)
-        if (
-          actor.role === 'company' &&
-          otherAssigned.some(
-            (c) =>
-              daysBetweenBerlinDates(todayBerlin, c.firstStartDate) <
-              COMPANY_DELETE_MIN_DAYS_BEFORE,
-          )
-        ) {
-          throw new DaoError(
-            409,
-            'LOCK_WINDOW_ACTIVE',
-            'Dieser Dozent unterrichtet einen weiteren Kurs Ihres Unternehmens in weniger als 7 Tagen. Bitte stellen Sie einen Änderungsantrag an das Management.',
+        if (actor.role === 'company') {
+          assertNoShortNoticeCompanyRemovalInTx(
+            tx,
+            course.companyId,
+            rejectedLecturerId,
+            todayBerlin,
+            {
+              excludeCourseId: course.id,
+              errorCode: 'LOCK_WINDOW_ACTIVE',
+              message:
+                'Dieser Dozent unterrichtet einen weiteren Kurs Ihres Unternehmens in weniger als 7 Tagen. Bitte stellen Sie einen Änderungsantrag an das Management.',
+            },
           )
         }
         tx.insert(companyLecturerBlocks)
@@ -844,26 +847,15 @@ export function rejectLecturerFromCourse(
           .onConflictDoNothing()
           .run()
         newlyBlocked = true
-        for (const other of otherAssigned) {
-          reopenAssignedCourseInTx(tx, other, company, nowIso, rejectedLecturerId)
-        }
-        const compAssignedIds = tx
-          .select({ id: courses.id })
-          .from(courses)
-          .where(and(eq(courses.companyId, course.companyId), eq(courses.status, 'assigned')))
-          .all()
-          .map((c) => c.id)
-        if (compAssignedIds.length > 0) {
-          tx.update(courseSessions)
-            .set({ lecturerId: null })
-            .where(
-              and(
-                inArray(courseSessions.courseId, compAssignedIds),
-                eq(courseSessions.lecturerId, rejectedLecturerId),
-              ),
-            )
-            .run()
-        }
+        cleanupBlockedLecturerForCompanyInTx(
+          tx,
+          company,
+          course.companyId,
+          rejectedLecturerId,
+          todayBerlin,
+          nowIso,
+          course.id,
+        )
       }
       reopenAssignedCourseInTx(tx, course, company, nowIso, rejectedLecturerId)
       const mgmtRecipients = getActiveManagementEmailsInTx(tx)

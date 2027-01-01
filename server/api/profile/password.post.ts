@@ -3,9 +3,11 @@ import { DaoError } from '../../dao/audit.dao'
 import { changeOwnPassword } from '../../dao/user-onboarding.dao'
 import { findUserForLogin } from '../../dao/users.dao'
 import {
+  assertRateLimit,
   buildSessionUserPayload,
   handleApiError,
   parseWithSchema,
+  recordRateLimitFailure,
   requireActor,
   sessionConfigFor,
 } from '../../utils/api'
@@ -13,6 +15,9 @@ import {
 export default defineEventHandler(async (event) => {
   try {
     const actor = await requireActor(event)
+    const rateKey = `pwd-change:${actor.id}`
+    assertRateLimit(rateKey, 8, 10 * 60 * 1000)
+
     const rawBody = await readBody(event).catch(() => undefined)
     const input = parseWithSchema(changeOwnPasswordSchema, rawBody)
 
@@ -23,6 +28,7 @@ export default defineEventHandler(async (event) => {
 
     const valid = await Bun.password.verify(input.currentPassword, record.passwordHash)
     if (!valid) {
+      recordRateLimitFailure(rateKey)
       throw new DaoError(
         401,
         'INVALID_CURRENT_PASSWORD',

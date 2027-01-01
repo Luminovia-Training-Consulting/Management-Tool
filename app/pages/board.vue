@@ -200,6 +200,7 @@ function openCourse(course: CourseItem) {
 }
 
 function handleCourseUpdated(updated: CourseItem) {
+  clearGlobalSearchCache()
   selectedCourse.value = updated
   if (updated.status !== 'published' || updated.lecturerId) {
     courses.value = courses.value.filter((c) => c.id !== updated.id)
@@ -210,6 +211,7 @@ function handleCourseUpdated(updated: CourseItem) {
 }
 
 function handleCourseDeleted(id: string) {
+  clearGlobalSearchCache()
   courses.value = courses.value.filter((c) => c.id !== id)
 }
 

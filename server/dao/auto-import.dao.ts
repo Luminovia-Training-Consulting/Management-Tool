@@ -164,6 +164,10 @@ export function processAutoImportDirectory(
   for (const name of candidates) {
     const sourcePath = join(importsDir, name)
     try {
+      const sizeBytes = statSync(sourcePath).size
+      if (sizeBytes > 20 * 1024 * 1024) {
+        throw new Error('Auto-import file exceeds 20 MB limit')
+      }
       const text = readFileSync(sourcePath, 'utf8')
       const parsed = JSON.parse(text) as unknown
       const normalized = normalizeAutoImportPayload(parsed)
