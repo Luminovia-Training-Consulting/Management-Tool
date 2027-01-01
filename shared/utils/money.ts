@@ -132,6 +132,24 @@ export function centsToEuroInput(cents: number, locale: 'de' | 'en' = 'de'): str
   return (cents / 100).toFixed(2).replace('.', locale === 'de' ? ',' : '.')
 }
 
+export function formatPayoutValueInput(
+  mode: PayoutModeType | 'auto' | undefined,
+  value?: number | null,
+  locale: 'de' | 'en' = 'de',
+  emptyFallback = '',
+): string {
+  if (value === null || value === undefined) return emptyFallback
+  if (mode === 'percent') {
+    return String(value / 100).replace('.', locale === 'de' ? ',' : '.')
+  }
+  return centsToEuroInput(value, locale)
+}
+
+export function resolveCurrencyCode(raw?: string | null): CurrencyCode {
+  if (raw === 'USD' || raw === 'AUD' || raw === 'CHF') return raw
+  return 'EUR'
+}
+
 export function parsePayoutInput(
   mode: PayoutModeType,
   raw: string,

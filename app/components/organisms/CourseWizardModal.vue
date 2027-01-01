@@ -9,7 +9,12 @@ import {
   type CurrencyCode,
 } from '#shared/schemas/common'
 import { addBerlinDays, countInclusiveDays, formatBerlinDate } from '#shared/utils/dates'
-import { centsToEuroInput, computeLecturerFeeCents, parsePayoutInput } from '#shared/utils/money'
+import {
+  centsToEuroInput,
+  computeLecturerFeeCents,
+  formatPayoutValueInput,
+  parsePayoutInput,
+} from '#shared/utils/money'
 import type { CourseItem } from '~/components/organisms/CourseCardGrid.vue'
 import type CourseWizardQuickCompany from '~/components/organisms/CourseWizardQuickCompany.vue'
 import type {
@@ -124,10 +129,8 @@ function makeDefaultSession(): DraftSession {
 }
 
 const centsToEuro = (cents: number) => centsToEuroInput(cents, locale.value)
-function formatPayoutInput(mode?: CoursePayoutMode, val?: number | null): string {
-  if (mode === 'percent' && typeof val === 'number') return String(val / 100)
-  return typeof val === 'number' ? centsToEuro(val) : '50'
-}
+const formatPayoutInput = (mode?: CoursePayoutMode, val?: number | null): string =>
+  formatPayoutValueInput(mode, val, locale.value, '50')
 
 function hydrateSource(
   src: {

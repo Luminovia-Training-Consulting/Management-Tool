@@ -15,8 +15,10 @@
 	@immutable path /_nuxt/*
 	header @immutable Cache-Control "public, max-age=31536000, immutable"
 
-	@nocache path /sw.js /manifest.webmanifest
-	header @nocache Cache-Control "no-cache, no-store, must-revalidate"
+	@html_routes {
+		not path /_nuxt/* /api/* /favicon.svg /pwa-*.png /apple-touch-icon.png
+	}
+	header @html_routes Cache-Control "no-cache, no-store, must-revalidate"
 
 	reverse_proxy app:3000
 }

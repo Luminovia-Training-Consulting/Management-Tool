@@ -191,6 +191,11 @@ export default defineNuxtConfig({
     viewTransition: true,
   },
   routeRules: {
+    '/**': {
+      headers: {
+        'cache-control': 'no-cache, no-store, must-revalidate',
+      },
+    },
     '/_nuxt/**': {
       headers: {
         'cache-control': 'public, max-age=31536000, immutable',

@@ -1,5 +1,8 @@
+import { normalizeCommitHash } from '../../shared/utils/version'
+
 function buildServiceWorkerSource(commitHash: string): string {
-  return `const CACHE_NAME = 'luminovia-pwa-${commitHash}';
+  return `const SW_VERSION = '${commitHash}';
+const CACHE_NAME = 'luminovia-pwa-${commitHash}';
 const STATIC_ASSETS = [
   '/manifest.webmanifest',
   '/favicon.svg',
@@ -35,7 +38,13 @@ self.addEventListener('activate', (event) => {
             .map((k) => caches.delete(k)),
         ),
       )
-      .then(() => self.clients.claim()),
+      .then(() => self.clients.claim())
+      .then(() => self.clients.matchAll({ type: 'window', includeUncontrolled: true }))
+      .then((clients) => {
+        for (const client of clients) {
+          client.postMessage({ type: 'SW_ACTIVATED', version: SW_VERSION });
+        }
+      }),
   );
 });
 
@@ -51,12 +60,14 @@ self.addEventListener('fetch', (event) => {
 
   if (req.mode === 'navigate') {
     event.respondWith(
-      fetch(req).catch(() =>
-        new Response(OFFLINE_HTML, {
-          status: 503,
-          headers: { 'Content-Type': 'text/html; charset=utf-8' },
-        }),
-      ),
+      fetch(new Request(req, { cache: 'no-store' }))
+        .catch(() => fetch(req))
+        .catch(() =>
+          new Response(OFFLINE_HTML, {
+            status: 503,
+            headers: { 'Content-Type': 'text/html; charset=utf-8' },
+          }),
+        ),
     );
     return;
   }
@@ -113,11 +124,7 @@ self.addEventListener('fetch', (event) => {
 }
 
 export default defineEventHandler((event) => {
-  const commitHash =
-    String(useRuntimeConfig().public.commitHash || 'dev000')
-      .replace(/[^a-z0-9_-]/gi, '')
-      .slice(0, 6)
-      .toLowerCase() || 'dev000'
+  const commitHash = normalizeCommitHash(useRuntimeConfig().public.commitHash)
   setResponseHeader(event, 'Content-Type', 'application/javascript; charset=utf-8')
   setResponseHeader(event, 'Service-Worker-Allowed', '/')
   setResponseHeader(event, 'Cache-Control', 'no-cache, no-store, must-revalidate')

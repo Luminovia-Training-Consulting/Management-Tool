@@ -2,10 +2,50 @@
 import type { ChangelogCategory } from '#shared/data/changelog'
 
 const { locale, t, tr } = useLocale()
+const toast = useToast()
 const { changelogOpen, latestVersion, releases, closeChangelog } = useChangelog()
-const commitHash = computed(() =>
-  String(useRuntimeConfig().public.commitHash || 'dev000').slice(0, 6),
-)
+const {
+  commitHash,
+  liveVersion,
+  updateAvailable,
+  checkingUpdate,
+  applyingUpdate,
+  checkForUpdate,
+  applyUpdate,
+} = useAppUpdate()
+
+async function runManualUpdateCheck() {
+  const result = await checkForUpdate({
+    force: true,
+    allowAutoReload: false,
+    skipWhenDev: false,
+  })
+  if (result === 'update-available') {
+    toast.add({
+      color: 'success',
+      title: tr(
+        `Neue Version ${liveVersion.value ?? ''} gefunden — klicke auf Jetzt aktualisieren.`,
+        `New version ${liveVersion.value ?? ''} found — click Update now.`,
+      ),
+    })
+  } else if (result === 'up-to-date') {
+    toast.add({
+      color: 'info',
+      title: tr(
+        `Aktuellste Version (${commitHash.value}) ist aktiv.`,
+        `Latest version (${commitHash.value}) is active.`,
+      ),
+    })
+  } else if (result === 'error') {
+    toast.add({
+      color: 'error',
+      title: tr(
+        'Update-Prüfung fehlgeschlagen. Bitte Verbindung prüfen.',
+        'Update check failed. Please check your connection.',
+      ),
+    })
+  }
+}
 
 const activeCategory = ref<'all' | ChangelogCategory>('all')
 
@@ -74,6 +114,29 @@ const filteredReleases = computed(() =>
             >
               Build {{ commitHash }}
             </span>
+            <UButton
+              data-testid="check-updates-btn"
+              size="xs"
+              color="neutral"
+              variant="soft"
+              icon="i-lucide-refresh-cw"
+              class="rounded-full"
+              :loading="checkingUpdate"
+              @click="runManualUpdateCheck"
+            >
+              {{ tr('Auf Updates prüfen', 'Check for updates') }}
+            </UButton>
+            <UButton
+              v-if="updateAvailable"
+              size="xs"
+              color="success"
+              icon="i-lucide-arrow-up-right"
+              class="rounded-full font-semibold"
+              :loading="applyingUpdate"
+              @click="applyUpdate()"
+            >
+              {{ tr('Jetzt aktualisieren', 'Update now') }}
+            </UButton>
           </div>
 
           <div class="flex flex-wrap items-center gap-1">

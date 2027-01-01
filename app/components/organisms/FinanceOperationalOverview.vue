@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import type { ClientBillingStatus, CurrencyCode } from '#shared/schemas/common'
+import type { ClientBillingStatus } from '#shared/schemas/common'
+import { formatShortIsoDate } from '#shared/utils/dates'
+import { resolveCurrencyCode } from '#shared/utils/money'
 import type { OperationalCourseItem } from '~/components/organisms/FinanceAnalyticsCharts.vue'
 
 const props = defineProps<{
@@ -16,15 +18,8 @@ const emit = defineEmits<{
 
 const { locale, tr } = useLocale()
 
-function formatShortDate(iso: string): string {
-  if (!iso || iso.length < 10) return iso
-  const [y, m, d] = iso.slice(0, 10).split('-')
-  return locale.value === 'en' ? `${y}-${m}-${d}` : `${d}.${m}.${y}`
-}
-
-function currencyOf(c: OperationalCourseItem): CurrencyCode {
-  return (c.currency as CurrencyCode) || 'EUR'
-}
+const formatShortDate = (iso: string) => formatShortIsoDate(iso, locale.value)
+const currencyOf = (c: OperationalCourseItem) => resolveCurrencyCode(c.currency)
 </script>
 
 <template>

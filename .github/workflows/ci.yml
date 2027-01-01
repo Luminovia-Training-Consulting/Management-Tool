@@ -125,7 +125,16 @@ jobs:
           chmod 700 ~/.ssh
           printf '%s\n' "$VPS_SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
-          ssh-keyscan -T 15 -H "$VPS_HOST" >> ~/.ssh/known_hosts
+          for attempt in 1 2 3; do
+            if ssh-keyscan -T 20 -H "$VPS_HOST" >> ~/.ssh/known_hosts && [ -s ~/.ssh/known_hosts ]; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "ssh-keyscan failed after 3 attempts" >&2
+              exit 1
+            fi
+            sleep 5
+          done
 
       - name: Provision Docker & deploy stack on Hostinger KVM 2
         env:

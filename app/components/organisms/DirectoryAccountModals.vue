@@ -5,7 +5,7 @@ import {
   type PayoutModeType,
   type UserRole,
 } from '#shared/schemas/common'
-import { centsToEuroInput, parsePayoutInput } from '#shared/utils/money'
+import { formatPayoutValueInput, parsePayoutInput } from '#shared/utils/money'
 import type { EditableFileCategory } from '#shared/schemas/settings'
 import type { AccountUserRow } from '~/components/organisms/DirectoryAccountsGrid.vue'
 import { formatApiError } from '~/utils/error'
@@ -251,10 +251,8 @@ function openEditUser(acc: AccountUserRow) {
   userModalOpen.value = true
 }
 
-function formatCompanyPayoutRaw(mode: CoursePayoutMode, val?: number | null): string {
-  if (val === null || val === undefined) return ''
-  return mode === 'percent' ? String(val / 100).replace('.', ',') : centsToEuroInput(val, 'de')
-}
+const formatCompanyPayoutRaw = (mode: CoursePayoutMode, val?: number | null): string =>
+  formatPayoutValueInput(mode, val, 'de', '')
 
 function openCreateCompany() {
   editingCompanyId.value = null

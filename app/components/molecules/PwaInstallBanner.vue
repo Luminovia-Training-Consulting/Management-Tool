@@ -2,6 +2,7 @@
 import LuminoviaLogo from '~/components/molecules/LuminoviaLogo.vue'
 
 const { locale } = useLocale()
+const { updateAvailable, liveVersion, applyingUpdate, applyUpdate } = useAppUpdate()
 const {
   platform,
   isMobile,
@@ -42,6 +43,54 @@ const installCtaLabel = computed(() => {
 </script>
 
 <template>
+  <Transition
+    enter-active-class="transition duration-200 ease-out"
+    enter-from-class="-translate-y-2 opacity-0"
+    enter-to-class="translate-y-0 opacity-100"
+    leave-active-class="transition duration-150 ease-in"
+    leave-from-class="translate-y-0 opacity-100"
+    leave-to-class="-translate-y-2 opacity-0"
+  >
+    <aside
+      v-if="updateAvailable"
+      data-testid="pwa-update-banner"
+      role="status"
+      aria-live="polite"
+      class="lum-glass-popover fixed top-18 right-3 left-3 z-50 flex items-center gap-3 rounded-2xl border border-emerald-500/35 p-3 sm:static sm:mx-5 sm:mt-2.5 sm:w-auto sm:px-4 sm:py-2.5 lg:mx-3"
+    >
+      <ToneAvatarOrb icon="i-lucide-refresh-cw" tone="mint" size="sm" class="shrink-0" />
+
+      <div class="min-w-0 flex-1">
+        <div class="font-display truncate text-sm font-bold text-[var(--lum-fg)]">
+          {{
+            locale === 'en'
+              ? `New version ${liveVersion ?? ''} available`
+              : `Neue Version ${liveVersion ?? ''} verfügbar`
+          }}
+        </div>
+        <p class="mt-0.5 line-clamp-2 text-xs leading-snug text-[var(--lum-muted)]">
+          {{
+            locale === 'en'
+              ? 'Refresh to load the latest Luminovia CMS build and clear outdated caches.'
+              : 'Aktualisiere, um den neuesten Stand von Luminovia CMS direkt zu laden.'
+          }}
+        </p>
+      </div>
+
+      <UButton
+        data-testid="pwa-apply-update-btn"
+        size="xs"
+        color="success"
+        class="shrink-0 rounded-full px-3 font-semibold"
+        icon="i-lucide-refresh-cw"
+        :loading="applyingUpdate"
+        @click="applyUpdate()"
+      >
+        {{ locale === 'en' ? 'Update now' : 'Jetzt aktualisieren' }}
+      </UButton>
+    </aside>
+  </Transition>
+
   <Transition
     enter-active-class="transition duration-200 ease-out"
     enter-from-class="translate-y-4 opacity-0"

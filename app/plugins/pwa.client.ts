@@ -64,86 +64,56 @@ export default defineNuxtPlugin(() => {
     isInstalled.value = true
   })
 
+  const { checkForUpdate, handleSwActivatedVersion } = useAppUpdate()
+
   if ('serviceWorker' in navigator) {
-    const swVersion = encodeURIComponent(String(useRuntimeConfig().public.commitHash || 'dev000'))
+    navigator.serviceWorker.addEventListener('message', (event) => {
+      const data = event.data as { type?: string; version?: unknown } | null
+      if (data?.type === 'SW_ACTIVATED') {
+        handleSwActivatedVersion(data.version)
+      }
+    })
+
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      void checkForUpdate({ force: true })
+    })
+
     navigator.serviceWorker
-      .register(`/sw.js?v=${swVersion}`, { scope: '/', updateViaCache: 'none' })
+      .register('/sw.js', { scope: '/', updateViaCache: 'none' })
+      .then((reg) => {
+        reg.addEventListener('updatefound', () => {
+          const installing = reg.installing
+          if (!installing) return
+          installing.addEventListener('statechange', () => {
+            if (installing.state === 'installed' && navigator.serviceWorker.controller) {
+              installing.postMessage('SKIP_WAITING')
+              void checkForUpdate({ force: true })
+            }
+          })
+        })
+      })
       .catch(() => {
         // Service worker registration failure should not interrupt app usage.
       })
   }
 
-  // Automatically upgrade stale browser tabs & installed PWAs when a new commit is live
-  const clientVersion = String(useRuntimeConfig().public.commitHash || 'dev000').slice(0, 6)
-  const AUTO_UPDATE_KEY = 'lum_auto_updated_version'
-  const CHECK_COOLDOWN_MS = 15_000
-  let checkingUpdate = false
-  let lastCheckAt = 0
-
-  function isUserActivelyEditing(): boolean {
-    if (document.querySelector('[role="dialog"]')) return true
-    const active = document.activeElement as HTMLElement | null
-    if (!active) return false
-    const tag = active.tagName
-    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || active.isContentEditable
-  }
-
-  async function checkLiveVersionAndAutoUpdate(force = false): Promise<void> {
-    if (checkingUpdate || !clientVersion || clientVersion === 'dev000') return
-    if (document.visibilityState === 'hidden') return
-    const now = Date.now()
-    if (!force && now - lastCheckAt < CHECK_COOLDOWN_MS) return
-    lastCheckAt = now
-    checkingUpdate = true
-    try {
-      const res = await $fetch<{ version?: string }>('/api/health', {
-        headers: { 'cache-control': 'no-cache' },
-      })
-      const liveVersion = String(res?.version || '').slice(0, 6)
-      if (!liveVersion || liveVersion === clientVersion) return
-      if (isUserActivelyEditing()) return
-      try {
-        if (sessionStorage.getItem(AUTO_UPDATE_KEY) === liveVersion) return
-      } catch {
-        // Ignore sessionStorage errors in restricted contexts.
-      }
-      if ('caches' in window) {
-        const keys = await caches.keys().catch(() => [] as string[])
-        await Promise.all(
-          keys
-            .filter((k) => k.startsWith('luminovia-pwa-') && k !== `luminovia-pwa-${liveVersion}`)
-            .map((k) => caches.delete(k).catch(() => false)),
-        )
-      }
-      if ('serviceWorker' in navigator) {
-        const reg = await navigator.serviceWorker.getRegistration().catch(() => undefined)
-        if (reg?.waiting) reg.waiting.postMessage('SKIP_WAITING')
-        await reg?.update().catch(() => undefined)
-      }
-      try {
-        sessionStorage.setItem(AUTO_UPDATE_KEY, liveVersion)
-      } catch {
-        // Ignore sessionStorage errors.
-      }
-      window.location.reload()
-    } catch {
-      // Ignore transient network errors during background version checks.
-    } finally {
-      checkingUpdate = false
-    }
-  }
-
   window.setTimeout(() => {
-    void checkLiveVersionAndAutoUpdate(true)
-  }, 2500)
+    void checkForUpdate({ force: true })
+  }, 1500)
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
-      void checkLiveVersionAndAutoUpdate()
+      void checkForUpdate()
     }
+  })
+  window.addEventListener('focus', () => {
+    void checkForUpdate()
+  })
+  window.addEventListener('online', () => {
+    void checkForUpdate({ force: true })
   })
   window.setInterval(() => {
     if (document.visibilityState === 'visible') {
-      void checkLiveVersionAndAutoUpdate(true)
+      void checkForUpdate({ force: true })
     }
   }, 60_000)
 })

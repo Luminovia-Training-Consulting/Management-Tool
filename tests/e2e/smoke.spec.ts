@@ -26,8 +26,17 @@ test('PWA manifest and Service Worker are served with valid headers', async ({ r
   expect(swRes.ok()).toBeTruthy()
   expect(swRes.headers()['content-type'] ?? '').toContain('javascript')
   expect(swRes.headers()['service-worker-allowed']).toBe('/')
+  expect(swRes.headers()['cache-control'] ?? '').toContain('no-store')
   const swText = await swRes.text()
   expect(swText).toContain('luminovia-pwa')
+  expect(swText).toContain('SW_ACTIVATED')
+  expect(swText).toContain("cache: 'no-store'")
+
+  const loginRes = await request.get('/login')
+  expect(loginRes.ok()).toBeTruthy()
+  const loginCache = loginRes.headers()['cache-control'] ?? ''
+  expect(loginCache).toContain('no-cache')
+  expect(loginCache).toContain('no-store')
 })
 
 test('unauthenticated users redirect to login without demo quick-login cards and with theme/locale toggles', async ({
@@ -149,8 +158,29 @@ test('admin settings save, dataset reset confirmation guard, and RAM invite onbo
   const changelogDialog = page.getByRole('dialog')
   await expect(changelogDialog.getByText('Update-Log & Neuigkeiten')).toBeVisible()
   await expect(changelogDialog.getByText('v2027.3.0').first()).toBeVisible()
+
+  await page.route('**/api/health*', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        ok: true,
+        version: 'deadbe',
+        database: { journalMode: 'wal', foreignKeys: 1 },
+        timezone: 'Europe/Berlin',
+        timestamp: new Date().toISOString(),
+      }),
+    })
+  })
+  await changelogDialog.getByTestId('check-updates-btn').click()
+  await expect(changelogDialog.getByRole('button', { name: 'Jetzt aktualisieren' })).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(changelogDialog).toBeHidden()
+  const updateBanner = page.getByTestId('pwa-update-banner')
+  await expect(updateBanner).toBeVisible()
+  await expect(updateBanner).toContainText('deadbe')
+  await expect(updateBanner.getByTestId('pwa-apply-update-btn')).toBeVisible()
+  await page.unroute('**/api/health*')
 
   // Verify Topbar Notification Bell opens, renders controls, and can mark notifications read
   const bellButton = page.getByRole('button', { name: 'Benachrichtigungen' })

@@ -1,9 +1,7 @@
 <script setup lang="ts">
 const { locale, toggleLocale, t } = useLocale()
 const colorMode = useColorMode()
-const runtimeConfig = useRuntimeConfig()
-
-const commitHash = computed(() => String(runtimeConfig.public.commitHash || 'dev000').slice(0, 6))
+const { commitHash } = useAppUpdate()
 
 const colorModeAriaLabel = computed(() =>
   colorMode.value === 'dark' ? t('common.lightMode') : t('common.darkMode'),

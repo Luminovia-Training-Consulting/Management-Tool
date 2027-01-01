@@ -107,6 +107,12 @@ export function formatDateBadge(
   }
 }
 
+export function formatShortIsoDate(iso: string, locale: 'de' | 'en' = 'de'): string {
+  if (!iso || iso.length < 10) return iso
+  const [y, m, d] = iso.slice(0, 10).split('-')
+  return locale === 'en' ? `${y}-${m}-${d}` : `${d}.${m}.${y}`
+}
+
 const ISO_YMD_RE = /^\d{4}-\d{2}-\d{2}$/
 const MAX_GENERATED_SPAN_DAYS = 732
 const holidayCache = new Map<number, ReadonlySet<string>>()

@@ -9,6 +9,7 @@ const route = useRoute()
 const { t } = useLocale()
 const { user, isCompany, roleLabel } = useAuthSession()
 const { hasUnseenChangelog, openChangelog } = useChangelog()
+const { commitHash, updateAvailable } = useAppUpdate()
 
 const collapsed = useCookie<boolean>('lum_sidebar_collapsed', {
   default: () => false,
@@ -16,10 +17,6 @@ const collapsed = useCookie<boolean>('lum_sidebar_collapsed', {
   sameSite: 'lax',
   path: '/',
 })
-
-const commitHash = computed(() =>
-  String(useRuntimeConfig().public.commitHash || 'dev000').slice(0, 6),
-)
 
 const visibleGroups = computed(() => {
   const role = user.value?.role as UserRole | undefined
@@ -221,7 +218,7 @@ onBeforeUnmount(() => {
       >
         <span class="inline-flex items-center gap-1.5">
           <span
-            v-if="hasUnseenChangelog"
+            v-if="hasUnseenChangelog || updateAvailable"
             class="size-1.5 rounded-full bg-emerald-400"
             aria-hidden="true"
           />
@@ -238,7 +235,7 @@ onBeforeUnmount(() => {
         @click="openChangelog()"
       >
         <span
-          v-if="hasUnseenChangelog"
+          v-if="hasUnseenChangelog || updateAvailable"
           class="absolute top-1 right-1 size-1.5 rounded-full bg-emerald-400"
           aria-hidden="true"
         />
@@ -361,7 +358,7 @@ onBeforeUnmount(() => {
           >
             <span class="inline-flex items-center gap-1.5">
               <span
-                v-if="hasUnseenChangelog"
+                v-if="hasUnseenChangelog || updateAvailable"
                 class="size-1.5 rounded-full bg-emerald-400"
                 aria-hidden="true"
               />

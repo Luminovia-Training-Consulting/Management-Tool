@@ -45,6 +45,11 @@ export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
         en: 'Built-in Update Log (“What’s new”) accessible from the sidebar version footer and Profile menu with category filtering.',
       },
       {
+        category: 'feature',
+        de: 'Automatische PWA-Versionssynchronisation: HTML-Shells & Service-Worker-Navigationen laden stets ohne Cache, SW_ACTIVATED meldet neue Builds live, und im Update-Log lässt sich jederzeit manuell auf Updates prüfen.',
+        en: 'Automatic PWA version sync: HTML shells and service worker navigations bypass HTTP cache, SW_ACTIVATED announces new builds live, and the Update Log provides a manual check button.',
+      },
+      {
         category: 'bugfix',
         de: 'Payout-Splits werden bei Honoraränderungen automatisch neu abgestimmt und in den Admin-Dozentenanalysen split-genau ausgewertet; Rechnungsmodal filtert Kurse nach gewähltem Dozenten.',
         en: 'Payout splits automatically reconcile on fee edits and aggregate accurately in admin analytics; the invoice modal filters courses by selected lecturer.',

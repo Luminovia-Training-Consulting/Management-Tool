@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import type { ClientBillingStatus, CurrencyCode } from '#shared/schemas/common'
+import type { ClientBillingStatus } from '#shared/schemas/common'
+import { formatShortIsoDate } from '#shared/utils/dates'
+import { resolveCurrencyCode } from '#shared/utils/money'
 import type { CourseItem } from '~/components/organisms/CourseCardGrid.vue'
 
 const props = defineProps<{
@@ -33,15 +35,8 @@ const billableCourses = computed(() =>
 
 const visibleCourses = computed(() => billableCourses.value.slice(0, 30))
 
-function formatDate(iso: string): string {
-  if (!iso || iso.length < 10) return iso
-  const [y, m, d] = iso.slice(0, 10).split('-')
-  return locale.value === 'en' ? `${y}-${m}-${d}` : `${d}.${m}.${y}`
-}
-
-function currencyOf(c: CourseItem): CurrencyCode {
-  return (c.currency as CurrencyCode) || 'EUR'
-}
+const formatDate = (iso: string) => formatShortIsoDate(iso, locale.value)
+const currencyOf = (c: CourseItem) => resolveCurrencyCode(c.currency)
 </script>
 
 <template>
