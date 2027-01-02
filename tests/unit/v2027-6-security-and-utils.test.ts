@@ -162,7 +162,29 @@ describe('v2027.6.0 server/utils/api.ts security & helpers', () => {
     expect(queryStringParam('hello')).toBe('hello')
     expect(queryStringParam(['a', 'b'])).toBe('a')
     expect(queryStringParam(undefined)).toBeUndefined()
-    expect(resolvePublicAppBaseUrl()).toMatch(/^https?:\/\//)
+    const g = globalThis as Record<string, unknown>
+    const prevUseRuntimeConfig = g.useRuntimeConfig
+    const prevAppUrl = process.env.APP_URL
+    const prevSiteDomain = process.env.SITE_DOMAIN
+    try {
+      delete process.env.APP_URL
+      delete process.env.SITE_DOMAIN
+      g.useRuntimeConfig = () => ({ public: { appUrl: 'https://cms.luminovia.org/' } })
+      expect(resolvePublicAppBaseUrl()).toBe('https://cms.luminovia.org')
+
+      process.env.SITE_DOMAIN = 'portal.luminovia.org, cms.luminovia.org'
+      expect(resolvePublicAppBaseUrl()).toBe('https://portal.luminovia.org')
+
+      process.env.APP_URL = 'https://custom.luminovia.org///'
+      expect(resolvePublicAppBaseUrl()).toBe('https://custom.luminovia.org')
+    } finally {
+      if (prevUseRuntimeConfig === undefined) delete g.useRuntimeConfig
+      else g.useRuntimeConfig = prevUseRuntimeConfig
+      if (prevAppUrl === undefined) delete process.env.APP_URL
+      else process.env.APP_URL = prevAppUrl
+      if (prevSiteDomain === undefined) delete process.env.SITE_DOMAIN
+      else process.env.SITE_DOMAIN = prevSiteDomain
+    }
   })
 
   test('requireActor, requireManagementActor, requireAdminActor & resealSessionIfNeeded enforce auth/RBAC/sliding reseal', async () => {
