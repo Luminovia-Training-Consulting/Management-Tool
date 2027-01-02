@@ -16,9 +16,51 @@ export interface ChangelogRelease {
   highlights: ChangelogItem[]
 }
 
-export const LATEST_CHANGELOG_VERSION = 'v2027.3.0'
+export const LATEST_CHANGELOG_VERSION = 'v2027.3.1'
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
+  {
+    version: 'v2027.3.1',
+    date: '2027-01-02',
+    titleDe: '24-Stunden-Audit: Kalender-Tagesaufteilung, Rechnungs-Integrität & Fehlerdiagnostik',
+    titleEn: '24-Hour Audit: Daily Calendar Expansion, Invoice Integrity & Error Diagnostics',
+    summaryDe:
+      'Präzise tageweise Aufteilung von Mehrtagesterminen im iCalendar-Feed (.ics), lückenlose Dozenten-Kurs-Validierung bei Rechnungen, strikte Cache- und Security-Header beim Buchhaltungsexport sowie 17 neue lokalisierte Fehlermeldungen.',
+    summaryEn:
+      'Accurate daily expansion of multi-day sessions in the iCalendar feed (.ics), strict lecturer-course validation for invoices, private no-store security headers on accounting exports, and 17 newly localized error messages.',
+    highlights: [
+      {
+        category: 'bugfix',
+        de: 'Mehrtägige Kurstermine und persönliche Sperrzeiten im .ics-Kalender-Feed werden tageweise mit Tagesindex (z. B. Tag 1/3) aufgeteilt und blockieren keine Nächte oder Wochenenden mehr.',
+        en: 'Multi-day course sessions and blackout windows in the .ics feed expand day by day with day indices (e.g. Day 1/3), eliminating multi-day blocking across nights and weekends.',
+      },
+      {
+        category: 'bugfix',
+        de: 'Rechnungs-Integrität gehärtet: Dozentenzuweisung bei Neuanlage durch das Management und bei Kursumbuchungen durch den Admin wird strikt gegen Kurs, Sessions und Payout-Splits geprüft.',
+        en: 'Hardened invoice data integrity: lecturer assignments during management invoice creation and course reassignment by admins are strictly verified against course sessions and payout splits.',
+      },
+      {
+        category: 'bugfix',
+        de: 'Robuste Fallbacks für optionale Textfelder (internalNotes, description, notes) bei direkter DAO-Verarbeitung schützen vor TypeErrors bei internen API- und DAO-Aufrufen.',
+        en: 'Robust fallbacks for optional text fields (internalNotes, description, notes) in DAO mutations protect against TypeErrors during programmatic calls.',
+      },
+      {
+        category: 'security',
+        de: 'SIGTERM- & SIGINT-Signalhandler für alle Serverumgebungen aktiv, um auch außerhalb expliziter Produktionsumgebungen saubere WAL-Checkpoints und Job-Flushs ohne Datenverlust zu garantieren.',
+        en: 'SIGTERM and SIGINT shutdown handlers enabled unconditionally across server environments to guarantee clean SQLite WAL checkpoints and job flushing with zero data loss.',
+      },
+      {
+        category: 'security',
+        de: 'Strikte Cache-Control (private, no-store) und X-Content-Type-Options: nosniff Header für den monatlichen Buchhaltungs-Download (/api/export/accounting).',
+        en: 'Strict Cache-Control (private, no-store) and X-Content-Type-Options: nosniff headers enforced on the monthly accounting package export (/api/export/accounting).',
+      },
+      {
+        category: 'ui',
+        de: '17 neue verständliche deutsche und englische Fehlerübersetzungen für Buchungssperren, Antragsfristen, Unternehmenskürzel und Honorareinstellungen in der Webapp.',
+        en: '17 newly localized German and English error messages for booking approvals, deadlines, company codes, and payout rules in the web application.',
+      },
+    ],
+  },
   {
     version: 'v2027.3.0',
     date: '2027-01-01',

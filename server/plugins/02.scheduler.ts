@@ -40,13 +40,11 @@ export default defineNitroPlugin((nitroApp) => {
 
   nitroApp.hooks.hook('close', shutdown)
 
-  if (process.env.NODE_ENV === 'production') {
-    const handleSignal = () => {
-      void shutdown().finally(() => {
-        process.exit(0)
-      })
-    }
-    process.once('SIGTERM', handleSignal)
-    process.once('SIGINT', handleSignal)
+  const handleSignal = () => {
+    void shutdown().finally(() => {
+      process.exit(0)
+    })
   }
+  process.once('SIGTERM', handleSignal)
+  process.once('SIGINT', handleSignal)
 })

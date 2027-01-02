@@ -303,13 +303,17 @@ export function createInvoice(
           )
         }
         const splits = safeJsonParse<Array<{ lecturerId?: string }>>(course.payoutSplitsJson, [])
-        const inSplit = splits.some((s) => s.lecturerId === actor.id)
-        if (
-          !isMgmt &&
-          !inSplit &&
-          !isLecturerOnCourseInTx(tx, course.id, course.lecturerId, actor.id)
-        ) {
+        const inSplit = splits.some((s) => s.lecturerId === lecturerId)
+        const onCourse = isLecturerOnCourseInTx(tx, course.id, course.lecturerId, lecturerId)
+        if (!isMgmt && !inSplit && !onCourse) {
           throw new DaoError(403, 'FORBIDDEN', 'You can only invoice courses assigned to you')
+        }
+        if (isMgmt && !inSplit && !onCourse) {
+          throw new DaoError(
+            400,
+            'LECTURER_COURSE_MISMATCH',
+            'Der angegebene Dozent ist diesem Kurs weder als Hauptdozent, Session-Dozent noch als Split-Empfänger zugewiesen',
+          )
         }
         if (!input.currency) resolvedCurrency = course.currency
         // Duplicate check scoped per (courseId, lecturerId) so split-payout co-lecturers can each invoice.
@@ -368,7 +372,7 @@ export function createInvoice(
           currency: resolvedCurrency,
           amountCents: input.amountCents,
           status: 'open',
-          notes: input.notes.trim(),
+          notes: (input.notes ?? '').trim(),
           dueDate: input.dueDate ?? null,
           checkedAt: null,
           checkedByUserId: null,
@@ -504,7 +508,12 @@ export function updateInvoiceByAdmin(
       const nextCourseId = input.courseId !== undefined ? input.courseId : existing.courseId
       if (nextCourseId) {
         const course = tx
-          .select({ id: courses.id, status: courses.status })
+          .select({
+            id: courses.id,
+            status: courses.status,
+            lecturerId: courses.lecturerId,
+            payoutSplitsJson: courses.payoutSplitsJson,
+          })
           .from(courses)
           .where(eq(courses.id, nextCourseId))
           .get()
@@ -514,6 +523,21 @@ export function updateInvoiceByAdmin(
             409,
             'INVALID_COURSE_STATUS',
             'Invoices can only be linked to assigned or completed courses',
+          )
+        }
+        const splits = safeJsonParse<Array<{ lecturerId?: string }>>(course.payoutSplitsJson, [])
+        const inSplit = splits.some((s) => s.lecturerId === existing.lecturerId)
+        const onCourse = isLecturerOnCourseInTx(
+          tx,
+          course.id,
+          course.lecturerId,
+          existing.lecturerId,
+        )
+        if (!inSplit && !onCourse) {
+          throw new DaoError(
+            400,
+            'LECTURER_COURSE_MISMATCH',
+            'Der Dozent dieser Rechnung ist dem ausgewählten Kurs weder als Hauptdozent, Session-Dozent noch als Split-Empfänger zugewiesen',
           )
         }
         if (nextStatus !== 'rejected') {

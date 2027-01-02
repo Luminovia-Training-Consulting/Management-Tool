@@ -219,7 +219,7 @@ export default defineNuxtConfig({
     },
   },
   fonts: {
-    provider: 'bunny',
+    provider: 'local',
   },
   runtimeConfig: {
     session: {

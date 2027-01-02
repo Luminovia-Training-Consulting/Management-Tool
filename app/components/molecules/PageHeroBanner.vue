@@ -21,9 +21,9 @@ const safeTone = computed<LuminoviaTone>(() => normalizeTone(props.tone, 'blue')
 <template>
   <section
     :class="`tone-${safeTone}`"
-    class="surface-hero relative flex flex-col gap-4 overflow-hidden p-4 sm:p-6 @2xl:flex-row @2xl:items-center @2xl:justify-between lg:p-7"
+    class="surface-hero relative flex flex-col gap-4 overflow-hidden p-4 sm:p-6 @2xl:flex-row @2xl:flex-wrap @2xl:items-center @2xl:justify-between lg:p-7"
   >
-    <div class="relative min-w-0 space-y-2">
+    <div class="relative min-w-[16rem] flex-1 space-y-2">
       <span
         v-if="eyebrow"
         class="lum-pill-tone inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold tracking-wider uppercase"
@@ -44,7 +44,7 @@ const safeTone = computed<LuminoviaTone>(() => normalizeTone(props.tone, 'blue')
 
     <div
       v-if="$slots.actions"
-      class="relative flex w-full shrink-0 flex-wrap items-center gap-2 @2xl:w-auto @2xl:justify-end"
+      class="relative flex max-w-full flex-wrap items-center gap-2 @2xl:justify-end"
     >
       <slot name="actions" />
     </div>

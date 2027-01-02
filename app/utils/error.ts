@@ -187,6 +187,74 @@ const CODE_MESSAGES: Record<string, { de: string; en: string }> = {
     de: 'Dieser Code wird bereits verwendet. Bitte wähle einen eindeutigen Code.',
     en: 'This code is already in use. Please choose a unique code.',
   },
+  BOOKING_NOT_APPROVED: {
+    de: 'Dein Dozentenprofil wurde für die Kursbuchung noch nicht freigeschaltet. Bitte wende dich an das Management.',
+    en: 'Your lecturer profile is not yet approved for course bookings. Please contact management.',
+  },
+  BOOKING_NOT_ENABLED: {
+    de: 'Die Kursbuchung ist für dieses Profil derzeit nicht aktiv.',
+    en: 'Course booking is currently not enabled for this profile.',
+  },
+  LOCK_WINDOW_ACTIVE: {
+    de: 'Dieser Kurs ist aufgrund eines bevorstehenden Startdatums für Änderungen gesperrt.',
+    en: 'This course is locked for edits due to an impending start date.',
+  },
+  COMPANY_CODE_EXISTS: {
+    de: 'Dieses Unternehmenskürzel (Code) ist bereits vergeben.',
+    en: 'This company code is already in use.',
+  },
+  INVALID_PAYOUT_PERCENT: {
+    de: 'Der Auszahlungssatz muss zwischen 0 % und 100 % liegen.',
+    en: 'Payout percentage must be between 0% and 100%.',
+  },
+  INVALID_PAYOUT: {
+    de: 'Ungültige Honorar- oder Margenberechnung.',
+    en: 'Invalid payout or margin calculation.',
+  },
+  INVALID_SESSION_RANGE: {
+    de: 'Ungültiger Terminzeitraum: Das Enddatum muss am oder nach dem Startdatum liegen.',
+    en: 'Invalid session date range: End date must be on or after start date.',
+  },
+  TERMS_REQUIRED: {
+    de: 'Die aktuellen AGB bzw. Rahmenbedingungen müssen vor Fortfahren akzeptiert werden.',
+    en: 'The terms and conditions must be accepted before continuing.',
+  },
+  APPLICATION_CLOSED: {
+    de: 'Die Bewerbungsphase für diesen Kurs ist bereits beendet.',
+    en: 'The application period for this course has ended.',
+  },
+  APPLICATION_NOT_FOUND: {
+    de: 'Die Kursbewerbung wurde nicht gefunden.',
+    en: 'Course application was not found.',
+  },
+  EMPTY_SELECTION: {
+    de: 'Keine Einträge für diese Aktion ausgewählt.',
+    en: 'No items selected for this action.',
+  },
+  LABEL_EXISTS: {
+    de: 'Ein Label mit dieser Bezeichnung existiert bereits.',
+    en: 'A label with this name already exists.',
+  },
+  LABEL_NOT_FOUND: {
+    de: 'Das angeforderte Label wurde nicht gefunden.',
+    en: 'The requested label was not found.',
+  },
+  COURSE_ARCHIVED: {
+    de: 'Dieser Kurs ist archiviert und kann nicht mehr bearbeitet werden.',
+    en: 'This course is archived and cannot be edited.',
+  },
+  COURSE_UNAVAILABLE: {
+    de: 'Dieser Kurs steht aktuell nicht zur Übernahme zur Verfügung.',
+    en: 'This course is currently not available for claim.',
+  },
+  WIKI_SLUG_CONFLICT: {
+    de: 'Ein Wiki-Artikel mit diesem Bezeichner existiert bereits.',
+    en: 'A wiki article with this identifier already exists.',
+  },
+  LECTURER_NOT_FOUND: {
+    de: 'Dozentenprofil wurde nicht gefunden.',
+    en: 'Lecturer profile was not found.',
+  },
 }
 
 const FIELD_LABELS: Record<string, { de: string; en: string }> = {

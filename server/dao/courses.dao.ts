@@ -435,7 +435,7 @@ export function createCourseInTx(
     ? (input.seniorLecturerPayoutValue ?? null)
     : (trustedTemplateMeta?.seniorLecturerPayoutValue ?? null)
   const internalNotes = isMgmt
-    ? input.internalNotes.trim()
+    ? (input.internalNotes?.trim() ?? '')
     : (trustedTemplateMeta?.internalNotes ?? '')
   const lecturerFeeCents = resolveCourseLecturerFeeInTx(tx, {
     companyPriceCents: input.companyPriceCents,
@@ -480,15 +480,15 @@ export function createCourseInTx(
   const baseFields = {
     companyId,
     title: input.title.trim(),
-    description: input.description.trim(),
+    description: (input.description ?? '').trim(),
     className: (input.className ?? '').trim(),
     labelsJson: JSON.stringify(normalizedLabels),
     currency: input.currency ?? 'EUR',
     claimMode: input.claimMode ?? 'instant',
-    requiresExam: input.requiresExam,
-    requiresCertification: input.requiresCertification,
-    accessType: input.accessType,
-    credentialsProvided: input.credentialsProvided,
+    requiresExam: input.requiresExam ?? false,
+    requiresCertification: input.requiresCertification ?? false,
+    accessType: input.accessType ?? 'meeting_link',
+    credentialsProvided: input.credentialsProvided ?? false,
     meetingLink: input.meetingLink?.trim() || null,
     companyPriceCents: input.companyPriceCents,
     internalNotes,

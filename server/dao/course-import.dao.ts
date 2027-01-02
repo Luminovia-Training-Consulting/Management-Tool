@@ -90,56 +90,32 @@ export function resolveOrCreateImportCompanyInTx(
     autoCreate?: boolean
   },
 ): { id: string; name: string; code: string; contactEmail: string; created: boolean } | null {
+  const companyFields = {
+    id: companies.id,
+    name: companies.name,
+    code: companies.code,
+    contactEmail: companies.contactEmail,
+  }
+
   if (actor.role === 'company') {
     if (!actor.companyId) return null
     const own = tx
-      .select({
-        id: companies.id,
-        name: companies.name,
-        code: companies.code,
-        contactEmail: companies.contactEmail,
-      })
+      .select(companyFields)
       .from(companies)
       .where(eq(companies.id, actor.companyId))
       .get()
     return own ? { ...own, created: false } : null
   }
-  if (opts.explicitCompanyId) {
-    const exp = tx
-      .select({
-        id: companies.id,
-        name: companies.name,
-        code: companies.code,
-        contactEmail: companies.contactEmail,
-      })
-      .from(companies)
-      .where(eq(companies.id, opts.explicitCompanyId))
-      .get()
-    if (exp) return { ...exp, created: false }
-  }
-  if (opts.itemCompanyId) {
-    const byId = tx
-      .select({
-        id: companies.id,
-        name: companies.name,
-        code: companies.code,
-        contactEmail: companies.contactEmail,
-      })
-      .from(companies)
-      .where(eq(companies.id, opts.itemCompanyId))
-      .get()
+  const targetId = opts.explicitCompanyId || opts.itemCompanyId
+  if (targetId) {
+    const byId = tx.select(companyFields).from(companies).where(eq(companies.id, targetId)).get()
     if (byId) return { ...byId, created: false }
   }
 
   const trimmedCode = opts.companyCode?.trim().toUpperCase() || ''
   if (trimmedCode) {
     const byCode = tx
-      .select({
-        id: companies.id,
-        name: companies.name,
-        code: companies.code,
-        contactEmail: companies.contactEmail,
-      })
+      .select(companyFields)
       .from(companies)
       .where(eq(companies.code, trimmedCode))
       .get()

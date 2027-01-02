@@ -13,11 +13,13 @@ export default defineEventHandler(async (event) => {
     const month = rawMonth || undefined
 
     const pkg = exportMonthlyAccountingPackage(actor, month)
-    setHeader(event, 'Content-Type', 'application/zip')
-    setHeader(event, 'Content-Disposition', `attachment; filename="${pkg.filename}"`)
-    setHeader(event, 'X-Luminovia-Invoices-Count', String(pkg.invoiceCount))
-    setHeader(event, 'X-Luminovia-Courses-Count', String(pkg.courseCount))
-    setHeader(event, 'X-Luminovia-Files-Count', String(pkg.attachedFilesCount))
+    setResponseHeader(event, 'Content-Type', 'application/zip')
+    setResponseHeader(event, 'Content-Disposition', `attachment; filename="${pkg.filename}"`)
+    setResponseHeader(event, 'Cache-Control', 'private, no-store, max-age=0')
+    setResponseHeader(event, 'X-Content-Type-Options', 'nosniff')
+    setResponseHeader(event, 'X-Luminovia-Invoices-Count', String(pkg.invoiceCount))
+    setResponseHeader(event, 'X-Luminovia-Courses-Count', String(pkg.courseCount))
+    setResponseHeader(event, 'X-Luminovia-Files-Count', String(pkg.attachedFilesCount))
     return Buffer.from(pkg.data)
   } catch (error) {
     handleApiError(error)
