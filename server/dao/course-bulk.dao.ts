@@ -17,6 +17,7 @@ import type { SessionActor } from './audit.dao'
 import {
   loadCourseDtoInTx,
   notifyAvailableLecturersInTx,
+  reconcileCourseSubstitutesAndSplitsInTx,
   resolveCourseLecturerFeeInTx,
   validateAssignedLecturerInTx,
 } from './course-rules.dao'
@@ -82,14 +83,18 @@ export function publishDraftCoursesBulk(
         const sessions = sessionsByCourse.get(course.id) ?? []
         const isAssigned = Boolean(course.lecturerId)
         let nextFee = 0
+        let nextSplitsJson = '[]'
 
         if (isAssigned && course.lecturerId) {
+          const primarySessions = sessions.filter(
+            (s) => !s.lecturerId || s.lecturerId === course.lecturerId,
+          )
           validateAssignedLecturerInTx(tx, {
             companyId: course.companyId,
             lecturerId: course.lecturerId,
             checkBlock: true,
             checkOverlap: true,
-            sessions,
+            sessions: primarySessions,
             excludeCourseId: course.id,
             notFoundMessage: 'Lecturer not found or inactive',
             blockMessage: 'This lecturer is blocked by this company',
@@ -104,6 +109,23 @@ export function publishDraftCoursesBulk(
             company,
             lecturerId: course.lecturerId,
           })
+          nextSplitsJson = reconcileCourseSubstitutesAndSplitsInTx(tx, {
+            courseId: course.id,
+            companyId: course.companyId,
+            primaryLecturerId: course.lecturerId,
+            status: 'assigned',
+            nextFeeCents: nextFee,
+            previousFeeCents: course.lecturerFeeCents,
+            lecturerChanged: false,
+            sessionsReplaced: true,
+            previousSplitsJson: course.payoutSplitsJson,
+            sessions,
+          })
+        } else {
+          tx.update(courseSessions)
+            .set({ lecturerId: null })
+            .where(eq(courseSessions.courseId, course.id))
+            .run()
         }
 
         const nextStatus: CourseStatus = isAssigned ? 'assigned' : 'published'
@@ -112,6 +134,7 @@ export function publishDraftCoursesBulk(
           .set({
             status: nextStatus,
             lecturerFeeCents: nextFee,
+            payoutSplitsJson: nextSplitsJson,
             termsConfirmedAt: isAssigned ? nowIso : null,
             updatedAt: nowIso,
           })

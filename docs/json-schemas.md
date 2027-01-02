@@ -34,6 +34,8 @@ Alle JSON- und ZIP-Exporte durchlaufen exakt dieselbe serverseitige **5-Rollen-D
 - `company`: eigene Datensätze mit `companyPriceCents`; ohne `lecturerFeeCents`, `marginCents`, `platformSharePercent`, `internalNotes`.
 - `lecturer`: eigene bzw. nicht gesperrte Datensätze mit `lecturerFeeCents`; ohne `companyPriceCents`, `marginCents`, `platformSharePercent`, `internalNotes`.
 
+> **Import-Härtung (`v2027.6.0`):** JSON-Import-Endpunkte nutzen begrenzte Body-Streams (`413 PAYLOAD_TOO_LARGE`, 22 MB) und BOM-sicheres Parsing. Der ZIP-Reader erzwingt max. 65.535 Einträge sowie Dekompressions-Budgetschutz. `skipDuplicates` wird vor der automatischen Unternehmensanlage ausgewertet, und im Modus `published` erfolgt kein automatisches Dozenten-Provisioning.
+
 ---
 
 ## 2. Kurs-Import (`importCourseItemSchema`) & Automatische Stammdaten-Anlage

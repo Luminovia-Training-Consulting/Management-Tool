@@ -86,7 +86,6 @@ const saving = ref(false)
 const profileData = ref<ProfileResponse | null>(null)
 const myFiles = ref<UserFile[]>([])
 const myRatings = ref<ReceivedRating[]>([])
-const courseTitleById = ref<Record<string, string>>({})
 const docFileInputRef = ref<HTMLInputElement | null>(null)
 const avatarInputRef = ref<HTMLInputElement | null>(null)
 const uploadingAvatar = ref(false)
@@ -138,8 +137,7 @@ const starDistribution = computed(() => {
     return { star, count, pct: total > 0 ? Math.round((count / total) * 100) : 0 }
   })
 })
-const resolveCourseTitle = (r: ReceivedRating): string | null =>
-  r.courseTitle || (r.courseId ? (courseTitleById.value[r.courseId] ?? null) : null)
+const resolveCourseTitle = (r: ReceivedRating): string | null => r.courseTitle || null
 
 async function loadProfile() {
   loading.value = true
@@ -164,7 +162,6 @@ async function loadProfile() {
       uploadCategory.value = 'material'
     }
     myFiles.value = Array.isArray(res.files) ? res.files.filter((f) => f.category !== 'avatar') : []
-    courseTitleById.value = {}
     if (isLecturer.value || isDualLecturer.value || res.user.isLecturer) {
       const ratingsRes = await $fetch<ReceivedRating[]>('/api/ratings', {
         query: { lecturerId: res.user.id },
@@ -782,7 +779,7 @@ const fileActions = (file: UserFile) => [
             <article
               v-for="r in myRatings"
               :key="r.id"
-              class="tone-yellow surface-bento flex h-full flex-col justify-between gap-3 rounded-2xl p-4"
+              class="lum-card flex h-full flex-col justify-between gap-3 rounded-2xl p-4"
             >
               <div class="space-y-2.5">
                 <div class="flex items-start justify-between gap-2">

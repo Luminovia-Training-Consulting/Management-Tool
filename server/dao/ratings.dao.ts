@@ -5,7 +5,7 @@ import type { AppDatabase } from '../db/client'
 import { companies, courses, courseSessions, ratings, users } from '../db/schema'
 import type { RatingRow } from '../db/schema'
 import type { CreateRatingInput, UpdateRatingInput } from '../../shared/schemas/finance'
-import { isLecturerRole } from '../../shared/schemas/common'
+import { isLecturerRole, isManagementRole } from '../../shared/schemas/common'
 import { nowUtcIso } from '../../shared/utils/dates'
 import { DaoError, enqueueEmailInTx, insertAuditLogInTx, isLecturerUserSql } from './audit.dao'
 import type { DbOrTx, SessionActor } from './audit.dao'
@@ -14,6 +14,7 @@ export interface RatingDto {
   id: string
   lecturerId: string
   lecturerName: string
+  lecturerEmail?: string
   lecturerAvatarFileId: string | null
   companyId: string | null
   companyName: string | null
@@ -28,9 +29,9 @@ export interface RatingDto {
   createdAt: string
 }
 
-function loadRatingDtoInTx(tx: DbOrTx, row: RatingRow): RatingDto {
+function loadRatingDtoInTx(tx: DbOrTx, row: RatingRow, includeEmail = false): RatingDto {
   const lec = tx
-    .select({ name: users.name, avatarFileId: users.avatarFileId })
+    .select({ name: users.name, email: users.email, avatarFileId: users.avatarFileId })
     .from(users)
     .where(eq(users.id, row.lecturerId))
     .get()
@@ -59,6 +60,7 @@ function loadRatingDtoInTx(tx: DbOrTx, row: RatingRow): RatingDto {
     id: row.id,
     lecturerId: row.lecturerId,
     lecturerName: lec?.name ?? 'Unknown',
+    ...(includeEmail ? { lecturerEmail: lec?.email ?? '' } : {}),
     lecturerAvatarFileId: lec?.avatarFileId ?? null,
     companyId: row.companyId,
     companyName,
@@ -82,9 +84,18 @@ export function listRatings(
   const conditions = []
   if (isLecturerRole(actor.role)) {
     conditions.push(eq(ratings.lecturerId, actor.id))
-  } else if (actor.role === 'company' && !lecturerId) {
-    if (!actor.companyId) return []
-    conditions.push(eq(ratings.companyId, actor.companyId))
+  } else if (actor.role === 'company') {
+    if (lecturerId) {
+      const targetLec = db
+        .select({ isActive: users.isActive })
+        .from(users)
+        .where(and(eq(users.id, lecturerId), isLecturerUserSql()))
+        .get()
+      if (!targetLec?.isActive) return []
+    } else {
+      if (!actor.companyId) return []
+      conditions.push(eq(ratings.companyId, actor.companyId))
+    }
   }
   if (lecturerId) conditions.push(eq(ratings.lecturerId, lecturerId))
 
@@ -93,7 +104,7 @@ export function listRatings(
       where: conditions.length > 0 ? and(...conditions) : undefined,
       orderBy: [desc(ratings.createdAt)],
       with: {
-        lecturer: { columns: { name: true, avatarFileId: true } },
+        lecturer: { columns: { name: true, email: true, avatarFileId: true } },
         author: { columns: { avatarFileId: true } },
         company: { columns: { name: true } },
         course: { columns: { courseCode: true, title: true } },
@@ -101,6 +112,7 @@ export function listRatings(
     })
     .sync()
 
+  const isMgmt = isManagementRole(actor.role)
   return rows.map((r) => {
     const isRedacted =
       actor.role === 'company' &&
@@ -110,6 +122,7 @@ export function listRatings(
       id: r.id,
       lecturerId: r.lecturerId,
       lecturerName: r.lecturer?.name ?? 'Unknown',
+      ...(isMgmt ? { lecturerEmail: r.lecturer?.email ?? '' } : {}),
       lecturerAvatarFileId: r.lecturer?.avatarFileId ?? null,
       companyId: isRedacted ? null : r.companyId,
       companyName: isRedacted ? 'Verifiziertes Unternehmen' : (r.company?.name ?? null),
@@ -235,7 +248,7 @@ export function createRating(
         .get()
       if (!created) throw new DaoError(500, 'RATING_CREATE_FAILED', 'Failed to create rating')
 
-      const dto = loadRatingDtoInTx(tx, created)
+      const dto = loadRatingDtoInTx(tx, created, isManagementRole(actor.role))
       enqueueEmailInTx(tx, {
         to: lecturer.email,
         subject: `[Luminovia] Neue Bewertung erhalten (${input.stars}/5 Sterne)`,
@@ -318,7 +331,7 @@ export function updateRating(
           link: '/profile',
         })
       }
-      return loadRatingDtoInTx(tx, updated)
+      return loadRatingDtoInTx(tx, updated, isManagementRole(actor.role))
     },
     { behavior: 'immediate' },
   )

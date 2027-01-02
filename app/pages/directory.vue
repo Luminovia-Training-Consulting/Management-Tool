@@ -208,7 +208,7 @@ const roleSelectItems = computed(() => [
 
 const activeChips = computed<FilterChipItem[]>(() => {
   const list: FilterChipItem[] = []
-  if (statusFilter.value !== 'all') {
+  if (activeTab.value !== 'files' && statusFilter.value !== 'all') {
     const isAct = statusFilter.value === 'active'
     list.push({
       key: 'status',
@@ -217,7 +217,10 @@ const activeChips = computed<FilterChipItem[]>(() => {
       icon: isAct ? 'i-lucide-check-circle' : 'i-lucide-lock',
     })
   }
-  if (bookingFilter.value !== 'all') {
+  if (
+    (activeTab.value === 'lecturers' || activeTab.value === 'users') &&
+    bookingFilter.value !== 'all'
+  ) {
     const isApp = bookingFilter.value === 'approved'
     list.push({
       key: 'booking',
@@ -226,7 +229,7 @@ const activeChips = computed<FilterChipItem[]>(() => {
       icon: 'i-lucide-calendar-check',
     })
   }
-  if (roleFilter.value !== 'all') {
+  if (activeTab.value === 'users' && roleFilter.value !== 'all') {
     list.push({
       key: 'role',
       label: t(`roles.${roleFilter.value}`),
@@ -537,7 +540,7 @@ const safeTone = (tone: LuminoviaTone | undefined): LuminoviaTone => sharedSafeT
       </template>
 
       <template #filters>
-        <UFormField :label="t('common.status')">
+        <UFormField v-if="activeTab !== 'files'" :label="t('common.status')">
           <USelect
             v-model="statusFilter"
             :items="statusSelectItems"

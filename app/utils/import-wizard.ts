@@ -2,7 +2,7 @@ import type {
   ImportCourseItem,
   ImportParseError,
   ImportTargetMode,
-} from '#shared/schemas/import-export'
+} from '../../shared/schemas/import-export'
 
 export const IMPORT_SENTINEL_GLOBAL = '__global__'
 export const IMPORT_SENTINEL_NONE = '__none__'
@@ -89,6 +89,10 @@ export function buildImportExecutePayload(params: {
       companyContactEmail: row.companyContactEmail,
       companyPhone: row.companyPhone,
       companyAddress: row.companyAddress,
+      companyDefaultHasCredentials: row.companyDefaultHasCredentials,
+      companyDefaultPayoutMode: row.companyDefaultPayoutMode,
+      companyDefaultPayoutValue: row.companyDefaultPayoutValue,
+      companyDefaultSeniorPayoutValue: row.companyDefaultSeniorPayoutValue,
       lecturerEmail: row.lecturerEmail,
       lecturerName: row.lecturerName,
       lecturerId: row.lecturerId,
@@ -96,6 +100,8 @@ export function buildImportExecutePayload(params: {
       lecturerPhone: row.lecturerPhone,
       lecturerBio: row.lecturerBio,
       lecturerSkills: row.lecturerSkills,
+      lecturerProfilePayoutMode: row.lecturerProfilePayoutMode,
+      lecturerProfilePayoutValue: row.lecturerProfilePayoutValue,
       requiresExam: row.requiresExam,
       requiresCertification: row.requiresCertification,
       accessType: row.accessType,

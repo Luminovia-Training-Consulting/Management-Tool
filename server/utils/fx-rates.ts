@@ -22,6 +22,12 @@ export function getCachedExchangeRates(): ExchangeRatesMap {
   return cached?.rates ?? DEFAULT_EUR_RATES
 }
 
+export function resetExchangeRatesCache(): void {
+  cached = null
+  lastAttemptAtMs = 0
+  inFlightRates = null
+}
+
 async function fetchOrFallbackRates(now: number): Promise<CachedExchangeRates> {
   lastAttemptAtMs = now
   try {

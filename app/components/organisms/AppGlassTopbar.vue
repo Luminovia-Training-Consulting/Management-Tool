@@ -498,6 +498,13 @@ onBeforeUnmount(() => {
       <div class="space-y-3">
         <UInput
           v-model="query"
+          role="combobox"
+          aria-autocomplete="list"
+          :aria-expanded="filteredResults.length > 0"
+          aria-controls="lum-cmd-listbox"
+          :aria-activedescendant="
+            filteredResults.length > 0 ? `lum-cmd-item-${activeIndex}` : undefined
+          "
           icon="i-lucide-search"
           :placeholder="t('common.searchPlaceholder')"
           autofocus
@@ -507,6 +514,7 @@ onBeforeUnmount(() => {
 
         <ul
           v-if="filteredResults.length > 0"
+          id="lum-cmd-listbox"
           role="listbox"
           :aria-label="t('common.search')"
           class="lum-scrollbar max-h-80 space-y-1 overflow-y-auto pr-0.5"

@@ -261,6 +261,38 @@ export function markJobFailed(
   )
 }
 
+export function releaseUnattemptedJobs(
+  db: AppDatabase,
+  jobIds: readonly string[],
+  nowIso: string,
+): number {
+  if (jobIds.length === 0) return 0
+  return db.transaction(
+    (tx) => {
+      const rows = tx
+        .select({ id: jobs.id, attempts: jobs.attempts })
+        .from(jobs)
+        .where(and(inArray(jobs.id, [...jobIds]), eq(jobs.status, 'processing')))
+        .all()
+      let released = 0
+      for (const row of rows) {
+        tx.update(jobs)
+          .set({
+            status: 'pending',
+            lockedUntil: null,
+            attempts: Math.max(0, row.attempts - 1),
+            updatedAt: nowIso,
+          })
+          .where(and(eq(jobs.id, row.id), eq(jobs.status, 'processing')))
+          .run()
+        released += 1
+      }
+      return released
+    },
+    { behavior: 'immediate' },
+  )
+}
+
 export function listJobs(limit = 100, db: AppDatabase = getDb().db): JobDto[] {
   const boundedLimit = Math.max(1, Math.min(1000, Math.floor(limit)))
   return db

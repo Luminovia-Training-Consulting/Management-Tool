@@ -1,4 +1,4 @@
-import type { LuminoviaTone, UserRole } from '#shared/schemas/common'
+import type { LuminoviaTone, UserRole } from '../../shared/schemas/common'
 
 export interface AppRouteEntry {
   to: string

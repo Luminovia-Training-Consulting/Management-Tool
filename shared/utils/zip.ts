@@ -66,6 +66,9 @@ function writeU32(target: Uint8Array, offset: number, val: number): void {
  * Pure TypeScript ZIP creator using node:zlib (deflate method 8).
  */
 export function createZipArchive(entries: ZipEntryInput[]): Uint8Array {
+  if (entries.length > 65535) {
+    throw new Error(`ZIP archive exceeds maximum entry count (65535): got ${entries.length}`)
+  }
   const localChunks: Uint8Array[] = []
   const centralChunks: Uint8Array[] = []
   let offset = 0
@@ -331,7 +334,11 @@ function extractZipRecursive(
         )
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Failed to decompress ZIP entry'
-        if (/maxOutputLength|output buffer/i.test(msg)) {
+        const code = err && typeof err === 'object' && 'code' in err ? String(err.code) : ''
+        if (
+          code === 'ERR_BUFFER_TOO_LARGE' ||
+          /maxOutputLength|output buffer|Cannot create a Buffer larger/i.test(msg)
+        ) {
           throw new Error(
             effectiveMaxOutput < state.maxEntryBytes
               ? 'ZIP archive exceeds maximum total extracted size (50 MB)'

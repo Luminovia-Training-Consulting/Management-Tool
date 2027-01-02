@@ -66,7 +66,7 @@ export default defineNuxtPlugin(() => {
 
   const { commitHash, checkForUpdate, handleSwActivatedVersion } = useAppUpdate()
 
-  if ('serviceWorker' in navigator && commitHash.value !== 'dev000') {
+  if (!import.meta.dev && 'serviceWorker' in navigator && commitHash.value !== 'dev000') {
     navigator.serviceWorker.addEventListener('message', (event) => {
       const data = event.data as { type?: string; version?: unknown } | null
       if (data?.type === 'SW_ACTIVATED') {

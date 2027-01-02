@@ -1,18 +1,20 @@
-import { and, eq, inArray, isNull } from 'drizzle-orm'
+import { and, eq, inArray, isNull, or } from 'drizzle-orm'
 import type { AppDatabase } from '../db/client'
-import {
-  companies,
-  companyLecturerBlocks,
-  courses,
-  courseSessions,
-  courseTemplates,
-  users,
-} from '../db/schema'
+import { companies, courses, courseSessions, courseTemplates, users } from '../db/schema'
 import type { FileRow } from '../db/schema'
 import { isLecturerRole, isManagementRole } from '../../shared/schemas/common'
 import type { FileCategory } from '../../shared/schemas/common'
-import { DaoError, enqueueEmailsInTx, getActiveManagementEmailsInTx } from './audit.dao'
+import {
+  DaoError,
+  enqueueEmailsInTx,
+  getActiveManagementEmailsInTx,
+  safeJsonParse,
+} from './audit.dao'
 import type { DbOrTx, SessionActor } from './audit.dao'
+import {
+  getBlockedCompanyIdsForLecturer,
+  getBlockedLecturerIdsForCompany,
+} from './company-blocks.dao'
 
 export interface CourseRef {
   id: string
@@ -45,43 +47,34 @@ export const COURSE_REF_COLUMNS = {
 export function loadLecturerFileContext(
   db: AppDatabase,
   userId: string,
-  preloadedCourses?: CourseRef[],
 ): { blockedCompanyIds: Set<string>; takenCourses: CourseRef[] } {
-  const blockedCompanyIds = new Set(
-    db
-      .select({ companyId: companyLecturerBlocks.companyId })
-      .from(companyLecturerBlocks)
-      .where(eq(companyLecturerBlocks.lecturerId, userId))
-      .all()
-      .map((b) => b.companyId),
-  )
-  const subCourseIds = new Set(
-    db
-      .select({ courseId: courseSessions.courseId })
-      .from(courseSessions)
-      .where(eq(courseSessions.lecturerId, userId))
-      .all()
-      .map((s) => s.courseId),
-  )
-  const sourceCourses = preloadedCourses ?? db.select(COURSE_REF_COLUMNS).from(courses).all()
-  const takenCourses = sourceCourses.filter(
-    (c) =>
-      !c.archivedAt &&
-      (c.status === 'assigned' || c.status === 'completed') &&
-      (c.lecturerId === userId || subCourseIds.has(c.id)),
-  )
+  const blockedCompanyIds = new Set(getBlockedCompanyIdsForLecturer(db, userId))
+  const subCourseIds = db
+    .select({ courseId: courseSessions.courseId })
+    .from(courseSessions)
+    .where(eq(courseSessions.lecturerId, userId))
+    .all()
+    .map((s) => s.courseId)
+  const ownerFilter =
+    subCourseIds.length > 0
+      ? or(eq(courses.lecturerId, userId), inArray(courses.id, subCourseIds))
+      : eq(courses.lecturerId, userId)
+  const takenCourses = db
+    .select(COURSE_REF_COLUMNS)
+    .from(courses)
+    .where(
+      and(
+        isNull(courses.archivedAt),
+        inArray(courses.status, ['assigned', 'completed']),
+        ownerFilter,
+      ),
+    )
+    .all()
   return { blockedCompanyIds, takenCourses }
 }
 
 export function loadCompanyAffiliatedLecturerIds(db: AppDatabase, companyId: string): Set<string> {
-  const blocked = new Set(
-    db
-      .select({ lecturerId: companyLecturerBlocks.lecturerId })
-      .from(companyLecturerBlocks)
-      .where(eq(companyLecturerBlocks.companyId, companyId))
-      .all()
-      .map((b) => b.lecturerId),
-  )
+  const blocked = new Set(getBlockedLecturerIdsForCompany(db, companyId))
   const companyCourses = db
     .select({
       id: courses.id,
@@ -97,17 +90,16 @@ export function loadCompanyAffiliatedLecturerIds(db: AppDatabase, companyId: str
     courseIds.push(c.id)
     if (c.lecturerId && !blocked.has(c.lecturerId)) affiliated.add(c.lecturerId)
     if (c.applicantsJson && c.applicantsJson !== '[]') {
-      try {
-        const apps = JSON.parse(c.applicantsJson) as Array<{ lecturerId?: string; status?: string }>
-        if (Array.isArray(apps)) {
-          for (const a of apps) {
-            if (a?.lecturerId && a.status === 'pending' && !blocked.has(a.lecturerId)) {
-              affiliated.add(a.lecturerId)
-            }
+      const apps = safeJsonParse<Array<{ lecturerId?: string; status?: string }>>(
+        c.applicantsJson,
+        [],
+      )
+      if (Array.isArray(apps)) {
+        for (const a of apps) {
+          if (a?.lecturerId && a.status === 'pending' && !blocked.has(a.lecturerId)) {
+            affiliated.add(a.lecturerId)
           }
         }
-      } catch {
-        // ignore malformed json
       }
     }
   }
@@ -139,7 +131,7 @@ export function canActorDeleteFile(actor: SessionActor, row: FileRow, ownerRole?
   if (row.ownerUserId === actor.id) return true
   if (actor.role === 'manager') {
     if (row.category === 'material') return true
-    if (ownerRole && ownerRole !== 'admin') return true
+    if (ownerRole && !isManagementRole(ownerRole)) return true
   }
   return false
 }
@@ -162,7 +154,7 @@ export function canActorViewFile(
     if (row.ownerUserId === actor.id) return true
     if (row.category === 'material' && lecturerContext) {
       if (row.courseId && fileCourse) {
-        if (fileCourse.archivedAt) return false
+        if (fileCourse.archivedAt || fileCourse.status === 'draft') return false
         if (lecturerContext.blockedCompanyIds.has(fileCourse.companyId)) return false
         return lecturerContext.takenCourses.some((mine) => areCoursesEquivalent(mine, fileCourse))
       }
@@ -238,10 +230,20 @@ export function resolveLinkedRefsInTx(
       .where(eq(courses.id, params.courseId))
       .get()
     if (!courseRef) throw new DaoError(404, 'COURSE_NOT_FOUND', 'Linked course does not exist')
+    if (!isManagementRole(actor.role) && courseRef.archivedAt) {
+      throw new DaoError(409, 'COURSE_ARCHIVED', 'Cannot attach file to an archived course')
+    }
     if (actor.role === 'company' && courseRef.companyId !== actor.companyId) {
       throw new DaoError(403, 'FORBIDDEN', 'Cannot attach file to another company course')
     }
     if (isLecturerRole(actor.role)) {
+      if (courseRef.status === 'draft') {
+        throw new DaoError(403, 'FORBIDDEN', 'Cannot attach file to a draft course')
+      }
+      const blockedCompanyIds = getBlockedCompanyIdsForLecturer(tx, actor.id)
+      if (blockedCompanyIds.includes(courseRef.companyId)) {
+        throw new DaoError(403, 'FORBIDDEN', 'Cannot attach file to a blocked company course')
+      }
       const isSub = tx
         .select({ id: courseSessions.id })
         .from(courseSessions)

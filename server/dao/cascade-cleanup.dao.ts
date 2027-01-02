@@ -1,14 +1,105 @@
 import { and, eq, gte, inArray, isNull, like, ne, or } from 'drizzle-orm'
-import { courses, courseSessions, courseTemplates, supportTickets } from '../db/schema'
+import {
+  companies,
+  courses,
+  courseSessions,
+  courseTemplates,
+  lecturerProfiles,
+  supportTickets,
+  users,
+} from '../db/schema'
 import type { CompanyRow } from '../db/schema'
+import { isManagementRole, isSeniorLecturerRole } from '../../shared/schemas/common'
+import type { CoursePayoutMode, UserRole } from '../../shared/schemas/common'
+import type { AppDatabase } from '../db/client'
 import {
   COMPANY_DELETE_MIN_DAYS_BEFORE,
   countInclusiveDays,
   daysBetweenBerlinDates,
 } from '../../shared/utils/dates'
+import { computeLecturerFeeCents } from '../../shared/utils/money'
 import { DaoError, safeJsonParse } from './audit.dao'
 import type { DbOrTx } from './audit.dao'
 import { reopenAssignedCourseInTx } from './course-notifications.dao'
+import { getDefaultPlatformShareBps } from './settings.dao'
+
+function resolveCourseLecturerFeeLocalInTx(
+  tx: DbOrTx,
+  params: {
+    companyPriceCents: number
+    totalDays: number
+    lecturerPayoutMode: CoursePayoutMode
+    lecturerPayoutValue: number | null | undefined
+    seniorLecturerPayoutValue?: number | null
+    companyId?: string | null
+    company?: Pick<
+      CompanyRow,
+      'defaultLecturerPayoutMode' | 'defaultLecturerPayoutValue' | 'defaultSeniorPayoutValue'
+    > | null
+    lecturerId: string
+  },
+): number {
+  const lec = tx
+    .select({ role: users.role, isLecturer: users.isLecturer })
+    .from(users)
+    .where(eq(users.id, params.lecturerId))
+    .get()
+  const effectiveRole: UserRole | null = lec?.role ?? null
+  const isSenior = isSeniorLecturerRole(effectiveRole)
+
+  if (params.lecturerPayoutMode !== 'auto') {
+    const courseVal =
+      isSenior && params.seniorLecturerPayoutValue != null
+        ? params.seniorLecturerPayoutValue
+        : params.lecturerPayoutValue
+    if (courseVal !== null && courseVal !== undefined) {
+      return computeLecturerFeeCents({
+        companyPriceCents: params.companyPriceCents,
+        mode: params.lecturerPayoutMode,
+        value: courseVal,
+        totalDays: params.totalDays,
+      })
+    }
+  }
+
+  const profile = tx
+    .select()
+    .from(lecturerProfiles)
+    .where(eq(lecturerProfiles.userId, params.lecturerId))
+    .get()
+
+  if (
+    effectiveRole &&
+    isManagementRole(effectiveRole) &&
+    (!profile || (profile.payoutMode === 'fixed' && profile.payoutValue === 0))
+  ) {
+    return 0
+  }
+
+  if (params.company && params.company.defaultLecturerPayoutMode !== 'auto') {
+    const companyVal =
+      isSenior && params.company.defaultSeniorPayoutValue != null
+        ? params.company.defaultSeniorPayoutValue
+        : params.company.defaultLecturerPayoutValue
+    if (companyVal !== null && companyVal !== undefined) {
+      return computeLecturerFeeCents({
+        companyPriceCents: params.companyPriceCents,
+        mode: params.company.defaultLecturerPayoutMode,
+        value: companyVal,
+        totalDays: params.totalDays,
+      })
+    }
+  }
+
+  const shareBps = getDefaultPlatformShareBps(tx as AppDatabase)
+  const fallbackBps = isSenior ? 6250 : Math.max(0, 10000 - shareBps)
+  return computeLecturerFeeCents({
+    companyPriceCents: params.companyPriceCents,
+    mode: profile?.payoutMode ?? 'percent',
+    value: profile?.payoutValue ?? fallbackBps,
+    totalDays: params.totalDays,
+  })
+}
 
 interface LecturerRefEntry {
   lecturerId?: string
@@ -281,15 +372,44 @@ export function stripLecturerFromCourseJsonInTx(
     .all()
     .map((r) => r.courseId)
 
-  tx.update(courseSessions)
-    .set({ lecturerId: null })
-    .where(eq(courseSessions.lecturerId, lecturerId))
-    .run()
+  const courseStatusById = new Map(
+    affectedSessionCourses.length > 0
+      ? tx
+          .select({ id: courses.id, status: courses.status, archivedAt: courses.archivedAt })
+          .from(courses)
+          .where(inArray(courses.id, affectedSessionCourses))
+          .all()
+          .map((c) => [c.id, c])
+      : [],
+  )
+  const mutableAffectedCourses = affectedSessionCourses.filter(
+    (id) => courseStatusById.get(id)?.status !== 'completed',
+  )
+
+  if (mutableAffectedCourses.length > 0) {
+    tx.update(courseSessions)
+      .set({ lecturerId: null })
+      .where(
+        and(
+          eq(courseSessions.lecturerId, lecturerId),
+          inArray(courseSessions.courseId, mutableAffectedCourses),
+        ),
+      )
+      .run()
+  }
 
   const pattern = `%${lecturerId}%`
   const jsonCandidates = tx
     .select({
       id: courses.id,
+      status: courses.status,
+      archivedAt: courses.archivedAt,
+      companyId: courses.companyId,
+      companyPriceCents: courses.companyPriceCents,
+      totalDays: courses.totalDays,
+      lecturerPayoutMode: courses.lecturerPayoutMode,
+      lecturerPayoutValue: courses.lecturerPayoutValue,
+      seniorLecturerPayoutValue: courses.seniorLecturerPayoutValue,
       lecturerId: courses.lecturerId,
       lecturerFeeCents: courses.lecturerFeeCents,
       payoutSplitsJson: courses.payoutSplitsJson,
@@ -297,25 +417,31 @@ export function stripLecturerFromCourseJsonInTx(
     })
     .from(courses)
     .where(
-      affectedSessionCourses.length > 0
+      mutableAffectedCourses.length > 0
         ? or(
             like(courses.payoutSplitsJson, pattern),
             like(courses.applicantsJson, pattern),
-            inArray(courses.id, affectedSessionCourses),
+            inArray(courses.id, mutableAffectedCourses),
           )
         : or(like(courses.payoutSplitsJson, pattern), like(courses.applicantsJson, pattern)),
     )
     .all()
 
-  const affectedSet = new Set(affectedSessionCourses)
+  const affectedSet = new Set(mutableAffectedCourses)
   let updatedCourses = 0
   for (const row of jsonCandidates) {
+    const isCompleted = row.status === 'completed'
     const parsedSplits = safeJsonParse<SplitEntry[]>(row.payoutSplitsJson, [])
-    let nextSplits = Array.isArray(parsedSplits)
-      ? parsedSplits.filter((entry) => entry?.lecturerId !== lecturerId)
-      : []
-    let splitsChanged = Array.isArray(parsedSplits) && nextSplits.length !== parsedSplits.length
-    if (affectedSet.has(row.id) && row.lecturerId) {
+    let nextSplits =
+      !isCompleted && Array.isArray(parsedSplits)
+        ? parsedSplits.filter((entry) => entry?.lecturerId !== lecturerId)
+        : Array.isArray(parsedSplits)
+          ? parsedSplits
+          : []
+    let splitsChanged =
+      !isCompleted && Array.isArray(parsedSplits) && nextSplits.length !== parsedSplits.length
+    let nextFeeOverride: number | undefined
+    if (!isCompleted && affectedSet.has(row.id) && row.lecturerId) {
       const remainingSessions = tx
         .select({
           startDate: courseSessions.startDate,
@@ -331,6 +457,32 @@ export function stripLecturerFromCourseJsonInTx(
         remainingSessions,
       )
       splitsChanged = true
+      if (
+        row.status === 'assigned' &&
+        !row.archivedAt &&
+        nextSplits.length === 0 &&
+        remainingSessions.every((s) => !s.lecturerId || s.lecturerId === row.lecturerId)
+      ) {
+        const company = tx
+          .select({
+            defaultLecturerPayoutMode: companies.defaultLecturerPayoutMode,
+            defaultLecturerPayoutValue: companies.defaultLecturerPayoutValue,
+            defaultSeniorPayoutValue: companies.defaultSeniorPayoutValue,
+          })
+          .from(companies)
+          .where(eq(companies.id, row.companyId))
+          .get()
+        nextFeeOverride = resolveCourseLecturerFeeLocalInTx(tx, {
+          companyPriceCents: row.companyPriceCents,
+          totalDays: row.totalDays,
+          lecturerPayoutMode: row.lecturerPayoutMode,
+          lecturerPayoutValue: row.lecturerPayoutValue,
+          seniorLecturerPayoutValue: row.seniorLecturerPayoutValue,
+          companyId: row.companyId,
+          company: company ?? null,
+          lecturerId: row.lecturerId,
+        })
+      }
     } else if (
       splitsChanged &&
       nextSplits.length === 1 &&
@@ -347,11 +499,12 @@ export function stripLecturerFromCourseJsonInTx(
     const applicantsChanged =
       Array.isArray(parsedApplicants) && nextApplicants.length !== parsedApplicants.length
 
-    if (!splitsChanged && !applicantsChanged) continue
+    if (!splitsChanged && !applicantsChanged && nextFeeOverride === undefined) continue
 
     tx.update(courses)
       .set({
         ...(splitsChanged ? { payoutSplitsJson: JSON.stringify(nextSplits) } : {}),
+        ...(nextFeeOverride !== undefined ? { lecturerFeeCents: nextFeeOverride } : {}),
         ...(applicantsChanged ? { applicantsJson: JSON.stringify(nextApplicants) } : {}),
         updatedAt: nowIso,
       })

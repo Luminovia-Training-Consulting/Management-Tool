@@ -173,7 +173,21 @@ function outcomeLabel(item: ImportExecutionReportDto['items'][number]): string {
         :key="`acc-${acc.id}`"
         class="tone-sky lum-pill-tone font-mono-num inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-medium"
       >
-        {{ acc.email }} ({{ acc.role === 'senior_lecturer' ? 'Senior Dozent' : acc.role }})
+        {{ acc.email }} ({{
+          acc.role === 'senior_lecturer'
+            ? locale === 'en'
+              ? 'Senior Lecturer'
+              : 'Senior-Dozent'
+            : acc.role === 'lecturer'
+              ? locale === 'en'
+                ? 'Lecturer'
+                : 'Dozent'
+              : acc.role === 'company'
+                ? locale === 'en'
+                  ? 'Company'
+                  : 'Unternehmen'
+                : acc.role
+        }})
       </span>
     </div>
 

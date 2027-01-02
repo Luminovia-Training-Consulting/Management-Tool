@@ -34,6 +34,11 @@ const monthLabels = computed(() =>
 const compactEuro = (cents: number): string =>
   formatAmount(cents, 'EUR', { compact: true, forceDisplayOnly: true }).primary
 
+const formatDisplayEur = (cents: number): string => {
+  const res = formatAmount(cents, 'EUR', { showConverted: true })
+  return res.converted ? `${res.primary} (≈ ${res.converted})` : res.primary
+}
+
 const ringOffset = (pct: number): number => RING_CIRC * (1 - Math.max(0, Math.min(100, pct)) / 100)
 const activeMonthIdx = ref<number | null>(null)
 
@@ -265,19 +270,19 @@ const inspectedCompany = computed(() => {
               <span
                 >{{ t('finance.revenue') }}:
                 <strong class="font-mono-num text-[var(--lum-fg)]">{{
-                  formatEuroCents(inspectedAdmin.revenueCents, locale)
+                  formatDisplayEur(inspectedAdmin.revenueCents)
                 }}</strong></span
               >
               <span
                 >{{ t('finance.lecturerCost') }}:
                 <strong class="font-mono-num text-sky-600 dark:text-sky-300">{{
-                  formatEuroCents(inspectedAdmin.feesCents, locale)
+                  formatDisplayEur(inspectedAdmin.feesCents)
                 }}</strong></span
               >
               <span
                 >{{ tr('Plattform-Anteil:', 'Platform:') }}
                 <strong class="font-mono-num text-emerald-600 dark:text-emerald-300">{{
-                  formatEuroCents(inspectedAdmin.profitCents, locale)
+                  formatDisplayEur(inspectedAdmin.profitCents)
                 }}</strong></span
               >
             </div>
@@ -323,7 +328,7 @@ const inspectedCompany = computed(() => {
                   x="40"
                   :y="170 - tick * 136"
                   text-anchor="end"
-                  class="fill-[var(--lum-muted)] text-[9px] font-medium"
+                  class="fill-[var(--lum-muted)] text-xs font-medium"
                 >
                   {{ compactEuro(adminMax * tick) }}
                 </text>
@@ -467,7 +472,7 @@ const inspectedCompany = computed(() => {
                 {{ tr('Plattform Netto', 'Platform Net') }}
               </div>
               <div class="font-mono-num mt-0.5 font-bold text-[var(--lum-success)]">
-                {{ formatEuroCents(summary.totalProfitCents ?? 0, locale) }}
+                {{ formatDisplayEur(summary.totalProfitCents ?? 0) }}
               </div>
             </div>
             <div class="lum-subtile rounded-2xl p-3">
@@ -475,7 +480,7 @@ const inspectedCompany = computed(() => {
                 {{ tr('Ausgezahlt', 'Paid Invoices') }}
               </div>
               <div class="font-mono-num mt-0.5 font-bold text-[var(--lum-fg)]">
-                {{ formatEuroCents(summary.paidInvoicesCents ?? 0, locale) }}
+                {{ formatDisplayEur(summary.paidInvoicesCents ?? 0) }}
               </div>
             </div>
           </div>
@@ -487,10 +492,7 @@ const inspectedCompany = computed(() => {
         v-if="topCompanies.length > 0 || topLecturers.length > 0"
         class="grid grid-cols-1 gap-5 @4xl:grid-cols-2"
       >
-        <div
-          v-if="topCompanies.length > 0"
-          class="surface-bento tone-lilac space-y-3.5 rounded-3xl p-5"
-        >
+        <div v-if="topCompanies.length > 0" class="lum-card space-y-3.5 rounded-3xl p-5">
           <div class="flex items-center justify-between gap-2">
             <h3 class="font-display text-sm font-bold text-[var(--lum-fg)]">
               {{
@@ -518,7 +520,7 @@ const inspectedCompany = computed(() => {
                   }}</span>
                 </div>
                 <span class="font-mono-num shrink-0 font-bold text-[var(--lum-fg)]">
-                  {{ formatEuroCents(comp.totalSpendCents, locale) }}
+                  {{ formatDisplayEur(comp.totalSpendCents) }}
                   <span class="text-xs font-normal text-[var(--lum-muted)]"
                     >({{ Math.round((comp.totalSpendCents / topCompaniesTotal) * 100) }}%)</span
                   >
@@ -538,10 +540,7 @@ const inspectedCompany = computed(() => {
           </div>
         </div>
 
-        <div
-          v-if="topLecturers.length > 0"
-          class="surface-bento tone-sky space-y-3.5 rounded-3xl p-5"
-        >
+        <div v-if="topLecturers.length > 0" class="lum-card space-y-3.5 rounded-3xl p-5">
           <div class="flex items-center justify-between gap-2">
             <h3 class="font-display text-sm font-bold text-[var(--lum-fg)]">
               {{ tr('Top Dozenten (Honorarvolumen)', 'Top Lecturers (Honorarium Share)') }}
@@ -562,7 +561,7 @@ const inspectedCompany = computed(() => {
                   >
                 </div>
                 <span class="font-mono-num shrink-0 font-bold text-[var(--lum-fg)]">
-                  {{ formatEuroCents(lec.totalFeeCents, locale) }}
+                  {{ formatDisplayEur(lec.totalFeeCents) }}
                   <span class="text-xs font-normal text-[var(--lum-muted)]"
                     >({{ Math.round((lec.totalFeeCents / topLecturersTotal) * 100) }}%)</span
                   >
@@ -630,11 +629,10 @@ const inspectedCompany = computed(() => {
               </span>
               <span class="font-mono-num font-bold text-[var(--lum-fg)]">
                 {{
-                  formatEuroCents(
+                  formatDisplayEur(
                     summary.role === 'lecturer'
                       ? (inspectedLecturer?.earnedCents ?? 0)
                       : (inspectedCompany?.spendCents ?? 0),
-                    locale,
                   )
                 }}
               </span>
@@ -695,7 +693,7 @@ const inspectedCompany = computed(() => {
                   x="40"
                   :y="170 - tick * 136"
                   text-anchor="end"
-                  class="fill-[var(--lum-muted)] text-[9px] font-medium"
+                  class="fill-[var(--lum-muted)] text-xs font-medium"
                 >
                   {{ compactEuro((summary.role === 'lecturer' ? lecturerMax : companyMax) * tick) }}
                 </text>

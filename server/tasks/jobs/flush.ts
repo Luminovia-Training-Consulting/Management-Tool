@@ -9,6 +9,7 @@ import {
   markJobCompleted,
   markJobFailed,
   pruneOldJobsAndNotifications,
+  releaseUnattemptedJobs,
 } from '../../dao/jobs.dao'
 import { getEffectiveSmtpConfig } from '../../dao/settings.dao'
 import { getDb, getDbSchemaSyncAdapter } from '../../db/client'
@@ -158,8 +159,11 @@ async function runFlushOnce(): Promise<{ result: Record<string, unknown> }> {
   let failed = 0
 
   try {
-    for (const job of dueJobs) {
+    for (let i = 0; i < dueJobs.length; i += 1) {
+      const job = dueJobs[i]!
       if (Date.now() >= lockExpiryMs - LOCK_SAFETY_BUFFER_MS) {
+        const remainingIds = dueJobs.slice(i).map((j) => j.id)
+        releaseUnattemptedJobs(db, remainingIds, new Date().toISOString())
         break
       }
       try {

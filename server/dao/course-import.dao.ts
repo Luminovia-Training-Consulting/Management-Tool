@@ -164,8 +164,10 @@ export function executeCourseImport(
   const autoCreateCompanyAccounts = isMgmt && request.autoCreateCompanyAccounts === true
   const autoCreateLecturers = isMgmt && request.autoCreateLecturers === true
   const skipDuplicates = request.skipDuplicates === true
+  const needsHash = isMgmt && (autoCreateCompanyAccounts || autoCreateLecturers)
   const passwordHash =
-    precomputedPasswordHash ?? Bun.password.hashSync(randomBytes(24).toString('base64url'))
+    precomputedPasswordHash ??
+    (needsHash ? Bun.password.hashSync(randomBytes(24).toString('base64url')) : '')
   const nowIso = nowUtcIso()
 
   return db.transaction(
@@ -195,7 +197,7 @@ export function executeCourseImport(
           item.overrideTargetMode ?? request.globalTargetMode ?? item.targetMode ?? 'draft'
         if (!isMgmt && targetMode === 'assigned') targetMode = 'published'
 
-        const companyRes = resolveOrCreateImportCompanyInTx(sp, actor, {
+        const companyLookupOpts = {
           explicitCompanyId: isMgmt
             ? item.overrideCompanyId !== undefined
               ? item.overrideCompanyId
@@ -212,32 +214,32 @@ export function executeCourseImport(
           defaultLecturerPayoutMode: item.companyDefaultPayoutMode,
           defaultLecturerPayoutValue: item.companyDefaultPayoutValue,
           defaultSeniorPayoutValue: item.companyDefaultSeniorPayoutValue,
-          autoCreate: autoCreateCompanies,
-        })
-        if (!companyRes) {
-          throw new DaoError(400, 'COMPANY_REQUIRED', `Missing company mapping for "${item.title}"`)
         }
+
         const localCompanies: typeof createdCompanies = []
         const localAccounts: typeof createdAccounts = []
         const hasExplicitLecturerOverride = Boolean(
-          isMgmt &&
-          (item.overrideLecturerId !== undefined || request.globalLecturerId !== undefined),
+          isMgmt && (item.overrideLecturerId !== undefined || request.globalLecturerId != null),
         )
         const clearSessionLecturers =
           !isMgmt ||
           ignoreFileLecturers ||
           targetMode === 'published' ||
           hasExplicitLecturerOverride
-        const normalizedSessions = item.sessions.map((s) => ({
+        const rawNormalizedSessions = item.sessions.map((s) => ({
           ...s,
           startTime: s.startTime ?? '09:00',
           endTime: s.endTime ?? '17:00',
           label: s.label ?? '',
           ...(clearSessionLecturers ? { lecturerId: null } : {}),
         }))
-        const schedule = computeCourseSchedule(normalizedSessions)
+        const schedule = computeCourseSchedule(rawNormalizedSessions)
 
         if (targetMode !== 'template' && skipDuplicates) {
+          const existingCompany = resolveOrCreateImportCompanyInTx(sp, actor, {
+            ...companyLookupOpts,
+            autoCreate: false,
+          })
           const codeMatch = item.courseCode?.trim()
             ? sp
                 .select({
@@ -249,21 +251,24 @@ export function executeCourseImport(
                 .where(
                   isMgmt
                     ? eq(courses.courseCode, item.courseCode.trim())
-                    : and(
-                        eq(courses.courseCode, item.courseCode.trim()),
-                        eq(courses.companyId, companyRes.id),
-                      ),
+                    : existingCompany
+                      ? and(
+                          eq(courses.courseCode, item.courseCode.trim()),
+                          eq(courses.companyId, existingCompany.id),
+                        )
+                      : eq(courses.courseCode, item.courseCode.trim()),
                 )
                 .get()
             : undefined
           const keyMatch =
             !codeMatch &&
+            existingCompany &&
             sp
               .select({ id: courses.id, courseCode: courses.courseCode, title: courses.title })
               .from(courses)
               .where(
                 and(
-                  eq(courses.companyId, companyRes.id),
+                  eq(courses.companyId, existingCompany.id),
                   eq(courses.firstStartDate, schedule.firstStartDate),
                   ne(courses.status, 'cancelled'),
                 ),
@@ -284,13 +289,34 @@ export function executeCourseImport(
                 outcome: 'skipped' as const,
                 courseCode: dup.courseCode,
                 entityId: dup.id,
-                companyName: companyRes.name,
+                companyName: existingCompany?.name ?? item.companyName ?? undefined,
                 reasonCode: 'DUPLICATE_COURSE',
                 message: `Übersprungen: Kurs existiert bereits (${dup.courseCode})`,
               },
             }
           }
         }
+
+        const companyRes = resolveOrCreateImportCompanyInTx(sp, actor, {
+          ...companyLookupOpts,
+          autoCreate: autoCreateCompanies,
+        })
+        if (!companyRes) {
+          throw new DaoError(400, 'COMPANY_REQUIRED', `Missing company mapping for "${item.title}"`)
+        }
+
+        const normalizedSessions = rawNormalizedSessions.map((s) => {
+          if (!s.lecturerId) return s
+          const validSub = sp
+            .select({ id: users.id })
+            .from(users)
+            .where(and(eq(users.id, s.lecturerId), eq(users.isActive, true), isLecturerUserSql()))
+            .get()
+          if (!validSub || isLecturerBlockedInTx(sp, companyRes.id, validSub.id)) {
+            return { ...s, lecturerId: null }
+          }
+          return s
+        })
 
         let autoCreatedCompanyAccount = false
         if (companyRes.created) {
@@ -356,7 +382,7 @@ export function executeCourseImport(
           ? null
           : item.overrideLecturerId !== undefined
             ? item.overrideLecturerId
-            : request.globalLecturerId !== undefined
+            : request.globalLecturerId != null
               ? request.globalLecturerId
               : ignoreFileLecturers
                 ? null
@@ -375,25 +401,42 @@ export function executeCourseImport(
           }
         }
 
-        if (isMgmt && !lecturerId && !ignoreFileLecturers && !hasExplicitLecturerOverride) {
+        if (
+          isMgmt &&
+          targetMode !== 'published' &&
+          !lecturerId &&
+          !ignoreFileLecturers &&
+          !hasExplicitLecturerOverride
+        ) {
+          let inactiveEmailMatched = false
           if (item.lecturerEmail) {
-            const lec = sp
-              .select({ id: users.id })
+            const byEmail = sp
+              .select({ id: users.id, isActive: users.isActive })
               .from(users)
-              .where(
-                and(
-                  eq(users.email, item.lecturerEmail.trim().toLowerCase()),
-                  eq(users.isActive, true),
-                  isLecturerUserSql(),
-                ),
-              )
+              .where(eq(users.email, item.lecturerEmail.trim().toLowerCase()))
               .get()
-            if (lec) lecturerId = lec.id
+            if (byEmail) {
+              if (byEmail.isActive) {
+                const lec = sp
+                  .select({ id: users.id })
+                  .from(users)
+                  .where(and(eq(users.id, byEmail.id), isLecturerUserSql()))
+                  .get()
+                if (lec) lecturerId = lec.id
+              } else {
+                inactiveEmailMatched = true
+              }
+            }
           }
-          if (!lecturerId && item.lecturerName) {
+          if (!lecturerId && !inactiveEmailMatched && item.lecturerName) {
             lecturerId = findUniqueLecturerByNameInTx(sp, item.lecturerName)?.id ?? null
           }
-          if (!lecturerId && autoCreateLecturers && (item.lecturerEmail || item.lecturerName)) {
+          if (
+            !lecturerId &&
+            !inactiveEmailMatched &&
+            autoCreateLecturers &&
+            (item.lecturerEmail || item.lecturerName)
+          ) {
             const created = createPlaceholderLecturerInTx(sp, actor, item, passwordHash, nowIso)
             lecturerId = created.id
             autoCreatedLecturerAccount = true

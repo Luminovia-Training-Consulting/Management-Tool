@@ -13,6 +13,7 @@ import type { CalendarEventKind, CourseStatus, LuminoviaTone } from '../../share
 import { nowUtcIso } from '../../shared/utils/dates'
 import { DaoError, insertAuditLogInTx } from './audit.dao'
 import type { SessionActor } from './audit.dao'
+import { getBlockedCompanyIdsForLecturer } from './company-blocks.dao'
 
 export interface IcsCourseDto {
   id: string
@@ -161,6 +162,9 @@ export function listCoursesForIcs(
     })
     .sync()
 
+  const blockedCompanyIds = isLec
+    ? new Set(getBlockedCompanyIdsForLecturer(db, user.id))
+    : new Set<string>()
   return courseRows
     .filter((c) => !c.archivedAt)
     .map((c) => ({
@@ -171,7 +175,7 @@ export function listCoursesForIcs(
       status: c.status,
       companyName: c.company?.name ?? 'Luminovia',
       accessType: c.accessType,
-      meetingLink: c.meetingLink,
+      meetingLink: blockedCompanyIds.has(c.companyId) ? null : c.meetingLink,
       sessions: isLec
         ? c.sessions.filter((s) => (s.lecturerId ?? c.lecturerId) === user.id)
         : c.sessions,

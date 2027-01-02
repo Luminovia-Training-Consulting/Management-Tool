@@ -158,9 +158,9 @@ function hydrateRows(items: ParsedImportItemExtended[]) {
   }
 }
 
-async function onFileSelected(event: Event) {
-  const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
+const draggingFile = ref(false)
+
+async function processSelectedFile(file: File | undefined | null) {
   if (!file) return
   if (file.size > IMPORT_MAX_FILE_BYTES) {
     errorMsg.value =
@@ -168,7 +168,6 @@ async function onFileSelected(event: Event) {
         ? 'File is too large (max. 20 MB).'
         : 'Die Datei ist zu groß (max. 20 MB).'
     toast.add({ color: 'error', title: errorMsg.value })
-    input.value = ''
     return
   }
 
@@ -223,8 +222,18 @@ async function onFileSelected(event: Event) {
     toast.add({ color: 'error', title: errorMsg.value })
   } finally {
     parsing.value = false
-    input.value = ''
   }
+}
+
+async function onFileSelected(event: Event) {
+  const input = event.target as HTMLInputElement
+  await processSelectedFile(input.files?.[0])
+  input.value = ''
+}
+
+async function onDropFile(event: DragEvent) {
+  draggingFile.value = false
+  await processSelectedFile(event.dataTransfer?.files?.[0])
 }
 
 async function loadSampleJson() {
@@ -418,7 +427,11 @@ const steps = computed(() => [
     <!-- Step 1: Upload / Sample -->
     <div v-show="step === 1" class="space-y-4">
       <div
-        class="lum-card relative flex flex-col items-center justify-center gap-5 overflow-hidden rounded-3xl border-2 border-dashed border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)]/45 p-8 text-center sm:p-10"
+        class="lum-card relative flex flex-col items-center justify-center gap-5 overflow-hidden rounded-3xl border-2 border-dashed border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)]/45 p-8 text-center transition-colors sm:p-10"
+        :class="draggingFile ? 'border-[var(--lum-primary)] bg-[var(--lum-accent)]/30' : ''"
+        @dragover.prevent="draggingFile = true"
+        @dragleave.prevent="draggingFile = false"
+        @drop.prevent="onDropFile"
       >
         <div
           class="tone-blue lum-orb relative grid size-16 place-items-center rounded-full ring-4 ring-[var(--lum-surface)]/80"
@@ -873,7 +886,7 @@ const steps = computed(() => [
           v-else
           class="btn-brand-gradient rounded-full px-5"
           icon="i-lucide-check-circle"
-          :disabled="selectedRows.length === 0 || executing"
+          :disabled="selectedRows.length === 0 || executing || executionReport !== null"
           :loading="executing"
           @click="runImport"
         >

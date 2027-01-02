@@ -16,9 +16,8 @@ interface SystemSettingsDto {
   updatedAt: string | null
 }
 
-const { locale, setLocale, t } = useLocale()
+const { locale, t } = useLocale()
 const { user, isAdmin } = useAuthSession()
-const colorMode = useColorMode()
 const toast = useToast()
 
 const loading = ref(true)
@@ -31,6 +30,8 @@ const smtpPassSet = ref(false)
 const smtpConfigured = ref(false)
 const updatedAt = ref<string | null>(null)
 const clearSmtpPass = ref(false)
+const showSmtpPass = ref(false)
+const showOnboardingPass = ref(false)
 
 const form = reactive({
   smtpHost: '',
@@ -146,10 +147,6 @@ async function saveSettings(section: 'smtp' | 'defaults') {
       body,
     })
     applyDto(dto)
-    if (section === 'defaults') {
-      setLocale(dto.defaultLocale)
-      colorMode.preference = dto.defaultColorMode
-    }
     toast.add({ color: 'success', title: t('settings.saved') })
   } catch (err) {
     toast.add({ color: 'error', title: formatApiError(err, locale.value) })
@@ -351,11 +348,31 @@ async function executeDatasetReset() {
             <UInput
               id="smtp-pass-input"
               v-model="form.smtpPass"
-              type="password"
+              :type="showSmtpPass ? 'text' : 'password'"
               autocomplete="new-password"
               :placeholder="smtpPassSet ? '••••••••' : ''"
               class="w-full"
-            />
+            >
+              <template #trailing>
+                <UButton
+                  type="button"
+                  color="neutral"
+                  variant="ghost"
+                  size="xs"
+                  :icon="showSmtpPass ? 'i-lucide-eye-off' : 'i-lucide-eye'"
+                  :aria-label="
+                    showSmtpPass
+                      ? locale === 'en'
+                        ? 'Hide password'
+                        : 'Passwort verbergen'
+                      : locale === 'en'
+                        ? 'Show password'
+                        : 'Passwort anzeigen'
+                  "
+                  @click="showSmtpPass = !showSmtpPass"
+                />
+              </template>
+            </UInput>
             <UCheckbox
               v-if="smtpPassSet"
               v-model="clearSmtpPass"
@@ -478,7 +495,7 @@ async function executeDatasetReset() {
             >
               <UInput
                 v-model="form.defaultOnboardingPassword"
-                type="password"
+                :type="showOnboardingPass ? 'text' : 'password'"
                 autocomplete="new-password"
                 :placeholder="
                   locale === 'en'
@@ -486,7 +503,27 @@ async function executeDatasetReset() {
                     : 'Optionales Startpasswort für neue Accounts'
                 "
                 class="w-full"
-              />
+              >
+                <template #trailing>
+                  <UButton
+                    type="button"
+                    color="neutral"
+                    variant="ghost"
+                    size="xs"
+                    :icon="showOnboardingPass ? 'i-lucide-eye-off' : 'i-lucide-eye'"
+                    :aria-label="
+                      showOnboardingPass
+                        ? locale === 'en'
+                          ? 'Hide password'
+                          : 'Passwort verbergen'
+                        : locale === 'en'
+                          ? 'Show password'
+                          : 'Passwort anzeigen'
+                    "
+                    @click="showOnboardingPass = !showOnboardingPass"
+                  />
+                </template>
+              </UInput>
             </UFormField>
           </div>
 

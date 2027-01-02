@@ -194,6 +194,9 @@ export default defineNuxtConfig({
     '/**': {
       headers: {
         'cache-control': 'no-cache, no-store, must-revalidate',
+        'x-content-type-options': 'nosniff',
+        'referrer-policy': 'strict-origin-when-cross-origin',
+        'permissions-policy': 'camera=(), microphone=(), geolocation=()',
       },
     },
     '/_nuxt/**': {

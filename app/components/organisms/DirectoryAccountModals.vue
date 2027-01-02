@@ -1,11 +1,7 @@
 <script setup lang="ts">
-import {
-  type CoursePayoutMode,
-  type LuminoviaTone,
-  type PayoutModeType,
-  type UserRole,
-} from '#shared/schemas/common'
-import { formatPayoutValueInput, parsePayoutInput } from '#shared/utils/money'
+import { type LuminoviaTone, type PayoutModeType, type UserRole } from '#shared/schemas/common'
+import type { CoursePayoutMode } from '#shared/schemas/common'
+import { parsePayoutInput } from '#shared/utils/money'
 import type { EditableFileCategory } from '#shared/schemas/settings'
 import type { AccountUserRow } from '~/components/organisms/DirectoryAccountsGrid.vue'
 import { formatApiError } from '~/utils/error'
@@ -46,10 +42,14 @@ const emit = defineEmits<{
 }>()
 
 const { locale, t } = useLocale()
-const { isAdmin } = useAuthSession()
+const { user, isAdmin, refreshSession } = useAuthSession()
 const toast = useToast()
 
 const SENTINEL_NONE = '__none__'
+const companyModalRef = ref<{
+  openCreate: () => void
+  openEdit: (comp: ModalCompanyOption) => void
+} | null>(null)
 
 // User Modal
 const userModalOpen = ref(false)
@@ -70,28 +70,6 @@ const userForm = reactive({
   phone: '',
   payoutMode: 'percent' as PayoutModeType,
   payoutRaw: '50',
-})
-
-// Company Modal
-const companyModalOpen = ref(false)
-const editingCompanyId = ref<string | null>(null)
-const savingCompany = ref(false)
-const companyForm = reactive({
-  code: '',
-  name: '',
-  description: '',
-  contactPerson: '',
-  contactEmail: '',
-  phone: '',
-  website: '',
-  address: '',
-  defaultHasCredentials: false,
-  defaultLecturerPayoutMode: 'auto' as CoursePayoutMode,
-  defaultLecturerPayoutRaw: '50',
-  defaultSeniorPayoutRaw: '',
-  createAccount: true,
-  accountRole: 'company' as UserRole,
-  accountPassword: '',
 })
 
 // Invite Link Copy Modal
@@ -251,29 +229,8 @@ function openEditUser(acc: AccountUserRow) {
   userModalOpen.value = true
 }
 
-const formatCompanyPayoutRaw = (mode: CoursePayoutMode, val?: number | null): string =>
-  formatPayoutValueInput(mode, val, 'de', '')
-
 function openCreateCompany() {
-  editingCompanyId.value = null
-  Object.assign(companyForm, {
-    code: '',
-    name: '',
-    description: '',
-    contactPerson: '',
-    contactEmail: '',
-    phone: '',
-    website: '',
-    address: '',
-    defaultHasCredentials: false,
-    defaultLecturerPayoutMode: 'auto' as CoursePayoutMode,
-    defaultLecturerPayoutRaw: '50',
-    defaultSeniorPayoutRaw: '',
-    createAccount: true,
-    accountRole: 'company',
-    accountPassword: '',
-  })
-  companyModalOpen.value = true
+  companyModalRef.value?.openCreate()
 }
 
 function openCreateUserForCompany(comp: ModalCompanyOption) {
@@ -286,28 +243,7 @@ function openCreateUserForCompany(comp: ModalCompanyOption) {
 }
 
 function openEditCompany(comp: ModalCompanyOption) {
-  editingCompanyId.value = comp.id
-  const mode = comp.defaultLecturerPayoutMode ?? 'auto'
-  Object.assign(companyForm, {
-    code: comp.code,
-    name: comp.name,
-    description: comp.description ?? '',
-    contactPerson: comp.contactPerson,
-    contactEmail: comp.contactEmail,
-    phone: comp.phone,
-    website: comp.website ?? '',
-    address: comp.address ?? '',
-    defaultHasCredentials: comp.defaultHasCredentials,
-    defaultLecturerPayoutMode: mode,
-    defaultLecturerPayoutRaw:
-      mode === 'auto' ? '50' : formatCompanyPayoutRaw(mode, comp.defaultLecturerPayoutValue),
-    defaultSeniorPayoutRaw:
-      mode === 'auto' ? '' : formatCompanyPayoutRaw(mode, comp.defaultSeniorPayoutValue),
-    createAccount: false,
-    accountRole: 'company',
-    accountPassword: '',
-  })
-  companyModalOpen.value = true
+  companyModalRef.value?.openEdit(comp)
 }
 
 function openInviteLink(url: string, email: string) {
@@ -368,6 +304,10 @@ async function submitUser() {
           ...(userForm.password.trim() ? { password: userForm.password } : {}),
         },
       })
+      if (editingUserId.value === user.value?.id) {
+        await refreshSession()
+      }
+      clearGlobalSearchCache()
       toast.add({
         color: 'success',
         title: locale.value === 'en' ? 'Account updated.' : 'Account aktualisiert.',
@@ -427,6 +367,7 @@ async function submitUser() {
         payoutValue,
       },
     })
+    clearGlobalSearchCache()
     toast.add({
       color: 'success',
       title: locale.value === 'en' ? 'Account created.' : 'Account angelegt.',
@@ -443,118 +384,6 @@ async function submitUser() {
   }
 }
 
-async function submitCompany() {
-  savingCompany.value = true
-  try {
-    const mode = companyForm.defaultLecturerPayoutMode
-    const stdParsed =
-      mode === 'auto' ? null : parsePayoutInput(mode, companyForm.defaultLecturerPayoutRaw)
-    if (mode !== 'auto' && (!stdParsed || !stdParsed.ok)) {
-      toast.add({
-        color: 'error',
-        title:
-          locale.value === 'en'
-            ? 'Invalid default lecturer payout'
-            : 'Ungültige Standard-Dozentenvergütung',
-      })
-      return
-    }
-    const senParsed =
-      mode !== 'auto' && companyForm.defaultSeniorPayoutRaw.trim()
-        ? parsePayoutInput(mode, companyForm.defaultSeniorPayoutRaw)
-        : null
-    if (senParsed && !senParsed.ok) {
-      toast.add({
-        color: 'error',
-        title:
-          locale.value === 'en'
-            ? 'Invalid senior lecturer payout'
-            : 'Ungültige Senior-Dozentenvergütung',
-      })
-      return
-    }
-    const payload = {
-      code: companyForm.code.trim().toUpperCase(),
-      name: companyForm.name.trim(),
-      description: companyForm.description.trim(),
-      contactPerson: companyForm.contactPerson.trim(),
-      contactEmail: companyForm.contactEmail.trim(),
-      phone: companyForm.phone.trim(),
-      website: companyForm.website.trim() || null,
-      address: companyForm.address.trim() || null,
-      defaultHasCredentials: companyForm.defaultHasCredentials,
-      defaultLecturerPayoutMode: mode,
-      defaultLecturerPayoutValue: stdParsed?.ok ? stdParsed.value : null,
-      defaultSeniorPayoutValue: senParsed?.ok ? senParsed.value : null,
-    }
-    let createdInvite: { email: string; inviteUrl: string } | null = null
-    if (editingCompanyId.value) {
-      await $fetch(`/api/companies/${editingCompanyId.value}`, { method: 'PUT', body: payload })
-      toast.add({
-        color: 'success',
-        title: locale.value === 'en' ? 'Company updated.' : 'Unternehmen aktualisiert.',
-      })
-    } else {
-      const createdCompany = await $fetch<{ id: string }>('/api/companies', {
-        method: 'POST',
-        body: payload,
-      })
-      if (companyForm.createAccount && payload.contactEmail) {
-        const trimmedPw = companyForm.accountPassword.trim()
-        try {
-          const createdUser = await $fetch<{ email: string; inviteUrl?: string }>('/api/users', {
-            method: 'POST',
-            body: {
-              name: payload.contactPerson || payload.name,
-              email: payload.contactEmail,
-              role: companyForm.accountRole,
-              companyId: companyForm.accountRole === 'company' ? createdCompany.id : null,
-              sendInvite: true,
-              ...(trimmedPw ? { password: companyForm.accountPassword } : {}),
-            },
-          })
-          toast.add({
-            color: 'success',
-            title:
-              locale.value === 'en'
-                ? 'Company & account created — invite email queued.'
-                : 'Unternehmen & Account angelegt — Einladungs-E-Mail eingereiht.',
-          })
-          if (createdUser?.inviteUrl && !trimmedPw) {
-            createdInvite = {
-              email: createdUser.email || payload.contactEmail,
-              inviteUrl: createdUser.inviteUrl,
-            }
-          }
-        } catch (userErr) {
-          toast.add({
-            color: 'warning',
-            title:
-              locale.value === 'en'
-                ? 'Company created, but account could not be created.'
-                : 'Unternehmen angelegt, aber Account konnte nicht erstellt werden.',
-            description: formatApiError(userErr, locale.value),
-          })
-        }
-      } else {
-        toast.add({
-          color: 'success',
-          title: locale.value === 'en' ? 'Company created.' : 'Unternehmen angelegt.',
-        })
-      }
-    }
-    companyModalOpen.value = false
-    emit('saved')
-    if (createdInvite) {
-      openInviteLink(createdInvite.inviteUrl, createdInvite.email)
-    }
-  } catch (err) {
-    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
-  } finally {
-    savingCompany.value = false
-  }
-}
-
 async function submitFileEdit() {
   if (!editingFile.value) return
   savingFile.value = true
@@ -567,6 +396,7 @@ async function submitFileEdit() {
         courseId: fileForm.courseId === SENTINEL_NONE ? null : fileForm.courseId,
       },
     })
+    clearGlobalSearchCache()
     toast.add({
       color: 'success',
       title: locale.value === 'en' ? 'File updated.' : 'Dateieigenschaften gespeichert.',
@@ -749,122 +579,12 @@ defineExpose({
     </template>
   </UModal>
 
-  <!-- Create / Edit Company Modal -->
-  <UModal
-    v-model:open="companyModalOpen"
-    :title="editingCompanyId ? t('common.edit') : t('directory.newCompany')"
-  >
-    <template #body>
-      <div class="space-y-4">
-        <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <UFormField label="Code" required>
-            <UInput
-              v-model="companyForm.code"
-              :placeholder="locale === 'en' ? 'SAMPLE' : 'MUSTER'"
-              class="font-mono-num w-full uppercase"
-              required
-            />
-          </UFormField>
-          <UFormField :label="t('common.name')" required class="sm:col-span-2">
-            <UInput
-              v-model="companyForm.name"
-              :placeholder="locale === 'en' ? 'Sample Company Ltd.' : 'Musterunternehmen GmbH'"
-              class="w-full"
-              required
-            />
-          </UFormField>
-        </div>
-        <UFormField :label="t('common.description')">
-          <UTextarea v-model="companyForm.description" :rows="2" class="w-full" />
-        </UFormField>
-        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <UFormField :label="t('directory.contactPerson')" required>
-            <UInput
-              v-model="companyForm.contactPerson"
-              :placeholder="locale === 'en' ? 'Alex Morgan' : 'Max Mustermann'"
-              class="w-full"
-              required
-            />
-          </UFormField>
-          <UFormField :label="t('common.email')" required>
-            <UInput
-              v-model="companyForm.contactEmail"
-              type="email"
-              :placeholder="locale === 'en' ? 'contact@example.com' : 'kontakt@musterfirma.de'"
-              class="w-full"
-              required
-            />
-          </UFormField>
-        </div>
-        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <UFormField :label="t('common.phone')">
-            <UInput v-model="companyForm.phone" class="w-full" />
-          </UFormField>
-          <UFormField :label="t('common.website')">
-            <UInput v-model="companyForm.website" type="url" class="w-full" />
-          </UFormField>
-        </div>
-        <UFormField :label="t('common.address')">
-          <UInput v-model="companyForm.address" class="w-full" />
-        </UFormField>
-        <UCheckbox
-          v-model="companyForm.defaultHasCredentials"
-          :label="t('directory.defaultCredentials')"
-        />
-
-        <CompanyPayoutRulesField
-          v-model:mode="companyForm.defaultLecturerPayoutMode"
-          v-model:standard-raw="companyForm.defaultLecturerPayoutRaw"
-          v-model:senior-raw="companyForm.defaultSeniorPayoutRaw"
-        />
-
-        <div
-          v-if="!editingCompanyId"
-          class="tone-blue surface-bento space-y-3 rounded-2xl p-3.5 text-xs"
-        >
-          <UCheckbox
-            v-model="companyForm.createAccount"
-            :label="
-              locale === 'en'
-                ? 'Directly create user account & send activation email'
-                : 'Direkt Benutzer-Account anlegen & Aktivierungs-E-Mail senden'
-            "
-          />
-          <div v-if="companyForm.createAccount" class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <UFormField :label="locale === 'en' ? 'Account role' : 'Account-Rolle'">
-              <USelect
-                v-model="companyForm.accountRole"
-                :items="roleOptions"
-                value-key="value"
-                class="w-full"
-              />
-            </UFormField>
-            <UFormField :label="`${t('auth.passwordLabel')} (${t('common.optional')})`">
-              <UInput
-                v-model="companyForm.accountPassword"
-                type="password"
-                :minlength="!companyForm.accountPassword ? undefined : 8"
-                :placeholder="
-                  locale === 'en' ? 'Leave blank for invite link' : 'Leer lassen für Einladungslink'
-                "
-                class="w-full"
-              />
-            </UFormField>
-          </div>
-        </div>
-      </div>
-    </template>
-    <template #footer>
-      <div class="flex w-full justify-end gap-2">
-        <UButton color="neutral" variant="outline" @click="companyModalOpen = false">
-          {{ t('common.cancel') }}
-        </UButton>
-        <UButton color="primary" :loading="savingCompany" @click="submitCompany">
-          {{ editingCompanyId ? t('common.save') : t('common.create') }}
-        </UButton>
-      </div>
-    </template>
-  </UModal>
+  <!-- Extracted Create / Edit Company Modal -->
+  <DirectoryCompanyModal
+    ref="companyModalRef"
+    @saved="emit('saved')"
+    @invite-created="(payload) => openInviteLink(payload.inviteUrl, payload.email)"
+  />
 
   <!-- Invite Link Copy Modal -->
   <UModal

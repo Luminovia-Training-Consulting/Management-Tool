@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto'
-import { and, desc, eq } from 'drizzle-orm'
+import { and, desc, eq, inArray } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
-import { companies, companyLecturerBlocks, users } from '../db/schema'
+import { companies, companyLecturerBlocks, courses, users } from '../db/schema'
 import type { CompanyRow } from '../db/schema'
 import type { BlockLecturerInput } from '../../shared/schemas/auth'
-import { isLecturerRole } from '../../shared/schemas/common'
+import { isLecturerRole, isManagementRole } from '../../shared/schemas/common'
 import { formatBerlinDate, nowUtcIso } from '../../shared/utils/dates'
+import { purgeAccessRemindersForCourses } from '../utils/audit-file'
 import {
   DaoError,
   enqueueEmailsInTx,
@@ -19,6 +20,7 @@ import {
   assertNoShortNoticeCompanyRemovalInTx,
   cleanupBlockedLecturerForCompanyInTx,
 } from './cascade-cleanup.dao'
+import { purgeChangeRequestsForScope } from './change-requests.dao'
 
 export interface CompanyBlockDto {
   id: string
@@ -115,7 +117,7 @@ export function blockLecturerForCompany(
     throw new DaoError(403, 'FORBIDDEN', 'You can only manage blocks for your own company')
   }
 
-  return db.transaction(
+  const result = db.transaction(
     (tx) => {
       const company = tx.select().from(companies).where(eq(companies.id, companyId)).get()
       if (!company) {
@@ -134,38 +136,13 @@ export function blockLecturerForCompany(
         assertNoShortNoticeCompanyRemovalInTx(tx, companyId, input.lecturerId, formatBerlinDate())
       }
 
-      const existing = tx
-        .select()
-        .from(companyLecturerBlocks)
-        .where(
-          and(
-            eq(companyLecturerBlocks.companyId, companyId),
-            eq(companyLecturerBlocks.lecturerId, input.lecturerId),
-          ),
-        )
-        .get()
-
-      if (existing) {
-        return {
-          blocked: true as const,
-          alreadyBlocked: true,
-          block: {
-            id: existing.id,
-            companyId: existing.companyId,
-            companyName: company.name,
-            lecturerId: existing.lecturerId,
-            lecturerName: lecturer.name,
-            lecturerEmail: lecturer.email,
-            reason: existing.reason,
-            createdByUserId: existing.createdByUserId,
-            createdAt: existing.createdAt,
-          },
-        }
-      }
-
       const nowIso = nowUtcIso()
       const reason = input.reason.trim()
-      const { blockId, reopenedCourses: affectedCourses } = insertCompanyBlockAndCleanupInTx(tx, {
+      const {
+        blockId,
+        alreadyBlocked,
+        reopenedCourses: affectedCourses,
+      } = insertCompanyBlockAndCleanupInTx(tx, {
         company,
         companyId,
         lecturerId: input.lecturerId,
@@ -173,6 +150,36 @@ export function blockLecturerForCompany(
         createdByUserId: actor.id,
         nowIso,
       })
+
+      if (alreadyBlocked) {
+        const existing = tx
+          .select()
+          .from(companyLecturerBlocks)
+          .where(eq(companyLecturerBlocks.id, blockId))
+          .get()
+        const isMgmt = isManagementRole(actor.role)
+        return {
+          reopenedCourseIds: [] as string[],
+          response: {
+            blocked: true as const,
+            alreadyBlocked: true,
+            block: {
+              id: existing?.id ?? blockId,
+              companyId,
+              companyName: company.name,
+              lecturerId: input.lecturerId,
+              lecturerName: lecturer.name,
+              lecturerEmail: isMgmt ? lecturer.email : '',
+              reason: existing?.reason ?? reason,
+              createdByUserId:
+                isMgmt || existing?.createdByUserId === actor.id
+                  ? (existing?.createdByUserId ?? null)
+                  : null,
+              createdAt: existing?.createdAt ?? nowIso,
+            },
+          },
+        }
+      }
 
       insertAuditLogInTx(tx, {
         actor,
@@ -210,24 +217,41 @@ export function blockLecturerForCompany(
         )
       }
 
+      const isMgmt = isManagementRole(actor.role)
       return {
-        blocked: true as const,
-        alreadyBlocked: false,
-        block: {
-          id: blockId,
-          companyId,
-          companyName: company.name,
-          lecturerId: input.lecturerId,
-          lecturerName: lecturer.name,
-          lecturerEmail: lecturer.email,
-          reason,
-          createdByUserId: actor.id,
-          createdAt: nowIso,
+        reopenedCourseIds: affectedCourses.map((c) => c.id),
+        response: {
+          blocked: true as const,
+          alreadyBlocked: false,
+          block: {
+            id: blockId,
+            companyId,
+            companyName: company.name,
+            lecturerId: input.lecturerId,
+            lecturerName: lecturer.name,
+            lecturerEmail: isMgmt ? lecturer.email : '',
+            reason,
+            createdByUserId: actor.id,
+            createdAt: nowIso,
+          },
         },
       }
     },
     { behavior: 'immediate' },
   )
+
+  if (result.reopenedCourseIds.length > 0) {
+    purgeChangeRequestsForScope(
+      {
+        companyId,
+        courseIds: result.reopenedCourseIds,
+        requestTypes: ['remove_lecturer', 'block_lecturer'],
+      },
+      db,
+    )
+    purgeAccessRemindersForCourses(result.reopenedCourseIds, db)
+  }
+  return result.response
 }
 
 export function unblockLecturerForCompany(
@@ -264,7 +288,7 @@ export function unblockLecturerForCompany(
           .where(eq(companies.id, companyId))
           .get()
         const lec = tx
-          .select({ name: users.name, email: users.email })
+          .select({ name: users.name })
           .from(users)
           .where(eq(users.id, lecturerId))
           .get()
@@ -279,11 +303,7 @@ export function unblockLecturerForCompany(
         })
         enqueueEmailsInTx(
           tx,
-          [
-            ...getActiveManagementEmailsInTx(tx),
-            ...(comp ? [comp.contactEmail] : []),
-            ...(lec ? [lec.email] : []),
-          ],
+          [...getActiveManagementEmailsInTx(tx), ...(comp ? [comp.contactEmail] : [])],
           `[Luminovia] Sperre aufgehoben: ${lec?.name ?? lecturerId}`,
           `Die Sperre für Dozent ${lec?.name ?? lecturerId} bei ${comp?.name ?? companyId} wurde aufgehoben.`,
           undefined,
@@ -321,30 +341,73 @@ export function listCompanyBlocks(
         .all()
     : db.select().from(companyLecturerBlocks).orderBy(desc(companyLecturerBlocks.createdAt)).all()
 
+  if (rows.length === 0) return []
+
+  const companyIds = [...new Set(rows.map((r) => r.companyId))]
+  const userIds = [
+    ...new Set(
+      rows.flatMap((r) => (r.createdByUserId ? [r.lecturerId, r.createdByUserId] : [r.lecturerId])),
+    ),
+  ]
+
   const compMap = new Map(
     db
       .select({ id: companies.id, name: companies.name })
       .from(companies)
+      .where(inArray(companies.id, companyIds))
       .all()
       .map((c) => [c.id, c.name]),
   )
   const userMap = new Map(
     db
-      .select({ id: users.id, name: users.name, email: users.email })
+      .select({
+        id: users.id,
+        name: users.name,
+        email: users.email,
+        companyId: users.companyId,
+      })
       .from(users)
+      .where(inArray(users.id, userIds))
       .all()
       .map((u) => [u.id, u]),
   )
 
-  return rows.map((b) => ({
-    id: b.id,
-    companyId: b.companyId,
-    companyName: compMap.get(b.companyId) ?? 'Unknown',
-    lecturerId: b.lecturerId,
-    lecturerName: userMap.get(b.lecturerId)?.name ?? 'Unknown',
-    lecturerEmail: userMap.get(b.lecturerId)?.email ?? '',
-    reason: b.reason,
-    createdByUserId: b.createdByUserId,
-    createdAt: b.createdAt,
-  }))
+  const isMgmt = isManagementRole(actor.role)
+  const activeAffiliatedLecIds =
+    !isMgmt && targetCompanyId
+      ? new Set(
+          db
+            .select({ lecturerId: courses.lecturerId })
+            .from(courses)
+            .where(
+              and(
+                eq(courses.companyId, targetCompanyId),
+                inArray(courses.status, ['assigned', 'completed']),
+              ),
+            )
+            .all()
+            .map((c) => c.lecturerId)
+            .filter((id): id is string => Boolean(id)),
+        )
+      : null
+
+  return rows.map((b) => {
+    const creator = b.createdByUserId ? userMap.get(b.createdByUserId) : undefined
+    const creatorVisible =
+      isMgmt || (creator?.companyId !== null && creator?.companyId === b.companyId)
+    return {
+      id: b.id,
+      companyId: b.companyId,
+      companyName: compMap.get(b.companyId) ?? 'Unknown',
+      lecturerId: b.lecturerId,
+      lecturerName: userMap.get(b.lecturerId)?.name ?? 'Unknown',
+      lecturerEmail:
+        isMgmt || activeAffiliatedLecIds?.has(b.lecturerId)
+          ? (userMap.get(b.lecturerId)?.email ?? '')
+          : '',
+      reason: b.reason,
+      createdByUserId: creatorVisible ? b.createdByUserId : null,
+      createdAt: b.createdAt,
+    }
+  })
 }

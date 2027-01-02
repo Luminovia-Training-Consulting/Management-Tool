@@ -59,14 +59,13 @@ self.addEventListener('fetch', (event) => {
 
   if (req.mode === 'navigate') {
     event.respondWith(
-      fetch(req.url, { cache: 'no-store', credentials: 'same-origin', redirect: 'follow' })
-        .catch(() => fetch(req))
-        .catch(() =>
+      fetch(new Request(req, { cache: 'no-store' })).catch(
+        () =>
           new Response(OFFLINE_HTML, {
             status: 503,
             headers: { 'Content-Type': 'text/html; charset=utf-8' },
           }),
-        ),
+      ),
     );
     return;
   }

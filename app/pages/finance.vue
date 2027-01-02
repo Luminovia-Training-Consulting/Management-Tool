@@ -1,11 +1,5 @@
 <script setup lang="ts">
-import {
-  SUPPORTED_CURRENCIES,
-  euroToCentsSchema,
-  type ClientBillingStatus,
-  type CurrencyCode,
-} from '#shared/schemas/common'
-import { centsToEuroInput } from '#shared/utils/money'
+import type { ClientBillingStatus } from '#shared/schemas/common'
 import type { CourseItem } from '~/components/organisms/CourseCardGrid.vue'
 import type { InvoiceItem } from '~/components/organisms/InvoiceTableSlideover.vue'
 import type {
@@ -38,7 +32,6 @@ const { formatAmount } = useCurrency()
 const route = useRoute()
 const toast = useToast()
 
-const SENTINEL_NONE = '__none__'
 const financeScope = ref<'platform' | 'personal'>('platform')
 const selectedYear = ref('all')
 const invoiceSearch = ref(typeof route.query.search === 'string' ? route.query.search : '')
@@ -58,9 +51,8 @@ const isPersonalLecturerView = computed(
 const isPlatformManagementView = computed(() => isManagement.value && !isPersonalLecturerView.value)
 const canSubmitInvoices = computed(() => isLecturer.value || isManagement.value)
 
-const currencyOptions = SUPPORTED_CURRENCIES.map((c) => ({ label: c, value: c }))
-
 const loading = ref(true)
+const loadError = ref<string | null>(null)
 const summary = ref<FinanceChartSummary | null>(null)
 const invoices = ref<InvoiceItem[]>([])
 const selectableCourses = ref<CourseItem[]>([])
@@ -83,17 +75,10 @@ const yearOptions = computed(() => {
 })
 
 const uploadOpen = ref(false)
-const uploading = ref(false)
-const invoiceNumber = ref('')
-const invoiceAmountEuro = ref('')
-const invoiceCurrency = ref<CurrencyCode>('EUR')
-const invoiceDueDate = ref('')
-const invoiceCourseId = ref<string>(SENTINEL_NONE)
-const invoiceLecturerId = ref<string>(SENTINEL_NONE)
-const invoiceNotes = ref('')
-const invoiceFile = ref<File | null>(null)
-const lastAutoAmount = ref('')
-const lastAutoNumber = ref('')
+const uploadModalRef = ref<{
+  openModal: (prefillCourseId?: string) => void
+  invoicedCourseIds: Set<string>
+} | null>(null)
 const billingBusyCourseId = ref<string | null>(null)
 const accountingMonth = ref('')
 
@@ -103,15 +88,7 @@ const accountingExportUrl = computed(() =>
     : '/api/export/accounting',
 )
 
-const formatFeeInput = (cents: number): string => centsToEuroInput(cents, locale.value)
 const fmtEur = (cents: number) => formatAmount(cents, 'EUR', { showConverted: true })
-
-function buildSuggestedInvoiceNumber(course: CourseItem): string {
-  const yearPart = course.firstStartDate?.slice(0, 4) || String(new Date().getFullYear())
-  const suffix =
-    course.courseCode.split('-').pop() || String(invoices.value.length + 1).padStart(3, '0')
-  return `RE-${yearPart}-${suffix}`
-}
 
 const displayedInvoices = computed(() => {
   const scoped =
@@ -127,127 +104,6 @@ const displayedInvoices = computed(() => {
   )
 })
 
-const invoicedCourseIds = computed(() => {
-  const targetLecturerId = isPersonalLecturerView.value
-    ? (user.value?.id ?? null)
-    : invoiceLecturerId.value !== SENTINEL_NONE
-      ? invoiceLecturerId.value
-      : null
-  const splitCourseIds = new Set(
-    selectableCourses.value.filter((c) => (c.payoutSplits?.length ?? 0) > 1).map((c) => c.id),
-  )
-  return new Set(
-    invoices.value
-      .filter((inv) => {
-        if (inv.status === 'rejected' || !inv.courseId) return false
-        if (targetLecturerId) return inv.lecturerId === targetLecturerId
-        return !splitCourseIds.has(inv.courseId)
-      })
-      .map((inv) => inv.courseId)
-      .filter((id): id is string => Boolean(id)),
-  )
-})
-
-function isLecturerOnCourse(c: CourseItem, lecturerId: string): boolean {
-  return (
-    c.lecturerId === lecturerId ||
-    (c.payoutSplits ?? []).some((s) => s.lecturerId === lecturerId) ||
-    c.sessions.some((s) => s.lecturerId === lecturerId)
-  )
-}
-
-const eligibleCourses = computed(() =>
-  selectableCourses.value.filter((c) => {
-    if (c.status !== 'assigned' && c.status !== 'completed') return false
-    if (isPersonalLecturerView.value && user.value?.id) {
-      return Boolean(c.myPayoutSplit) || isLecturerOnCourse(c, user.value.id)
-    }
-    if (isPlatformManagementView.value && invoiceLecturerId.value !== SENTINEL_NONE) {
-      return isLecturerOnCourse(c, invoiceLecturerId.value)
-    }
-    return true
-  }),
-)
-
-const courseOptions = computed(() => {
-  const suffix = tr('(Bereits abgerechnet)', '(Already invoiced)')
-  return [
-    { label: tr('— Kein Kurs verknüpft —', '— No linked course —'), value: SENTINEL_NONE },
-    ...eligibleCourses.value.map((c) => {
-      const taken = invoicedCourseIds.value.has(c.id)
-      return {
-        label: taken ? `${c.courseCode} · ${c.title} ${suffix}` : `${c.courseCode} · ${c.title}`,
-        value: c.id,
-        disabled: taken,
-      }
-    }),
-  ]
-})
-
-const lecturerOptions = computed(() => [
-  { label: tr('— Dozent wählen —', '— Select lecturer —'), value: SENTINEL_NONE },
-  ...adminLecturers.value.map((l) => ({ label: `${l.name} (${l.email})`, value: l.id })),
-])
-
-watch(invoiceLecturerId, (lecId) => {
-  if (!isPlatformManagementView.value || invoiceCourseId.value === SENTINEL_NONE) return
-  const matched = selectableCourses.value.find((c) => c.id === invoiceCourseId.value)
-  if (!matched) return
-  if (lecId !== SENTINEL_NONE && !isLecturerOnCourse(matched, lecId)) {
-    invoiceCourseId.value = SENTINEL_NONE
-    return
-  }
-  const splitAmount =
-    lecId !== SENTINEL_NONE
-      ? (matched.payoutSplits ?? []).find((s) => s.lecturerId === lecId)?.amountCents
-      : undefined
-  const feeCents = splitAmount ?? matched.lecturerFeeCents
-  if (
-    typeof feeCents === 'number' &&
-    (!invoiceAmountEuro.value.trim() || invoiceAmountEuro.value === lastAutoAmount.value)
-  ) {
-    const formatted = formatFeeInput(feeCents)
-    invoiceAmountEuro.value = formatted
-    lastAutoAmount.value = formatted
-  }
-})
-
-watch(invoiceCourseId, (courseId) => {
-  if (courseId === SENTINEL_NONE) return
-  const matched = selectableCourses.value.find((c) => c.id === courseId)
-  if (!matched) return
-  if (matched.currency) invoiceCurrency.value = matched.currency
-  const keepSelectedLec =
-    isPlatformManagementView.value &&
-    invoiceLecturerId.value !== SENTINEL_NONE &&
-    isLecturerOnCourse(matched, invoiceLecturerId.value)
-  const targetLecId = keepSelectedLec
-    ? invoiceLecturerId.value
-    : isPlatformManagementView.value
-      ? matched.lecturerId
-      : user.value?.id
-  const splitFee = targetLecId
-    ? (matched.payoutSplits ?? []).find((s) => s.lecturerId === targetLecId)?.amountCents
-    : undefined
-  const feeCents = splitFee ?? matched.myPayoutSplit?.amountCents ?? matched.lecturerFeeCents
-  if (
-    typeof feeCents === 'number' &&
-    (!invoiceAmountEuro.value.trim() || invoiceAmountEuro.value === lastAutoAmount.value)
-  ) {
-    const formatted = formatFeeInput(feeCents)
-    invoiceAmountEuro.value = formatted
-    lastAutoAmount.value = formatted
-  }
-  if (!invoiceNumber.value.trim() || invoiceNumber.value === lastAutoNumber.value) {
-    const suggested = buildSuggestedInvoiceNumber(matched)
-    invoiceNumber.value = suggested
-    lastAutoNumber.value = suggested
-  }
-  if (isPlatformManagementView.value && !keepSelectedLec && matched.lecturerId) {
-    invoiceLecturerId.value = matched.lecturerId
-  }
-})
-
 function buildSummaryQuery() {
   const query: Record<string, string | number> = {}
   if (selectedYear.value !== 'all') query.year = Number(selectedYear.value)
@@ -259,12 +115,14 @@ function buildSummaryQuery() {
 
 async function loadSummary() {
   loading.value = true
+  loadError.value = null
   try {
     summary.value = await $fetch<FinanceChartSummary>('/api/finance/summary', {
       query: buildSummaryQuery(),
     })
-  } catch {
+  } catch (err) {
     summary.value = null
+    loadError.value = formatApiError(err, locale.value)
   } finally {
     loading.value = false
   }
@@ -272,18 +130,25 @@ async function loadSummary() {
 
 async function loadFinance() {
   loading.value = true
+  loadError.value = null
   try {
+    const errors: string[] = []
+    const capture = <T>(promise: Promise<T>, fallback: T): Promise<T> =>
+      promise.catch((err) => {
+        errors.push(formatApiError(err, locale.value))
+        return fallback
+      })
     const reqs: Promise<unknown>[] = [
       $fetch<FinanceChartSummary>('/api/finance/summary', { query: buildSummaryQuery() }),
     ]
     if (isManagement.value || isLecturer.value) {
-      reqs.push($fetch<InvoiceItem[]>('/api/invoices').catch(() => []))
+      reqs.push(capture($fetch<InvoiceItem[]>('/api/invoices'), []))
     }
     if (isLecturer.value) {
-      reqs.push($fetch<CourseItem[]>('/api/courses', { query: { scope: 'mine' } }).catch(() => []))
+      reqs.push(capture($fetch<CourseItem[]>('/api/courses', { query: { scope: 'mine' } }), []))
     } else if (isManagement.value) {
-      reqs.push($fetch<CourseItem[]>('/api/courses').catch(() => []))
-      reqs.push($fetch<LecturerOption[]>('/api/lecturers').catch(() => []))
+      reqs.push(capture($fetch<CourseItem[]>('/api/courses'), []))
+      reqs.push(capture($fetch<LecturerOption[]>('/api/lecturers'), []))
     }
     const [sumRes, invRes, cRes, lecRes] = await Promise.all(reqs)
     summary.value = sumRes as FinanceChartSummary
@@ -294,8 +159,10 @@ async function loadFinance() {
     if (isManagement.value) {
       adminLecturers.value = Array.isArray(lecRes) ? (lecRes as LecturerOption[]) : []
     }
-  } catch {
+    if (errors.length > 0) loadError.value = errors[0] ?? null
+  } catch (err) {
     summary.value = null
+    loadError.value = formatApiError(err, locale.value)
   } finally {
     loading.value = false
   }
@@ -308,6 +175,7 @@ async function setClientBillingStatus(courseId: string, status: ClientBillingSta
       method: 'PATCH',
       body: { clientBillingStatus: status },
     })
+    clearGlobalSearchCache()
     toast.add({
       color: 'success',
       title: tr('Kundenrechnungsstatus aktualisiert.', 'Client billing status updated.'),
@@ -325,15 +193,15 @@ onMounted(async () => {
   const rawCourseId = route.query.invoiceCourseId
   if (canSubmitInvoices.value && typeof rawCourseId === 'string' && rawCourseId.trim()) {
     const matched = selectableCourses.value.find((c) => c.id === rawCourseId.trim())
-    if (matched && !invoicedCourseIds.value.has(matched.id)) {
+    const taken = uploadModalRef.value?.invoicedCourseIds?.has(matched?.id ?? '') ?? false
+    if (matched && !taken) {
       const isMine =
         matched.lecturerId === user.value?.id ||
         Boolean(matched.sessions?.some((s) => s.lecturerId === user.value?.id))
       if (isManagement.value && isDualLecturer.value && isMine) {
         financeScope.value = 'personal'
       }
-      openUploadModal()
-      invoiceCourseId.value = matched.id
+      uploadModalRef.value?.openModal(matched.id)
     }
   }
 })
@@ -468,118 +336,6 @@ const cumulativePoints = computed(() => {
   return []
 })
 
-function onPdfSelected(event: Event) {
-  const input = event.target as HTMLInputElement
-  invoiceFile.value = input.files?.[0] ?? null
-}
-
-function openUploadModal() {
-  invoiceNumber.value = ''
-  invoiceAmountEuro.value = ''
-  invoiceCurrency.value = 'EUR'
-  invoiceDueDate.value = ''
-  lastAutoAmount.value = ''
-  lastAutoNumber.value = ''
-  invoiceCourseId.value = SENTINEL_NONE
-  invoiceLecturerId.value = isPersonalLecturerView.value
-    ? (user.value?.id ?? SENTINEL_NONE)
-    : (adminLecturers.value[0]?.id ?? SENTINEL_NONE)
-  invoiceNotes.value = ''
-  invoiceFile.value = null
-  if (import.meta.client) {
-    const el = document.getElementById('invoice-pdf-file') as HTMLInputElement | null
-    if (el) el.value = ''
-  }
-  uploadOpen.value = true
-}
-
-async function submitInvoice() {
-  const parsedAmount = euroToCentsSchema.safeParse(invoiceAmountEuro.value)
-  if (!invoiceNumber.value.trim() || !parsedAmount.success || parsedAmount.data <= 0) {
-    toast.add({
-      color: 'error',
-      title: tr(
-        'Bitte Rechnungsnummer und gültigen Betrag eingeben.',
-        'Enter invoice number and valid amount.',
-      ),
-    })
-    return
-  }
-  if (
-    invoiceCourseId.value !== SENTINEL_NONE &&
-    invoicedCourseIds.value.has(invoiceCourseId.value)
-  ) {
-    toast.add({
-      color: 'error',
-      title: tr(
-        'Für diesen Kurs wurde bereits eine Rechnung eingereicht.',
-        'An invoice has already been submitted for this course.',
-      ),
-    })
-    return
-  }
-  if (isPlatformManagementView.value && invoiceLecturerId.value === SENTINEL_NONE) {
-    toast.add({
-      color: 'error',
-      title: tr(
-        'Bitte wähle einen Dozenten für diese Rechnung aus.',
-        'Please select a lecturer for this invoice.',
-      ),
-    })
-    return
-  }
-
-  uploading.value = true
-  let uploadedFileId: string | null = null
-  try {
-    const effectiveLecturerId = isPersonalLecturerView.value
-      ? user.value?.id
-      : invoiceLecturerId.value !== SENTINEL_NONE
-        ? invoiceLecturerId.value
-        : undefined
-    if (invoiceFile.value) {
-      const fd = new FormData()
-      fd.append('file', invoiceFile.value)
-      fd.append('category', 'invoice')
-      fd.append('label', invoiceNumber.value.trim())
-      if (invoiceCourseId.value !== SENTINEL_NONE) fd.append('courseId', invoiceCourseId.value)
-      if (isPlatformManagementView.value && effectiveLecturerId) {
-        fd.append('ownerUserId', effectiveLecturerId)
-      }
-      const uploaded = await $fetch<{ id: string }>('/api/files/upload', {
-        method: 'POST',
-        body: fd,
-      })
-      uploadedFileId = uploaded.id
-    }
-
-    await $fetch('/api/invoices', {
-      method: 'POST',
-      body: {
-        invoiceNumber: invoiceNumber.value.trim(),
-        courseId: invoiceCourseId.value === SENTINEL_NONE ? null : invoiceCourseId.value,
-        fileId: uploadedFileId,
-        currency: invoiceCurrency.value,
-        amountCents: parsedAmount.data,
-        dueDate: invoiceDueDate.value.trim() || null,
-        notes: invoiceNotes.value.trim(),
-        ...(isManagement.value && effectiveLecturerId ? { lecturerId: effectiveLecturerId } : {}),
-      },
-    })
-
-    toast.add({ color: 'success', title: t('finance.invoiceUploaded') })
-    uploadOpen.value = false
-    await loadFinance()
-  } catch (err) {
-    if (uploadedFileId) {
-      await $fetch(`/api/files/${uploadedFileId}`, { method: 'DELETE' }).catch(() => {})
-    }
-    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
-  } finally {
-    uploading.value = false
-  }
-}
-
 const adminPerLecturer = computed<FinanceChartAdminPerLecturer[]>(() =>
   summary.value?.role === 'admin'
     ? ((summary.value?.perLecturer ?? []) as FinanceChartAdminPerLecturer[])
@@ -633,12 +389,27 @@ const companyPerLecturer = computed<CompanyPerLecturer[]>(() =>
           v-if="canSubmitInvoices"
           class="btn-brand-gradient"
           icon="i-lucide-file-up"
-          @click="openUploadModal"
+          @click="uploadModalRef?.openModal()"
         >
           {{ t('finance.uploadInvoice') }}
         </UButton>
       </template>
     </PageHeroBanner>
+
+    <UAlert
+      v-if="loadError"
+      color="error"
+      variant="subtle"
+      icon="i-lucide-alert-triangle"
+      class="rounded-2xl"
+      :title="
+        tr(
+          'Finanzdaten konnten nicht vollständig geladen werden',
+          'Could not fully load finance data',
+        )
+      "
+      :description="loadError"
+    />
 
     <InfoDisclosureStrip
       icon="i-lucide-scale"
@@ -840,92 +611,15 @@ const companyPerLecturer = computed<CompanyPerLecturer[]>(() =>
       />
     </section>
 
-    <!-- Streamlined 1-Invoice-per-Course Upload Modal -->
-    <UModal v-model:open="uploadOpen" :title="t('finance.uploadInvoice')">
-      <template #body>
-        <div class="space-y-4">
-          <p class="lum-subtile rounded-2xl px-3.5 py-2.5 text-xs text-[var(--lum-muted)]">
-            {{
-              tr(
-                '1 Rechnung pro Kurs: Kurs wählen (Betrag, Währung & Nummer werden vorausgefüllt) → PDF wählen → Hochladen.',
-                '1 invoice per course: Select your course to auto-fill amount, currency & number, attach your PDF, and submit.',
-              )
-            }}
-          </p>
-          <UFormField v-if="isPlatformManagementView" :label="t('courses.lecturer')" required>
-            <USelect
-              v-model="invoiceLecturerId"
-              :items="lecturerOptions"
-              value-key="value"
-              class="w-full"
-            />
-          </UFormField>
-          <UFormField :label="t('finance.linkedCourse')">
-            <USelect
-              v-model="invoiceCourseId"
-              :items="courseOptions"
-              value-key="value"
-              class="w-full"
-            />
-          </UFormField>
-          <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <UFormField :label="t('finance.invoiceNumber')" required>
-              <UInput
-                v-model="invoiceNumber"
-                class="font-mono-num w-full"
-                placeholder="RE-2027-001"
-              />
-            </UFormField>
-            <UFormField :label="t('finance.amount')" required>
-              <UInput
-                v-model="invoiceAmountEuro"
-                class="font-mono-num w-full"
-                placeholder="1.450,00"
-              />
-            </UFormField>
-            <UFormField :label="tr('Währung', 'Currency')">
-              <USelect
-                v-model="invoiceCurrency"
-                :items="currencyOptions"
-                value-key="value"
-                class="w-full"
-              />
-            </UFormField>
-          </div>
-          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <UFormField :label="t('finance.pdfFile')">
-              <input
-                id="invoice-pdf-file"
-                type="file"
-                accept="application/pdf,.pdf"
-                :aria-label="t('finance.pdfFile')"
-                class="block w-full rounded-xl border border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)] px-3 py-2 text-xs text-[var(--lum-fg)] file:mr-3 file:rounded-lg file:border-0 file:bg-[var(--lum-accent)] file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-[var(--lum-primary)]"
-                @change="onPdfSelected"
-              />
-            </UFormField>
-            <UFormField :label="tr('Fälligkeitsdatum (optional)', 'Due date (optional)')">
-              <UInput v-model="invoiceDueDate" type="date" class="font-mono-num w-full" />
-            </UFormField>
-          </div>
-          <UFormField :label="t('common.notes')">
-            <UTextarea v-model="invoiceNotes" :rows="2" class="w-full" />
-          </UFormField>
-        </div>
-      </template>
-      <template #footer>
-        <div class="flex w-full justify-end gap-2">
-          <UButton color="neutral" variant="outline" @click="uploadOpen = false">{{
-            t('common.cancel')
-          }}</UButton>
-          <UButton
-            color="primary"
-            icon="i-lucide-upload"
-            :loading="uploading"
-            @click="submitInvoice"
-            >{{ t('common.upload') }}</UButton
-          >
-        </div>
-      </template>
-    </UModal>
+    <FinanceInvoiceUploadModal
+      ref="uploadModalRef"
+      v-model:open="uploadOpen"
+      :courses="selectableCourses"
+      :invoices="invoices"
+      :admin-lecturers="adminLecturers"
+      :is-personal-lecturer-view="isPersonalLecturerView"
+      :is-platform-management-view="isPlatformManagementView"
+      @submitted="loadFinance"
+    />
   </div>
 </template>

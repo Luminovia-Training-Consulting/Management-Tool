@@ -246,7 +246,10 @@ export function listLecturers(
       assignedCoursesCount: assignedCounts.get(user.id) ?? 0,
       blockedByCompanyIds: blockedCompanyIdsByLecturer.get(user.id) ?? [],
       blockForCompany: companyBlockByLecturer.get(user.id),
-      stripContactPii: companyAffiliatedIds ? !companyAffiliatedIds.has(user.id) : false,
+      stripContactPii:
+        actor.role === 'company'
+          ? !(companyAffiliatedIds && companyAffiliatedIds.has(user.id))
+          : false,
     })
   })
 }
@@ -310,8 +313,10 @@ export function getLecturerDetail(
       ? blockRows.find((b) => b.companyId === actor.companyId)
       : undefined
   const companyAffiliated =
-    actor.role === 'company' && actor.companyId
-      ? loadCompanyAffiliatedLecturerIds(db, actor.companyId).has(lecturerId)
+    actor.role === 'company'
+      ? Boolean(
+          actor.companyId && loadCompanyAffiliatedLecturerIds(db, actor.companyId).has(lecturerId),
+        )
       : true
 
   const item = mapLecturerItem(actor, user, profile, {
@@ -418,7 +423,8 @@ export function getLecturerDetail(
       canDelete:
         actor.role === 'admin' ||
         (!linkedInvoiceFileIds.has(f.id) &&
-          (f.ownerUserId === actor.id || (actor.role === 'manager' && user.role !== 'admin'))),
+          (f.ownerUserId === actor.id ||
+            (actor.role === 'manager' && !isManagementRole(user.role)))),
       createdAt: f.createdAt,
     })),
   }

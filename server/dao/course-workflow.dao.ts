@@ -565,7 +565,7 @@ export function assignSessionSubstitute(
           companyId: course.companyId,
           lecturerId: input.substituteLecturerId,
           checkBlock: true,
-          checkOverlap: true,
+          checkOverlap: course.status !== 'completed',
           sessions: targetSessions,
           excludeCourseId: course.id,
           excludeSessionIds: input.sessionIds,
@@ -645,6 +645,22 @@ export function assignSessionSubstitute(
               : Math.round((course.lecturerFeeCents * e.days) / totalWeightedDays)
           assignedSum += share
           return { lecturerId: e.lecturerId, amountCents: share, days: e.days, note: '' }
+        })
+      } else if (
+        previousSubIds.length > 0 &&
+        course.status === 'assigned' &&
+        course.lecturerId &&
+        byLecturer.size === 1 &&
+        byLecturer.has(course.lecturerId)
+      ) {
+        nextTotalFee = resolveCourseLecturerFeeInTx(tx, {
+          companyPriceCents: course.companyPriceCents,
+          totalDays: course.totalDays,
+          lecturerPayoutMode: course.lecturerPayoutMode,
+          lecturerPayoutValue: course.lecturerPayoutValue,
+          seniorLecturerPayoutValue: course.seniorLecturerPayoutValue,
+          companyId: course.companyId,
+          lecturerId: course.lecturerId,
         })
       }
 

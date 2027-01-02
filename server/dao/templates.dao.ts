@@ -411,17 +411,26 @@ export function deleteTemplate(
         throw new DaoError(403, 'FORBIDDEN', 'You can only delete your own company templates')
       }
 
-      const referencingCourse = tx
-        .select({ id: courses.id })
+      const candidateCourses = tx
+        .select({ id: courses.id, status: courses.status, archivedAt: courses.archivedAt })
         .from(courses)
         .where(and(eq(courses.templateId, templateId), eq(courses.companyId, existing.companyId)))
         .orderBy(desc(courses.createdAt))
-        .get()
+        .all()
+      const referencingCourse =
+        candidateCourses.find((c) => !c.archivedAt && c.status !== 'cancelled') ??
+        candidateCourses[0]
 
       const exclusiveMats = tx
         .select({ id: files.id, storedName: files.storedName })
         .from(files)
-        .where(and(eq(files.templateId, templateId), isNull(files.courseId)))
+        .where(
+          and(
+            eq(files.templateId, templateId),
+            isNull(files.courseId),
+            eq(files.category, 'material'),
+          ),
+        )
         .all()
       let storedFileNames: string[] = []
       let reattachedMaterials = 0
@@ -429,13 +438,25 @@ export function deleteTemplate(
         if (referencingCourse) {
           tx.update(files)
             .set({ courseId: referencingCourse.id, templateId: null })
-            .where(and(eq(files.templateId, templateId), isNull(files.courseId)))
+            .where(
+              and(
+                eq(files.templateId, templateId),
+                isNull(files.courseId),
+                eq(files.category, 'material'),
+              ),
+            )
             .run()
           reattachedMaterials = exclusiveMats.length
         } else {
           storedFileNames = exclusiveMats.map((m) => m.storedName)
           tx.delete(files)
-            .where(and(eq(files.templateId, templateId), isNull(files.courseId)))
+            .where(
+              and(
+                eq(files.templateId, templateId),
+                isNull(files.courseId),
+                eq(files.category, 'material'),
+              ),
+            )
             .run()
         }
       }

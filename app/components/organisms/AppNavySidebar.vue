@@ -6,7 +6,7 @@ import type { UserRole } from '#shared/schemas/common'
 const mobileOpen = defineModel<boolean>('mobileOpen', { default: false })
 
 const route = useRoute()
-const { t } = useLocale()
+const { locale, t } = useLocale()
 const { user, isCompany, roleLabel } = useAuthSession()
 const { hasUnseenChangelog, openChangelog } = useChangelog()
 const { commitHash, updateAvailable } = useAppUpdate()
@@ -102,7 +102,7 @@ onBeforeUnmount(() => {
           <div class="font-display truncate text-sm leading-tight font-bold tracking-tight">
             {{ t('brand.name') }}
           </div>
-          <div class="truncate text-[11px] font-medium tracking-wide text-white/65">
+          <div class="truncate text-xs font-medium tracking-wide text-white/65">
             {{ t('brand.subtitle') }}
           </div>
         </div>
@@ -125,8 +125,8 @@ onBeforeUnmount(() => {
     <div v-if="collapsed" class="relative z-10 flex justify-center border-b border-white/10 py-1.5">
       <button
         type="button"
-        :title="t('nav.collapseSidebar')"
-        :aria-label="t('nav.collapseSidebar')"
+        :title="locale === 'en' ? 'Expand sidebar' : 'Seitenleiste ausklappen'"
+        :aria-label="locale === 'en' ? 'Expand sidebar' : 'Seitenleiste ausklappen'"
         :aria-expanded="!collapsed"
         class="grid size-6 cursor-pointer place-items-center rounded-md border border-white/10 bg-white/[0.06] text-white/75 transition-colors hover:bg-white/[0.12] hover:text-white focus-visible:ring-2 focus-visible:ring-white/75 focus-visible:outline-none"
         @click="toggleCollapsed"
@@ -140,7 +140,7 @@ onBeforeUnmount(() => {
       <div v-for="group in visibleGroups" :key="group.labelKey">
         <div
           v-if="!collapsed"
-          class="mb-1 px-2 text-[11px] font-semibold tracking-[0.1em] text-white/60 uppercase"
+          class="mb-1 px-2 text-xs font-semibold tracking-[0.08em] text-white/60 uppercase"
         >
           {{ t(group.labelKey) }}
         </div>
@@ -199,7 +199,7 @@ onBeforeUnmount(() => {
             <div class="truncate text-xs leading-tight font-semibold text-white">
               {{ user.name }}
             </div>
-            <div class="truncate text-[10px] font-medium text-white/60">{{ roleLabel }}</div>
+            <div class="truncate text-xs font-medium text-white/60">{{ roleLabel }}</div>
           </div>
           <UIcon
             name="i-lucide-chevron-right"
@@ -213,7 +213,7 @@ onBeforeUnmount(() => {
         v-if="!collapsed"
         type="button"
         data-testid="sidebar-version"
-        class="mt-1.5 flex w-full cursor-pointer items-center justify-between rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1 text-[10px] text-white/55 transition-colors hover:border-white/25 hover:bg-white/[0.09] hover:text-white/90 focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-none"
+        class="mt-1.5 flex w-full cursor-pointer items-center justify-between rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1 text-xs text-white/55 transition-colors hover:border-white/25 hover:bg-white/[0.09] hover:text-white/90 focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-none"
         @click="openChangelog()"
       >
         <span class="inline-flex items-center gap-1.5">
@@ -265,7 +265,7 @@ onBeforeUnmount(() => {
               <div class="font-display truncate text-sm leading-tight font-bold tracking-tight">
                 {{ t('brand.name') }}
               </div>
-              <div class="truncate text-[11px] font-medium text-white/65">
+              <div class="truncate text-xs font-medium text-white/65">
                 {{ t('brand.subtitle') }}
               </div>
             </div>
@@ -283,9 +283,7 @@ onBeforeUnmount(() => {
 
         <nav class="lum-scrollbar-dark relative z-10 flex-1 space-y-3 overflow-y-auto px-3 py-3">
           <div v-for="group in visibleGroups" :key="group.labelKey">
-            <div
-              class="mb-1 px-2 text-[11px] font-semibold tracking-[0.1em] text-white/60 uppercase"
-            >
+            <div class="mb-1 px-2 text-xs font-semibold tracking-[0.1em] text-white/60 uppercase">
               {{ t(group.labelKey) }}
             </div>
             <ul class="space-y-0.5">
@@ -336,7 +334,7 @@ onBeforeUnmount(() => {
             />
             <div class="min-w-0 flex-1">
               <div class="truncate text-xs font-semibold text-white">{{ user.name }}</div>
-              <div class="truncate text-[10px] text-white/60">{{ roleLabel }}</div>
+              <div class="truncate text-xs text-white/60">{{ roleLabel }}</div>
             </div>
             <UIcon
               name="i-lucide-chevron-right"
@@ -348,7 +346,7 @@ onBeforeUnmount(() => {
           <button
             type="button"
             data-testid="sidebar-version-mobile"
-            class="mt-1.5 flex w-full cursor-pointer items-center justify-between rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1 text-[10px] text-white/55 transition-colors hover:border-white/25 hover:bg-white/[0.09] hover:text-white/90 focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-none"
+            class="mt-1.5 flex w-full cursor-pointer items-center justify-between rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1 text-xs text-white/55 transition-colors hover:border-white/25 hover:bg-white/[0.09] hover:text-white/90 focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-none"
             @click="
               () => {
                 mobileOpen = false
@@ -381,7 +379,7 @@ onBeforeUnmount(() => {
       :key="item.to"
       :to="item.to"
       :aria-current="isActive(item.to) ? 'page' : undefined"
-      class="flex min-h-11 min-w-0 flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 text-[10px] font-semibold transition-colors"
+      class="flex min-h-11 min-w-0 flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 text-xs font-semibold transition-colors"
       :class="[
         `tone-${item.tone}`,
         isActive(item.to)
@@ -405,7 +403,7 @@ onBeforeUnmount(() => {
 
     <button
       type="button"
-      class="flex min-h-11 min-w-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 text-[10px] font-semibold text-[var(--lum-muted)] transition-colors hover:text-[var(--lum-fg)]"
+      class="flex min-h-11 min-w-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 text-xs font-semibold text-[var(--lum-muted)] transition-colors hover:text-[var(--lum-fg)]"
       :aria-label="t('nav.openMenu')"
       :aria-expanded="mobileOpen"
       @click="mobileOpen = true"

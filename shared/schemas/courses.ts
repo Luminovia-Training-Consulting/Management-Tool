@@ -187,11 +187,15 @@ export const substituteSessionsSchema = z.object({
 })
 export type SubstituteSessionsInput = z.infer<typeof substituteSessionsSchema>
 
-export const archiveCourseSchema = z.object({
-  archived: z.boolean().optional(),
-  stornoMode: z.enum(['billable', 'no_fee']).optional(),
-  reason: z.string().trim().max(500).optional().default(''),
-})
+export const archiveCourseSchema = z
+  .object({
+    archived: z.boolean().optional(),
+    stornoMode: z.enum(['billable', 'no_fee']).optional(),
+    reason: z.string().trim().max(500).optional().default(''),
+  })
+  .refine((v) => v.archived !== undefined || v.stornoMode !== undefined, {
+    message: 'Either archived or stornoMode must be specified',
+  })
 export type ArchiveCourseInput = z.infer<typeof archiveCourseSchema>
 
 export const updateCourseBillingSchema = z.object({

@@ -173,7 +173,7 @@ const maxQuarterRaw = computed(() => Math.max(1, ...quarters.value.map((q) => q.
 
 <template>
   <section
-    class="tone-blue surface-bento space-y-5 rounded-3xl p-5 sm:p-6"
+    class="lum-card space-y-5 rounded-3xl p-5 sm:p-6"
     :aria-label="tr('Executive Finanzanalysen', 'Executive finance insights')"
   >
     <div class="flex flex-wrap items-center justify-between gap-2">

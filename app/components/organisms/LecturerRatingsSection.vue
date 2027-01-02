@@ -33,6 +33,9 @@ const editingRatingId = ref<string | null>(null)
 const editStars = ref(5)
 const editComment = ref('')
 const savingEdit = ref(false)
+const deleteConfirmOpen = ref(false)
+const deleteTarget = ref<LecturerRatingItem | null>(null)
+const deletingRating = ref(false)
 
 function isOwnCompanyRating(r: LecturerRatingItem): boolean {
   return isCompany.value && Boolean(r.companyId && r.companyId === user.value?.companyId)
@@ -100,16 +103,28 @@ async function saveEdit() {
   }
 }
 
-async function removeRating(ratingId: string) {
+function promptDeleteRating(r: LecturerRatingItem) {
+  deleteTarget.value = r
+  deleteConfirmOpen.value = true
+}
+
+async function confirmDeleteRating() {
+  if (!deleteTarget.value) return
+  const ratingId = deleteTarget.value.id
+  deletingRating.value = true
   try {
     await $fetch(`/api/ratings/${ratingId}`, { method: 'DELETE' })
     toast.add({
       color: 'success',
       title: locale.value === 'en' ? 'Rating deleted.' : 'Bewertung gelöscht.',
     })
+    deleteConfirmOpen.value = false
+    deleteTarget.value = null
     emit('updated')
   } catch (err) {
     toast.add({ color: 'error', title: formatApiError(err, locale.value) })
+  } finally {
+    deletingRating.value = false
   }
 }
 </script>
@@ -195,7 +210,7 @@ async function removeRating(ratingId: string) {
               size="xs"
               icon="i-lucide-trash-2"
               :aria-label="t('common.delete')"
-              @click="removeRating(r.id)"
+              @click="promptDeleteRating(r)"
             />
           </div>
         </div>
@@ -225,5 +240,18 @@ async function removeRating(ratingId: string) {
         <p v-else class="mt-2 text-xs leading-relaxed text-[var(--lum-fg)]">{{ r.comment }}</p>
       </div>
     </div>
+
+    <ConfirmActionModal
+      v-model:open="deleteConfirmOpen"
+      :title="locale === 'en' ? 'Delete rating?' : 'Bewertung löschen?'"
+      :description="
+        deleteTarget
+          ? `${deleteTarget.authorName} (${deleteTarget.stars}/5) — ${t('common.confirmDeleteDesc')}`
+          : t('common.confirmDeleteDesc')
+      "
+      danger
+      :loading="deletingRating"
+      @confirm="confirmDeleteRating"
+    />
   </div>
 </template>

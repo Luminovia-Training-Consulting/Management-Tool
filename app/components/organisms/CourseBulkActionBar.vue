@@ -20,12 +20,15 @@ const toast = useToast()
 
 const publishing = ref(false)
 const deleting = ref(false)
+const exporting = ref(false)
 const confirmDeleteOpen = ref(false)
 
 const selectedCourses = computed(() => {
   const idSet = new Set(props.selectedIds)
   return props.visibleCourses.filter((c) => idSet.has(c.id))
 })
+
+const visibleSelectedIds = computed(() => selectedCourses.value.map((c) => c.id))
 
 const draftSelected = computed(() => selectedCourses.value.filter((c) => c.status === 'draft'))
 
@@ -69,8 +72,10 @@ function clearSelection() {
 }
 
 async function downloadExport(format: 'json' | 'zip') {
-  if (props.selectedIds.length === 0) return
-  const query = new URLSearchParams({ ids: props.selectedIds.join(',') })
+  const ids = visibleSelectedIds.value
+  if (ids.length === 0) return
+  exporting.value = true
+  const query = new URLSearchParams({ ids: ids.join(',') })
   if (format === 'zip') query.set('format', 'zip')
   const url = `/api/export/courses?${query.toString()}`
   try {
@@ -85,11 +90,13 @@ async function downloadExport(format: 'json' | 'zip') {
       color: 'success',
       title:
         locale.value === 'en'
-          ? `Exported ${props.selectedIds.length} course(s) (${format.toUpperCase()}).`
-          : `${props.selectedIds.length} Kurs(e) als ${format.toUpperCase()} exportiert.`,
+          ? `Exported ${ids.length} course(s) (${format.toUpperCase()}).`
+          : `${ids.length} Kurs(e) als ${format.toUpperCase()} exportiert.`,
     })
   } catch (err) {
     toast.add({ color: 'error', title: formatApiError(err, locale.value) })
+  } finally {
+    exporting.value = false
   }
 }
 
@@ -184,15 +191,17 @@ const deleteDescription = computed(() => {
         }}
       </UButton>
       <span
-        v-if="selectedIds.length > 0"
+        v-if="visibleSelectedIds.length > 0"
         class="lum-pill-tone tone-blue font-mono-num inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold"
       >
         {{
-          locale === 'en' ? `${selectedIds.length} selected` : `${selectedIds.length} ausgewählt`
+          locale === 'en'
+            ? `${visibleSelectedIds.length} selected`
+            : `${visibleSelectedIds.length} ausgewählt`
         }}
       </span>
       <UButton
-        v-if="selectedIds.length > 0"
+        v-if="visibleSelectedIds.length > 0"
         color="neutral"
         variant="ghost"
         size="xs"
@@ -204,13 +213,15 @@ const deleteDescription = computed(() => {
       </UButton>
     </div>
 
-    <div v-if="selectedIds.length > 0" class="flex flex-wrap items-center gap-1.5">
+    <div v-if="visibleSelectedIds.length > 0" class="flex flex-wrap items-center gap-1.5">
       <UButton
         color="neutral"
         variant="outline"
         size="xs"
         icon="i-lucide-download"
         class="rounded-full"
+        :loading="exporting"
+        :disabled="publishing || deleting"
         @click="downloadExport('json')"
       >
         JSON
@@ -221,6 +232,8 @@ const deleteDescription = computed(() => {
         size="xs"
         icon="i-lucide-file-archive"
         class="rounded-full"
+        :loading="exporting"
+        :disabled="publishing || deleting"
         @click="downloadExport('zip')"
       >
         ZIP
@@ -233,6 +246,7 @@ const deleteDescription = computed(() => {
         icon="i-lucide-send"
         class="rounded-full"
         :loading="publishing"
+        :disabled="deleting || exporting"
         @click="handleBulkPublish"
       >
         {{
@@ -249,6 +263,7 @@ const deleteDescription = computed(() => {
         icon="i-lucide-trash-2"
         class="rounded-full"
         :loading="deleting"
+        :disabled="publishing || exporting"
         @click="confirmDeleteOpen = true"
       >
         {{

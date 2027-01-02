@@ -1,4 +1,4 @@
-import type { LuminoviaTone } from '#shared/schemas/common'
+import type { LuminoviaTone } from '../../shared/schemas/common'
 
 export interface FinanceChartAdminPerLecturer {
   lecturerId: string

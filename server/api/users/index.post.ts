@@ -9,7 +9,7 @@ import {
   requireManagementActor,
   resolvePublicAppBaseUrl,
 } from '../../utils/api'
-import { issueInviteToken } from '../../utils/invite-tokens'
+import { issueInviteToken, revokeInviteTokensForUsers } from '../../utils/invite-tokens'
 
 export default defineEventHandler(async (event) => {
   try {
@@ -39,7 +39,12 @@ export default defineEventHandler(async (event) => {
       const baseUrl = resolvePublicAppBaseUrl()
       inviteUrl = `${baseUrl}/activate?token=${entry.token}`
       inviteExpiresAt = new Date(entry.expiresAt).toISOString()
-      enqueueInviteEmail(actor, created.id, inviteUrl, hasExplicitPassword || usedDefaultPassword)
+      try {
+        enqueueInviteEmail(actor, created.id, inviteUrl, hasExplicitPassword || usedDefaultPassword)
+      } catch (err) {
+        revokeInviteTokensForUsers([created.id])
+        throw err
+      }
     }
 
     setResponseStatus(event, 201)

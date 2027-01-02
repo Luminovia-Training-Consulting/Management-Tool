@@ -195,7 +195,7 @@ const profitSharePercent = (row: FinanceChartAdminPerCompany): number =>
             </div>
             <div
               role="progressbar"
-              :aria-valuenow="Math.round(profitSharePercent(row))"
+              :aria-valuenow="Math.max(0, Math.min(100, Math.round(profitSharePercent(row))))"
               aria-valuemin="0"
               aria-valuemax="100"
               :aria-label="`${row.companyName} — ${t('finance.profit')}`"
@@ -204,7 +204,7 @@ const profitSharePercent = (row: FinanceChartAdminPerCompany): number =>
               <div
                 class="h-full rounded-full transition-all duration-300"
                 :style="{
-                  width: `${profitSharePercent(row)}%`,
+                  width: `${Math.max(0, Math.min(100, profitSharePercent(row)))}%`,
                   background: 'linear-gradient(90deg, var(--lum-primary), var(--lum-success))',
                 }"
               />

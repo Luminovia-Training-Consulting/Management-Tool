@@ -43,6 +43,9 @@ const materialInputRef = ref<HTMLInputElement | null>(null)
 const uploadingMaterial = ref(false)
 const previewOpen = ref(false)
 const previewFile = ref<PreviewableFile | null>(null)
+const deleteConfirmOpen = ref(false)
+const deleteTarget = ref<CourseMaterialFile | null>(null)
+const deletingMaterial = ref(false)
 
 function openPreview(file: PreviewableFile) {
   previewFile.value = file
@@ -115,13 +118,25 @@ async function uploadCourseMaterial() {
   }
 }
 
-async function deleteCourseMaterial(fileId: string) {
+function promptDeleteMaterial(file: CourseMaterialFile) {
+  deleteTarget.value = file
+  deleteConfirmOpen.value = true
+}
+
+async function confirmDeleteMaterial() {
+  if (!deleteTarget.value) return
+  const fileId = deleteTarget.value.id
+  deletingMaterial.value = true
   try {
     await $fetch(`/api/files/${fileId}`, { method: 'DELETE' })
     toast.add({ color: 'success', title: t('materials.deleted') })
     courseMaterials.value = courseMaterials.value.filter((f) => f.id !== fileId)
+    deleteConfirmOpen.value = false
+    deleteTarget.value = null
   } catch (err) {
     toast.add({ color: 'error', title: formatApiError(err, locale.value) })
+  } finally {
+    deletingMaterial.value = false
   }
 }
 </script>
@@ -243,12 +258,25 @@ async function deleteCourseMaterial(fileId: string) {
             size="xs"
             icon="i-lucide-trash-2"
             :aria-label="t('common.delete')"
-            @click="deleteCourseMaterial(file.id)"
+            @click="promptDeleteMaterial(file)"
           />
         </div>
       </div>
     </div>
 
     <FilePreviewModal v-model:open="previewOpen" :file="previewFile" />
+
+    <ConfirmActionModal
+      v-model:open="deleteConfirmOpen"
+      :title="t('common.confirmDeleteTitle')"
+      :description="
+        deleteTarget
+          ? `${deleteTarget.label || deleteTarget.originalName} — ${t('common.confirmDeleteDesc')}`
+          : t('common.confirmDeleteDesc')
+      "
+      danger
+      :loading="deletingMaterial"
+      @confirm="confirmDeleteMaterial"
+    />
   </div>
 </template>

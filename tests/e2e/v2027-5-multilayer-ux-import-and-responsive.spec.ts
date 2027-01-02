@@ -25,13 +25,13 @@ test('v2027.5.0 multilayer UX, opaque popovers, Wiki GFM tables, and responsive 
   await page.getByRole('button', { name: 'Anmelden', exact: true }).click()
   await expect(page).toHaveURL(/\/$/)
 
-  // Check sidebar version opens v2027.5.0 changelog modal
+  // Check sidebar version opens v2027.6.0 changelog modal
   const sidebarVersion = page
     .getByRole('complementary', { name: 'Luminovia CMS' })
     .getByTestId('sidebar-version')
   await sidebarVersion.click()
   const dialog = page.getByRole('dialog')
-  await expect(dialog.getByText('v2027.5.0').first()).toBeVisible()
+  await expect(dialog.getByText('v2027.6.0').first()).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(dialog).toBeHidden()
 
@@ -45,8 +45,8 @@ test('v2027.5.0 multilayer UX, opaque popovers, Wiki GFM tables, and responsive 
     await page.keyboard.press('Escape')
   }
 
-  // InfoDisclosureStrip toggles open/close on /courses and /finance
-  for (const route of ['/courses', '/finance']) {
+  // InfoDisclosureStrip toggles open/close on /courses, /finance, /calendar, and /materials
+  for (const route of ['/courses', '/finance', '/calendar', '/materials']) {
     await page.goto(route)
     await page.waitForLoadState('networkidle')
     const disclosure = page.locator('details.lum-disclosure').first()
@@ -55,6 +55,11 @@ test('v2027.5.0 multilayer UX, opaque popovers, Wiki GFM tables, and responsive 
     await disclosure.locator('summary').click()
     const nowOpen = await disclosure.evaluate((el) => (el as HTMLDetailsElement).open)
     expect(nowOpen).toBe(!wasOpen)
+    if (route === '/calendar') {
+      // Ensure the first <h2> on /calendar remains the calendar month heading
+      const firstH2 = await page.locator('main h2').first().innerText()
+      expect(firstH2).toMatch(/20\d{2}/)
+    }
   }
 
   // Support Wiki renders GFM table inside article modal

@@ -7,7 +7,7 @@ import {
   requireRouteParam,
   resolvePublicAppBaseUrl,
 } from '../../../utils/api'
-import { issueInviteToken } from '../../../utils/invite-tokens'
+import { issueInviteToken, revokeInviteTokensForUsers } from '../../../utils/invite-tokens'
 
 export default defineEventHandler(async (event) => {
   try {
@@ -21,7 +21,12 @@ export default defineEventHandler(async (event) => {
     const baseUrl = resolvePublicAppBaseUrl()
     const inviteUrl = `${baseUrl}/activate?token=${entry.token}`
     const expiresAt = new Date(entry.expiresAt).toISOString()
-    enqueueInviteEmail(actor, target.id, inviteUrl, false)
+    try {
+      enqueueInviteEmail(actor, target.id, inviteUrl, false)
+    } catch (err) {
+      revokeInviteTokensForUsers([target.id])
+      throw err
+    }
     return { inviteUrl, expiresAt }
   } catch (error) {
     handleApiError(error)

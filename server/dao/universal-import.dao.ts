@@ -1,42 +1,27 @@
 import { randomBytes, randomUUID } from 'node:crypto'
-import { and, eq, ne, or } from 'drizzle-orm'
-import { z } from 'zod'
+import { eq } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
-import {
-  companies,
-  courses,
-  files,
-  invoices,
-  lecturerProfiles,
-  ratings,
-  supportMessages,
-  supportTickets,
-  users,
-  wikiArticles,
-} from '../db/schema'
+import { companies, courses, lecturerProfiles, users, wikiArticles } from '../db/schema'
 import { createCompanySchema } from '../../shared/schemas/auth'
 import {
-  formatZodIssue as sharedFormatZodIssue,
   isLecturerRole,
   isManagementRole,
   isPlainObject,
   resolveAutoTone,
   wikiCategoryTone,
 } from '../../shared/schemas/common'
+import type { CourseStatus } from '../../shared/schemas/common'
 import { courseTemplateSchema } from '../../shared/schemas/courses'
 import {
   importCourseItemSchema,
-  importInvoiceItemSchema,
   importLecturerItemSchema,
-  importLogItemSchema,
-  importRatingItemSchema,
-  importTicketItemSchema,
   universalEntityImportSchema,
 } from '../../shared/schemas/import-export'
 import { wikiArticleSchema } from '../../shared/schemas/support'
 import { nowUtcIso } from '../../shared/utils/dates'
-import { DaoError, importAuditLogRecords, insertAuditLogInTx } from './audit.dao'
+import { defaultPayoutForRole } from '../../shared/utils/money'
+import { DaoError, generateIcsToken, insertAuditLogInTx } from './audit.dao'
 import type { DbOrTx, SessionActor } from './audit.dao'
 import {
   computeCourseSchedule,
@@ -45,25 +30,21 @@ import {
 } from './course-rules.dao'
 import { createCourseInTx } from './courses.dao'
 import { resolveOrCreateImportCompanyInTx } from './course-import.dao'
-import { generateTicketCodeInTx } from './support.dao'
 import { createTemplateInTx } from './templates.dao'
+import {
+  hasRecordId,
+  importInvoiceItemsInTx,
+  importLogItemsInTx,
+  importRatingItemsInTx,
+  importTicketItemsInTx,
+  parseImportItem,
+  resolveLecturerIdInTx,
+} from './universal-import-records.dao'
 
 interface UniversalImportResult {
   entity: string
   importedCount: number
   details: Record<string, number>
-}
-
-function parseItem<T>(schema: z.ZodType<T>, raw: unknown, code: string, label: string): T {
-  const parsed = schema.safeParse(raw)
-  if (!parsed.success) {
-    throw new DaoError(
-      400,
-      code,
-      `${label}: ${sharedFormatZodIssue(parsed.error, 'Invalid payload').message}`,
-    )
-  }
-  return parsed.data
 }
 
 function extractEntityItems(
@@ -85,52 +66,12 @@ function extractCandidateId(raw: unknown): string | null {
   return isPlainObject(raw) && typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : null
 }
 
-function hasId(
-  tx: DbOrTx,
-  table:
-    | typeof wikiArticles
-    | typeof companies
-    | typeof users
-    | typeof courses
-    | typeof files
-    | typeof invoices
-    | typeof ratings
-    | typeof supportTickets
-    | typeof supportMessages,
-  id: string,
-): boolean {
-  return Boolean(tx.select({ id: table.id }).from(table).where(eq(table.id, id)).get())
-}
-
 function pickId(
   tx: DbOrTx,
   table: typeof wikiArticles | typeof companies | typeof users,
   candidateId: string | null,
 ): string {
-  return candidateId && !hasId(tx, table, candidateId) ? candidateId : randomUUID()
-}
-
-function existingIdOrNull(
-  tx: DbOrTx,
-  table: typeof companies | typeof courses | typeof files | typeof users,
-  id: string | null | undefined,
-): string | null {
-  return id && hasId(tx, table, id) ? id : null
-}
-
-function resolveCourseIdByIdOrCodeInTx(
-  tx: DbOrTx,
-  courseId?: string | null,
-  courseCode?: string | null,
-): string | null {
-  const byId = existingIdOrNull(tx, courses, courseId)
-  if (byId) return byId
-  const code = courseCode?.trim()
-  if (!code) return null
-  return (
-    tx.select({ id: courses.id }).from(courses).where(eq(courses.courseCode, code)).get()?.id ??
-    null
-  )
+  return candidateId && !hasRecordId(tx, table, candidateId) ? candidateId : randomUUID()
 }
 
 function resolveAdminCompanyIdInTx(
@@ -153,41 +94,16 @@ function resolveAdminCompanyIdInTx(
   return fallback.id
 }
 
-function resolveLecturerIdInTx(
-  tx: DbOrTx,
-  lecturerId?: string | null,
-  lecturerEmail?: string | null,
-  activeOnly = false,
-): string | null {
-  const isLecturerFilter = or(
-    eq(users.role, 'lecturer'),
-    eq(users.role, 'senior_lecturer'),
-    eq(users.isLecturer, true),
-  )
-  if (lecturerId) {
-    const found = tx
-      .select({ id: users.id, isActive: users.isActive })
-      .from(users)
-      .where(and(eq(users.id, lecturerId), isLecturerFilter))
-      .get()
-    if (found && (!activeOnly || found.isActive)) return found.id
-  }
-  if (lecturerEmail?.trim()) {
-    const byEmail = tx
-      .select({ id: users.id, isActive: users.isActive })
-      .from(users)
-      .where(and(eq(users.email, lecturerEmail.trim().toLowerCase()), isLecturerFilter))
-      .get()
-    if (byEmail && (!activeOnly || byEmail.isActive)) return byEmail.id
-  }
-  return null
-}
-
 function importWikiItemsInTx(tx: DbOrTx, rawItems: unknown[], nowIso: string): number {
   let count = 0
   for (let i = 0; i < rawItems.length; i += 1) {
     const raw = rawItems[i]
-    const input = parseItem(wikiArticleSchema, raw, 'INVALID_WIKI_ITEM', `Wiki item #${i + 1}`)
+    const input = parseImportItem(
+      wikiArticleSchema,
+      raw,
+      'INVALID_WIKI_ITEM',
+      `Wiki item #${i + 1}`,
+    )
     const slug = input.slug.trim().toLowerCase()
     const payload = {
       category: input.category,
@@ -222,7 +138,7 @@ function importCompanyItemsInTx(tx: DbOrTx, rawItems: unknown[], nowIso: string)
   let count = 0
   for (let i = 0; i < rawItems.length; i += 1) {
     const raw = rawItems[i]
-    const input = parseItem(
+    const input = parseImportItem(
       createCompanySchema,
       raw,
       'INVALID_COMPANY_ITEM',
@@ -230,10 +146,17 @@ function importCompanyItemsInTx(tx: DbOrTx, rawItems: unknown[], nowIso: string)
     )
     const code = input.code.trim().toUpperCase()
     const existing = tx
-      .select({ id: companies.id, labelTone: companies.labelTone })
+      .select({
+        id: companies.id,
+        labelTone: companies.labelTone,
+        description: companies.description,
+        isActive: companies.isActive,
+      })
       .from(companies)
       .where(eq(companies.code, code))
       .get()
+    const rawHasDescription = isPlainObject(raw) && typeof raw.description === 'string'
+    const rawHasIsActive = isPlainObject(raw) && typeof raw.isActive === 'boolean'
     const payload = {
       name: input.name.trim(),
       labelTone:
@@ -252,6 +175,12 @@ function importCompanyItemsInTx(tx: DbOrTx, rawItems: unknown[], nowIso: string)
       phone: input.phone.trim(),
       website: input.website?.trim() || null,
       address: input.address?.trim() || null,
+      description: rawHasDescription
+        ? input.description.trim()
+        : (existing?.description ?? input.description.trim()),
+      isActive: rawHasIsActive
+        ? Boolean((raw as { isActive: boolean }).isActive)
+        : (existing?.isActive ?? true),
       defaultHasCredentials: input.defaultHasCredentials,
       defaultLecturerPayoutMode: input.defaultLecturerPayoutMode ?? 'auto',
       defaultLecturerPayoutValue: input.defaultLecturerPayoutValue ?? null,
@@ -281,10 +210,11 @@ function importLecturerItemsInTx(
   rawItems: unknown[],
   fallbackPasswordHash: string,
   nowIso: string,
+  skipForbiddenManagement = false,
 ): number {
   let count = 0
   for (let i = 0; i < rawItems.length; i += 1) {
-    const input = parseItem(
+    const input = parseImportItem(
       importLecturerItemSchema,
       rawItems[i],
       'INVALID_LECTURER_ITEM',
@@ -292,7 +222,8 @@ function importLecturerItemsInTx(
     )
     const email = input.email.trim().toLowerCase()
     const targetRole = input.role ?? 'lecturer'
-    const rawPayoutValue = input.payoutValue ?? (targetRole === 'senior_lecturer' ? 6250 : 5000)
+    const roleDefault = defaultPayoutForRole(targetRole)
+    const rawPayoutValue = input.payoutValue ?? roleDefault.value
     const payoutValue =
       input.payoutMode === 'percent' ? Math.min(10000, rawPayoutValue) : rawPayoutValue
     const existing = tx.select().from(users).where(eq(users.email, email)).get()
@@ -300,6 +231,7 @@ function importLecturerItemsInTx(
     let lecturerId: string
     if (existing) {
       if (!isLecturerRole(existing.role) && !existing.isLecturer) {
+        if (skipForbiddenManagement && isManagementRole(existing.role)) continue
         throw new DaoError(
           409,
           'EMAIL_ROLE_CONFLICT',
@@ -307,6 +239,7 @@ function importLecturerItemsInTx(
         )
       }
       if (actor.role !== 'admin' && !isLecturerRole(existing.role)) {
+        if (skipForbiddenManagement) continue
         throw new DaoError(
           403,
           'FORBIDDEN',
@@ -328,6 +261,7 @@ function importLecturerItemsInTx(
         .run()
     } else {
       if (actor.role !== 'admin' && !isLecturerRole(targetRole)) {
+        if (skipForbiddenManagement) continue
         throw new DaoError(
           403,
           'FORBIDDEN',
@@ -344,6 +278,7 @@ function importLecturerItemsInTx(
           companyId: null,
           isLecturer: true,
           canBookCourses: input.canBookCourses ?? true,
+          icsToken: generateIcsToken(),
           passwordHash: fallbackPasswordHash,
           isActive: input.isActive,
           sessionVersion: 1,
@@ -390,7 +325,7 @@ function importTemplateItemsInTx(tx: DbOrTx, actor: SessionActor, rawItems: unkn
   let count = 0
   for (let i = 0; i < rawItems.length; i += 1) {
     const raw = rawItems[i]
-    const input = parseItem(
+    const input = parseImportItem(
       courseTemplateSchema,
       raw,
       'INVALID_TEMPLATE_ITEM',
@@ -421,17 +356,17 @@ function importTemplateItemsInTx(tx: DbOrTx, actor: SessionActor, rawItems: unkn
   return count
 }
 
-function importCourseItemsInTx(tx: DbOrTx, actor: SessionActor, rawItems: unknown[]): number {
+function importCourseItemsInTx(
+  tx: DbOrTx,
+  actor: SessionActor,
+  rawItems: unknown[],
+  nowIso: string,
+): number {
   const isMgmt = isManagementRole(actor.role)
   let count = 0
   for (let i = 0; i < rawItems.length; i += 1) {
     const raw = rawItems[i]
-    const item = parseItem(
-      importCourseItemSchema,
-      raw,
-      'INVALID_COURSE_ITEM',
-      `Course item #${i + 1}`,
-    )
+    const item = parseItemCourse(raw, i)
     const companyId =
       actor.role === 'company'
         ? actor.companyId
@@ -440,26 +375,36 @@ function importCourseItemsInTx(tx: DbOrTx, actor: SessionActor, rawItems: unknow
       throw new DaoError(400, 'COMPANY_REQUIRED', `Course item #${i + 1} requires a company`)
     }
 
-    let lecturerId = resolveLecturerIdInTx(tx, item.lecturerId, item.lecturerEmail, true)
+    let lecturerId = isMgmt
+      ? resolveLecturerIdInTx(tx, item.lecturerId, item.lecturerEmail, true)
+      : null
     const rawStatus = isPlainObject(raw) && typeof raw.status === 'string' ? raw.status : undefined
-    let status: 'draft' | 'published' | 'assigned' =
+    let status: CourseStatus =
       item.targetMode === 'published' ||
       item.targetMode === 'assigned' ||
       item.targetMode === 'draft'
         ? item.targetMode
-        : rawStatus === 'published' || rawStatus === 'assigned' || rawStatus === 'draft'
+        : rawStatus === 'published' ||
+            rawStatus === 'assigned' ||
+            rawStatus === 'draft' ||
+            (isMgmt && (rawStatus === 'completed' || rawStatus === 'cancelled'))
           ? rawStatus
           : 'draft'
 
+    if (!isMgmt && status !== 'draft' && status !== 'published') {
+      status = 'draft'
+      lecturerId = null
+    }
     if (lecturerId && isLecturerBlockedInTx(tx, companyId, lecturerId)) {
       lecturerId = null
     }
-    if (status === 'published') {
+    if (status === 'published' || status === 'cancelled') {
       lecturerId = null
-    } else if (status === 'assigned') {
+    } else if (status === 'assigned' || status === 'completed') {
       if (!lecturerId) {
         status = 'draft'
       } else if (
+        status === 'assigned' &&
         hasLecturerOverlapInTx(tx, lecturerId, computeCourseSchedule(item.sessions).sortedSessions)
           .overlap
       ) {
@@ -468,11 +413,22 @@ function importCourseItemsInTx(tx: DbOrTx, actor: SessionActor, rawItems: unknow
       }
     }
 
+    const sanitizedSessions = item.sessions.map((s) => {
+      if (!isMgmt || !s.lecturerId || status === 'published' || status === 'cancelled') {
+        return { ...s, lecturerId: null }
+      }
+      const validSub = resolveLecturerIdInTx(tx, s.lecturerId, null, true)
+      if (!validSub || isLecturerBlockedInTx(tx, companyId, validSub)) {
+        return { ...s, lecturerId: null }
+      }
+      return { ...s, lecturerId: validSub }
+    })
+
     const rawCode = item.courseCode?.trim() || undefined
     const existingByCode = rawCode
       ? tx.select({ id: courses.id }).from(courses).where(eq(courses.courseCode, rawCode)).get()
       : undefined
-    createCourseInTx(tx, actor, {
+    const created = createCourseInTx(tx, actor, {
       courseCode: existingByCode ? undefined : rawCode,
       companyId,
       lecturerId,
@@ -484,6 +440,9 @@ function importCourseItemsInTx(tx: DbOrTx, actor: SessionActor, rawItems: unknow
       currency: item.currency ?? 'EUR',
       claimMode: item.claimMode ?? 'instant',
       freeCancellationUntil: item.freeCancellationUntil ?? null,
+      cancellationBilling: isMgmt ? item.cancellationBilling : undefined,
+      deliveryNote: isMgmt ? item.deliveryNote : undefined,
+      clientBillingStatus: isMgmt ? item.clientBillingStatus : undefined,
       status,
       requiresExam: item.requiresExam,
       requiresCertification: item.requiresCertification,
@@ -495,267 +454,27 @@ function importCourseItemsInTx(tx: DbOrTx, actor: SessionActor, rawItems: unknow
       lecturerPayoutValue: isMgmt ? (item.lecturerPayoutValue ?? null) : null,
       seniorLecturerPayoutValue: isMgmt ? (item.seniorLecturerPayoutValue ?? null) : null,
       internalNotes: isMgmt ? item.internalNotes : '',
-      sessions: item.sessions,
+      sessions: sanitizedSessions,
       saveAsTemplate: false,
     })
-    count += 1
-  }
-  return count
-}
-
-function importInvoiceItemsInTx(
-  tx: DbOrTx,
-  actor: SessionActor,
-  rawItems: unknown[],
-  nowIso: string,
-): number {
-  const isMgmt = isManagementRole(actor.role)
-  let count = 0
-  for (let i = 0; i < rawItems.length; i += 1) {
-    const item = parseItem(
-      importInvoiceItemSchema,
-      rawItems[i],
-      'INVALID_INVOICE_ITEM',
-      `Invoice item #${i + 1}`,
-    )
-    if (item.id && hasId(tx, invoices, item.id)) continue
-
-    const lecturerId = isLecturerRole(actor.role)
-      ? actor.id
-      : (resolveLecturerIdInTx(tx, item.lecturerId, item.lecturerEmail, false) ??
-        (actor.isLecturer ? actor.id : null))
-    if (!lecturerId) {
-      throw new DaoError(
-        400,
-        'LECTURER_NOT_FOUND',
-        `Invoice item #${i + 1} (${item.invoiceNumber}): matching lecturer not found`,
-      )
-    }
-
-    const resolvedCourseId = resolveCourseIdByIdOrCodeInTx(tx, item.courseId, item.courseCode)
-    const resolvedFileId = existingIdOrNull(tx, files, item.fileId)
-    if (resolvedFileId) {
-      const fRow = tx
-        .select({ ownerUserId: files.ownerUserId, category: files.category })
-        .from(files)
-        .where(eq(files.id, resolvedFileId))
-        .get()
-      if (fRow && fRow.category !== 'invoice') {
-        throw new DaoError(
-          400,
-          'INVALID_FILE_CATEGORY',
-          `Invoice item #${i + 1}: file must have category "invoice"`,
-        )
-      }
-      if (!isMgmt && fRow && fRow.ownerUserId !== actor.id) {
-        throw new DaoError(
-          403,
-          'FORBIDDEN',
-          `Invoice item #${i + 1}: cannot attach another user's file`,
-        )
-      }
-    }
-    if (resolvedCourseId) {
-      if (!isMgmt) {
-        const cRow = tx
-          .select({ lecturerId: courses.lecturerId })
-          .from(courses)
-          .where(eq(courses.id, resolvedCourseId))
-          .get()
-        if (cRow && cRow.lecturerId !== actor.id) {
-          throw new DaoError(
-            403,
-            'FORBIDDEN',
-            `Invoice item #${i + 1}: cannot attach invoice to another lecturer's course`,
-          )
-        }
-      }
-      const dupInv = tx
-        .select({ id: invoices.id })
-        .from(invoices)
-        .where(
-          and(
-            eq(invoices.courseId, resolvedCourseId),
-            eq(invoices.lecturerId, lecturerId),
-            ne(invoices.status, 'rejected'),
-          ),
-        )
-        .get()
-      if (dupInv) continue
-    }
-    const status = isMgmt ? item.status : 'open'
-    tx.insert(invoices)
-      .values({
-        id: item.id ?? randomUUID(),
-        invoiceNumber: item.invoiceNumber.trim(),
-        lecturerId,
-        courseId: resolvedCourseId,
-        fileId: resolvedFileId,
-        currency: item.currency ?? 'EUR',
-        amountCents: item.amountCents,
-        status,
-        dueDate: item.dueDate ?? null,
-        notes: item.notes.trim(),
-        paidAt: isMgmt && status === 'paid' ? (item.paidAt ?? nowIso) : null,
-        paidByUserId: isMgmt ? existingIdOrNull(tx, users, item.paidByUserId) : null,
-        createdAt: item.createdAt ?? nowIso,
-        updatedAt: item.updatedAt ?? nowIso,
-      })
-      .run()
-    count += 1
-  }
-  return count
-}
-
-function importRatingItemsInTx(
-  tx: DbOrTx,
-  actor: SessionActor,
-  rawItems: unknown[],
-  nowIso: string,
-): number {
-  let count = 0
-  for (let i = 0; i < rawItems.length; i += 1) {
-    const item = parseItem(
-      importRatingItemSchema,
-      rawItems[i],
-      'INVALID_RATING_ITEM',
-      `Rating item #${i + 1}`,
-    )
-    if (item.id && hasId(tx, ratings, item.id)) continue
-
-    const lecturerId = resolveLecturerIdInTx(tx, item.lecturerId, item.lecturerEmail, false)
-    if (!lecturerId) {
-      throw new DaoError(
-        400,
-        'LECTURER_NOT_FOUND',
-        `Rating item #${i + 1}: matching lecturer not found`,
-      )
-    }
-    if (lecturerId === actor.id) {
-      throw new DaoError(403, 'FORBIDDEN', `Rating item #${i + 1}: self-rating is not allowed`)
-    }
-    const resolvedCourseId = resolveCourseIdByIdOrCodeInTx(tx, item.courseId, item.courseCode)
-    let resolvedCompanyId =
-      actor.role === 'company' ? actor.companyId : existingIdOrNull(tx, companies, item.companyId)
-    if (resolvedCourseId) {
-      const cRow = tx
-        .select({ companyId: courses.companyId, status: courses.status })
-        .from(courses)
-        .where(eq(courses.id, resolvedCourseId))
-        .get()
-      if (cRow) {
-        if (actor.role === 'company' && cRow.companyId !== actor.companyId) {
-          throw new DaoError(
-            403,
-            'FORBIDDEN',
-            `Rating item #${i + 1}: cannot rate another company's course`,
-          )
-        }
-        if (cRow.status !== 'assigned' && cRow.status !== 'completed') {
-          throw new DaoError(
-            409,
-            'INVALID_COURSE_STATUS',
-            `Rating item #${i + 1}: course must be assigned or completed`,
-          )
-        }
-        resolvedCompanyId = resolvedCompanyId ?? cRow.companyId
-      }
-      const duplicate = tx
-        .select({ id: ratings.id })
-        .from(ratings)
-        .where(
-          and(
-            eq(ratings.courseId, resolvedCourseId),
-            eq(ratings.lecturerId, lecturerId),
-            resolvedCompanyId
-              ? eq(ratings.companyId, resolvedCompanyId)
-              : eq(ratings.authorUserId, actor.id),
-          ),
-        )
-        .get()
-      if (duplicate) continue
-    }
-    tx.insert(ratings)
-      .values({
-        id: item.id ?? randomUUID(),
-        lecturerId,
-        companyId: resolvedCompanyId,
-        courseId: resolvedCourseId,
-        authorUserId:
-          actor.role === 'company'
-            ? actor.id
-            : (existingIdOrNull(tx, users, item.authorUserId) ?? actor.id),
-        authorName: actor.role === 'company' ? actor.name : item.authorName?.trim() || actor.name,
-        stars: item.stars,
-        comment: item.comment.trim(),
-        createdAt: item.createdAt ?? nowIso,
-      })
-      .run()
-    count += 1
-  }
-  return count
-}
-
-function importTicketItemsInTx(
-  tx: DbOrTx,
-  actor: SessionActor,
-  rawItems: unknown[],
-  nowIso: string,
-): number {
-  const isMgmt = isManagementRole(actor.role)
-  let count = 0
-  for (let i = 0; i < rawItems.length; i += 1) {
-    const item = parseItem(
-      importTicketItemSchema,
-      rawItems[i],
-      'INVALID_TICKET_ITEM',
-      `Ticket item #${i + 1}`,
-    )
-    if (item.id && hasId(tx, supportTickets, item.id)) continue
-
-    const rawCode = item.ticketCode?.trim()
-    const codeExists = rawCode
-      ? Boolean(
-          tx
-            .select({ id: supportTickets.id })
-            .from(supportTickets)
-            .where(eq(supportTickets.ticketCode, rawCode))
-            .get(),
-        )
-      : false
-    const ticketId = item.id ?? randomUUID()
-    tx.insert(supportTickets)
-      .values({
-        id: ticketId,
-        ticketCode: rawCode && !codeExists ? rawCode : generateTicketCodeInTx(tx),
-        authorUserId: isMgmt
-          ? (existingIdOrNull(tx, users, item.authorUserId) ?? actor.id)
-          : actor.id,
-        subject: item.subject.trim(),
-        category: item.category,
-        priority: item.priority,
-        status: isMgmt
-          ? item.status
-          : item.status === 'resolved' || item.status === 'closed'
-            ? item.status
-            : 'open',
-        createdAt: item.createdAt ?? nowIso,
-        updatedAt: item.updatedAt ?? nowIso,
-      })
-      .run()
-
-    for (const msg of item.messages ?? []) {
-      if (msg.id && hasId(tx, supportMessages, msg.id)) continue
-      tx.insert(supportMessages)
-        .values({
-          id: msg.id ?? randomUUID(),
-          ticketId,
-          authorUserId: isMgmt ? existingIdOrNull(tx, users, msg.authorUserId) : actor.id,
-          authorName: isMgmt ? msg.authorName?.trim() || actor.name : actor.name,
-          authorRole: isMgmt ? msg.authorRole?.trim() || actor.role : actor.role,
-          body: msg.body.trim(),
-          createdAt: msg.createdAt ?? nowIso,
+    if (
+      isMgmt &&
+      (item.clientInvoicedAt !== undefined ||
+        item.clientPaidAt !== undefined ||
+        item.completedAt !== undefined ||
+        item.archivedAt !== undefined)
+    ) {
+      tx.update(courses)
+        .set({
+          ...(item.clientInvoicedAt !== undefined
+            ? { clientInvoicedAt: item.clientInvoicedAt }
+            : {}),
+          ...(item.clientPaidAt !== undefined ? { clientPaidAt: item.clientPaidAt } : {}),
+          ...(item.completedAt !== undefined ? { completedAt: item.completedAt } : {}),
+          ...(item.archivedAt !== undefined ? { archivedAt: item.archivedAt } : {}),
+          updatedAt: nowIso,
         })
+        .where(eq(courses.id, created.id))
         .run()
     }
     count += 1
@@ -763,26 +482,13 @@ function importTicketItemsInTx(
   return count
 }
 
-function importLogItemsInTx(tx: DbOrTx, rawItems: unknown[], nowIso: string): number {
-  const records = rawItems.map((raw, i) => {
-    const item = parseItem(importLogItemSchema, raw, 'INVALID_LOG_ITEM', `Log item #${i + 1}`)
-    return {
-      id: item.id ?? randomUUID(),
-      actorUserId: item.actorUserId ?? null,
-      actorEmail: item.actorEmail,
-      actorRole: item.actorRole,
-      action: item.action,
-      entityType: item.entityType,
-      entityId: item.entityId,
-      summary: item.summary,
-      detailsJson:
-        typeof item.detailsJson === 'string'
-          ? item.detailsJson
-          : JSON.stringify(item.details ?? {}),
-      createdAt: item.createdAt ?? nowIso,
-    }
-  })
-  return importAuditLogRecords(records, tx)
+function parseItemCourse(raw: unknown, i: number) {
+  return parseImportItem(
+    importCourseItemSchema,
+    raw,
+    'INVALID_COURSE_ITEM',
+    `Course item #${i + 1}`,
+  )
 }
 
 function normalizeSingleCourseEnvelope(raw: unknown): unknown {
@@ -797,6 +503,14 @@ function normalizeSingleCourseEnvelope(raw: unknown): unknown {
       items: [raw],
     }
   }
+  if (
+    raw.entity === 'courses' &&
+    !Array.isArray(raw.items) &&
+    raw.data === undefined &&
+    Array.isArray(raw.courses)
+  ) {
+    return { ...raw, items: raw.courses }
+  }
   return raw
 }
 
@@ -805,7 +519,7 @@ export function importEntityEnvelope(
   rawPayload: unknown,
   db: AppDatabase = getDb().db,
 ): UniversalImportResult {
-  const envelope = parseItem(
+  const envelope = parseImportItem(
     universalEntityImportSchema,
     normalizeSingleCourseEnvelope(rawPayload),
     'INVALID_IMPORT_ENVELOPE',
@@ -851,7 +565,7 @@ export function importEntityEnvelope(
         case 'courses':
           if (isLecturerRole(actor.role))
             throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot import courses')
-          details.courses = importCourseItemsInTx(tx, actor, getItems('courses'))
+          details.courses = importCourseItemsInTx(tx, actor, getItems('courses'), nowIso)
           break
         case 'invoices':
           if (actor.role === 'company')
@@ -889,13 +603,14 @@ export function importEntityEnvelope(
               d.lecturers,
               fallbackPasswordHash,
               nowIso,
+              actor.role !== 'admin',
             )
           if (isMgmt && Array.isArray(d.wiki))
             details.wiki = importWikiItemsInTx(tx, d.wiki, nowIso)
           if ((isMgmt || actor.role === 'company') && Array.isArray(d.templates))
             details.templates = importTemplateItemsInTx(tx, actor, d.templates)
           if ((isMgmt || actor.role === 'company') && Array.isArray(d.courses))
-            details.courses = importCourseItemsInTx(tx, actor, d.courses)
+            details.courses = importCourseItemsInTx(tx, actor, d.courses, nowIso)
           if (
             (isMgmt || isLecturerRole(actor.role) || actor.isLecturer) &&
             Array.isArray(d.invoices)

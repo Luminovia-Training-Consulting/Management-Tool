@@ -184,11 +184,10 @@ const detailChips = computed(() => {
     .map(([key, val]) => ({ key, value: String(val) }))
 })
 
-async function onFileSelected(event: Event) {
-  const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
-  if (!file) return
+const draggingFile = ref(false)
 
+async function loadJsonFile(file: File | undefined | null) {
+  if (!file) return
   errorMsg.value = null
   resultBanner.value = null
   if (file.size > 20 * 1024 * 1024) {
@@ -196,7 +195,6 @@ async function onFileSelected(event: Event) {
       locale.value === 'en'
         ? 'File exceeds maximum allowed size of 20 MB.'
         : 'Datei überschreitet die maximale Größe von 20 MB.'
-    input.value = ''
     return
   }
   try {
@@ -205,9 +203,18 @@ async function onFileSelected(event: Event) {
   } catch {
     errorMsg.value =
       locale.value === 'en' ? 'Could not read selected file.' : 'Datei konnte nicht gelesen werden.'
-  } finally {
-    input.value = ''
   }
+}
+
+async function onFileSelected(event: Event) {
+  const input = event.target as HTMLInputElement
+  await loadJsonFile(input.files?.[0])
+  input.value = ''
+}
+
+async function onDropFile(event: DragEvent) {
+  draggingFile.value = false
+  await loadJsonFile(event.dataTransfer?.files?.[0])
 }
 
 function loadWikiSample() {
@@ -322,7 +329,11 @@ async function runUniversalImport() {
 
     <!-- File Picker & Quick Samples -->
     <div
-      class="lum-card relative flex flex-wrap items-center justify-between gap-4 rounded-2xl border-dashed bg-[var(--lum-surface-muted)]/40 p-5"
+      class="lum-card relative flex flex-wrap items-center justify-between gap-4 rounded-2xl border-dashed bg-[var(--lum-surface-muted)]/40 p-5 transition-colors"
+      :class="draggingFile ? 'border-[var(--lum-primary)] bg-[var(--lum-accent)]/30' : ''"
+      @dragover.prevent="draggingFile = true"
+      @dragleave.prevent="draggingFile = false"
+      @drop.prevent="onDropFile"
     >
       <div class="relative flex min-w-0 flex-wrap items-center gap-3">
         <ToneAvatarOrb icon="i-lucide-database" tone="slate" size="md" />

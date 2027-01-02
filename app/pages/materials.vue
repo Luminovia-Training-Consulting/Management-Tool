@@ -157,6 +157,17 @@ function removeFilterChip(key: string) {
 }
 
 const uploadCourseItems = computed(() => [
+  ...(isManagement.value
+    ? [
+        {
+          label:
+            locale.value === 'en'
+              ? '— General / Cross-course —'
+              : '— Allgemein / Kursübergreifend —',
+          value: '__general__',
+        },
+      ]
+    : []),
   ...courses.value.map((c) => ({ label: `${c.courseCode} · ${c.title}`, value: `course:${c.id}` })),
   ...templates.value.map((tpl) => ({
     label: `${locale.value === 'en' ? 'Template' : 'Vorlage'} · ${tpl.title}`,
@@ -221,6 +232,7 @@ async function loadMaterials() {
     if (!uploadTarget.value) {
       if (courses.value[0]) uploadTarget.value = `course:${courses.value[0].id}`
       else if (templates.value[0]) uploadTarget.value = `tpl:${templates.value[0].id}`
+      else if (isManagement.value) uploadTarget.value = '__general__'
     }
   } catch (err) {
     files.value = []
@@ -241,7 +253,7 @@ function onFileChange(event: Event) {
 
 async function uploadMaterial() {
   if (!uploadFileObj.value) return
-  if (!isManagement.value && !uploadTarget.value) {
+  if (!isManagement.value && (!uploadTarget.value || uploadTarget.value === '__general__')) {
     toast.add({
       color: 'error',
       title:
@@ -312,6 +324,46 @@ async function confirmDelete() {
       :title="t('materials.title')"
       :subtitle="t('materials.subtitle')"
       tone="slate"
+    />
+
+    <InfoDisclosureStrip
+      icon="i-lucide-folder-lock"
+      :title="
+        locale === 'en'
+          ? 'Course scripts, template materials & access scope'
+          : 'Kursskripte, Vorlagen-Dateien & Zugriffsrechte'
+      "
+      :summary="
+        locale === 'en'
+          ? 'Inline preview, shared same-course scripts & role-scoped deletions'
+          : 'Direktvorschau, geteilte Kursunterlagen & rollenbasierte Löschrechte'
+      "
+      :items="[
+        {
+          icon: 'i-lucide-share-2',
+          label: locale === 'en' ? 'Shared Course Scripts' : 'Geteilte Kursskripte',
+          text:
+            locale === 'en'
+              ? 'Lecturers see scripts uploaded for their assigned courses and linked templates only.'
+              : 'Dozenten sehen ausschließlich Skripte ihrer übernommenen Kurse und zugehörigen Vorlagen.',
+        },
+        {
+          icon: 'i-lucide-eye',
+          label: locale === 'en' ? 'Inline Preview' : 'Direktvorschau & Download',
+          text:
+            locale === 'en'
+              ? 'Preview PDFs, images, and Markdown/text directly in the browser without downloading first.'
+              : 'PDFs, Bilder sowie Markdown-/Textdateien direkt im Browser prüfen oder herunterladen.',
+        },
+        {
+          icon: 'i-lucide-shield-check',
+          label: locale === 'en' ? 'Upload & Delete Rules' : 'Upload- & Löschregeln',
+          text:
+            locale === 'en'
+              ? 'Management can upload general cross-course files. Owners and management can remove scripts safely.'
+              : 'Das Management kann auch kursübergreifende Dateien hinterlegen; Eigentümer dürfen eigene löschen.',
+        },
+      ]"
     />
 
     <section class="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
@@ -397,7 +449,9 @@ async function confirmDelete() {
         <UButton
           class="btn-brand-gradient rounded-full"
           icon="i-lucide-upload"
-          :disabled="!uploadFileObj || (!isManagement && !uploadTarget)"
+          :disabled="
+            !uploadFileObj || (!isManagement && (!uploadTarget || uploadTarget === '__general__'))
+          "
           :loading="uploading"
           @click="uploadMaterial"
         >

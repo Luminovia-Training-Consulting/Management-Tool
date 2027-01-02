@@ -11,7 +11,7 @@ export function buildOpenApiSpec(): JsonObj {
     openapi: '3.1.0',
     info: {
       title: 'Luminovia CMS API',
-      version: '2.5.0',
+      version: '2027.6.0',
       description:
         'Role-aware REST API for Luminovia Training & Consulting covering courses, instant/apply claims, skill matching, session substitution & split payouts, two-sided finance (AR + AP) with EUR/USD/AUD/CHF multi-currency rates, monthly accounting ZIP+CSV exports, personal & blackout .ics calendars, materials, support, bilingual wiki, settings, and luminovia.v1 import/export. All state-changing browser requests enforce same-origin CSRF protection and sensitive endpoints apply IP/account rate limiting. All monetary values are integer cents; calendar dates use YYYY-MM-DD in Europe/Berlin; timestamps use UTC ISO-8601.',
     },
@@ -32,6 +32,7 @@ export function buildOpenApiSpec(): JsonObj {
               timestamp: DT,
             }),
           ),
+          errs: [503],
         }),
       },
       '/api/openapi.json': {
@@ -54,7 +55,7 @@ export function buildOpenApiSpec(): JsonObj {
             { required: ['email', 'password'] },
           ),
           ok: ok200('Authenticated session'),
-          errs: [400, 401, 403],
+          errs: [400, 401, 403, 429],
         }),
       },
       '/api/auth/logout': {
@@ -65,7 +66,7 @@ export function buildOpenApiSpec(): JsonObj {
           auth: false,
           params: [q('token', S, true)],
           ok: ok200('Valid invite', obj({ valid: B, user: { type: 'object' }, expiresAt: DT })),
-          errs: [410],
+          errs: [410, 429],
         }),
         post: op('Auth', 'Consume RAM invite token and set password', {
           auth: false,
@@ -74,7 +75,7 @@ export function buildOpenApiSpec(): JsonObj {
             { required: ['token', 'password'] },
           ),
           ok: ok200('Activated user & session', obj({ ok: B, user: ref('SafeUserDto') })),
-          errs: [400, 403, 404, 410],
+          errs: [400, 403, 404, 410, 429],
         }),
       },
       '/api/profile': {
@@ -274,6 +275,7 @@ export function buildOpenApiSpec(): JsonObj {
           params: [
             q('category', E(oa.FILE_CATEGORIES)),
             q('courseId', S),
+            q('templateId', S),
             q('sameCourseForId', S),
             q('ownerUserId', S),
           ],
@@ -285,14 +287,17 @@ export function buildOpenApiSpec(): JsonObj {
         post: op('Files', 'Upload CV, qualification, invoice, avatar, or material', {
           req: fileUploadReq,
           ok: ok201('Uploaded file', ref('FileDto')),
-          errs: [400, 401, 403],
+          errs: [400, 401, 403, 413],
         }),
       },
       '/api/files/{id}': {
         get: op('Files', 'Download or inline-preview file', {
           params: [ID_PARAM, q('inline', E(['0', '1', 'true', 'false']))],
           ok: ok200('Binary content'),
-          errs: [401, 403, 404],
+          extraResponses: {
+            '206': { description: 'Partial binary content (HTTP Range)' },
+          },
+          errs: [401, 403, 404, 416],
         }),
         patch: op('Files', 'Update file label, category, or courseId', {
           params: [ID_PARAM],
@@ -307,7 +312,7 @@ export function buildOpenApiSpec(): JsonObj {
         delete: op('Files', 'Delete file', {
           params: [ID_PARAM],
           ok: ok200('Deleted'),
-          errs: [401, 403, 404],
+          errs: [401, 403, 404, 409],
         }),
       },
       ...buildCourseAndSchedulePaths(),

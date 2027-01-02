@@ -685,9 +685,11 @@ export function mapCourseDto(
   } else {
     base.lecturerFeeCents = ownSplit
       ? ownSplit.amountCents
-      : course.lecturerId === actor.id
-        ? course.lecturerFeeCents
-        : 0
+      : rawSplits.length > 0
+        ? 0
+        : course.lecturerId === actor.id
+          ? course.lecturerFeeCents
+          : 0
     base.hasConflict = false
     base.hasBlackoutConflict = false
   }
@@ -833,6 +835,7 @@ export function reconcileCourseSubstitutesAndSplitsInTx(
     previousFeeCents: number
     lecturerChanged: boolean
     sessionsReplaced: boolean
+    checkSubstitutesOverlap?: boolean
     previousSplitsJson: string
     sessions: ReadonlyArray<{
       startDate: string
@@ -857,7 +860,7 @@ export function reconcileCourseSubstitutesAndSplitsInTx(
       subsByLecturer.set(s.lecturerId, list)
     }
   }
-  if (params.status === 'assigned') {
+  if (params.status === 'assigned' && params.checkSubstitutesOverlap !== false) {
     for (const [subId, subSessions] of subsByLecturer) {
       validateAssignedLecturerInTx(tx, {
         companyId: params.companyId,

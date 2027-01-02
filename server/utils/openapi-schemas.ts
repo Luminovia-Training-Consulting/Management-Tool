@@ -56,7 +56,11 @@ const ERR = {
   404: err('Resource not found'),
   409: err('Domain state conflict (e.g., overlap, deadline, or uniqueness violation)'),
   410: err('Invite token invalid, expired, or already consumed'),
+  413: err('Request payload or uploaded archive exceeds maximum size limit'),
+  416: err('Requested byte range not satisfiable'),
+  429: err('Rate limit exceeded — too many requests'),
   502: err('Upstream SMTP relay error'),
+  503: err('Database or upstream service temporarily degraded'),
 } as const
 
 type ErrCode = keyof typeof ERR
@@ -101,6 +105,7 @@ export function op(
     req?: JsonObj
     ok?: [string, string, JsonObj?]
     errs?: ErrCode[]
+    extraResponses?: Record<string, JsonObj>
   } = {},
 ): JsonObj {
   const [okCode = '200', okDesc = 'Success', okSchema] = opts.ok ?? ['200', 'Success']
@@ -108,6 +113,7 @@ export function op(
     [okCode]: okSchema
       ? { description: okDesc, content: JSON_CONTENT(okSchema) }
       : { description: okDesc },
+    ...opts.extraResponses,
   }
   for (const code of opts.errs ?? []) {
     responses[String(code)] = ERR[code]

@@ -267,6 +267,26 @@ const CODE_MESSAGES: Record<string, { de: string; en: string }> = {
     de: 'Sicherheitsprüfung fehlgeschlagen: Anfrage stammt nicht von dieser Domain.',
     en: 'Security check failed: request origin does not match this host.',
   },
+  CSRF_REJECTED: {
+    de: 'Sicherheitsprüfung fehlgeschlagen: Anfrage stammt nicht von dieser Domain.',
+    en: 'Security check failed: request origin does not match this host.',
+  },
+  PAYLOAD_TOO_LARGE: {
+    de: 'Die übermittelte Datei oder Anfrage überschreitet die maximal zulässige Größe.',
+    en: 'The uploaded file or request exceeds the maximum allowed size.',
+  },
+  TEMPLATE_COMPANY_MISMATCH: {
+    de: 'Die ausgewählte Kursvorlage gehört zu einem anderen Unternehmen.',
+    en: 'The selected course template belongs to a different company.',
+  },
+  INVALID_FREE_CANCELLATION_DATE: {
+    de: 'Das Datum für die kostenfreie Stornierung ist ungültig.',
+    en: 'The free cancellation deadline date is invalid.',
+  },
+  LECTURER_REQUIRED: {
+    de: 'Für diesen Kursstatus muss ein Dozent zugewiesen sein.',
+    en: 'A lecturer must be assigned for this course status.',
+  },
   NON_BILLABLE_COURSE: {
     de: 'Nicht abrechenbare stornierte Kurse können nicht in Rechnung gestellt oder als bezahlt markiert werden.',
     en: 'Non-billable cancelled courses cannot be marked as invoiced or paid.',

@@ -16,9 +16,48 @@ export interface ChangelogRelease {
   highlights: ChangelogItem[]
 }
 
-export const LATEST_CHANGELOG_VERSION = 'v2027.5.0'
+export const LATEST_CHANGELOG_VERSION = 'v2027.6.0'
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
+  {
+    version: 'v2027.6.0',
+    date: '2027-01-02',
+    titleDe:
+      'Tiefenaudit v2027.6.0: Sicherheits-Härtung, Modul-Splits, Multilayer-UX & ≥ 90 % Coverage',
+    titleEn:
+      'Deep Audit v2027.6.0: Security Hardening, Modular Splits, Multilayer UX & ≥ 90% Coverage',
+    summaryDe:
+      'Vollständige Härtungs- und Modularisierungsrunde: CSRF-/Rate-Limit-/22-MB-Body-Schutz, kaskadierendes Cleanup für Vertretungen, nicht-abrechenbare AR-Billing-Sperre, schlanke DAO- & Vue-Module, mehrstufige Hilfeleisten auf /calendar und /materials sowie ≥ 90 % Testabdeckung.',
+    summaryEn:
+      'Comprehensive hardening and modularization release: CSRF/rate-limit/22 MB bounded body guards, substitute cascade cleanup, non-billable AR billing lock, lean DAO & Vue modules, multilayer info strips on /calendar and /materials, and ≥ 90% test coverage.',
+    highlights: [
+      {
+        category: 'security',
+        de: 'Begrenzter JSON-Request-Parser (413 PAYLOAD_TOO_LARGE), CSRF-Origin-Prüfung (CSRF_REJECTED), sicheres ZIP-Bomb-Abort-Handling (65.535-Einträge-Limit) und bereinigte E-Mail-/ICS-Links via sanitizeHttpUrl.',
+        en: 'Bounded JSON request body reader (413 PAYLOAD_TOO_LARGE), CSRF origin enforcement (CSRF_REJECTED), safe ZIP-bomb abort handling (65,535-entry guard), and sanitized email/ICS links via sanitizeHttpUrl.',
+      },
+      {
+        category: 'bugfix',
+        de: 'Strikte Rechnungs- und Ledger-Integrität: unbedingte Duplikatprüfung pro Dozent (409 DUPLICATE_INVOICE_NUMBER), AR-Sperre für nicht abrechenbare Kurse (409 NON_BILLABLE_COURSE), FX-normalisierte Abweichungsprüfung und saubere Storno-/Abwesenheits-Logik.',
+        en: 'Strict invoice and ledger integrity: unconditional per-lecturer duplicate checks (409 DUPLICATE_INVOICE_NUMBER), AR lock for non-billable courses (409 NON_BILLABLE_COURSE), FX-normalized mismatch checks, and clean cancellation/unassignment rules.',
+      },
+      {
+        category: 'bugfix',
+        de: 'Import-/Export-Präzision: Duplikatschutz vor Auto-Unternehmensanlage, kein automatisches Dozenten-Provisioning im Modus „Veröffentlicht“, Manager-RBAC für Bundle-Imports sowie Drag-and-Drop-Dateiauswahl.',
+        en: 'Import/export precision: skipDuplicates before auto-company creation, no auto-lecturer provisioning in published mode, manager RBAC for bundle imports, and drag-and-drop file upload.',
+      },
+      {
+        category: 'ui',
+        de: 'Multilayer-UX & Barrierefreiheit: InfoDisclosureStrip auf /calendar und /materials, Inline-PDF-Vorschau für Rechnungen, Passwort-Einblendung in den SMTP-/Onboarding-Einstellungen, ARIA-Combobox-Suche, lesbare ≥ 12 px Chart-Achsen und ruhige neutrale Karten.',
+        en: 'Multilayer UX & accessibility: InfoDisclosureStrip on /calendar and /materials, inline PDF invoice preview, password reveal toggles in SMTP/onboarding settings, ARIA combobox search, readable ≥ 12px chart axes, and calm neutral cards.',
+      },
+      {
+        category: 'feature',
+        de: 'DRY-Modularisierung großer Backend- & Frontend-Dateien (course-queries.dao.ts, universal-import-records.dao.ts, finance-role-summaries.dao.ts sowie 5 extrahierte Vue-Modale/Panels) und OpenAPI-3.1.0-Parität für alle 108 Endpunkte.',
+        en: 'DRY modularization of large backend & frontend files (course-queries.dao.ts, universal-import-records.dao.ts, finance-role-summaries.dao.ts, plus 5 extracted Vue modals/panels) and OpenAPI 3.1.0 parity across all 108 endpoints.',
+      },
+    ],
+  },
   {
     version: 'v2027.5.0',
     date: '2027-01-02',

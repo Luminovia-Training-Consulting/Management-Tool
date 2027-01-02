@@ -267,9 +267,10 @@ const exportCards = computed(() => {
       v-if="activeTab === 'import' && canImport"
       :companies="companies"
       :lecturers="lecturers"
+      @imported="loadOptions"
     />
 
-    <EntityJsonImportPanel v-else-if="activeTab === 'universal'" />
+    <EntityJsonImportPanel v-else-if="activeTab === 'universal'" @imported="loadOptions" />
 
     <div v-else class="grid grid-cols-1 gap-4 @2xl:grid-cols-2 @5xl:grid-cols-3">
       <article

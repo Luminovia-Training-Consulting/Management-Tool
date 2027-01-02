@@ -278,12 +278,7 @@ const cumChart = computed(() => {
           />
           <g v-for="dot in cumChart.dots" :key="dot.label">
             <circle :cx="dot.x" :cy="dot.y" r="3.2" fill="#2563eb" />
-            <text
-              :x="dot.x"
-              y="160"
-              text-anchor="middle"
-              class="fill-[var(--lum-muted)] text-[10px]"
-            >
+            <text :x="dot.x" y="160" text-anchor="middle" class="fill-[var(--lum-muted)] text-xs">
               {{ dot.label }}
             </text>
           </g>

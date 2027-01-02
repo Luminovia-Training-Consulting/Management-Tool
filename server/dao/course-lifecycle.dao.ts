@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import { and, asc, eq, inArray, isNotNull, isNull } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNotNull, isNull, ne } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import { companies, courses, courseSessions, courseTemplates, files, users } from '../db/schema'
 import type { CourseRow } from '../db/schema'
 import { isLecturerRole, isManagementRole } from '../../shared/schemas/common'
-import type { CourseStatus } from '../../shared/schemas/common'
+import type { ClientBillingStatus, CourseStatus } from '../../shared/schemas/common'
 import type { ArchiveCourseInput, CompleteCourseInput } from '../../shared/schemas/courses'
 import {
   formatBerlinDate,
@@ -16,13 +16,19 @@ import {
 import { purgeAccessRemindersForCourses } from '../utils/audit-file'
 import {
   DaoError,
+  enqueueEmailInTx,
   enqueueEmailsInTx,
   getActiveManagementEmailsInTx,
   insertAuditLogInTx,
+  requireManagement,
 } from './audit.dao'
 import type { DbOrTx, SessionActor } from './audit.dao'
 import { purgeChangeRequestsForScope } from './change-requests.dao'
-import { generateCourseCodeInTx, loadCourseDtoInTx } from './course-rules.dao'
+import {
+  generateCourseCodeInTx,
+  loadCourseDtoInTx,
+  validateAssignedLecturerInTx,
+} from './course-rules.dao'
 import type { CourseDto } from './course-rules.dao'
 
 export { enqueueDueAccessReminders, enqueueDueCourseReminders } from './course-reminders.dao'
@@ -206,6 +212,45 @@ export function archiveCourse(
         nextArchivedAt = existing.archivedAt ?? nowIso
       } else if (input.archived === false) {
         nextArchivedAt = null
+        if (existing.archivedAt && nextStatus === 'assigned' && existing.lecturerId) {
+          const curSessions = tx
+            .select()
+            .from(courseSessions)
+            .where(eq(courseSessions.courseId, existing.id))
+            .all()
+          const primarySessions = curSessions.filter(
+            (s) => !s.lecturerId || s.lecturerId === existing.lecturerId,
+          )
+          validateAssignedLecturerInTx(tx, {
+            companyId: existing.companyId,
+            lecturerId: existing.lecturerId,
+            checkBlock: true,
+            checkOverlap: true,
+            sessions: primarySessions,
+            excludeCourseId: existing.id,
+            notFoundMessage: 'Assigned lecturer not found or inactive',
+            blockMessage: 'Assigned lecturer is blocked by this company',
+          })
+          const subIds = [
+            ...new Set(
+              curSessions
+                .map((s) => s.lecturerId)
+                .filter((id): id is string => Boolean(id && id !== existing.lecturerId)),
+            ),
+          ]
+          for (const subId of subIds) {
+            validateAssignedLecturerInTx(tx, {
+              companyId: existing.companyId,
+              lecturerId: subId,
+              checkBlock: true,
+              checkOverlap: true,
+              sessions: curSessions.filter((s) => s.lecturerId === subId),
+              excludeCourseId: existing.id,
+              notFoundMessage: 'Substitute lecturer not found or inactive',
+              blockMessage: 'Substitute lecturer is blocked by this company',
+            })
+          }
+        }
       }
 
       const cancellingNow = nextStatus === 'cancelled' && existing.status !== 'cancelled'
@@ -498,6 +543,12 @@ export function saveCourseAsTemplate(
           updatedAt: nowIso,
         })
         .run()
+      if (!course.templateId) {
+        tx.update(courses)
+          .set({ templateId: id, updatedAt: nowIso })
+          .where(eq(courses.id, course.id))
+          .run()
+      }
 
       insertAuditLogInTx(tx, {
         actor,
@@ -591,8 +642,18 @@ function deleteCourseRecordsInTx(
   }
 
   tx.update(files)
+    .set({ courseId: null, companyId: null })
+    .where(and(inArray(files.courseId, courseIds), ne(files.category, 'material')))
+    .run()
+  tx.update(files)
     .set({ courseId: null })
-    .where(and(inArray(files.courseId, courseIds), isNotNull(files.templateId)))
+    .where(
+      and(
+        inArray(files.courseId, courseIds),
+        eq(files.category, 'material'),
+        isNotNull(files.templateId),
+      ),
+    )
     .run()
 
   const exclusiveMats = tx
@@ -693,4 +754,98 @@ export function deleteCoursesBulk(
     ids: result.ids,
     storedFileNames: result.storedFileNames,
   }
+}
+
+/** 1-click Client AR Billing toggle (unbilled -> invoiced -> paid). Strictly management-only. */
+export function updateCourseBillingStatus(
+  actor: SessionActor,
+  courseId: string,
+  status: ClientBillingStatus,
+  db: AppDatabase = getDb().db,
+): {
+  id: string
+  courseCode: string
+  clientBillingStatus: ClientBillingStatus
+  clientInvoicedAt: string | null
+  clientPaidAt: string | null
+} {
+  requireManagement(actor)
+
+  return db.transaction(
+    (tx) => {
+      const existing = tx.select().from(courses).where(eq(courses.id, courseId)).get()
+      if (!existing) throw new DaoError(404, 'COURSE_NOT_FOUND', 'Course not found')
+      const nonBillable =
+        existing.status === 'draft' ||
+        (existing.status === 'published' && !existing.lecturerId) ||
+        (existing.status === 'cancelled' && existing.cancellationBilling !== 'billable')
+      if (nonBillable && status !== 'unbilled') {
+        throw new DaoError(
+          409,
+          'NON_BILLABLE_COURSE',
+          'Nicht abrechenbare Kurse (Entwurf, unbesetzt oder storniert ohne Berechnung) können nicht als in Rechnung gestellt oder bezahlt markiert werden',
+        )
+      }
+      const nowIso = nowUtcIso()
+      const clientInvoicedAt = status === 'unbilled' ? null : (existing.clientInvoicedAt ?? nowIso)
+      const clientPaidAt = status === 'paid' ? (existing.clientPaidAt ?? nowIso) : null
+
+      const updated = tx
+        .update(courses)
+        .set({
+          clientBillingStatus: status,
+          clientInvoicedAt,
+          clientPaidAt,
+          updatedAt: nowIso,
+        })
+        .where(eq(courses.id, courseId))
+        .returning()
+        .get()
+      if (!updated) {
+        throw new DaoError(500, 'COURSE_UPDATE_FAILED', 'Failed to update billing status')
+      }
+
+      insertAuditLogInTx(tx, {
+        actor,
+        action: 'course.updated',
+        entityType: 'course',
+        entityId: courseId,
+        summary: `Set client billing status of ${existing.courseCode} to ${status}`,
+        details: {
+          before: existing.clientBillingStatus,
+          after: status,
+          clientInvoicedAt,
+          clientPaidAt,
+        },
+        nowIso,
+      })
+
+      if (status !== existing.clientBillingStatus) {
+        const company = tx
+          .select({ name: companies.name, contactEmail: companies.contactEmail })
+          .from(companies)
+          .where(eq(companies.id, existing.companyId))
+          .get()
+        if (company) {
+          enqueueEmailInTx(tx, {
+            to: company.contactEmail,
+            subject: `[Luminovia] Abrechnungsstatus: ${existing.courseCode} (${status})`,
+            text: `Hallo ${company.name},\n\nder Abrechnungsstatus für den Kurs "${existing.title}" (${existing.courseCode}) wurde auf "${status}" gesetzt.`,
+            nowIso,
+            category: 'finance',
+            link: '/finance',
+          })
+        }
+      }
+
+      return {
+        id: updated.id,
+        courseCode: updated.courseCode,
+        clientBillingStatus: updated.clientBillingStatus,
+        clientInvoicedAt: updated.clientInvoicedAt,
+        clientPaidAt: updated.clientPaidAt,
+      }
+    },
+    { behavior: 'immediate' },
+  )
 }

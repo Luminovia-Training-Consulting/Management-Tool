@@ -128,7 +128,7 @@ export function activateUserWithPassword(
   name?: string,
   db: AppDatabase = getDb().db,
 ): VerifiedSessionUser {
-  return db.transaction(
+  const verified = db.transaction(
     (tx) => {
       const existing = tx.select().from(users).where(eq(users.id, userId)).get()
       if (!existing || !existing.isActive) {
@@ -143,9 +143,16 @@ export function activateUserWithPassword(
       const nowIso = nowUtcIso()
       const nextName = name && name.trim().length >= 2 ? name.trim() : existing.name
       const nextVersion = existing.sessionVersion + 1
+      const nextIcsToken = generateIcsToken()
       const updated = tx
         .update(users)
-        .set({ passwordHash, name: nextName, sessionVersion: nextVersion, updatedAt: nowIso })
+        .set({
+          passwordHash,
+          name: nextName,
+          sessionVersion: nextVersion,
+          icsToken: nextIcsToken,
+          updatedAt: nowIso,
+        })
         .where(eq(users.id, userId))
         .returning()
         .get()
@@ -157,13 +164,15 @@ export function activateUserWithPassword(
         entityType: 'user',
         entityId: updated.id,
         summary: `Konto ${updated.email} per Einladungslink aktiviert`,
-        details: { sessionVersion: nextVersion },
+        details: { sessionVersion: nextVersion, icsTokenRotated: true },
         nowIso,
       })
       return mapSessionUser(updated)
     },
     { behavior: 'immediate' },
   )
+  revokeInviteTokensForUsers([userId])
+  return verified
 }
 
 export function changeOwnPassword(

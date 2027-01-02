@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import {
   resolveLabelTone as sharedResolveLabelTone,
+  sanitizeHttpUrl,
   type LuminoviaTone,
 } from '#shared/schemas/common'
 import {
   COMPANY_DELETE_MIN_DAYS_BEFORE,
-  LECTURER_CANCEL_MIN_DAYS_BEFORE,
   daysBetweenBerlinDates,
   formatBerlinDate,
 } from '#shared/utils/dates'
@@ -55,36 +55,26 @@ const ui = reactive({
   deleting: false,
   deleteConfirmOpen: false,
   cancelOpen: false,
-  cancelReason: '',
-  cancelling: false,
   rejectOpen: false,
-  rejectReason: '',
-  rejectBlockLecturer: false,
-  rejecting: false,
   completing: false,
   deliveryNote: '',
   togglingCredentials: false,
+  meetingLinkDraft: '',
+  savingMeetingLink: false,
   ratingOpen: false,
-  ratingStars: 5,
-  ratingComment: '',
-  savingRating: false,
 })
 
 watch(
-  () => [open.value, props.course?.id],
+  () => [open.value, props.course?.id, props.course?.meetingLink],
   () => {
     Object.assign(ui, {
       actionError: null,
       cancelOpen: false,
-      cancelReason: '',
       rejectOpen: false,
-      rejectReason: '',
-      rejectBlockLecturer: false,
       completing: false,
       deliveryNote: props.course?.deliveryNote ?? '',
+      meetingLinkDraft: props.course?.meetingLink ?? '',
       ratingOpen: false,
-      ratingStars: 5,
-      ratingComment: '',
     })
   },
 )
@@ -101,11 +91,20 @@ const isPostPublishLockedForCompany = computed(
     isOwnCompanyCourse.value &&
     Boolean(props.course && props.course.status !== 'draft' && !isTerminalStatus.value),
 )
+const daysUntilStart = computed(() =>
+  props.course ? daysBetweenBerlinDates(formatBerlinDate(), props.course.firstStartDate) : 0,
+)
 const isUnder7DaysForCompany = computed(
   () =>
-    isPostPublishLockedForCompany.value &&
-    daysBetweenBerlinDates(formatBerlinDate(), props.course!.firstStartDate) <
-      COMPANY_DELETE_MIN_DAYS_BEFORE,
+    isPostPublishLockedForCompany.value && daysUntilStart.value < COMPANY_DELETE_MIN_DAYS_BEFORE,
+)
+const canCompanyRejectLecturer = computed(
+  () =>
+    isOwnCompanyCourse.value &&
+    props.course?.status === 'assigned' &&
+    Boolean(props.course.lecturerId) &&
+    !props.course.archivedAt &&
+    daysUntilStart.value >= COMPANY_DELETE_MIN_DAYS_BEFORE,
 )
 const canDeleteCourse = computed(() => {
   if (!props.course) return false
@@ -143,26 +142,20 @@ const canRateCourseLecturer = computed(
     props.course?.lecturerId !== user.value?.id &&
     (props.course?.status === 'assigned' || props.course?.status === 'completed'),
 )
-
-const daysUntilStart = computed(() =>
-  props.course ? daysBetweenBerlinDates(formatBerlinDate(), props.course.firstStartDate) : 0,
+const canEditAccessInline = computed(
+  () =>
+    !isTerminalStatus.value &&
+    !props.course?.archivedAt &&
+    (isManagement.value || isOwnCompanyCourse.value),
 )
+
 const deleteConfirmDesc = computed(() =>
   isCompany.value && props.course && props.course.status !== 'draft'
     ? `${t('courses.companyDeleteHint')} (${daysUntilStart.value} / ${COMPANY_DELETE_MIN_DAYS_BEFORE} ${tr('Tage', 'days')})`
     : t('common.confirmDeleteDesc'),
 )
 
-const safeMeetingUrl = computed<string | null>(() => {
-  const raw = props.course?.meetingLink?.trim()
-  if (!raw) return null
-  try {
-    const parsed = new URL(raw)
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.toString() : null
-  } catch {
-    return null
-  }
-})
+const safeMeetingUrl = computed<string | null>(() => sanitizeHttpUrl(props.course?.meetingLink))
 
 const resolveLabelTone = (label: string): LuminoviaTone =>
   sharedResolveLabelTone(label, props.labelTones)
@@ -177,58 +170,6 @@ function reportError(err: unknown) {
   const msg = formatApiError(err, locale.value)
   ui.actionError = msg
   toast.add({ color: 'error', title: msg })
-}
-
-async function handleCancelByLecturer() {
-  if (!props.course) return
-  ui.actionError = null
-  ui.cancelling = true
-  try {
-    const updated = await $fetch<CourseItem>(`/api/courses/${props.course.id}/cancel`, {
-      method: 'POST',
-      body: { reason: ui.cancelReason.trim() },
-    })
-    toast.add({
-      color: 'success',
-      title: tr(
-        'Kurs wurde abgesagt und wieder in der Stellenbörse veröffentlicht.',
-        'Course cancelled and returned to the Job Board.',
-      ),
-    })
-    emit('updated', updated)
-    open.value = false
-  } catch (err) {
-    reportError(err)
-  } finally {
-    ui.cancelling = false
-  }
-}
-
-async function handleRejectLecturer() {
-  if (!props.course) return
-  ui.actionError = null
-  ui.rejecting = true
-  try {
-    const updated = await $fetch<CourseItem>(`/api/courses/${props.course.id}/reject-lecturer`, {
-      method: 'POST',
-      body: { reason: ui.rejectReason.trim(), blockLecturer: ui.rejectBlockLecturer },
-    })
-    toast.add({
-      color: 'success',
-      title: ui.rejectBlockLecturer
-        ? tr(
-            'Dozent abgelehnt und für dieses Unternehmen gesperrt.',
-            'Lecturer rejected and blocked for this company.',
-          )
-        : tr('Dozent wurde vom Kurs entfernt.', 'Lecturer removed from course.'),
-    })
-    emit('updated', updated)
-    ui.rejectOpen = false
-  } catch (err) {
-    reportError(err)
-  } finally {
-    ui.rejecting = false
-  }
 }
 
 async function handleSaveTemplate() {
@@ -252,6 +193,7 @@ async function handleDelete() {
   ui.deleting = true
   try {
     await $fetch(`/api/courses/${props.course.id}`, { method: 'DELETE' })
+    clearGlobalSearchCache()
     toast.add({ color: 'success', title: tr('Kurs gelöscht.', 'Course deleted.') })
     ui.deleteConfirmOpen = false
     open.value = false
@@ -273,6 +215,7 @@ async function handleMarkCompleted() {
       method: 'POST',
       body: { deliveryNote: ui.deliveryNote.trim() },
     })
+    clearGlobalSearchCache()
     toast.add({ color: 'success', title: t('courses.completedSuccess') })
     emit('updated', updated)
     open.value = false
@@ -307,28 +250,31 @@ async function handleToggleCredentials() {
   }
 }
 
-async function handleSubmitCourseRating() {
-  if (!props.course?.lecturerId || !ui.ratingComment.trim()) return
+async function handleSaveMeetingLink() {
+  if (!props.course) return
   ui.actionError = null
-  ui.savingRating = true
+  const trimmed = ui.meetingLinkDraft.trim()
+  if (trimmed && !sanitizeHttpUrl(trimmed)) {
+    reportError(
+      new Error(tr('Bitte eine gültige http(s)-URL eingeben.', 'Enter a valid http(s) URL.')),
+    )
+    return
+  }
+  ui.savingMeetingLink = true
   try {
-    await $fetch('/api/ratings', {
-      method: 'POST',
-      body: {
-        lecturerId: props.course.lecturerId,
-        courseId: props.course.id,
-        stars: ui.ratingStars,
-        comment: ui.ratingComment.trim(),
-      },
+    const updated = await $fetch<CourseItem>(`/api/courses/${props.course.id}`, {
+      method: 'PUT',
+      body: { meetingLink: trimmed || null },
     })
-    toast.add({ color: 'success', title: tr('Bewertung gespeichert.', 'Rating saved.') })
-    ui.ratingStars = 5
-    ui.ratingComment = ''
-    ui.ratingOpen = false
+    toast.add({
+      color: 'success',
+      title: tr('Meeting-Link gespeichert.', 'Meeting link saved.'),
+    })
+    emit('updated', updated)
   } catch (err) {
     reportError(err)
   } finally {
-    ui.savingRating = false
+    ui.savingMeetingLink = false
   }
 }
 </script>
@@ -589,21 +535,45 @@ async function handleSubmitCourseRating() {
             <div class="text-xs font-semibold text-[var(--lum-muted)]">
               {{ t('courses.accessType') }}
             </div>
-            <div class="mt-1.5 text-sm text-[var(--lum-fg)]">
-              <div v-if="course.accessType === 'meeting_link'" class="flex items-center gap-2">
-                <UIcon name="i-lucide-link" class="size-4 shrink-0 text-[var(--lum-primary)]" />
-                <a
-                  v-if="safeMeetingUrl"
-                  :href="safeMeetingUrl"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="truncate font-semibold text-[var(--lum-primary)] underline underline-offset-2"
-                  >{{ safeMeetingUrl }}</a
-                >
-                <span v-else class="text-[var(--lum-muted)]">{{
-                  tr('Meeting-Link noch offen', 'Meeting link pending')
-                }}</span>
-              </div>
+            <div class="mt-1.5 space-y-2 text-sm text-[var(--lum-fg)]">
+              <template v-if="course.accessType === 'meeting_link'">
+                <div class="flex items-center gap-2">
+                  <UIcon name="i-lucide-link" class="size-4 shrink-0 text-[var(--lum-primary)]" />
+                  <a
+                    v-if="safeMeetingUrl"
+                    :href="safeMeetingUrl"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="truncate font-semibold text-[var(--lum-primary)] underline underline-offset-2"
+                    >{{ safeMeetingUrl }}</a
+                  >
+                  <span v-else class="text-[var(--lum-muted)]">{{
+                    tr('Meeting-Link noch offen', 'Meeting link pending')
+                  }}</span>
+                </div>
+                <div v-if="canEditAccessInline" class="flex items-center gap-2 pt-1">
+                  <UInput
+                    v-model="ui.meetingLinkDraft"
+                    type="url"
+                    size="xs"
+                    class="min-w-0 flex-1"
+                    :placeholder="
+                      tr('https://meet.example.com/...', 'https://meet.example.com/...')
+                    "
+                  />
+                  <UButton
+                    size="xs"
+                    variant="soft"
+                    color="primary"
+                    icon="i-lucide-save"
+                    class="shrink-0 rounded-full"
+                    :loading="ui.savingMeetingLink"
+                    @click="handleSaveMeetingLink"
+                  >
+                    {{ t('common.save') }}
+                  </UButton>
+                </div>
+              </template>
               <div v-else class="flex flex-wrap items-center justify-between gap-2">
                 <div class="flex items-center gap-2">
                   <UIcon
@@ -627,7 +597,7 @@ async function handleSubmitCourseRating() {
                   </span>
                 </div>
                 <UButton
-                  v-if="!isTerminalStatus && (isManagement || isOwnCompanyCourse)"
+                  v-if="canEditAccessInline"
                   size="xs"
                   variant="soft"
                   :color="course.credentialsProvided ? 'neutral' : 'success'"
@@ -693,125 +663,19 @@ async function handleSubmitCourseRating() {
           {{ course.deliveryNote }}
         </div>
 
-        <!-- Lecturer Cancel Panel -->
-        <div
-          v-if="isOwnAssignedCourseForLecturer"
-          class="space-y-3 rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)] p-4"
-        >
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="space-y-0.5 text-xs text-[var(--lum-muted)]">
-              <p class="font-semibold text-[var(--lum-fg)]">{{ t('courses.cancelRuleHint') }}</p>
-              <p class="font-mono-num">
-                {{
-                  tr(
-                    `${daysUntilStart} Tag(e) bis Start (min. ${LECTURER_CANCEL_MIN_DAYS_BEFORE})`,
-                    `${daysUntilStart} day(s) until start (min. ${LECTURER_CANCEL_MIN_DAYS_BEFORE})`,
-                  )
-                }}
-              </p>
-            </div>
-            <UButton
-              color="error"
-              variant="soft"
-              size="sm"
-              icon="i-lucide-x-circle"
-              :disabled="daysUntilStart < LECTURER_CANCEL_MIN_DAYS_BEFORE"
-              @click="ui.cancelOpen = !ui.cancelOpen"
-            >
-              {{ t('courses.cancelByLecturer') }}
-            </UButton>
-          </div>
-
-          <div v-if="ui.cancelOpen" class="space-y-2.5 border-t border-[var(--lum-hairline)] pt-3">
-            <UFormField :label="t('courses.rejectReason')"
-              ><UTextarea v-model="ui.cancelReason" :rows="2" class="w-full"
-            /></UFormField>
-            <div class="flex justify-end gap-2">
-              <UButton color="neutral" variant="outline" size="sm" @click="ui.cancelOpen = false">{{
-                t('common.cancel')
-              }}</UButton>
-              <UButton
-                color="error"
-                size="sm"
-                :loading="ui.cancelling"
-                @click="handleCancelByLecturer"
-                >{{ t('common.confirm') }}</UButton
-              >
-            </div>
-          </div>
-        </div>
-
-        <!-- Management / Company Reject Lecturer Panel -->
-        <div
-          v-if="
-            canManageCourse && course.status === 'assigned' && course.lecturerId && ui.rejectOpen
-          "
-          class="space-y-3 rounded-2xl border border-rose-500/30 bg-rose-500/6 p-4"
-        >
-          <h4 class="font-display text-sm font-bold text-[var(--lum-danger)]">
-            {{ t('courses.rejectLecturer') }} — {{ course.lecturerName }}
-          </h4>
-          <UFormField :label="t('courses.rejectReason')"
-            ><UTextarea v-model="ui.rejectReason" :rows="2" class="w-full"
-          /></UFormField>
-          <UCheckbox v-model="ui.rejectBlockLecturer" :label="t('courses.rejectAndBlock')" />
-          <div class="flex justify-end gap-2">
-            <UButton color="neutral" variant="outline" size="sm" @click="ui.rejectOpen = false">{{
-              t('common.cancel')
-            }}</UButton>
-            <UButton color="error" size="sm" :loading="ui.rejecting" @click="handleRejectLecturer">
-              {{
-                ui.rejectBlockLecturer ? t('courses.rejectAndBlock') : t('courses.rejectLecturer')
-              }}
-            </UButton>
-          </div>
-        </div>
-
-        <!-- Management / Company Inline Lecturer Rating Panel -->
-        <div
-          v-if="canRateCourseLecturer"
-          class="space-y-3 rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)] p-4"
-        >
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex items-center gap-2 text-xs font-semibold text-[var(--lum-fg)]">
-              <UIcon name="i-lucide-star" class="size-4 text-amber-500" />
-              <span>{{ t('courses.rateCourseLecturer') }}</span>
-            </div>
-            <UButton
-              color="primary"
-              variant="soft"
-              size="xs"
-              :icon="ui.ratingOpen ? 'i-lucide-chevron-up' : 'i-lucide-star'"
-              @click="ui.ratingOpen = !ui.ratingOpen"
-            >
-              {{ ui.ratingOpen ? t('common.close') : t('directory.addRating') }}
-            </UButton>
-          </div>
-
-          <div v-if="ui.ratingOpen" class="space-y-3 border-t border-[var(--lum-hairline)] pt-3">
-            <UFormField :label="t('directory.starsLabel')"
-              ><StarRatingInput v-model="ui.ratingStars"
-            /></UFormField>
-            <UFormField :label="t('directory.commentLabel')" required
-              ><UTextarea v-model="ui.ratingComment" :rows="2" class="w-full"
-            /></UFormField>
-            <div class="flex justify-end gap-2">
-              <UButton color="neutral" variant="outline" size="sm" @click="ui.ratingOpen = false">{{
-                t('common.cancel')
-              }}</UButton>
-              <UButton
-                color="primary"
-                size="sm"
-                icon="i-lucide-star"
-                :disabled="!ui.ratingComment.trim()"
-                :loading="ui.savingRating"
-                @click="handleSubmitCourseRating"
-              >
-                {{ t('directory.addRating') }}
-              </UButton>
-            </div>
-          </div>
-        </div>
+        <CourseLifecycleActionPanels
+          v-model:cancel-open="ui.cancelOpen"
+          v-model:reject-open="ui.rejectOpen"
+          v-model:rating-open="ui.ratingOpen"
+          :course="course"
+          :days-until-start="daysUntilStart"
+          :is-own-assigned-course-for-lecturer="isOwnAssignedCourseForLecturer"
+          :can-manage-course="canManageCourse"
+          :can-rate-course-lecturer="canRateCourseLecturer"
+          @updated="emit('updated', $event)"
+          @close-modal="open = false"
+          @error="(msg) => (ui.actionError = msg)"
+        />
       </div>
     </template>
 
@@ -884,7 +748,10 @@ async function handleSubmitCourseRating() {
               {{ tr('Änderungsantrag stellen', 'Request change') }}
             </UButton>
             <UButton
-              v-else-if="isManagement && course.status === 'assigned' && course.lecturerId"
+              v-if="
+                (isManagement && course.status === 'assigned' && course.lecturerId) ||
+                canCompanyRejectLecturer
+              "
               color="warning"
               variant="soft"
               size="sm"

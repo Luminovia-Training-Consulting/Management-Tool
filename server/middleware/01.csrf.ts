@@ -1,4 +1,4 @@
-import { createError, getRequestHeader, getRequestHost } from 'h3'
+import { createError, defineEventHandler, getRequestHeader, getRequestHost } from 'h3'
 
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 

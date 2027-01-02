@@ -54,9 +54,6 @@ export default defineEventHandler(async (event) => {
         data: { code: 'INVALID_CREDENTIALS' },
       })
     }
-    clearRateLimit(ipKey)
-    clearRateLimit(acctKey)
-
     if (!record.isActive || !record.companyIsActive) {
       throw createError({
         statusCode: 403,
@@ -64,6 +61,7 @@ export default defineEventHandler(async (event) => {
         data: { code: 'ACCOUNT_LOCKED' },
       })
     }
+    clearRateLimit(acctKey)
 
     const user = buildSessionUserPayload(record)
     const nowIso = new Date().toISOString()

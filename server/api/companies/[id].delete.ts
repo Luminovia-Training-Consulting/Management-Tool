@@ -13,7 +13,11 @@ export default defineEventHandler(async (event) => {
     const id = requireRouteParam(event, 'id')
     const res = deleteCompanyCascading(actor, id)
     const safeId = res.deletedCompanyId.replaceAll(/[^a-zA-Z0-9_-]/g, '_')
-    const extraDirs = [`companies/${safeId}`]
+    const companyDir = `companies/${safeId}`
+    const hasPreservedInCompanyDir = res.preservedStoredNames.some((name) =>
+      name.replaceAll('\\', '/').startsWith(`${companyDir}/`),
+    )
+    const extraDirs = hasPreservedInCompanyDir ? [] : [companyDir]
     for (const uid of res.deletedUserIds) {
       const safeUid = uid.replaceAll(/[^a-zA-Z0-9_-]/g, '_')
       extraDirs.push(`lecturers/${safeUid}`, `users/${safeUid}`)

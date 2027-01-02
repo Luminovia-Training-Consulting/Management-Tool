@@ -9,9 +9,9 @@ export function buildFinanceAndAdminPaths(): JsonObj {
   return {
     '/api/finance/summary': {
       get: op('Finance', 'Role-scoped finance KPIs, pipelines, and series', {
-        params: [q('year', intRange(2020, 2100)), q('scope', E(['platform', 'personal']))],
+        params: [q('year', intRange(2000, 2100)), q('scope', E(['platform', 'personal']))],
         ok: ok200('Finance summary'),
-        errs: [401],
+        errs: [400, 401],
       }),
     },
     '/api/finance/rates': {
@@ -78,7 +78,7 @@ export function buildFinanceAndAdminPaths(): JsonObj {
         params: [ID_PARAM],
         req: body({ notes: S }, { optional: true }),
         ok: ok200('Paid invoice', ref('InvoiceDto')),
-        errs: [401, 403, 404],
+        errs: [401, 403, 404, 409],
       }),
     },
     '/api/invoices/{id}/status': {
@@ -86,12 +86,12 @@ export function buildFinanceAndAdminPaths(): JsonObj {
         params: [ID_PARAM],
         req: body({ status: E(oa.INVOICE_STATUSES), notes: S }, { required: ['status'] }),
         ok: ok200('Updated invoice', ref('InvoiceDto')),
-        errs: [400, 401, 403, 404],
+        errs: [400, 401, 403, 404, 409],
       }),
     },
     '/api/ratings': {
       get: op('Ratings', 'List ratings (cross-tenant redaction)', {
-        params: [q('lecturerId', S)],
+        params: [q('lecturerId', S), q('scope', E(['all', 'received']))],
         ok: ok200('Ratings', arrOf('RatingDto')),
         errs: [401],
       }),
@@ -225,7 +225,7 @@ export function buildFinanceAndAdminPaths(): JsonObj {
       post: op('Import / Export', 'Parse and validate luminovia.v1 course ZIP/JSON', {
         req: importParseReq,
         ok: ok200('Candidates and parse errors'),
-        errs: [400, 401, 403],
+        errs: [400, 401, 403, 413],
       }),
     },
     '/api/import/execute': {
@@ -240,7 +240,7 @@ export function buildFinanceAndAdminPaths(): JsonObj {
           { required: ['items'] },
         ),
         ok: ok201('Import result'),
-        errs: [400, 401, 403, 409],
+        errs: [400, 401, 403, 409, 413],
       }),
     },
     '/api/import/entity': {
@@ -254,7 +254,7 @@ export function buildFinanceAndAdminPaths(): JsonObj {
             details: { type: 'object', additionalProperties: I },
           }),
         ),
-        errs: [400, 401, 403],
+        errs: [400, 401, 403, 413],
       }),
     },
     '/api/import/sample-zip': {
@@ -324,7 +324,7 @@ export function buildFinanceAndAdminPaths(): JsonObj {
       post: op('Admin', 'Retry outbox job immediately (management)', {
         params: [ID_PARAM],
         ok: ok200('Re-queued job', ref('JobDto')),
-        errs: [401, 403, 404],
+        errs: [401, 403, 404, 409],
       }),
     },
     '/api/admin/jobs/{id}': {

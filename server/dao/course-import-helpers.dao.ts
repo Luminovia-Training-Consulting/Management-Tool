@@ -5,7 +5,7 @@ import { isManagementRole, isPlainObject, resolveAutoTone } from '../../shared/s
 import type { ImportCourseItem } from '../../shared/schemas/import-export'
 import { nowUtcIso } from '../../shared/utils/dates'
 import { defaultPayoutForRole } from '../../shared/utils/money'
-import { DaoError, insertAuditLogInTx, isLecturerUserSql } from './audit.dao'
+import { DaoError, generateIcsToken, insertAuditLogInTx, isLecturerUserSql } from './audit.dao'
 import type { DbOrTx, SessionActor } from './audit.dao'
 
 const SIMPLE_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -415,6 +415,7 @@ export function createPlaceholderLecturerInTx(
       passwordHash,
       isActive: true,
       sessionVersion: 1,
+      icsToken: generateIcsToken(),
       createdAt: nowIso,
       updatedAt: nowIso,
     })
@@ -477,6 +478,7 @@ export function maybeCreateCompanyAccountInTx(
       passwordHash,
       isActive: true,
       sessionVersion: 1,
+      icsToken: generateIcsToken(),
       createdAt: nowIso,
       updatedAt: nowIso,
     })

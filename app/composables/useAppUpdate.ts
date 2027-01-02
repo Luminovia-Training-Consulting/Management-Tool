@@ -72,7 +72,21 @@ export function useAppUpdate() {
       await purgeStalePwaCaches(target)
       if ('serviceWorker' in navigator) {
         const reg = await navigator.serviceWorker.getRegistration().catch(() => undefined)
-        if (reg?.waiting) reg.waiting.postMessage('SKIP_WAITING')
+        if (reg?.waiting) {
+          const waited = new Promise<void>((resolve) => {
+            const timer = window.setTimeout(resolve, 500)
+            navigator.serviceWorker.addEventListener(
+              'controllerchange',
+              () => {
+                window.clearTimeout(timer)
+                resolve()
+              },
+              { once: true },
+            )
+          })
+          reg.waiting.postMessage('SKIP_WAITING')
+          await waited
+        }
         await reg?.update().catch(() => undefined)
       }
       saved = saveAutoUpdatedVersion(target)

@@ -33,7 +33,10 @@ const billableCourses = computed(() =>
     .sort((a, b) => (b.firstStartDate || '').localeCompare(a.firstStartDate || '')),
 )
 
-const visibleCourses = computed(() => billableCourses.value.slice(0, 30))
+const showAll = ref(false)
+const visibleCourses = computed(() =>
+  showAll.value ? billableCourses.value : billableCourses.value.slice(0, 30),
+)
 
 const formatDate = (iso: string) => formatShortIsoDate(iso, locale.value)
 const currencyOf = (c: CourseItem) => resolveCurrencyCode(c.currency)
@@ -137,6 +140,28 @@ const currencyOf = (c: CourseItem) => resolveCurrencyCode(c.currency)
           </tr>
         </tbody>
       </table>
+    </div>
+    <div
+      v-if="billableCourses.length > 30"
+      class="flex justify-center border-t border-[var(--lum-hairline)] px-5 py-3"
+    >
+      <UButton
+        color="neutral"
+        variant="ghost"
+        size="xs"
+        :icon="showAll ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'"
+        class="rounded-full"
+        @click="showAll = !showAll"
+      >
+        {{
+          showAll
+            ? tr('Weniger anzeigen', 'Show fewer')
+            : tr(
+                `Alle ${billableCourses.length} Kurse anzeigen`,
+                `Show all ${billableCourses.length} courses`,
+              )
+        }}
+      </UButton>
     </div>
   </div>
 </template>

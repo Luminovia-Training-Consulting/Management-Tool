@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { and, desc, eq, ne } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
-import { companies, courses, courseSessions, files, invoices, users } from '../db/schema'
+import { courses, courseSessions, files, invoices, users } from '../db/schema'
 import type { InvoiceRow } from '../db/schema'
 import { computeInvoiceUrgency } from '../../shared/schemas/finance'
 import type {
@@ -13,7 +13,7 @@ import type {
   UpdateInvoiceStatusInput,
 } from '../../shared/schemas/finance'
 import { isLecturerRole, isManagementRole } from '../../shared/schemas/common'
-import type { ClientBillingStatus, CurrencyCode } from '../../shared/schemas/common'
+import type { CurrencyCode } from '../../shared/schemas/common'
 import { formatBerlinDate, nowUtcIso } from '../../shared/utils/dates'
 import { isCrossCurrencyAmountMismatch } from '../../shared/utils/money'
 import { getCachedExchangeRates } from '../utils/fx-rates'
@@ -32,6 +32,7 @@ import type { DbOrTx, SessionActor } from './audit.dao'
 
 export type { InvoiceUrgency }
 export { computeInvoiceUrgency }
+export { updateCourseBillingStatus } from './course-lifecycle.dao'
 export type {
   AdminFinanceSummaryDto,
   CompanyFinanceSummaryDto,
@@ -220,6 +221,68 @@ function isLecturerOnCourseInTx(
   return Boolean(sub)
 }
 
+function assertLecturerOnCourseOrSplitInTx(
+  tx: DbOrTx,
+  course: { id: string; lecturerId: string | null; payoutSplitsJson: string },
+  lecturerId: string,
+  isSelfCheck: boolean,
+  mismatchMessage: string,
+): void {
+  const splits = safeJsonParse<Array<{ lecturerId?: string }>>(course.payoutSplitsJson, [])
+  const inSplit = splits.some((s) => s.lecturerId === lecturerId)
+  const onCourse = isLecturerOnCourseInTx(tx, course.id, course.lecturerId, lecturerId)
+  if (!inSplit && !onCourse) {
+    if (isSelfCheck) {
+      throw new DaoError(403, 'FORBIDDEN', 'You can only invoice courses assigned to you')
+    }
+    throw new DaoError(400, 'LECTURER_COURSE_MISMATCH', mismatchMessage)
+  }
+}
+
+function assertNoActiveCourseInvoiceInTx(
+  tx: DbOrTx,
+  courseId: string,
+  lecturerId: string,
+  excludeInvoiceId?: string,
+): void {
+  const conds = [
+    eq(invoices.courseId, courseId),
+    eq(invoices.lecturerId, lecturerId),
+    ne(invoices.status, 'rejected'),
+  ]
+  if (excludeInvoiceId) conds.push(ne(invoices.id, excludeInvoiceId))
+  const duplicate = tx
+    .select({ id: invoices.id })
+    .from(invoices)
+    .where(and(...conds))
+    .get()
+  if (duplicate) throw new DaoError(409, 'COURSE_ALREADY_INVOICED', ALREADY_INVOICED_MSG)
+}
+
+function assertNoDuplicateInvoiceNumberInTx(
+  tx: DbOrTx,
+  lecturerId: string,
+  invoiceNumber: string,
+  excludeInvoiceId?: string,
+): void {
+  const normalizedNumber = invoiceNumber.trim().toLowerCase()
+  const conds = [eq(invoices.lecturerId, lecturerId), ne(invoices.status, 'rejected')]
+  if (excludeInvoiceId) conds.push(ne(invoices.id, excludeInvoiceId))
+  const dupNumber = tx
+    .select({ id: invoices.id, invoiceNumber: invoices.invoiceNumber })
+    .from(invoices)
+    .where(and(...conds))
+    .all()
+    .some((row) => row.invoiceNumber.trim().toLowerCase() === normalizedNumber)
+  if (dupNumber) {
+    throw new DaoError(
+      409,
+      'DUPLICATE_INVOICE_NUMBER',
+      'An active invoice with this invoice number already exists for this lecturer',
+    )
+  }
+}
+
 function nextInvoiceAuditTimestamps(
   existing: InvoiceRow,
   nextStatus: InvoiceStatus,
@@ -304,51 +367,17 @@ export function createInvoice(
             'Invoices can only be linked to assigned or completed courses',
           )
         }
-        const splits = safeJsonParse<Array<{ lecturerId?: string }>>(course.payoutSplitsJson, [])
-        const inSplit = splits.some((s) => s.lecturerId === lecturerId)
-        const onCourse = isLecturerOnCourseInTx(tx, course.id, course.lecturerId, lecturerId)
-        if ((!isMgmt || lecturerId === actor.id) && !inSplit && !onCourse) {
-          throw new DaoError(403, 'FORBIDDEN', 'You can only invoice courses assigned to you')
-        }
-        if (isMgmt && !inSplit && !onCourse) {
-          throw new DaoError(
-            400,
-            'LECTURER_COURSE_MISMATCH',
-            'Der angegebene Dozent ist diesem Kurs weder als Hauptdozent, Session-Dozent noch als Split-Empfänger zugewiesen',
-          )
-        }
+        assertLecturerOnCourseOrSplitInTx(
+          tx,
+          course,
+          lecturerId,
+          !isMgmt || lecturerId === actor.id,
+          'Der angegebene Dozent ist diesem Kurs weder als Hauptdozent, Session-Dozent noch als Split-Empfänger zugewiesen',
+        )
         if (!input.currency) resolvedCurrency = course.currency
-        // Duplicate check scoped per (courseId, lecturerId) so split-payout co-lecturers can each invoice.
-        const existingForPair = tx
-          .select({ id: invoices.id })
-          .from(invoices)
-          .where(
-            and(
-              eq(invoices.courseId, input.courseId),
-              eq(invoices.lecturerId, lecturerId),
-              ne(invoices.status, 'rejected'),
-            ),
-          )
-          .get()
-        if (existingForPair) {
-          throw new DaoError(409, 'COURSE_ALREADY_INVOICED', ALREADY_INVOICED_MSG)
-        }
-      } else {
-        const normalizedNumber = input.invoiceNumber.trim().toLowerCase()
-        const dupNumber = tx
-          .select({ id: invoices.id, invoiceNumber: invoices.invoiceNumber })
-          .from(invoices)
-          .where(and(eq(invoices.lecturerId, lecturerId), ne(invoices.status, 'rejected')))
-          .all()
-          .some((row) => row.invoiceNumber.trim().toLowerCase() === normalizedNumber)
-        if (dupNumber) {
-          throw new DaoError(
-            409,
-            'DUPLICATE_INVOICE_NUMBER',
-            'An active invoice with this invoice number already exists for this lecturer',
-          )
-        }
+        assertNoActiveCourseInvoiceInTx(tx, input.courseId, lecturerId)
       }
+      assertNoDuplicateInvoiceNumberInTx(tx, lecturerId, input.invoiceNumber)
 
       if (input.fileId) {
         const file = tx
@@ -429,8 +458,9 @@ export function createInvoice(
       })
 
       const dto = loadInvoiceDtoInTx(tx, row, isMgmt)
+      const expectedCurrency = dto.courseCurrency ?? dto.currency
       const mismatchNote = dto.amountMismatch
-        ? `\n⚠️ Betragsabweichung erkannt: erwartet ${((dto.expectedAmountCents ?? 0) / 100).toFixed(2)} ${dto.currency}`
+        ? `\n⚠️ Betragsabweichung erkannt: erwartet ${((dto.expectedAmountCents ?? 0) / 100).toFixed(2)} ${expectedCurrency}`
         : ''
       enqueueEmailsInTx(
         tx,
@@ -472,43 +502,16 @@ export function updateInvoiceStatus(
         )
       }
 
-      if (existing.courseId && input.status !== 'rejected') {
-        const duplicate = tx
-          .select({ id: invoices.id })
-          .from(invoices)
-          .where(
-            and(
-              eq(invoices.courseId, existing.courseId),
-              eq(invoices.lecturerId, existing.lecturerId),
-              ne(invoices.id, invoiceId),
-              ne(invoices.status, 'rejected'),
-            ),
-          )
-          .get()
-        if (duplicate) throw new DaoError(409, 'COURSE_ALREADY_INVOICED', ALREADY_INVOICED_MSG)
-      } else if (
-        !existing.courseId &&
-        existing.status === 'rejected' &&
-        input.status !== 'rejected'
-      ) {
-        const normalizedNumber = existing.invoiceNumber.trim().toLowerCase()
-        const dupNumber = tx
-          .select({ id: invoices.id, invoiceNumber: invoices.invoiceNumber })
-          .from(invoices)
-          .where(
-            and(
-              eq(invoices.lecturerId, existing.lecturerId),
-              ne(invoices.id, invoiceId),
-              ne(invoices.status, 'rejected'),
-            ),
-          )
-          .all()
-          .some((row) => row.invoiceNumber.trim().toLowerCase() === normalizedNumber)
-        if (dupNumber) {
-          throw new DaoError(
-            409,
-            'DUPLICATE_INVOICE_NUMBER',
-            'An active invoice with this invoice number already exists for this lecturer',
+      if (input.status !== 'rejected') {
+        if (existing.courseId) {
+          assertNoActiveCourseInvoiceInTx(tx, existing.courseId, existing.lecturerId, invoiceId)
+        }
+        if (existing.status === 'rejected') {
+          assertNoDuplicateInvoiceNumberInTx(
+            tx,
+            existing.lecturerId,
+            existing.invoiceNumber,
+            invoiceId,
           )
         }
       }
@@ -614,35 +617,15 @@ export function updateInvoiceByAdmin(
             'Invoices can only be linked to assigned or completed courses',
           )
         }
-        const splits = safeJsonParse<Array<{ lecturerId?: string }>>(course.payoutSplitsJson, [])
-        const inSplit = splits.some((s) => s.lecturerId === existing.lecturerId)
-        const onCourse = isLecturerOnCourseInTx(
+        assertLecturerOnCourseOrSplitInTx(
           tx,
-          course.id,
-          course.lecturerId,
+          course,
           existing.lecturerId,
+          false,
+          'Der Dozent dieser Rechnung ist dem ausgewählten Kurs weder als Hauptdozent, Session-Dozent noch als Split-Empfänger zugewiesen',
         )
-        if (!inSplit && !onCourse) {
-          throw new DaoError(
-            400,
-            'LECTURER_COURSE_MISMATCH',
-            'Der Dozent dieser Rechnung ist dem ausgewählten Kurs weder als Hauptdozent, Session-Dozent noch als Split-Empfänger zugewiesen',
-          )
-        }
         if (nextStatus !== 'rejected') {
-          const duplicate = tx
-            .select({ id: invoices.id })
-            .from(invoices)
-            .where(
-              and(
-                eq(invoices.courseId, nextCourseId),
-                eq(invoices.lecturerId, existing.lecturerId),
-                ne(invoices.id, invoiceId),
-                ne(invoices.status, 'rejected'),
-              ),
-            )
-            .get()
-          if (duplicate) throw new DaoError(409, 'COURSE_ALREADY_INVOICED', ALREADY_INVOICED_MSG)
+          assertNoActiveCourseInvoiceInTx(tx, nextCourseId, existing.lecturerId, invoiceId)
         }
         if (courseChanged && existing.fileId) {
           tx.update(files)
@@ -661,32 +644,11 @@ export function updateInvoiceByAdmin(
         input.invoiceNumber !== undefined ? input.invoiceNumber.trim() : existing.invoiceNumber
       const reopeningFromRejected = existing.status === 'rejected' && nextStatus !== 'rejected'
       if (
-        !nextCourseId &&
         nextStatus !== 'rejected' &&
         (reopeningFromRejected ||
-          courseChanged ||
           nextNumber.toLowerCase() !== existing.invoiceNumber.trim().toLowerCase())
       ) {
-        const normalizedNext = nextNumber.toLowerCase()
-        const dupNumber = tx
-          .select({ id: invoices.id, invoiceNumber: invoices.invoiceNumber })
-          .from(invoices)
-          .where(
-            and(
-              eq(invoices.lecturerId, existing.lecturerId),
-              ne(invoices.id, invoiceId),
-              ne(invoices.status, 'rejected'),
-            ),
-          )
-          .all()
-          .some((row) => row.invoiceNumber.trim().toLowerCase() === normalizedNext)
-        if (dupNumber) {
-          throw new DaoError(
-            409,
-            'DUPLICATE_INVOICE_NUMBER',
-            'An active invoice with this invoice number already exists for this lecturer',
-          )
-        }
+        assertNoDuplicateInvoiceNumberInTx(tx, existing.lecturerId, nextNumber, invoiceId)
       }
 
       const nowIso = nowUtcIso()
@@ -703,8 +665,7 @@ export function updateInvoiceByAdmin(
       const updated = tx
         .update(invoices)
         .set({
-          invoiceNumber:
-            input.invoiceNumber !== undefined ? input.invoiceNumber.trim() : existing.invoiceNumber,
+          invoiceNumber: nextNumber,
           currency: input.currency ?? existing.currency,
           amountCents: input.amountCents !== undefined ? input.amountCents : existing.amountCents,
           courseId: nextCourseId,
@@ -823,99 +784,6 @@ export function deleteInvoice(
         })
       }
       return { deleted: true as const, id: invoiceId, storedFileName }
-    },
-    { behavior: 'immediate' },
-  )
-}
-
-/** 1-click Client AR Billing toggle (unbilled -> invoiced -> paid). Strictly management-only. */
-export function updateCourseBillingStatus(
-  actor: SessionActor,
-  courseId: string,
-  status: ClientBillingStatus,
-  db: AppDatabase = getDb().db,
-): {
-  id: string
-  courseCode: string
-  clientBillingStatus: ClientBillingStatus
-  clientInvoicedAt: string | null
-  clientPaidAt: string | null
-} {
-  requireManagement(actor)
-
-  return db.transaction(
-    (tx) => {
-      const existing = tx.select().from(courses).where(eq(courses.id, courseId)).get()
-      if (!existing) throw new DaoError(404, 'COURSE_NOT_FOUND', 'Course not found')
-      if (
-        existing.status === 'cancelled' &&
-        existing.cancellationBilling !== 'billable' &&
-        status !== 'unbilled'
-      ) {
-        throw new DaoError(
-          409,
-          'NON_BILLABLE_COURSE',
-          'Nicht abrechenbare stornierte Kurse können nicht als in Rechnung gestellt oder bezahlt markiert werden',
-        )
-      }
-      const nowIso = nowUtcIso()
-      const clientInvoicedAt = status === 'unbilled' ? null : (existing.clientInvoicedAt ?? nowIso)
-      const clientPaidAt = status === 'paid' ? (existing.clientPaidAt ?? nowIso) : null
-
-      const updated = tx
-        .update(courses)
-        .set({
-          clientBillingStatus: status,
-          clientInvoicedAt,
-          clientPaidAt,
-          updatedAt: nowIso,
-        })
-        .where(eq(courses.id, courseId))
-        .returning()
-        .get()
-      if (!updated)
-        throw new DaoError(500, 'COURSE_UPDATE_FAILED', 'Failed to update billing status')
-
-      insertAuditLogInTx(tx, {
-        actor,
-        action: 'course.updated',
-        entityType: 'course',
-        entityId: courseId,
-        summary: `Set client billing status of ${existing.courseCode} to ${status}`,
-        details: {
-          before: existing.clientBillingStatus,
-          after: status,
-          clientInvoicedAt,
-          clientPaidAt,
-        },
-        nowIso,
-      })
-
-      if (status !== existing.clientBillingStatus) {
-        const company = tx
-          .select({ name: companies.name, contactEmail: companies.contactEmail })
-          .from(companies)
-          .where(eq(companies.id, existing.companyId))
-          .get()
-        if (company) {
-          enqueueEmailInTx(tx, {
-            to: company.contactEmail,
-            subject: `[Luminovia] Abrechnungsstatus: ${existing.courseCode} (${status})`,
-            text: `Hallo ${company.name},\n\nder Abrechnungsstatus für den Kurs "${existing.title}" (${existing.courseCode}) wurde auf "${status}" gesetzt.`,
-            nowIso,
-            category: 'finance',
-            link: '/finance',
-          })
-        }
-      }
-
-      return {
-        id: updated.id,
-        courseCode: updated.courseCode,
-        clientBillingStatus: updated.clientBillingStatus,
-        clientInvoicedAt: updated.clientInvoicedAt,
-        clientPaidAt: updated.clientPaidAt,
-      }
     },
     { behavior: 'immediate' },
   )

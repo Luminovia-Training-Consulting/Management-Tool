@@ -1,12 +1,5 @@
 import { and, eq, inArray, isNull, or } from 'drizzle-orm'
-import {
-  calendarEvents,
-  companyLecturerBlocks,
-  courses,
-  courseSessions,
-  lecturerProfiles,
-  users,
-} from '../db/schema'
+import { calendarEvents, courses, courseSessions, lecturerProfiles, users } from '../db/schema'
 import type { CompanyRow, CourseRow, CourseSessionRow } from '../db/schema'
 import { sessionsOverlap } from '../../shared/utils/dates'
 import type { SessionDateRange } from '../../shared/utils/dates'
@@ -19,6 +12,7 @@ import {
   safeJsonParse,
 } from './audit.dao'
 import type { DbOrTx } from './audit.dao'
+import { getBlockedLecturerIdsForCompany } from './company-blocks.dao'
 
 export interface CourseFieldChange {
   field: string
@@ -54,14 +48,7 @@ export function notifyAvailableLecturersInTx(
     .leftJoin(lecturerProfiles, eq(users.id, lecturerProfiles.userId))
     .where(and(eq(users.isActive, true), eq(users.canBookCourses, true), isLecturerUserSql()))
     .all()
-  const blockedIds = new Set(
-    tx
-      .select({ lecturerId: companyLecturerBlocks.lecturerId })
-      .from(companyLecturerBlocks)
-      .where(eq(companyLecturerBlocks.companyId, course.companyId))
-      .all()
-      .map((b) => b.lecturerId),
-  )
+  const blockedIds = new Set(getBlockedLecturerIdsForCompany(tx, course.companyId))
   const candidates = activeLecturers.filter(
     (lec) => lec.id !== excludeLecturerId && !blockedIds.has(lec.id),
   )
@@ -370,6 +357,15 @@ export function dispatchCourseUpdateNotificationsInTx(
         undefined,
         nowIso,
       )
+    } else if (existing.lecturerId !== updated.lecturerId) {
+      enqueueEmailInTx(tx, {
+        to: company.contactEmail,
+        subject: `[Luminovia] Dozent zugewiesen: ${updated.title} (${updated.courseCode})`,
+        text: `Für den Kurs "${updated.title}" (${updated.courseCode}) wurde ${assignedLecturer?.name ?? updated.lecturerId} von ${actorName} als Dozent zugewiesen.`,
+        nowIso,
+        category: 'course',
+        link: '/courses',
+      })
     }
     if (existing.lecturerId && existing.lecturerId !== updated.lecturerId) {
       const prev = tx

@@ -80,6 +80,21 @@ const busy = ref(false)
 const togglingId = ref<string | null>(null)
 const deleteConfirmOpen = ref(false)
 const deleting = ref(false)
+const previewOpen = ref(false)
+const previewFile = ref<
+  import('~/components/molecules/FilePreviewModal.vue').PreviewableFile | null
+>(null)
+
+function openInvoicePreview(inv: InvoiceItem) {
+  if (!inv.fileId) return
+  previewFile.value = {
+    id: inv.fileId,
+    label: inv.invoiceNumber,
+    originalName: inv.fileName || `${inv.invoiceNumber}.pdf`,
+    mimeType: 'application/pdf',
+  }
+  previewOpen.value = true
+}
 
 const showManagementControls = computed(() => isManagement.value && !props.personalView)
 const currencyItems = computed(() => SUPPORTED_CURRENCIES.map((c) => ({ label: c, value: c })))
@@ -176,14 +191,18 @@ function urgencyMeta(inv: InvoiceItem): {
 
 const formatEuroInput = (cents: number): string => centsToEuroInput(cents, locale.value)
 
-function openInvoice(inv: InvoiceItem) {
-  selected.value = inv
+function syncEditInputs(inv: InvoiceItem) {
   editNumber.value = inv.invoiceNumber
   editAmountEuro.value = formatEuroInput(inv.amountCents)
   editCurrency.value = inv.currency ?? 'EUR'
   editDueDate.value = inv.dueDate ?? ''
   editStatus.value = inv.status
   actionNotes.value = inv.notes ?? ''
+}
+
+function openInvoice(inv: InvoiceItem) {
+  selected.value = inv
+  syncEditInputs(inv)
   inspectorOpen.value = true
 }
 
@@ -194,6 +213,7 @@ watch(
     const fresh = list.find((i) => i.id === selected.value?.id)
     if (fresh) {
       selected.value = fresh
+      syncEditInputs(fresh)
     } else {
       selected.value = null
       inspectorOpen.value = false
@@ -710,17 +730,28 @@ function statusTone(status: InvoiceStatus): 'yellow' | 'mint' | 'pink' | 'slate'
                 {{ selected.fileName || t('finance.pdfFile') }}
               </span>
             </div>
-            <UButton
-              :to="`/api/files/${selected.fileId}`"
-              external
-              color="primary"
-              variant="soft"
-              size="xs"
-              icon="i-lucide-download"
-              class="rounded-full"
-            >
-              {{ t('common.download') }}
-            </UButton>
+            <div class="flex shrink-0 items-center gap-1">
+              <UButton
+                color="neutral"
+                variant="ghost"
+                size="xs"
+                icon="i-lucide-eye"
+                class="rounded-full"
+                :aria-label="t('materials.preview')"
+                @click="openInvoicePreview(selected)"
+              />
+              <UButton
+                :to="`/api/files/${selected.fileId}`"
+                external
+                color="primary"
+                variant="soft"
+                size="xs"
+                icon="i-lucide-download"
+                class="rounded-full"
+              >
+                {{ t('common.download') }}
+              </UButton>
+            </div>
           </div>
 
           <div
@@ -854,5 +885,7 @@ function statusTone(status: InvoiceStatus): 'yellow' | 'mint' | 'pink' | 'slate'
       :loading="deleting"
       @confirm="confirmDeleteInvoice"
     />
+
+    <FilePreviewModal v-model:open="previewOpen" :file="previewFile" />
   </div>
 </template>

@@ -26,6 +26,8 @@ flowchart TD
   K -->|"Abgelehnt"| M["status = rejected\n(Begründung · Neu-Einreichung möglich)"]
 ```
 
+> **Hinweis `v2027.6.0`:** Nicht abrechenbare Kurse (`draft`, unzugewiesene `published` und `cancelled` mit `no_fee`) sind im AR-Kundenstatus (`PATCH /api/courses/:id/billing`) gesperrt (`409 NON_BILLABLE_COURSE`). Rechnungsnummern werden pro Dozent unbedingt eindeutig geprüft (`409 DUPLICATE_INVOICE_NUMBER`).
+
 ---
 
 ## 1. Die 5 Rollen (`admin`, `manager`, `company`, `lecturer`, `senior_lecturer`) & Dual-Role (`isLecturer`)

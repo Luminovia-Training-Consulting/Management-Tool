@@ -185,21 +185,24 @@ export function useGlobalSearch() {
 
         for (const c of Array.isArray(coursesRes) ? coursesRes : []) {
           const isOpenBoard = c.status === 'published' && (isLec || isMgmt)
+          const isOpenOnlyForLecturer = c.status === 'published' && isLec && !isMgmt
           const subtitle = [c.companyName, c.className, ...(c.labels ?? [])]
             .filter(Boolean)
             .join(' · ')
-          next.push({
-            id: `course:${c.id}`,
-            kind: 'course',
-            title: c.title,
-            subtitle: subtitle || c.status || '',
-            code: c.courseCode,
-            icon: 'i-lucide-book-open',
-            tone: 'blue',
-            to: `/courses?search=${encodeURIComponent(c.courseCode || c.title)}`,
-            searchText:
-              `${c.title} ${c.courseCode} ${c.companyName ?? ''} ${c.className ?? ''} ${(c.labels ?? []).join(' ')} ${c.status ?? ''}`.toLowerCase(),
-          })
+          if (!isOpenOnlyForLecturer) {
+            next.push({
+              id: `course:${c.id}`,
+              kind: 'course',
+              title: c.title,
+              subtitle: subtitle || c.status || '',
+              code: c.courseCode,
+              icon: 'i-lucide-book-open',
+              tone: 'blue',
+              to: `/courses?search=${encodeURIComponent(c.courseCode || c.title)}`,
+              searchText:
+                `${c.title} ${c.courseCode} ${c.companyName ?? ''} ${c.className ?? ''} ${(c.labels ?? []).join(' ')} ${c.status ?? ''}`.toLowerCase(),
+            })
+          }
           if (isOpenBoard) {
             next.push({
               id: `board:${c.id}`,

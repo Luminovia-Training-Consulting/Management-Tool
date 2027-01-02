@@ -100,6 +100,14 @@ export function toHttpStatusMessage(raw: string, fallback = 'Request Error'): st
   return ascii || fallback
 }
 
+export function isShortSessionExpired(session: SessionStateLike): boolean {
+  if (session.rememberMe !== false || !session.loggedInAt) return false
+  const loggedInMs = Date.parse(String(session.loggedInAt))
+  return (
+    Number.isFinite(loggedInMs) && Date.now() - loggedInMs >= SHORT_SESSION_MAX_AGE_SECONDS * 1000
+  )
+}
+
 export async function resealSessionIfNeeded(
   event: Parameters<typeof replaceUserSession>[0],
   sessionState: SessionStateLike,
@@ -110,6 +118,14 @@ export async function resealSessionIfNeeded(
   const nowIso = new Date().toISOString()
   const rememberMe = sessionState.rememberMe !== false
   const freshUser = buildSessionUserPayload(verified)
+  let config = sessionConfigFor(rememberMe)
+  if (!rememberMe && sessionState.loggedInAt) {
+    const loggedInMs = Date.parse(String(sessionState.loggedInAt))
+    if (Number.isFinite(loggedInMs)) {
+      const elapsedSec = Math.floor((Date.now() - loggedInMs) / 1000)
+      config = { maxAge: Math.max(1, SHORT_SESSION_MAX_AGE_SECONDS - elapsedSec) }
+    }
+  }
   await replaceUserSession(
     event,
     {
@@ -118,7 +134,7 @@ export async function resealSessionIfNeeded(
       refreshedAt: nowIso,
       rememberMe,
     } as Parameters<typeof replaceUserSession>[1],
-    sessionConfigFor(rememberMe),
+    config,
   )
   sessionState.user = freshUser
   sessionState.refreshedAt = nowIso
@@ -153,20 +169,14 @@ export async function requireActor(event: H3Event): Promise<SessionActor> {
   }
 
   // Enforce hard 12h expiry on non-persistent (rememberMe === false) sessions
-  if (session.rememberMe === false && session.loggedInAt) {
-    const loggedInMs = Date.parse(String(session.loggedInAt))
-    if (
-      Number.isFinite(loggedInMs) &&
-      Date.now() - loggedInMs >= SHORT_SESSION_MAX_AGE_SECONDS * 1000
-    ) {
-      await clearUserSession(event).catch(() => {})
-      throw createError({
-        statusCode: 401,
-        statusMessage: 'Session expired',
-        message: 'Session expired',
-        data: { code: 'UNAUTHORIZED' },
-      })
-    }
+  if (isShortSessionExpired(session)) {
+    await clearUserSession(event).catch(() => {})
+    throw createError({
+      statusCode: 401,
+      statusMessage: 'Session expired',
+      message: 'Session expired',
+      data: { code: 'UNAUTHORIZED' },
+    })
   }
 
   const ctx = event.context as { _verifiedSessionUser?: VerifiedSessionUser }

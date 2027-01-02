@@ -1,4 +1,5 @@
 import ical from 'ical-generator'
+import { sanitizeHttpUrl } from '../../../shared/schemas/common'
 import { addBerlinDays, BERLIN_TIMEZONE, countInclusiveDays } from '../../../shared/utils/dates'
 import { findUserByIcsToken, listCalendarEvents, listCoursesForIcs } from '../../dao/calendar.dao'
 import {
@@ -39,14 +40,7 @@ export default defineEventHandler(async (event) => {
 
     const safeMeetingLink = (raw?: string | null): string | undefined => {
       if (!raw || /[\r\n]/.test(raw)) return undefined
-      try {
-        const parsed = new URL(raw.trim())
-        return parsed.protocol === 'https:' || parsed.protocol === 'http:'
-          ? parsed.toString()
-          : undefined
-      } catch {
-        return undefined
-      }
+      return sanitizeHttpUrl(raw) ?? undefined
     }
 
     for (const course of courses) {

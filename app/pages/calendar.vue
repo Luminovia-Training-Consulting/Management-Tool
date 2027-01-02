@@ -57,10 +57,11 @@ async function loadCalendarData() {
 onMounted(loadCalendarData)
 
 const scopedCourses = computed(() => {
+  const nonArchived = courses.value.filter((c) => !c.archivedAt)
   const base =
     !isManagement.value && isLecturer.value
-      ? courses.value.filter((c) => c.status !== 'draft')
-      : courses.value
+      ? nonArchived.filter((c) => c.status !== 'draft')
+      : nonArchived
   if (isManagement.value && calendarScope.value === 'mine') {
     return base.filter(
       (c) =>
@@ -97,10 +98,12 @@ function handleCourseUpdated(updated: CourseItem) {
   const idx = courses.value.findIndex((c) => c.id === updated.id)
   if (idx >= 0) courses.value[idx] = updated
   else courses.value = [updated, ...courses.value]
+  clearGlobalSearchCache()
 }
 
 function handleCourseDeleted(id: string) {
   courses.value = courses.value.filter((c) => c.id !== id)
+  clearGlobalSearchCache()
 }
 
 function handleRequestChangeFromDetail(payload: {
@@ -345,6 +348,46 @@ async function confirmDeletePersonalEvent() {
         </UButton>
       </template>
     </PageHeroBanner>
+
+    <InfoDisclosureStrip
+      icon="i-lucide-calendar-check-2"
+      :title="
+        locale === 'en'
+          ? 'Calendar views, blackout periods & .ics subscription'
+          : 'Kalenderansichten, Sperrzeiten & .ics-Abo'
+      "
+      :summary="
+        locale === 'en'
+          ? 'Month/week grid, conflict blocking & live Apple/Google/Outlook feed'
+          : 'Monats-/Wochenansicht, Konfliktprüfung & Live-Abo für Apple/Google/Outlook'
+      "
+      :items="[
+        {
+          icon: 'i-lucide-calendar-days',
+          label: locale === 'en' ? 'Course & Day Inspector' : 'Kurs- & Tagesansicht',
+          text:
+            locale === 'en'
+              ? 'Click any day to inspect all scheduled courses and open full course details directly.'
+              : 'Klicke auf einen Tag, um alle zugeordneten Kurse einzusehen und direkt zu öffnen.',
+        },
+        {
+          icon: 'i-lucide-ban',
+          label: locale === 'en' ? 'Blackout Periods' : 'Persönliche Sperrzeiten',
+          text:
+            locale === 'en'
+              ? 'Mark vacation or unavailable dates as blackout entries to prevent double-booking.'
+              : 'Urlaub oder blockierte Zeiten als Sperrzeit markieren, um Doppelbuchungen zu verhindern.',
+        },
+        {
+          icon: 'i-lucide-rss',
+          label: locale === 'en' ? 'Read-only .ics Feed' : 'Schreibgeschütztes .ics-Abo',
+          text:
+            locale === 'en'
+              ? 'Subscribe once using your private token URL; rotate the token anytime if needed.'
+              : 'Einmalig per privater Token-URL abonnieren und bei Bedarf jederzeit rotieren.',
+        },
+      ]"
+    />
 
     <!-- Management Scope Segmented Glass Tabs (NO <h2> here so CalendarView h2 stays first) -->
     <div

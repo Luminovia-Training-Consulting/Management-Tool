@@ -1,13 +1,9 @@
 <script setup lang="ts">
+import { sanitizeHttpUrl } from '#shared/schemas/common'
 import type { PayoutModeType, UserRole } from '#shared/schemas/common'
-import {
-  centsToEuroInput,
-  formatBytes as formatSize,
-  formatPayoutRule,
-  parsePayoutInput,
-} from '#shared/utils/money'
+import { formatBytes as formatSize } from '#shared/utils/money'
 import type { LecturerRatingItem } from '~/components/organisms/LecturerRatingsSection.vue'
-import { extractApiErrorCode, formatApiError } from '~/utils/error'
+import { formatApiError } from '~/utils/error'
 
 export interface DirectoryCompanyOption {
   id: string
@@ -63,7 +59,7 @@ const props = defineProps<{ lecturerId: string | null; companies: DirectoryCompa
 const emit = defineEmits<{ updated: [] }>()
 
 const { locale, t, tr } = useLocale()
-const { user, isAdmin, isManagement, isCompany } = useAuthSession()
+const { user, isAdmin, isManagement, refreshSession } = useAuthSession()
 const toast = useToast()
 
 const detail = ref<LecturerDetail | null>(null)
@@ -73,17 +69,13 @@ const ui = reactive({
   previewOpen: false,
   previewFile: null as LecturerFile | null,
   togglingStatus: false,
-  togglingBooking: false,
   deleteConfirmOpen: false,
   deletingAccount: false,
-  payoutMode: 'percent' as PayoutModeType,
-  payoutRaw: '50',
-  savingPayout: false,
+  deleteFileTarget: null as LecturerFile | null,
+  deleteFileOpen: false,
+  deletingFile: false,
   profileEditOpen: false,
   savingProfile: false,
-  blockCompanyId: '',
-  blockReason: '',
-  savingBlock: false,
 })
 
 const profileForm = reactive({
@@ -110,12 +102,9 @@ const canEditPayoutAndBooking = computed(() => {
   if (!detail.value || !isManagement.value) return false
   return isAdmin.value || (detail.value.role !== 'admin' && detail.value.role !== 'manager')
 })
-const payoutValueLabel = computed(() =>
-  ui.payoutMode === 'percent'
-    ? t('courses.payoutPercent')
-    : ui.payoutMode === 'daily'
-      ? t('courses.payoutDaily')
-      : t('courses.payoutFixed'),
+
+const visibleFiles = computed(() =>
+  (detail.value?.files ?? []).filter((f) => f.category !== 'avatar'),
 )
 
 const headerBadges = computed(() => {
@@ -150,16 +139,7 @@ const headerBadges = computed(() => {
   return items.filter((x): x is Exclude<typeof x, false> => Boolean(x))
 })
 
-const safeWebsite = computed<string | null>(() => {
-  const raw = detail.value?.website?.trim()
-  if (!raw) return null
-  try {
-    const u = new URL(raw)
-    return u.protocol === 'https:' || u.protocol === 'http:' ? u.toString() : null
-  } catch {
-    return null
-  }
-})
+const safeWebsite = computed<string | null>(() => sanitizeHttpUrl(detail.value?.website))
 
 const contactRows = computed(() => {
   const d = detail.value
@@ -176,26 +156,6 @@ const contactEditFields = computed(() => [
   { key: 'city' as const, label: tr('Stadt', 'City') },
   { key: 'website' as const, label: tr('Webseite', 'Website') },
 ])
-
-const payoutModeItems = computed(() => [
-  { label: t('courses.payoutPercent'), value: 'percent' },
-  { label: t('courses.payoutFixed'), value: 'fixed' },
-  { label: t('courses.payoutDaily'), value: 'daily' },
-])
-const unblockedCompanies = computed(() => {
-  const blockedIds = new Set(detail.value?.blockedByCompanyIds ?? [])
-  return props.companies
-    .filter((c) => !blockedIds.has(c.id))
-    .map((c) => ({ label: `${c.code} · ${c.name}`, value: c.id }))
-})
-
-function syncPayoutFromDetail(data: LecturerDetail) {
-  ui.payoutMode = data.payoutMode ?? 'percent'
-  ui.payoutRaw =
-    ui.payoutMode === 'percent'
-      ? String((data.payoutValue ?? 5000) / 100)
-      : centsToEuroInput(data.payoutValue ?? 0, locale.value)
-}
 
 function syncProfileFromDetail(data: LecturerDetail) {
   Object.assign(profileForm, {
@@ -223,10 +183,7 @@ async function fetchDetail() {
     const res = await $fetch<LecturerDetail>(`/api/lecturers/${targetId}`)
     if (props.lecturerId !== targetId) return
     detail.value = res
-    syncPayoutFromDetail(res)
     syncProfileFromDetail(res)
-    ui.blockCompanyId =
-      props.companies.find((c) => !(res.blockedByCompanyIds ?? []).includes(c.id))?.id ?? ''
   } catch (err) {
     if (props.lecturerId === targetId) {
       detail.value = null
@@ -244,6 +201,8 @@ watch(
       detail.value = null
       ui.errorMsg = null
       ui.deleteConfirmOpen = false
+      ui.deleteFileOpen = false
+      ui.deleteFileTarget = null
       ui.previewOpen = false
       ui.profileEditOpen = false
     }
@@ -259,6 +218,7 @@ async function toggleAccountStatus() {
       method: 'PATCH',
       body: { isActive: !detail.value.isActive },
     })
+    clearGlobalSearchCache()
     toast.add({
       color: 'success',
       title: detail.value.isActive
@@ -274,48 +234,12 @@ async function toggleAccountStatus() {
   }
 }
 
-async function applyPayoutUpdate(
-  body: { payoutMode: PayoutModeType; payoutValue: number; canBookCourses?: boolean },
-  title: string,
-) {
-  if (!detail.value) return
-  const updated = await $fetch<LecturerDetail>(`/api/lecturers/${detail.value.id}/payout`, {
-    method: 'PUT',
-    body,
-  })
-  detail.value = updated
-  syncPayoutFromDetail(updated)
-  toast.add({ color: 'success', title })
-  emit('updated')
-}
-
-async function toggleCanBookCourses() {
-  if (!detail.value || !isManagement.value) return
-  const nextVal = !detail.value.canBookCourses
-  ui.togglingBooking = true
-  try {
-    await applyPayoutUpdate(
-      {
-        payoutMode: detail.value.payoutMode ?? 'percent',
-        payoutValue: detail.value.payoutValue ?? 5000,
-        canBookCourses: nextVal,
-      },
-      nextVal
-        ? tr('Kursbuchung freigeschaltet.', 'Course booking approved.')
-        : tr('Kursbuchung deaktiviert.', 'Course booking revoked.'),
-    )
-  } catch (err) {
-    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
-  } finally {
-    ui.togglingBooking = false
-  }
-}
-
 async function confirmDeleteAccount() {
   if (!detail.value || !isAdmin.value) return
   ui.deletingAccount = true
   try {
     await $fetch(`/api/users/${detail.value.id}`, { method: 'DELETE' })
+    clearGlobalSearchCache()
     toast.add({ color: 'success', title: tr('Konto gelöscht.', 'Account deleted.') })
     ui.deleteConfirmOpen = false
     open.value = false
@@ -350,6 +274,10 @@ async function saveLecturerProfile() {
     })
     detail.value = updated
     syncProfileFromDetail(updated)
+    if (updated.id === user.value?.id) {
+      await refreshSession()
+    }
+    clearGlobalSearchCache()
     ui.profileEditOpen = false
     toast.add({
       color: 'success',
@@ -363,102 +291,26 @@ async function saveLecturerProfile() {
   }
 }
 
-async function savePayoutRule() {
-  if (!detail.value || !isManagement.value) return
-  const parsed = parsePayoutInput(ui.payoutMode, ui.payoutRaw)
-  if (!parsed.ok) {
-    toast.add({ color: 'error', title: tr('Ungültiger Vergütungswert', 'Invalid payout value') })
-    return
-  }
-  const valueInt = parsed.value
-  ui.savingPayout = true
-  try {
-    await applyPayoutUpdate(
-      { payoutMode: ui.payoutMode, payoutValue: valueInt },
-      t('directory.payoutUpdated'),
-    )
-  } catch (err) {
-    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
-  } finally {
-    ui.savingPayout = false
-  }
+function requestDeleteFile(file: LecturerFile) {
+  ui.deleteFileTarget = file
+  ui.deleteFileOpen = true
 }
 
-async function deleteFile(fileId: string) {
+async function confirmDeleteFile() {
+  if (!ui.deleteFileTarget) return
+  ui.deletingFile = true
   try {
-    await $fetch(`/api/files/${fileId}`, { method: 'DELETE' })
+    await $fetch(`/api/files/${ui.deleteFileTarget.id}`, { method: 'DELETE' })
+    clearGlobalSearchCache()
     toast.add({ color: 'success', title: t('profile.fileDeleted') })
+    ui.deleteFileOpen = false
+    ui.deleteFileTarget = null
     await fetchDetail()
     emit('updated')
   } catch (err) {
     toast.add({ color: 'error', title: formatApiError(err, locale.value) })
-  }
-}
-
-async function setCompanyBlock(companyId: string, blocked: boolean) {
-  if (!detail.value || !companyId) return
-  ui.savingBlock = true
-  try {
-    if (blocked) {
-      const trimmedReason = ui.blockReason.trim()
-      await $fetch(`/api/companies/${companyId}/blocks`, {
-        method: 'POST',
-        body: {
-          lecturerId: detail.value.id,
-          reason: trimmedReason.length >= 3 ? trimmedReason : '',
-        },
-      })
-      ui.blockReason = ''
-    } else {
-      await $fetch(`/api/companies/${companyId}/blocks/${detail.value.id}`, { method: 'DELETE' })
-    }
-    const title = blocked
-      ? tr('Dozent für Unternehmen gesperrt.', 'Lecturer blocked for company.')
-      : tr('Sperre aufgehoben.', 'Block lifted.')
-    toast.add({ color: 'success', title })
-    await fetchDetail()
-    emit('updated')
-  } catch (err) {
-    if (extractApiErrorCode(err) === 'BLOCK_DEADLINE_PASSED' && detail.value) {
-      const lecturerId = detail.value.id
-      const reason =
-        ui.blockReason.trim() ||
-        tr(
-          'Sperrantrag wegen kurzfristigem Kursstart (< 7 Tage).',
-          'Block request within 7 days of start.',
-        )
-      toast.add({
-        color: 'warning',
-        title: formatApiError(err, locale.value),
-        actions: [
-          {
-            label: tr('Änderungsantrag senden', 'Send change request'),
-            onClick: async () => {
-              try {
-                await $fetch('/api/change-requests', {
-                  method: 'POST',
-                  body: { lecturerId, requestType: 'block_lecturer', reason },
-                })
-                ui.blockReason = ''
-                toast.add({
-                  color: 'success',
-                  title: tr(
-                    'Änderungsantrag an das Management gesendet.',
-                    'Change request sent to management.',
-                  ),
-                })
-              } catch (reqErr) {
-                toast.add({ color: 'error', title: formatApiError(reqErr, locale.value) })
-              }
-            },
-          },
-        ],
-      })
-    } else {
-      toast.add({ color: 'error', title: formatApiError(err, locale.value) })
-    }
   } finally {
-    ui.savingBlock = false
+    ui.deletingFile = false
   }
 }
 
@@ -602,47 +454,6 @@ async function onRatingsUpdated() {
           </div>
         </div>
 
-        <!-- Management Quick Booking Approval Card -->
-        <div
-          v-if="canEditPayoutAndBooking"
-          :class="detail.canBookCourses ? 'tone-mint' : 'tone-yellow'"
-          class="lum-glass-panel flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4"
-        >
-          <div class="space-y-0.5">
-            <div class="flex items-center gap-1.5 text-xs font-bold text-[var(--lum-fg)]">
-              <UIcon
-                :name="detail.canBookCourses ? 'i-lucide-calendar-check' : 'i-lucide-clock'"
-                class="size-4"
-                :class="
-                  detail.canBookCourses ? 'text-[var(--lum-success)]' : 'text-[var(--lum-warning)]'
-                "
-                aria-hidden="true"
-              />
-              <span>{{ t('directory.canBookCourses') }}</span>
-            </div>
-            <p class="text-xs text-[var(--lum-muted)]">
-              {{
-                detail.canBookCourses ? t('directory.bookingActive') : t('directory.bookingLocked')
-              }}
-            </p>
-          </div>
-          <UButton
-            :color="detail.canBookCourses ? 'warning' : 'success'"
-            variant="soft"
-            size="xs"
-            :icon="detail.canBookCourses ? 'i-lucide-shield-off' : 'i-lucide-shield-check'"
-            class="rounded-full"
-            :loading="ui.togglingBooking"
-            @click="toggleCanBookCourses"
-          >
-            {{
-              detail.canBookCourses
-                ? tr('Freischaltung entziehen', 'Revoke approval')
-                : tr('Jetzt freischalten', 'Approve booking')
-            }}
-          </UButton>
-        </div>
-
         <!-- Management Edit Lecturer Profile -->
         <div
           v-if="canEditLecturerTarget"
@@ -669,27 +480,27 @@ async function onRatingsUpdated() {
             class="space-y-3 border-t border-[var(--lum-hairline)] pt-3"
           >
             <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <UFormField :label="t('common.name')" required
-                ><UInput v-model="profileForm.name" class="w-full"
-              /></UFormField>
-              <UFormField :label="tr('Profiltitel', 'Headline')"
-                ><UInput v-model="profileForm.headline" class="w-full"
-              /></UFormField>
+              <UFormField :label="t('common.name')" required>
+                <UInput v-model="profileForm.name" class="w-full" />
+              </UFormField>
+              <UFormField :label="tr('Profiltitel', 'Headline')">
+                <UInput v-model="profileForm.headline" class="w-full" />
+              </UFormField>
             </div>
             <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <UFormField v-for="f in contactEditFields" :key="f.key" :label="f.label">
                 <UInput v-model="profileForm[f.key]" class="w-full" />
               </UFormField>
             </div>
-            <UFormField :label="tr('Skills (Komma-getrennt)', 'Skills (comma-separated)')"
-              ><UInput v-model="profileForm.skillsRaw" class="w-full"
-            /></UFormField>
-            <UFormField :label="tr('Qualifikationen', 'Qualifications')"
-              ><UTextarea v-model="profileForm.qualificationsText" :rows="2" class="w-full"
-            /></UFormField>
-            <UFormField :label="tr('Kurzprofil', 'Short bio')"
-              ><UTextarea v-model="profileForm.bio" :rows="2" class="w-full"
-            /></UFormField>
+            <UFormField :label="tr('Skills (Komma-getrennt)', 'Skills (comma-separated)')">
+              <UInput v-model="profileForm.skillsRaw" class="w-full" />
+            </UFormField>
+            <UFormField :label="tr('Qualifikationen', 'Qualifications')">
+              <UTextarea v-model="profileForm.qualificationsText" :rows="2" class="w-full" />
+            </UFormField>
+            <UFormField :label="tr('Kurzprofil', 'Short bio')">
+              <UTextarea v-model="profileForm.bio" :rows="2" class="w-full" />
+            </UFormField>
             <div class="flex justify-end">
               <UButton
                 color="primary"
@@ -706,147 +517,25 @@ async function onRatingsUpdated() {
           </div>
         </div>
 
-        <!-- Management Individual Payout Rule -->
-        <div
-          v-if="canEditPayoutAndBooking"
-          class="space-y-3 rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface)] p-4"
-        >
-          <div class="flex items-center justify-between gap-2">
-            <h3 class="font-display text-sm font-bold text-[var(--lum-fg)]">
-              {{ t('directory.payoutSettings') }}
-            </h3>
-            <span
-              v-if="detail.payoutMode && typeof detail.payoutValue === 'number'"
-              class="font-mono-num text-xs font-semibold text-[var(--lum-primary)]"
-            >
-              {{ formatPayoutRule(detail.payoutMode, detail.payoutValue, locale) }}
-            </span>
-          </div>
-          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <UFormField :label="t('courses.payoutRule')"
-              ><USelect
-                v-model="ui.payoutMode"
-                :items="payoutModeItems"
-                value-key="value"
-                class="w-full"
-            /></UFormField>
-            <UFormField :label="payoutValueLabel"
-              ><UInput v-model="ui.payoutRaw" class="font-mono-num w-full"
-            /></UFormField>
-          </div>
-          <div class="flex justify-end">
-            <UButton
-              color="primary"
-              variant="soft"
-              size="sm"
-              icon="i-lucide-save"
-              :loading="ui.savingPayout"
-              @click="savePayoutRule"
-              >{{ t('common.save') }}</UButton
-            >
-          </div>
-        </div>
+        <LecturerGovernancePanels
+          :detail="detail"
+          :companies="props.companies"
+          :can-edit-payout-and-booking="canEditPayoutAndBooking"
+          @refresh="fetchDetail"
+          @updated="emit('updated')"
+        />
 
-        <!-- Company & Management Block / Unblock Section -->
-        <div
-          v-if="(isCompany && user?.companyId) || isManagement"
-          class="space-y-3 rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface)] p-4"
-        >
-          <h3 class="font-display text-sm font-bold text-[var(--lum-fg)]">
-            {{
-              isCompany && detail.isBlockedByCompany
-                ? t('directory.unblockLecturer')
-                : t('directory.blockLecturer')
-            }}
-          </h3>
-
-          <div v-if="isCompany && user?.companyId && detail.isBlockedByCompany" class="space-y-2">
-            <p v-if="detail.blockReason" class="text-xs text-[var(--lum-muted)]">
-              {{ detail.blockReason }}
-            </p>
-            <UButton
-              color="success"
-              variant="soft"
-              size="sm"
-              icon="i-lucide-check-circle"
-              :loading="ui.savingBlock"
-              @click="setCompanyBlock(user.companyId, false)"
-            >
-              {{ t('directory.unblockLecturer') }}
-            </UButton>
-          </div>
-
-          <div v-if="isManagement && (detail.blocks ?? []).length > 0" class="space-y-2">
-            <div
-              v-for="b in detail.blocks"
-              :key="b.id"
-              class="flex items-center justify-between gap-2 rounded-xl border border-rose-500/25 bg-rose-500/6 px-3 py-2 text-xs"
-            >
-              <div class="min-w-0">
-                <div class="font-semibold text-[var(--lum-danger)]">{{ b.companyName }}</div>
-                <div v-if="b.reason" class="truncate text-[var(--lum-muted)]">{{ b.reason }}</div>
-              </div>
-              <UButton
-                color="neutral"
-                variant="outline"
-                size="xs"
-                :loading="ui.savingBlock"
-                @click="setCompanyBlock(b.companyId, false)"
-              >
-                {{ t('directory.unblockLecturer') }}
-              </UButton>
-            </div>
-          </div>
-
-          <div
-            v-if="
-              (isCompany && user?.companyId && !detail.isBlockedByCompany) ||
-              (isManagement && unblockedCompanies.length > 0)
-            "
-            class="space-y-2.5"
-          >
-            <USelect
-              v-if="isManagement"
-              v-model="ui.blockCompanyId"
-              :items="unblockedCompanies"
-              value-key="value"
-              class="w-full"
-            />
-            <UInput
-              v-model="ui.blockReason"
-              class="w-full"
-              :placeholder="tr('Grund (optional)…', 'Reason (optional)…')"
-            />
-            <UButton
-              color="error"
-              variant="soft"
-              size="sm"
-              icon="i-lucide-ban"
-              :disabled="isManagement && !ui.blockCompanyId"
-              :loading="ui.savingBlock"
-              @click="
-                setCompanyBlock(
-                  isCompany && user?.companyId ? user.companyId : ui.blockCompanyId,
-                  true,
-                )
-              "
-            >
-              {{ t('directory.blockLecturer') }}
-            </UButton>
-          </div>
-        </div>
-
-        <!-- Files -->
+        <!-- Files (excluding avatar image) -->
         <div class="space-y-2.5">
           <h3 class="font-display text-sm font-bold text-[var(--lum-fg)]">
             {{ t('directory.filesHeading') }}
           </h3>
-          <p v-if="detail.files.length === 0" class="text-xs text-[var(--lum-muted)]">
+          <p v-if="visibleFiles.length === 0" class="text-xs text-[var(--lum-muted)]">
             {{ t('directory.noFiles') }}
           </p>
           <div v-else class="space-y-2">
             <div
-              v-for="file in detail.files"
+              v-for="file in visibleFiles"
               :key="file.id"
               class="flex items-center justify-between gap-2 rounded-xl border border-[var(--lum-hairline)] bg-[var(--lum-surface)] px-3 py-2.5"
             >
@@ -889,7 +578,7 @@ async function onRatingsUpdated() {
                   size="xs"
                   icon="i-lucide-trash-2"
                   :aria-label="t('common.delete')"
-                  @click="deleteFile(file.id)"
+                  @click="requestDeleteFile(file)"
                 />
               </div>
             </div>
@@ -914,6 +603,14 @@ async function onRatingsUpdated() {
   </USlideover>
 
   <FilePreviewModal v-model:open="ui.previewOpen" :file="ui.previewFile" />
+  <ConfirmActionModal
+    v-model:open="ui.deleteFileOpen"
+    :title="t('common.confirmDeleteTitle')"
+    :description="ui.deleteFileTarget?.label || ui.deleteFileTarget?.originalName || ''"
+    danger
+    :loading="ui.deletingFile"
+    @confirm="confirmDeleteFile"
+  />
   <ConfirmActionModal
     v-model:open="ui.deleteConfirmOpen"
     :title="t('common.confirmDeleteTitle')"

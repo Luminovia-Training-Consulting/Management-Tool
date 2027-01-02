@@ -229,14 +229,8 @@ export function listFiles(
     .sync()
   if (allRows.length === 0) return []
 
-  const needAllCoursesForLecturer =
-    isLecturerRole(actor.role) &&
-    (filters?.ownerUserId !== actor.id || Boolean(filters?.sameCourseForId))
-  const loadedCourses = needAllCoursesForLecturer
-    ? db.select(COURSE_REF_COLUMNS).from(courses).all()
-    : undefined
   const lecturerContext = isLecturerRole(actor.role)
-    ? loadLecturerFileContext(db, actor.id, loadedCourses)
+    ? loadLecturerFileContext(db, actor.id)
     : undefined
   const companyAffiliatedIds =
     actor.role === 'company' && actor.companyId
@@ -591,6 +585,11 @@ export function updateFileRecord(
       if (!canActorDeleteFile(actor, existing, owner?.role)) {
         throw new DaoError(403, 'FORBIDDEN', 'You can only update your own files')
       }
+      const linkedInvoice = tx
+        .select({ id: invoices.id })
+        .from(invoices)
+        .where(eq(invoices.fileId, fileId))
+        .get()
       if (input.category !== undefined) {
         if (existing.category === 'avatar') {
           throw new DaoError(
@@ -609,19 +608,16 @@ export function updateFileRecord(
         if (
           actor.role === 'manager' &&
           existing.ownerUserId !== actor.id &&
-          existing.category === 'material' &&
-          input.category !== 'material'
+          ((existing.category === 'material' && input.category !== 'material') ||
+            (existing.category !== 'material' && input.category === 'material'))
         ) {
           throw new DaoError(
             403,
             'FORBIDDEN',
-            'Managers cannot reclassify another user’s course material into a private category',
+            'Managers cannot reclassify another user’s files between private and material categories',
           )
         }
-        if (
-          input.category !== existing.category &&
-          tx.select({ id: invoices.id }).from(invoices).where(eq(invoices.fileId, fileId)).get()
-        ) {
+        if (input.category !== existing.category && linkedInvoice) {
           throw new DaoError(
             409,
             'FILE_ATTACHED_TO_INVOICE',
@@ -633,9 +629,7 @@ export function updateFileRecord(
         (input.courseId !== undefined && input.courseId !== existing.courseId) ||
         (input.templateId !== undefined && input.templateId !== existing.templateId)
       ) {
-        if (
-          tx.select({ id: invoices.id }).from(invoices).where(eq(invoices.fileId, fileId)).get()
-        ) {
+        if (linkedInvoice) {
           throw new DaoError(
             409,
             'FILE_ATTACHED_TO_INVOICE',
@@ -736,7 +730,7 @@ export function updateFileRecord(
         getCompanyName(tx, nextCompanyId),
         courseRef,
         templateRef,
-        false,
+        Boolean(linkedInvoice),
         owner?.role,
       )
     },

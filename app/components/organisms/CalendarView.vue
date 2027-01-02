@@ -121,7 +121,9 @@ const weekdayLabels = computed(() =>
     : ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'],
 )
 
-const activeCourses = computed(() => props.courses.filter((c) => c.status !== 'cancelled'))
+const activeCourses = computed(() =>
+  props.courses.filter((c) => c.status !== 'cancelled' && !c.archivedAt),
+)
 
 const companyLegend = computed(() => {
   const seen = new Map<

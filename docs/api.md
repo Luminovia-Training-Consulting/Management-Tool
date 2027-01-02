@@ -9,6 +9,7 @@ Complete reference for all **108 HTTP endpoints** exposed under `server/api/` (i
 - **Validation:** Request bodies, route parameters, and query strings are validated with **Zod v4** schemas in [`shared/schemas/`](../shared/schemas/).
 - **Currency & Time:** All monetary values are integer **cents** (`145000` = €1,450.00); percent payout values and `defaultPlatformShareBps` are integer **basis points** (`5000` = 50.00%). Calendar dates are `YYYY-MM-DD` in `Europe/Berlin`; timestamps are UTC ISO-8601 strings.
 - **Transactional Emails:** Mutations never `await` SMTP directly; email notifications are inserted into the `jobs` outbox inside the synchronous `IMMEDIATE` SQLite transaction and delivered asynchronously by `jobs:flush`.
+- **Release `v2027.6.0` Guards:** OpenAPI `info.version` is `2027.6.0`. JSON import endpoints (`POST /api/import/parse`, `/api/import/execute`, `/api/import/entity`) enforce bounded body reading (`413 PAYLOAD_TOO_LARGE`). `PATCH /api/courses/:id/billing` rejects `draft`, unassigned `published`, and `no_fee` cancelled courses with `409 NON_BILLABLE_COURSE`. Invoice mutations enforce unconditional per-lecturer uniqueness (`409 DUPLICATE_INVOICE_NUMBER`). `GET /api/files/:id` supports HTTP Range (`206` / `416`). `GET /api/health` returns `503` when SQLite health checks degrade.
 
 ---
 

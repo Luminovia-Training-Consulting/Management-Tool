@@ -1,11 +1,13 @@
 import { readFileSync } from 'node:fs'
-import { and, desc, gte, inArray, lte } from 'drizzle-orm'
+import { and, desc, gte, inArray, lte, or } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import { companies, courses, files, invoices, users } from '../db/schema'
 import { nowUtcIso } from '../../shared/utils/dates'
+import { isCrossCurrencyAmountMismatch } from '../../shared/utils/money'
 import { createZipArchive } from '../../shared/utils/zip'
 import { resolveFilesDir, resolveVerifiedExistingFilePath } from '../utils/file-storage'
+import { getCachedExchangeRates } from '../utils/fx-rates'
 import { insertAuditLogInTx, requireManagement } from './audit.dao'
 import type { SessionActor } from './audit.dao'
 import { resolveExpectedAmount } from './finance-analytics.dao'
@@ -15,7 +17,9 @@ const UTF8_BOM = '\uFEFF'
 function csvEscape(val: unknown): string {
   const raw = String(val ?? '')
   const str =
-    raw.length > 0 && /^[=+\-@\t\r]/.test(raw) && !/^-?\d+(?:\.\d+)?$/.test(raw) ? `'${raw}` : raw
+    raw.length > 0 && /^(?:[\t\r\n]| *[=+\-@|])/.test(raw) && !/^-?\d+(?:\.\d+)?$/.test(raw)
+      ? `'${raw}`
+      : raw
   if (/[",\r\n;]/.test(str)) {
     return `"${str.replaceAll('"', '""')}"`
   }
@@ -56,16 +60,22 @@ export function exportMonthlyAccountingPackage(
   requireManagement(actor)
 
   const monthFilter = month && /^\d{4}-(?:0[1-9]|1[0-2])$/.test(month) ? month : undefined
+  const mStartDate = monthFilter ? `${monthFilter}-01` : ''
+  const mEndDate = monthFilter ? `${monthFilter}-31` : ''
+  const mStartTs = monthFilter ? `${monthFilter}-01T00:00:00.000Z` : ''
+  const mEndTs = monthFilter ? `${monthFilter}-31T23:59:59.999Z` : ''
   const invWhere = monthFilter
-    ? and(
-        gte(invoices.createdAt, `${monthFilter}-01T00:00:00.000Z`),
-        lte(invoices.createdAt, `${monthFilter}-31T23:59:59.999Z`),
+    ? or(
+        and(gte(invoices.createdAt, mStartTs), lte(invoices.createdAt, mEndTs)),
+        and(gte(invoices.checkedAt, mStartTs), lte(invoices.checkedAt, mEndTs)),
+        and(gte(invoices.paidAt, mStartTs), lte(invoices.paidAt, mEndTs)),
       )
     : undefined
   const courseWhere = monthFilter
-    ? and(
-        gte(courses.firstStartDate, `${monthFilter}-01`),
-        lte(courses.firstStartDate, `${monthFilter}-31`),
+    ? or(
+        and(lte(courses.firstStartDate, mEndDate), gte(courses.lastEndDate, mStartDate)),
+        and(gte(courses.clientInvoicedAt, mStartTs), lte(courses.clientInvoicedAt, mEndTs)),
+        and(gte(courses.clientPaidAt, mStartTs), lte(courses.clientPaidAt, mEndTs)),
       )
     : undefined
 
@@ -138,13 +148,22 @@ export function exportMonthlyAccountingPackage(
     }
   }
 
+  const rates = getCachedExchangeRates()
   const invoiceCsvRows = invRows.map((inv) => {
     const lec = userMap.get(inv.lecturerId)
     const course = inv.courseId ? courseById.get(inv.courseId) : undefined
     const expectedCents = course ? resolveExpectedAmount(course, inv.lecturerId) : null
     const mismatch =
-      course && expectedCents !== null && inv.currency === course.currency
-        ? inv.amountCents !== expectedCents
+      course && expectedCents !== null
+        ? inv.currency === course.currency
+          ? inv.amountCents !== expectedCents
+          : isCrossCurrencyAmountMismatch(
+              inv.amountCents,
+              inv.currency,
+              expectedCents,
+              course.currency,
+              rates,
+            )
         : false
     return [
       inv.invoiceNumber,
@@ -169,9 +188,12 @@ export function exportMonthlyAccountingPackage(
   const marginCsvRows = courseRows.map((c) => {
     const comp = companyMap.get(c.companyId)
     const lec = c.lecturerId ? userMap.get(c.lecturerId) : undefined
-    const nonBillableCancelled = c.status === 'cancelled' && c.cancellationBilling !== 'billable'
-    const priceCents = nonBillableCancelled ? 0 : c.companyPriceCents
-    const feeCents = nonBillableCancelled ? 0 : c.lecturerFeeCents
+    const nonBillable =
+      c.status === 'draft' ||
+      c.status === 'published' ||
+      (c.status === 'cancelled' && c.cancellationBilling !== 'billable')
+    const priceCents = nonBillable ? 0 : c.companyPriceCents
+    const feeCents = nonBillable ? 0 : c.lecturerFeeCents
     const marginCents = priceCents - feeCents
     return [
       c.courseCode,

@@ -2,15 +2,16 @@ import { randomUUID } from 'node:crypto'
 import { and, asc, eq, inArray, isNull, or } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
-import { companyLecturerBlocks, courseLabels, courses, courseSessions } from '../db/schema'
+import { courseLabels, courses, courseSessions } from '../db/schema'
 import type { CourseLabelRow } from '../db/schema'
-import { isManagementRole, resolveAutoTone } from '../../shared/schemas/common'
+import { isLecturerRole, isManagementRole, resolveAutoTone } from '../../shared/schemas/common'
 import type { LuminoviaTone } from '../../shared/schemas/common'
 import type { CreateLabelInput } from '../../shared/schemas/courses'
 import { nowUtcIso } from '../../shared/utils/dates'
 import { DaoError, insertAuditLogInTx, isSqliteUniqueError, safeJsonParse } from './audit.dao'
 import type { DbOrTx, SessionActor } from './audit.dao'
 import { stripLabelsFromCoursesAndTemplatesInTx } from './cascade-cleanup.dao'
+import { getBlockedCompanyIdsForLecturer } from './company-blocks.dao'
 
 export interface CourseLabelDto {
   id: string
@@ -21,13 +22,14 @@ export interface CourseLabelDto {
   createdAt: string
 }
 
-function mapLabelDto(row: CourseLabelRow): CourseLabelDto {
+function mapLabelDto(row: CourseLabelRow, actor?: SessionActor): CourseLabelDto {
+  const stripTenantMeta = actor ? isLecturerRole(actor.role) : false
   return {
     id: row.id,
     name: row.name,
     tone: row.tone,
-    companyId: row.companyId,
-    createdByUserId: row.createdByUserId,
+    companyId: stripTenantMeta ? null : row.companyId,
+    createdByUserId: stripTenantMeta ? null : row.createdByUserId,
     createdAt: row.createdAt,
   }
 }
@@ -52,14 +54,7 @@ export function listLabels(actor: SessionActor, db: AppDatabase = getDb().db): C
           .orderBy(asc(courseLabels.name))
           .all()
   } else {
-    const blockedIds = new Set(
-      db
-        .select({ companyId: companyLecturerBlocks.companyId })
-        .from(companyLecturerBlocks)
-        .where(eq(companyLecturerBlocks.lecturerId, actor.id))
-        .all()
-        .map((b) => b.companyId),
-    )
+    const blockedIds = new Set(getBlockedCompanyIdsForLecturer(db, actor.id))
     const subIds = new Set(
       db
         .select({ courseId: courseSessions.courseId })
@@ -85,9 +80,9 @@ export function listLabels(actor: SessionActor, db: AppDatabase = getDb().db): C
         ),
       )
       .all()) {
+      if (blockedIds.has(c.companyId)) continue
       const isMine = c.lecturerId === actor.id || subIds.has(c.id)
-      const isOpen =
-        c.status === 'published' && c.lecturerId === null && !blockedIds.has(c.companyId)
+      const isOpen = c.status === 'published' && c.lecturerId === null
       if (!isMine && !isOpen) continue
       for (const name of safeJsonParse<string[]>(c.labelsJson, [])) {
         visibleLabelNames.add(name.trim().toLowerCase())
@@ -101,7 +96,7 @@ export function listLabels(actor: SessionActor, db: AppDatabase = getDb().db): C
       .filter((l) => l.companyId === null || visibleLabelNames.has(l.name.trim().toLowerCase()))
   }
 
-  return rows.map(mapLabelDto)
+  return rows.map((row) => mapLabelDto(row, actor))
 }
 
 export function createLabel(
@@ -170,7 +165,7 @@ export function createLabel(
           nowIso,
         })
 
-        return mapLabelDto(inserted)
+        return mapLabelDto(inserted, actor)
       },
       { behavior: 'immediate' },
     )

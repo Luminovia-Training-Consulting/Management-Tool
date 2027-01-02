@@ -1,16 +1,20 @@
 import { randomUUID } from 'node:crypto'
-import { and, eq } from 'drizzle-orm'
+import { and, asc, eq, inArray } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import { companies, courses, courseSessions, users } from '../db/schema'
-import { readChangeRequestsFile, updateChangeRequestsStore } from '../utils/audit-file'
+import {
+  purgeAccessRemindersForCourses,
+  readChangeRequestsFile,
+  updateChangeRequestsStore,
+} from '../utils/audit-file'
 import { isLecturerRole, isManagementRole } from '../../shared/schemas/common'
 import type {
   ChangeRequestDto,
   CreateChangeRequestInput,
   ResolveChangeRequestInput,
 } from '../../shared/schemas/courses'
-import { nowUtcIso } from '../../shared/utils/dates'
+import { nowUtcIso, resolveFreeCancellationUntil } from '../../shared/utils/dates'
 import {
   DaoError,
   enqueueEmailInTx,
@@ -39,18 +43,29 @@ export function purgeChangeRequestsForScope(
     courseId?: string
     courseIds?: readonly string[]
     userId?: string
+    userIds?: readonly string[]
+    requestTypes?: ReadonlyArray<ChangeRequestDto['requestType']>
   },
   db: AppDatabase = getDb().db,
 ): number {
   const courseIdSet = scope.courseIds?.length ? new Set(scope.courseIds) : null
-  if (!scope.companyId && !scope.courseId && !courseIdSet && !scope.userId) return 0
+  const userIdSet = scope.userIds?.length ? new Set(scope.userIds) : null
+  const typeSet = scope.requestTypes?.length ? new Set(scope.requestTypes) : null
+  if (!scope.companyId && !scope.courseId && !courseIdSet && !scope.userId && !userIdSet) return 0
   return updateChangeRequestsStore<ChangeRequestDto, number>(db, (items) => {
     if (items.length === 0) return { items, result: 0 }
     const remaining = items.filter((r) => {
+      if (typeSet && !typeSet.has(r.requestType)) return true
       if (scope.companyId && r.companyId === scope.companyId) return false
       if (scope.courseId && r.courseId === scope.courseId) return false
       if (courseIdSet && r.courseId && courseIdSet.has(r.courseId)) return false
       if (scope.userId && (r.requestedByUserId === scope.userId || r.lecturerId === scope.userId)) {
+        return false
+      }
+      if (
+        userIdSet &&
+        (userIdSet.has(r.requestedByUserId) || (r.lecturerId && userIdSet.has(r.lecturerId)))
+      ) {
         return false
       }
       return true
@@ -187,21 +202,33 @@ export function createChangeRequest(
           .select()
           .from(courseSessions)
           .where(eq(courseSessions.courseId, courseRow.id))
+          .orderBy(asc(courseSessions.sortOrder), asc(courseSessions.startDate))
           .all()
-        const simulatedSessions =
-          input.patch.sessions && input.patch.sessions.length > 0
-            ? input.patch.sessions.map((s, idx) => ({
-                id: s.id ?? '',
-                courseId: courseRow!.id,
-                lecturerId: s.lecturerId ?? null,
-                startDate: s.startDate,
-                endDate: s.endDate,
-                startTime: s.startTime ?? '09:00',
-                endTime: s.endTime ?? '17:00',
-                label: s.label ?? '',
-                sortOrder: idx,
-              }))
-            : beforeSessions
+        let simulatedSessions = beforeSessions
+        if (input.patch.sessions && input.patch.sessions.length > 0) {
+          const sched = computeCourseSchedule(input.patch.sessions)
+          if (courseRow.lecturerId && courseRow.status === 'assigned') {
+            const conflict = hasLecturerOverlapInTx(
+              tx,
+              courseRow.lecturerId,
+              sched.sortedSessions,
+              courseRow.id,
+            )
+            if (conflict.overlap) {
+              throw new DaoError(
+                409,
+                conflict.reason === 'blackout' ? 'BLACKOUT_CONFLICT' : 'CALENDAR_OVERLAP',
+                'Proposed session dates overlap with the assigned lecturer schedule',
+              )
+            }
+          }
+          simulatedSessions = sched.sortedSessions.map((s) => ({
+            id: '',
+            courseId: courseRow!.id,
+            ...s,
+            lecturerId: null,
+          }))
+        }
         const simulatedCourse = {
           ...courseRow,
           title: input.patch.title ?? courseRow.title,
@@ -354,6 +381,8 @@ export function resolveChangeRequest(
     throw new DaoError(404, 'CHANGE_REQUEST_NOT_FOUND', 'Änderungsantrag wurde nicht gefunden.')
   }
 
+  let cancelledCourseId: string | null = null
+  let resetReminderCourseId: string | null = null
   db.transaction(
     (tx) => {
       const nowIso = nowUtcIso()
@@ -364,27 +393,34 @@ export function resolveChangeRequest(
         if (req.requestType === 'remove_lecturer' && req.courseId) {
           const course = tx.select().from(courses).where(eq(courses.id, req.courseId)).get()
           if (
-            course &&
-            !course.archivedAt &&
-            course.status === 'assigned' &&
-            course.lecturerId &&
-            (!req.lecturerId || course.lecturerId === req.lecturerId)
+            !course ||
+            course.companyId !== req.companyId ||
+            course.archivedAt ||
+            course.status !== 'assigned' ||
+            !course.lecturerId ||
+            (req.lecturerId && course.lecturerId !== req.lecturerId)
           ) {
-            const prevLecturerId = course.lecturerId
-            const prevLecturer = tx
-              .select({ email: users.email })
-              .from(users)
-              .where(eq(users.id, prevLecturerId))
-              .get()
-            reopenAssignedCourseInTx(tx, course, company, nowIso, prevLecturerId)
-            if (prevLecturer) {
-              enqueueEmailInTx(tx, {
-                to: prevLecturer.email,
-                subject: `[Luminovia] Kurszuweisung aufgehoben: ${course.title} (${course.courseCode})`,
-                text: `Ihre Zuweisung für den Kurs "${course.title}" (${course.courseCode}) wurde nach Prüfung durch das Management aufgehoben.\nGrund: ${req.reason}`,
-                nowIso,
-              })
-            }
+            throw new DaoError(
+              409,
+              'INVALID_COURSE_STATUS',
+              'Der Kurs ist nicht mehr im erwarteten zugewiesenen Zustand.',
+            )
+          }
+          const prevLecturerId = course.lecturerId
+          const prevLecturer = tx
+            .select({ email: users.email })
+            .from(users)
+            .where(eq(users.id, prevLecturerId))
+            .get()
+          reopenAssignedCourseInTx(tx, course, company, nowIso, prevLecturerId)
+          resetReminderCourseId = course.id
+          if (prevLecturer) {
+            enqueueEmailInTx(tx, {
+              to: prevLecturer.email,
+              subject: `[Luminovia] Kurszuweisung aufgehoben: ${course.title} (${course.courseCode})`,
+              text: `Ihre Zuweisung für den Kurs "${course.title}" (${course.courseCode}) wurde nach Prüfung durch das Management aufgehoben.\nGrund: ${req.reason}`,
+              nowIso,
+            })
           }
         } else if (req.requestType === 'block_lecturer' && req.lecturerId) {
           const lec = tx
@@ -418,145 +454,206 @@ export function resolveChangeRequest(
         } else if (req.requestType === 'cancel_course' && req.courseId) {
           const course = tx.select().from(courses).where(eq(courses.id, req.courseId)).get()
           if (
-            course &&
-            !course.archivedAt &&
-            course.status !== 'completed' &&
-            course.status !== 'cancelled'
+            !course ||
+            course.companyId !== req.companyId ||
+            course.archivedAt ||
+            course.status === 'completed' ||
+            course.status === 'cancelled'
           ) {
-            const prevLecturer = course.lecturerId
-              ? tx
-                  .select({ email: users.email })
-                  .from(users)
-                  .where(eq(users.id, course.lecturerId))
-                  .get()
-              : undefined
-            tx.update(courseSessions)
-              .set({ lecturerId: null })
-              .where(eq(courseSessions.courseId, course.id))
-              .run()
-            tx.update(courses)
-              .set({
-                status: 'cancelled',
-                lecturerId: null,
-                lecturerFeeCents: 0,
-                payoutSplitsJson: '[]',
-                termsConfirmedAt: null,
-                reminderSentAt: null,
-                startNotificationSentAt: null,
-                updatedAt: nowIso,
-              })
-              .where(eq(courses.id, course.id))
-              .run()
-            if (prevLecturer) {
-              enqueueEmailInTx(tx, {
-                to: prevLecturer.email,
-                subject: `[Luminovia] Kurs storniert: ${course.title} (${course.courseCode})`,
-                text: `Der Kurs "${course.title}" (${course.courseCode}) wurde nach Prüfung durch das Management storniert.\nGrund: ${req.reason}`,
-                nowIso,
-              })
-            }
+            throw new DaoError(
+              409,
+              'INVALID_COURSE_STATUS',
+              'Der Kurs kann im aktuellen Status nicht mehr storniert werden.',
+            )
+          }
+          const subIds = tx
+            .select({ lecturerId: courseSessions.lecturerId })
+            .from(courseSessions)
+            .where(eq(courseSessions.courseId, course.id))
+            .all()
+            .map((s) => s.lecturerId)
+            .filter((id): id is string => Boolean(id))
+          const affectedLecIds = [
+            ...new Set([...(course.lecturerId ? [course.lecturerId] : []), ...subIds]),
+          ]
+          tx.update(courseSessions)
+            .set({ lecturerId: null })
+            .where(eq(courseSessions.courseId, course.id))
+            .run()
+          tx.update(courses)
+            .set({
+              status: 'cancelled',
+              lecturerId: null,
+              lecturerFeeCents: 0,
+              payoutSplitsJson: '[]',
+              termsConfirmedAt: null,
+              reminderSentAt: null,
+              startNotificationSentAt: null,
+              updatedAt: nowIso,
+            })
+            .where(eq(courses.id, course.id))
+            .run()
+          cancelledCourseId = course.id
+          if (affectedLecIds.length > 0) {
+            const lecs = tx
+              .select({ email: users.email, isActive: users.isActive })
+              .from(users)
+              .where(inArray(users.id, affectedLecIds))
+              .all()
+            enqueueEmailsInTx(
+              tx,
+              lecs.filter((l) => l.isActive).map((l) => l.email),
+              `[Luminovia] Kurs storniert: ${course.title} (${course.courseCode})`,
+              `Der Kurs "${course.title}" (${course.courseCode}) wurde nach Prüfung durch das Management storniert.\nGrund: ${req.reason}`,
+              undefined,
+              nowIso,
+              { category: 'course', link: '/courses' },
+            )
           }
         } else if (req.requestType === 'update_course' && req.courseId && req.patch) {
           const course = tx.select().from(courses).where(eq(courses.id, req.courseId)).get()
-          if (course && !course.archivedAt) {
-            const p = req.patch
-            const beforeSessions = tx
-              .select()
-              .from(courseSessions)
-              .where(eq(courseSessions.courseId, course.id))
-              .all()
-            let nextFirst = course.firstStartDate
-            let nextLast = course.lastEndDate
-            let nextDays = course.totalDays
-            let nextFee = course.lecturerFeeCents
-            const sessionsChanged = Boolean(p.sessions && p.sessions.length > 0)
-            if (p.sessions && p.sessions.length > 0) {
-              const sched = computeCourseSchedule(p.sessions)
-              if (course.lecturerId && course.status === 'assigned') {
-                const conflict = hasLecturerOverlapInTx(
-                  tx,
-                  course.lecturerId,
-                  sched.sortedSessions,
-                  course.id,
-                )
-                if (conflict.overlap) {
-                  throw new DaoError(
-                    409,
-                    conflict.reason === 'blackout' ? 'BLACKOUT_CONFLICT' : 'CALENDAR_OVERLAP',
-                    'Proposed session dates overlap with the assigned lecturer schedule',
-                  )
-                }
-              }
-              nextFirst = sched.firstStartDate
-              nextLast = sched.lastEndDate
-              nextDays = sched.totalDays
-              if (course.lecturerId) {
-                nextFee = resolveCourseLecturerFeeInTx(tx, {
-                  companyPriceCents: course.companyPriceCents,
-                  totalDays: nextDays,
-                  lecturerPayoutMode: course.lecturerPayoutMode,
-                  lecturerPayoutValue: course.lecturerPayoutValue,
-                  seniorLecturerPayoutValue: course.seniorLecturerPayoutValue,
-                  companyId: course.companyId,
-                  company,
-                  lecturerId: course.lecturerId,
-                })
-              }
-              tx.delete(courseSessions).where(eq(courseSessions.courseId, course.id)).run()
-              tx.insert(courseSessions)
-                .values(
-                  sched.sortedSessions.map((s) => ({
-                    id: randomUUID(),
-                    courseId: course.id,
-                    ...s,
-                  })),
-                )
-                .run()
-            }
-            const updatedCourse = tx
-              .update(courses)
-              .set({
-                title: p.title !== undefined ? p.title : course.title,
-                description: p.description !== undefined ? p.description : course.description,
-                className: p.className !== undefined ? p.className : course.className,
-                accessType: p.accessType ?? course.accessType,
-                requiresExam: p.requiresExam ?? course.requiresExam,
-                requiresCertification: p.requiresCertification ?? course.requiresCertification,
-                meetingLink: p.meetingLink !== undefined ? p.meetingLink : course.meetingLink,
-                credentialsProvided:
-                  p.credentialsProvided !== undefined
-                    ? p.credentialsProvided
-                    : course.credentialsProvided,
-                firstStartDate: nextFirst,
-                lastEndDate: nextLast,
-                totalDays: nextDays,
-                ...(sessionsChanged ? { lecturerFeeCents: nextFee, payoutSplitsJson: '[]' } : {}),
-                reminderSentAt: p.sessions ? null : course.reminderSentAt,
-                startNotificationSentAt: p.sessions ? null : course.startNotificationSentAt,
-                updatedAt: nowIso,
-              })
-              .where(eq(courses.id, course.id))
-              .returning()
-              .get()
-            const afterSessions = p.sessions
-              ? tx.select().from(courseSessions).where(eq(courseSessions.courseId, course.id)).all()
-              : beforeSessions
-            if (updatedCourse) {
-              const diffs = computeCoursePublicDiff(
-                course,
-                beforeSessions,
-                updatedCourse,
-                afterSessions,
-              )
-              notifyCourseChangeInTx(
+          if (
+            !course ||
+            course.companyId !== req.companyId ||
+            course.archivedAt ||
+            course.status === 'completed' ||
+            course.status === 'cancelled'
+          ) {
+            throw new DaoError(
+              409,
+              'INVALID_COURSE_STATUS',
+              'Der Kurs kann im aktuellen Status nicht mehr aktualisiert werden.',
+            )
+          }
+          const p = req.patch
+          const beforeSessions = tx
+            .select()
+            .from(courseSessions)
+            .where(eq(courseSessions.courseId, course.id))
+            .orderBy(asc(courseSessions.sortOrder), asc(courseSessions.startDate))
+            .all()
+          const previousSubIds = beforeSessions
+            .map((s) => s.lecturerId)
+            .filter((id): id is string => Boolean(id && id !== course.lecturerId))
+          let nextFirst = course.firstStartDate
+          let nextLast = course.lastEndDate
+          let nextDays = course.totalDays
+          let nextFee = course.lecturerFeeCents
+          const sessionsChanged = Boolean(p.sessions && p.sessions.length > 0)
+          if (p.sessions && p.sessions.length > 0) {
+            const sched = computeCourseSchedule(p.sessions)
+            if (course.lecturerId && course.status === 'assigned') {
+              const conflict = hasLecturerOverlapInTx(
                 tx,
-                updatedCourse,
-                company?.contactEmail,
-                actor.name,
+                course.lecturerId,
+                sched.sortedSessions,
+                course.id,
+              )
+              if (conflict.overlap) {
+                throw new DaoError(
+                  409,
+                  conflict.reason === 'blackout' ? 'BLACKOUT_CONFLICT' : 'CALENDAR_OVERLAP',
+                  'Proposed session dates overlap with the assigned lecturer schedule',
+                )
+              }
+            }
+            nextFirst = sched.firstStartDate
+            nextLast = sched.lastEndDate
+            nextDays = sched.totalDays
+            if (course.lecturerId) {
+              nextFee = resolveCourseLecturerFeeInTx(tx, {
+                companyPriceCents: course.companyPriceCents,
+                totalDays: nextDays,
+                lecturerPayoutMode: course.lecturerPayoutMode,
+                lecturerPayoutValue: course.lecturerPayoutValue,
+                seniorLecturerPayoutValue: course.seniorLecturerPayoutValue,
+                companyId: course.companyId,
+                company,
+                lecturerId: course.lecturerId,
+              })
+            }
+            tx.delete(courseSessions).where(eq(courseSessions.courseId, course.id)).run()
+            tx.insert(courseSessions)
+              .values(
+                sched.sortedSessions.map((s) => ({
+                  id: randomUUID(),
+                  courseId: course.id,
+                  ...s,
+                })),
+              )
+              .run()
+            if (previousSubIds.length > 0) {
+              const subs = tx
+                .select({ email: users.email, isActive: users.isActive })
+                .from(users)
+                .where(inArray(users.id, [...new Set(previousSubIds)]))
+                .all()
+              enqueueEmailsInTx(
+                tx,
+                subs.filter((s) => s.isActive).map((s) => s.email),
+                `[Luminovia] Kurstermine geändert (Vertretung entfernt): ${course.title} (${course.courseCode})`,
+                `Aufgrund einer genehmigten Terminänderung im Kurs "${course.title}" (${course.courseCode}) wurden die bisherigen Einzeltermin-Vertretungen zurückgesetzt.`,
+                undefined,
                 nowIso,
-                diffs,
+                { category: 'course', link: '/courses' },
               )
             }
+          }
+          const firstStartDateChanged = nextFirst !== course.firstStartDate
+          if (firstStartDateChanged) resetReminderCourseId = course.id
+          const updatedCourse = tx
+            .update(courses)
+            .set({
+              title: p.title !== undefined ? p.title : course.title,
+              description: p.description !== undefined ? p.description : course.description,
+              className: p.className !== undefined ? p.className : course.className,
+              accessType: p.accessType ?? course.accessType,
+              requiresExam: p.requiresExam ?? course.requiresExam,
+              requiresCertification: p.requiresCertification ?? course.requiresCertification,
+              meetingLink: p.meetingLink !== undefined ? p.meetingLink : course.meetingLink,
+              credentialsProvided:
+                p.credentialsProvided !== undefined
+                  ? p.credentialsProvided
+                  : course.credentialsProvided,
+              firstStartDate: nextFirst,
+              lastEndDate: nextLast,
+              totalDays: nextDays,
+              freeCancellationUntil: firstStartDateChanged
+                ? resolveFreeCancellationUntil(nextFirst, null)
+                : course.freeCancellationUntil,
+              ...(sessionsChanged ? { lecturerFeeCents: nextFee, payoutSplitsJson: '[]' } : {}),
+              reminderSentAt: firstStartDateChanged ? null : course.reminderSentAt,
+              startNotificationSentAt: firstStartDateChanged
+                ? null
+                : course.startNotificationSentAt,
+              updatedAt: nowIso,
+            })
+            .where(eq(courses.id, course.id))
+            .returning()
+            .get()
+          const afterSessions = p.sessions
+            ? tx
+                .select()
+                .from(courseSessions)
+                .where(eq(courseSessions.courseId, course.id))
+                .orderBy(asc(courseSessions.sortOrder), asc(courseSessions.startDate))
+                .all()
+            : beforeSessions
+          if (updatedCourse) {
+            const diffs = computeCoursePublicDiff(
+              course,
+              beforeSessions,
+              updatedCourse,
+              afterSessions,
+            )
+            notifyCourseChangeInTx(
+              tx,
+              updatedCourse,
+              company?.contactEmail,
+              actor.name,
+              nowIso,
+              diffs,
+            )
           }
         }
       }
@@ -592,9 +689,13 @@ export function resolveChangeRequest(
   )
 
   updateChangeRequestsStore<ChangeRequestDto, void>(db, (current) => ({
-    items: current.filter((r) => r.id !== requestId),
+    items: current.filter(
+      (r) => r.id !== requestId && (!cancelledCourseId || r.courseId !== cancelledCourseId),
+    ),
     result: undefined,
   }))
+  if (cancelledCourseId) purgeAccessRemindersForCourses([cancelledCourseId], db)
+  else if (resetReminderCourseId) purgeAccessRemindersForCourses([resetReminderCourseId], db)
   return { resolved: true, id: requestId, decision: input.decision, requestType: req.requestType }
 }
 

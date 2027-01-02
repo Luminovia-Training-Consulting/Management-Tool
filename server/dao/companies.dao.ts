@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, asc, count, eq, inArray, notInArray, or } from 'drizzle-orm'
+import { and, asc, count, eq, inArray, isNull, notInArray, or } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import {
@@ -111,6 +111,7 @@ function getAffiliatedCompanyIdsForLecturer(db: AppDatabase, lecturerId: string)
     .leftJoin(courseSessions, eq(courseSessions.courseId, courses.id))
     .where(
       and(
+        isNull(courses.archivedAt),
         inArray(courses.status, ['assigned', 'completed']),
         or(eq(courses.lecturerId, lecturerId), eq(courseSessions.lecturerId, lecturerId)),
       ),
@@ -563,7 +564,12 @@ export function deleteCompanyCascading(
   actor: SessionActor,
   companyId: string,
   db: AppDatabase = getDb().db,
-): { deletedCompanyId: string; storedFileNames: string[]; deletedUserIds: string[] } {
+): {
+  deletedCompanyId: string
+  storedFileNames: string[]
+  deletedUserIds: string[]
+  preservedStoredNames: string[]
+} {
   requireAdmin(actor)
 
   const result = db.transaction(
@@ -617,9 +623,11 @@ export function deleteCompanyCascading(
       const filesToDelete = candidateFiles.filter(
         (f) => companyUserIdSet.has(f.ownerUserId) || f.category === 'material',
       )
-      const filesToUnlinkIds = candidateFiles
-        .filter((f) => !companyUserIdSet.has(f.ownerUserId) && f.category !== 'material')
-        .map((f) => f.id)
+      const filesToUnlink = candidateFiles.filter(
+        (f) => !companyUserIdSet.has(f.ownerUserId) && f.category !== 'material',
+      )
+      const filesToUnlinkIds = filesToUnlink.map((f) => f.id)
+      const preservedStoredNames = [...new Set(filesToUnlink.map((f) => f.storedName))]
       const fileIds = filesToDelete.map((f) => f.id)
       const storedFileNames = [...new Set(filesToDelete.map((f) => f.storedName))]
 
@@ -633,6 +641,10 @@ export function deleteCompanyCascading(
         tx.update(users)
           .set({ avatarFileId: null })
           .where(inArray(users.avatarFileId, fileIds))
+          .run()
+        tx.update(companies)
+          .set({ logoFileId: null })
+          .where(inArray(companies.logoFileId, fileIds))
           .run()
         tx.update(invoices).set({ fileId: null }).where(inArray(invoices.fileId, fileIds)).run()
       }
@@ -677,16 +689,26 @@ export function deleteCompanyCascading(
         nowIso,
         { category: 'system', link: '/directory' },
       )
-      return { deletedCompanyId: companyId, storedFileNames, companyCourseIds, companyUserIds }
+      return {
+        deletedCompanyId: companyId,
+        storedFileNames,
+        preservedStoredNames,
+        companyCourseIds,
+        companyUserIds,
+      }
     },
     { behavior: 'immediate' },
   )
-  purgeChangeRequestsForScope({ companyId, courseIds: result.companyCourseIds }, db)
+  purgeChangeRequestsForScope(
+    { companyId, courseIds: result.companyCourseIds, userIds: result.companyUserIds },
+    db,
+  )
   purgeAccessRemindersForCourses(result.companyCourseIds, db)
   revokeInviteTokensForUsers(result.companyUserIds)
   return {
     deletedCompanyId: result.deletedCompanyId,
     storedFileNames: result.storedFileNames,
     deletedUserIds: result.companyUserIds,
+    preservedStoredNames: result.preservedStoredNames,
   }
 }

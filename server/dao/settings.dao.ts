@@ -328,6 +328,10 @@ export function resetPlatformDataset(
         .set({ companyId: null, avatarFileId: null, updatedAt: nowIso })
         .where(or(eq(s.users.id, actor.id), eq(s.users.email, protectedEmail)))
         .run()
+      tx.update(s.users)
+        .set({ role: 'admin', isActive: true, updatedAt: nowIso })
+        .where(eq(s.users.email, protectedEmail))
+        .run()
       const survivingAdmins = tx
         .select({
           id: s.users.id,

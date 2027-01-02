@@ -47,7 +47,10 @@ const toast = useToast()
 const activeTab = ref<'audit' | 'jobs'>('audit')
 const loading = ref(true)
 const flushing = ref(false)
-const busyJobId = ref<string | null>(null)
+const retryingJobId = ref<string | null>(null)
+const deletingJobId = ref<string | null>(null)
+const deleteJobTarget = ref<JobRow | null>(null)
+const deleteJobModalOpen = ref(false)
 const auditLogs = ref<AuditLogRow[]>([])
 const jobs = ref<JobRow[]>([])
 const counts = ref<JobCounts>({ pending: 0, processing: 0, completed: 0, failed: 0, total: 0 })
@@ -135,7 +138,7 @@ async function flushOutbox() {
 }
 
 async function retryJob(job: JobRow) {
-  busyJobId.value = job.id
+  retryingJobId.value = job.id
   try {
     await $fetch(`/api/admin/jobs/${job.id}/retry`, { method: 'POST' })
     toast.add({
@@ -146,23 +149,32 @@ async function retryJob(job: JobRow) {
   } catch (err) {
     toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   } finally {
-    busyJobId.value = null
+    retryingJobId.value = null
   }
 }
 
-async function deleteJob(job: JobRow) {
-  busyJobId.value = job.id
+function promptDeleteJob(job: JobRow) {
+  deleteJobTarget.value = job
+  deleteJobModalOpen.value = true
+}
+
+async function confirmDeleteJob() {
+  const job = deleteJobTarget.value
+  if (!job) return
+  deletingJobId.value = job.id
   try {
     await $fetch(`/api/admin/jobs/${job.id}`, { method: 'DELETE' })
     toast.add({
       color: 'success',
       title: locale.value === 'en' ? 'Job deleted.' : 'Job gelöscht.',
     })
+    deleteJobModalOpen.value = false
+    deleteJobTarget.value = null
     await loadLogs()
   } catch (err) {
     toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   } finally {
-    busyJobId.value = null
+    deletingJobId.value = null
   }
 }
 </script>
@@ -483,7 +495,8 @@ async function deleteJob(job: JobRow) {
                         size="xs"
                         icon="i-lucide-refresh-cw"
                         class="rounded-full"
-                        :loading="busyJobId === job.id"
+                        :loading="retryingJobId === job.id"
+                        :disabled="deletingJobId === job.id"
                         :aria-label="locale === 'en' ? 'Retry job' : 'Erneut senden'"
                         @click="retryJob(job)"
                       />
@@ -494,9 +507,10 @@ async function deleteJob(job: JobRow) {
                         size="xs"
                         icon="i-lucide-trash-2"
                         class="rounded-full"
-                        :loading="busyJobId === job.id"
+                        :loading="deletingJobId === job.id"
+                        :disabled="retryingJobId === job.id"
                         :aria-label="t('common.delete')"
-                        @click="deleteJob(job)"
+                        @click="promptDeleteJob(job)"
                       />
                     </div>
                   </td>
@@ -507,5 +521,18 @@ async function deleteJob(job: JobRow) {
         </div>
       </template>
     </template>
+
+    <ConfirmActionModal
+      v-model:open="deleteJobModalOpen"
+      :title="locale === 'en' ? 'Delete outbox job?' : 'Versand-Job löschen?'"
+      :description="
+        deleteJobTarget
+          ? `${deleteJobTarget.payload?.subject ?? deleteJobTarget.type} (${deleteJobTarget.payload?.to ?? '—'})`
+          : t('common.confirmDeleteDesc')
+      "
+      danger
+      :loading="Boolean(deletingJobId)"
+      @confirm="confirmDeleteJob"
+    />
   </div>
 </template>

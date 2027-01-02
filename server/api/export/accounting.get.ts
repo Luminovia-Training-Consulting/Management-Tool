@@ -1,6 +1,7 @@
 import { DaoError } from '../../dao/audit.dao'
 import { exportMonthlyAccountingPackage } from '../../dao/finance.dao'
 import { handleApiError, requireManagementActor } from '../../utils/api'
+import { getOrRefreshExchangeRates } from '../../utils/fx-rates'
 
 export default defineEventHandler(async (event) => {
   try {
@@ -12,6 +13,7 @@ export default defineEventHandler(async (event) => {
     }
     const month = rawMonth || undefined
 
+    await getOrRefreshExchangeRates()
     const pkg = exportMonthlyAccountingPackage(actor, month)
     setResponseHeader(event, 'Content-Type', 'application/zip')
     setResponseHeader(event, 'Content-Disposition', `attachment; filename="${pkg.filename}"`)

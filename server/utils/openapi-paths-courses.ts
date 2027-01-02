@@ -17,8 +17,9 @@ export function buildCourseAndSchedulePaths(): JsonObj {
           q('status', E(oa.COURSE_STATUSES)),
           q('companyId', S),
           q('lecturerId', S),
+          q('templateId', S),
           q('timeline', E(['current', 'upcoming', 'past'])),
-          q('scope', E(['all', 'job_board', 'mine'])),
+          q('scope', E(['all', 'job_board', 'board', 'mine'])),
           q('search', S),
           q('fromDate', DATE),
           q('toDate', DATE),
@@ -152,7 +153,7 @@ export function buildCourseAndSchedulePaths(): JsonObj {
             clientPaidAt: NS,
           }),
         ),
-        errs: [400, 401, 403, 404],
+        errs: [400, 401, 403, 404, 409],
       }),
     },
     '/api/courses/{id}/cancel': {
@@ -307,7 +308,7 @@ export function buildCourseAndSchedulePaths(): JsonObj {
         auth: [{ sessionCookie: [] }, { icsTokenQuery: [] }],
         params: [q('token', S)],
         ok: ok200('iCalendar feed'),
-        errs: [401],
+        errs: [401, 429],
       }),
     },
     '/api/calendar/ics-token': {

@@ -1,11 +1,21 @@
 import { verifySessionUser } from '../dao/users.dao'
 import type { VerifiedSessionUser } from '../dao/users.dao'
-import { buildSessionUserPayload, resealSessionIfNeeded } from '../utils/api'
+import { buildSessionUserPayload, isShortSessionExpired, resealSessionIfNeeded } from '../utils/api'
 import type { SessionStateLike } from '../utils/api'
 
 export default defineNitroPlugin(() => {
   sessionHooks.hook('fetch', async (session, event) => {
     if (!session.user) {
+      return
+    }
+
+    if (isShortSessionExpired(session as SessionStateLike)) {
+      if (event) {
+        delete (event.context as { _verifiedSessionUser?: VerifiedSessionUser })
+          ._verifiedSessionUser
+        await clearUserSession(event)
+      }
+      Reflect.deleteProperty(session, 'user')
       return
     }
 
