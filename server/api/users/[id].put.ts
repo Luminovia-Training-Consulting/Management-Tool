@@ -1,12 +1,11 @@
 import { updateUserByAdmin } from '../../dao/users.dao'
 import { updateAdminUserSchema } from '../../../shared/schemas/auth'
 import {
-  buildSessionUserPayload,
   handleApiError,
   parseWithSchema,
+  refreshCurrentActorSession,
   requireManagementActor,
   requireRouteParam,
-  sessionConfigFor,
 } from '../../utils/api'
 
 export default defineEventHandler(async (event) => {
@@ -20,19 +19,7 @@ export default defineEventHandler(async (event) => {
       : undefined
     const updated = updateUserByAdmin(actor, id, input, passwordHash)
     if (id === actor.id) {
-      const currentSession = await getUserSession(event)
-      const rememberMe = currentSession.rememberMe !== false
-      const nowIso = new Date().toISOString()
-      await replaceUserSession(
-        event,
-        {
-          user: buildSessionUserPayload(updated),
-          loggedInAt: currentSession.loggedInAt ?? nowIso,
-          refreshedAt: nowIso,
-          rememberMe,
-        },
-        sessionConfigFor(rememberMe),
-      )
+      await refreshCurrentActorSession(event, updated)
     }
     return updated
   } catch (error) {

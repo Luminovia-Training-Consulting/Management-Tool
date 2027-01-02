@@ -12,15 +12,16 @@ import type {
   SubstituteSessionsInput,
 } from '../../shared/schemas/courses'
 import {
-  addBerlinDays,
   COMPANY_DELETE_MIN_DAYS_BEFORE,
-  countInclusiveDays,
+  countUniqueSessionDays,
   daysBetweenBerlinDates,
   formatBerlinDate,
   isWithinFreeCancellationWindow,
   LECTURER_CANCEL_MIN_DAYS_BEFORE,
   nowUtcIso,
 } from '../../shared/utils/dates'
+import { prorateSplitsBySessionDays } from '../../shared/utils/money'
+import { purgeAccessRemindersForCourses } from '../utils/audit-file'
 import {
   DaoError,
   enqueueEmailInTx,
@@ -33,6 +34,7 @@ import {
   assertNoShortNoticeCompanyRemovalInTx,
   rejectPendingApplicantsJson,
 } from './cascade-cleanup.dao'
+import { purgeChangeRequestsForScope } from './change-requests.dao'
 import { insertCompanyBlockAndCleanupInTx } from './company-blocks.dao'
 import {
   hasLecturerOverlapInTx,
@@ -55,7 +57,6 @@ export {
   deleteCoursesBulk,
   enqueueDueAccessReminders,
   enqueueDueCourseReminders,
-  notifyCompanyAndAdminsInTx,
   saveCourseAsTemplate,
 } from './course-lifecycle.dao'
 
@@ -503,17 +504,6 @@ export function resolveCourseApplicant(
   )
 }
 
-function countUniqueSessionDays(
-  sessions: ReadonlyArray<{ startDate: string; endDate: string }>,
-): number {
-  const unique = new Set<string>()
-  for (const s of sessions) {
-    const days = countInclusiveDays(s.startDate, s.endDate)
-    for (let i = 0; i < Math.min(days, 366); i++) unique.add(addBerlinDays(s.startDate, i))
-  }
-  return Math.max(1, unique.size)
-}
-
 export function assignSessionSubstitute(
   actor: SessionActor,
   courseId: string,
@@ -632,20 +622,11 @@ export function assignSessionSubstitute(
         byLecturer.size > 1 ||
         (byLecturer.size === 1 && !byLecturer.has(course.lecturerId ?? ''))
       ) {
-        const entries = [...byLecturer.entries()].map(([lecId, list]) => ({
-          lecturerId: lecId,
-          days: countUniqueSessionDays(list),
-        }))
-        const totalWeightedDays = entries.reduce((sum, e) => sum + e.days, 0) || 1
-        let assignedSum = 0
-        splits = entries.map((e, idx) => {
-          const share =
-            idx === entries.length - 1
-              ? Math.max(0, course.lecturerFeeCents - assignedSum)
-              : Math.round((course.lecturerFeeCents * e.days) / totalWeightedDays)
-          assignedSum += share
-          return { lecturerId: e.lecturerId, amountCents: share, days: e.days, note: '' }
-        })
+        splits = prorateSplitsBySessionDays(
+          course.lecturerFeeCents,
+          course.lecturerId ?? '',
+          updatedSessions,
+        ).map((s) => ({ ...s, note: '' }))
       } else if (
         previousSubIds.length > 0 &&
         course.status === 'assigned' &&
@@ -728,7 +709,7 @@ export function cancelCourseByLecturer(
     throw new DaoError(403, 'FORBIDDEN', 'Only assigned lecturers can cancel their assignment')
   }
 
-  return db.transaction(
+  const dto = db.transaction(
     (tx) => {
       const course = tx.select().from(courses).where(eq(courses.id, courseId)).get()
       if (!course) throw new DaoError(404, 'COURSE_NOT_FOUND', 'Course not found')
@@ -782,6 +763,9 @@ export function cancelCourseByLecturer(
     },
     { behavior: 'immediate' },
   )
+  purgeAccessRemindersForCourses([courseId], db)
+  purgeChangeRequestsForScope({ courseId, requestTypes: ['remove_lecturer'] }, db)
+  return dto
 }
 
 export function rejectLecturerFromCourse(
@@ -794,7 +778,7 @@ export function rejectLecturerFromCourse(
     throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot reject other lecturers')
   }
 
-  return db.transaction(
+  const dto = db.transaction(
     (tx) => {
       const course = tx.select().from(courses).where(eq(courses.id, courseId)).get()
       if (!course) throw new DaoError(404, 'COURSE_NOT_FOUND', 'Course not found')
@@ -839,9 +823,12 @@ export function rejectLecturerFromCourse(
       const nowIso = nowUtcIso()
       const reason = input.reason.trim()
       let newlyBlocked = false
-      if (input.blockLecturer && !isLecturerBlockedInTx(tx, course.companyId, rejectedLecturerId)) {
+      if (input.blockLecturer) {
         const todayBerlin = formatBerlinDate()
-        if (actor.role === 'company') {
+        if (
+          actor.role === 'company' &&
+          !isLecturerBlockedInTx(tx, course.companyId, rejectedLecturerId)
+        ) {
           assertNoShortNoticeCompanyRemovalInTx(
             tx,
             course.companyId,
@@ -855,19 +842,17 @@ export function rejectLecturerFromCourse(
             },
           )
         }
-        const { newlyBlocked: didBlock } = (() => {
-          const res = insertCompanyBlockAndCleanupInTx(tx, {
-            company,
-            companyId: course.companyId,
-            lecturerId: rejectedLecturerId,
-            reason,
-            createdByUserId: actor.id,
-            nowIso,
-            todayBerlin,
-          })
-          return { newlyBlocked: !res.alreadyBlocked }
-        })()
-        newlyBlocked = didBlock
+        const blockRes = insertCompanyBlockAndCleanupInTx(tx, {
+          company,
+          companyId: course.companyId,
+          lecturerId: rejectedLecturerId,
+          reason,
+          createdByUserId: actor.id,
+          nowIso,
+          todayBerlin,
+          excludeCourseId: course.id,
+        })
+        newlyBlocked = !blockRes.alreadyBlocked
       }
       reopenAssignedCourseInTx(tx, course, company, nowIso, rejectedLecturerId)
       const mgmtRecipients = getActiveManagementEmailsInTx(tx)
@@ -908,4 +893,7 @@ export function rejectLecturerFromCourse(
     },
     { behavior: 'immediate' },
   )
+  purgeAccessRemindersForCourses([courseId], db)
+  purgeChangeRequestsForScope({ courseId, requestTypes: ['remove_lecturer'] }, db)
+  return dto
 }

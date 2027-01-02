@@ -1,5 +1,11 @@
-import { euroToCentsSchema } from '../schemas/common'
-import type { CurrencyCode, PayoutModeType, UserRole } from '../schemas/common'
+import {
+  euroToCentsSchema,
+  isManagementRole,
+  isSeniorLecturerRole,
+  SUPPORTED_CURRENCIES,
+} from '../schemas/common'
+import type { CoursePayoutMode, CurrencyCode, PayoutModeType, UserRole } from '../schemas/common'
+import { countUniqueSessionDays } from './dates'
 
 export type ExchangeRatesMap = Record<CurrencyCode, number>
 
@@ -151,8 +157,9 @@ export function formatPayoutValueInput(
 }
 
 export function resolveCurrencyCode(raw?: string | null): CurrencyCode {
-  if (raw === 'USD' || raw === 'AUD' || raw === 'CHF') return raw
-  return 'EUR'
+  return raw && (SUPPORTED_CURRENCIES as readonly string[]).includes(raw)
+    ? (raw as CurrencyCode)
+    : 'EUR'
 }
 
 export function parsePayoutInput(
@@ -186,6 +193,129 @@ export function defaultPayoutForRole(role: UserRole): { mode: PayoutModeType; va
   if (role === 'senior_lecturer') return { mode: 'percent', value: 6250 }
   if (role === 'lecturer') return { mode: 'percent', value: 5000 }
   return { mode: 'fixed', value: 0 }
+}
+
+/**
+ * Pure 4-tier lecturer fee preview resolver used by wizards & forms:
+ * 1) course override -> 2) dual-role management 0 EUR default -> 3) company default -> 4) profile/role default.
+ */
+export function resolvePreviewLecturerFeeCents(params: {
+  companyPriceCents: number
+  totalDays: number
+  courseMode: CoursePayoutMode
+  courseValue?: number | null
+  courseSeniorValue?: number | null
+  lecturer?: {
+    role?: UserRole | null
+    payoutMode?: PayoutModeType | null
+    payoutValue?: number | null
+  } | null
+  company?: {
+    defaultLecturerPayoutMode?: CoursePayoutMode | null
+    defaultLecturerPayoutValue?: number | null
+    defaultSeniorPayoutValue?: number | null
+  } | null
+  defaultPlatformShareBps?: number
+}): number {
+  const effectiveRole = params.lecturer?.role ?? null
+  const isSenior = isSeniorLecturerRole(effectiveRole)
+
+  if (params.courseMode !== 'auto') {
+    const courseVal =
+      isSenior && params.courseSeniorValue != null ? params.courseSeniorValue : params.courseValue
+    if (courseVal !== null && courseVal !== undefined) {
+      return computeLecturerFeeCents({
+        companyPriceCents: params.companyPriceCents,
+        mode: params.courseMode,
+        value: courseVal,
+        totalDays: params.totalDays,
+      })
+    }
+  }
+
+  const profileMode = params.lecturer?.payoutMode ?? null
+  const profileVal = params.lecturer?.payoutValue ?? null
+  if (
+    effectiveRole &&
+    isManagementRole(effectiveRole) &&
+    (profileMode === null || (profileMode === 'fixed' && (profileVal ?? 0) === 0))
+  ) {
+    return 0
+  }
+
+  if (
+    params.company?.defaultLecturerPayoutMode &&
+    params.company.defaultLecturerPayoutMode !== 'auto'
+  ) {
+    const companyVal =
+      isSenior && params.company.defaultSeniorPayoutValue != null
+        ? params.company.defaultSeniorPayoutValue
+        : params.company.defaultLecturerPayoutValue
+    if (companyVal !== null && companyVal !== undefined) {
+      return computeLecturerFeeCents({
+        companyPriceCents: params.companyPriceCents,
+        mode: params.company.defaultLecturerPayoutMode,
+        value: companyVal,
+        totalDays: params.totalDays,
+      })
+    }
+  }
+
+  const shareBps = params.defaultPlatformShareBps ?? 5000
+  const fallbackBps = isSenior ? 6250 : Math.max(0, 10000 - shareBps)
+  return computeLecturerFeeCents({
+    companyPriceCents: params.companyPriceCents,
+    mode: profileMode ?? 'percent',
+    value: profileVal ?? fallbackBps,
+    totalDays: params.totalDays,
+  })
+}
+
+/**
+ * Splits total lecturer fee proportionally across primary and substitute lecturers
+ * weighted by deduplicated unique calendar days per lecturer.
+ */
+export function prorateSplitsBySessionDays(
+  totalFeeCents: number,
+  primaryLecturerId: string,
+  sessions: ReadonlyArray<{ startDate: string; endDate: string; lecturerId: string | null }>,
+): Array<{ lecturerId: string; amountCents: number; days: number }> {
+  const sessionsByLecturer = new Map<string, Array<{ startDate: string; endDate: string }>>()
+  for (const s of sessions) {
+    const lid = s.lecturerId ?? primaryLecturerId
+    if (!lid) continue
+    const list = sessionsByLecturer.get(lid) ?? []
+    list.push({ startDate: s.startDate, endDate: s.endDate })
+    sessionsByLecturer.set(lid, list)
+  }
+  if (
+    sessionsByLecturer.size === 0 ||
+    (sessionsByLecturer.size === 1 && sessionsByLecturer.has(primaryLecturerId))
+  ) {
+    return []
+  }
+  const orderedIds = [
+    ...(sessionsByLecturer.has(primaryLecturerId) ? [primaryLecturerId] : []),
+    ...[...sessionsByLecturer.keys()].filter((id) => id !== primaryLecturerId),
+  ]
+  const daysByLecturer = new Map<string, number>()
+  let totalDays = 0
+  for (const lid of orderedIds) {
+    const days = countUniqueSessionDays(sessionsByLecturer.get(lid) ?? [])
+    daysByLecturer.set(lid, days)
+    totalDays += days
+  }
+  if (totalDays <= 0) return []
+  let allocated = 0
+  return orderedIds.map((lid, idx) => {
+    const days = daysByLecturer.get(lid) ?? 0
+    const amountCents =
+      idx === orderedIds.length - 1
+        ? Math.max(0, totalFeeCents - allocated)
+        : Math.round((totalFeeCents * days) / totalDays)
+    allocated += amountCents
+    return { lecturerId: lid, amountCents, days }
+  })
 }
 
 export function resolvePlatformSharePercent(course: {

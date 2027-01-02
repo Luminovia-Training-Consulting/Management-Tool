@@ -160,17 +160,11 @@ function hydrateRows(items: ParsedImportItemExtended[]) {
 
 const draggingFile = ref(false)
 
-async function processSelectedFile(file: File | undefined | null) {
-  if (!file) return
-  if (file.size > IMPORT_MAX_FILE_BYTES) {
-    errorMsg.value =
-      locale.value === 'en'
-        ? 'File is too large (max. 20 MB).'
-        : 'Die Datei ist zu groß (max. 20 MB).'
-    toast.add({ color: 'error', title: errorMsg.value })
-    return
-  }
-
+async function runParse(
+  sourceName: string,
+  body: FormData | { json: typeof SAMPLE_COURSE_IMPORT_JSON },
+  isSample = false,
+) {
   errorMsg.value = null
   resultBanner.value = null
   executionReport.value = null
@@ -178,11 +172,9 @@ async function processSelectedFile(file: File | undefined | null) {
   detectedCompanies.value = []
   detectedLecturers.value = []
   parsing.value = true
-  parseSourceName.value = file.name
+  parseSourceName.value = sourceName
 
   try {
-    const fd = new FormData()
-    fd.append('file', file)
     const res = await $fetch<{
       items: ParsedImportItemExtended[]
       errors?: RawParseError[]
@@ -190,11 +182,11 @@ async function processSelectedFile(file: File | undefined | null) {
       detectedLecturers?: ImportDetectedEntityDto[]
     }>('/api/import/parse', {
       method: 'POST',
-      body: fd,
+      body,
     })
     const items = res.items ?? []
     const parseErrors = res.errors ?? []
-    initialParseErrors.value = normalizeImportParseErrors(parseErrors, file.name)
+    initialParseErrors.value = normalizeImportParseErrors(parseErrors, sourceName)
     detectedCompanies.value = res.detectedCompanies ?? []
     detectedLecturers.value = res.detectedLecturers ?? []
     if (parseErrors.length > 0) {
@@ -203,7 +195,7 @@ async function processSelectedFile(file: File | undefined | null) {
         .join(' · ')
     }
     hydrateRows(items)
-    if (items.length === 0 && parseErrors.length > 0) {
+    if (!isSample && items.length === 0 && parseErrors.length > 0) {
       toast.add({
         color: 'error',
         title:
@@ -225,6 +217,21 @@ async function processSelectedFile(file: File | undefined | null) {
   }
 }
 
+async function processSelectedFile(file: File | undefined | null) {
+  if (!file) return
+  if (file.size > IMPORT_MAX_FILE_BYTES) {
+    errorMsg.value =
+      locale.value === 'en'
+        ? 'File is too large (max. 20 MB).'
+        : 'Die Datei ist zu groß (max. 20 MB).'
+    toast.add({ color: 'error', title: errorMsg.value })
+    return
+  }
+  const fd = new FormData()
+  fd.append('file', file)
+  await runParse(file.name, fd, false)
+}
+
 async function onFileSelected(event: Event) {
   const input = event.target as HTMLInputElement
   await processSelectedFile(input.files?.[0])
@@ -237,50 +244,7 @@ async function onDropFile(event: DragEvent) {
 }
 
 async function loadSampleJson() {
-  errorMsg.value = null
-  resultBanner.value = null
-  executionReport.value = null
-  initialParseErrors.value = []
-  detectedCompanies.value = []
-  detectedLecturers.value = []
-  parsing.value = true
-  parseSourceName.value = 'sample-luminovia-v1.json'
-  try {
-    const res = await $fetch<{
-      items: ParsedImportItemExtended[]
-      errors?: Array<{
-        file?: string
-        sourceFile?: string
-        index?: number
-        title?: string
-        message: string
-      }>
-      detectedCompanies?: ImportDetectedEntityDto[]
-      detectedLecturers?: ImportDetectedEntityDto[]
-    }>('/api/import/parse', {
-      method: 'POST',
-      body: { json: SAMPLE_COURSE_IMPORT_JSON },
-    })
-    const items = res.items ?? []
-    const parseErrors = res.errors ?? []
-    detectedCompanies.value = res.detectedCompanies ?? []
-    detectedLecturers.value = res.detectedLecturers ?? []
-    if (parseErrors.length > 0) {
-      errorMsg.value = parseErrors
-        .map((err) => `${err.file ?? err.sourceFile ?? `#${(err.index ?? 0) + 1}`}: ${err.message}`)
-        .join(' · ')
-    }
-    hydrateRows(items)
-    toast.add({
-      color: parseErrors.length > 0 ? 'warning' : 'success',
-      title: t('importExport.parsedSummary', { count: items.length }),
-    })
-  } catch (err) {
-    errorMsg.value = formatApiError(err, locale.value)
-    toast.add({ color: 'error', title: errorMsg.value })
-  } finally {
-    parsing.value = false
-  }
+  await runParse('sample-luminovia-v1.json', { json: SAMPLE_COURSE_IMPORT_JSON }, true)
 }
 
 function effectiveMode(row: EditableImportRow): ImportTargetMode {

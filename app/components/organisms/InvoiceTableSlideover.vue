@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { SUPPORTED_CURRENCIES, euroToCentsSchema } from '#shared/schemas/common'
+import { SUPPORTED_CURRENCIES, euroToCentsSchema, resolveStatusTone } from '#shared/schemas/common'
 import type { CurrencyCode } from '#shared/schemas/common'
 import { computeInvoiceUrgency } from '#shared/schemas/finance'
 import type { InvoiceStatus, InvoiceUrgency } from '#shared/schemas/finance'
+import { formatShortIsoDate } from '#shared/utils/dates'
 import { centsToEuroInput } from '#shared/utils/money'
+import { fileUrl } from '~/utils/download'
 import { formatApiError } from '~/utils/error'
 
 export type { InvoiceUrgency }
@@ -48,6 +50,60 @@ const VALID_URGENCIES = new Set<InvoiceUrgency>([
   'rejected',
 ])
 
+const URGENCY_STYLES: Record<
+  InvoiceUrgency,
+  { de: string; en: string; classes: string; dot: string }
+> = {
+  paid: {
+    de: 'Bezahlt',
+    en: 'Paid',
+    classes: 'border-emerald-500/35 bg-emerald-500/14 text-emerald-800 dark:text-emerald-200',
+    dot: 'bg-emerald-500',
+  },
+  overdue: {
+    de: 'Überfällig',
+    en: 'Overdue',
+    classes: 'border-rose-500/40 bg-rose-500/16 text-rose-800 dark:text-rose-200',
+    dot: 'bg-rose-500',
+  },
+  immediate: {
+    de: 'Sofort bezahlen',
+    en: 'Pay immediately',
+    classes: 'border-red-500/40 bg-red-500/15 text-red-800 dark:text-red-200',
+    dot: 'bg-red-500',
+  },
+  very_important: {
+    de: 'Sehr wichtig',
+    en: 'Very important',
+    classes: 'border-orange-500/40 bg-orange-500/15 text-orange-800 dark:text-orange-200',
+    dot: 'bg-orange-500',
+  },
+  due_soon: {
+    de: 'In 1 Woche fällig',
+    en: 'Due within 1 week',
+    classes: 'border-amber-500/40 bg-amber-500/15 text-amber-800 dark:text-amber-200',
+    dot: 'bg-amber-500',
+  },
+  important: {
+    de: 'Wichtig',
+    en: 'Important',
+    classes: 'border-violet-500/35 bg-violet-500/14 text-violet-800 dark:text-violet-200',
+    dot: 'bg-violet-500',
+  },
+  rejected: {
+    de: 'Abgelehnt',
+    en: 'Rejected',
+    classes: 'border-rose-400/35 bg-rose-500/10 text-rose-800 dark:text-rose-200',
+    dot: 'bg-rose-500',
+  },
+  normal: {
+    de: 'Offen · Nicht dringend',
+    en: 'Open · Normal',
+    classes: 'border-sky-500/30 bg-sky-500/12 text-sky-800 dark:text-sky-200',
+    dot: 'bg-sky-500',
+  },
+}
+
 const props = withDefaults(
   defineProps<{
     invoices: InvoiceItem[]
@@ -64,7 +120,7 @@ const emit = defineEmits<{
   updated: []
 }>()
 
-const { locale, t } = useLocale()
+const { locale, t, tr } = useLocale()
 const { user, isAdmin, isManagement } = useAuthSession()
 const toast = useToast()
 
@@ -120,72 +176,14 @@ function resolveUrgency(inv: InvoiceItem): InvoiceUrgency {
   return computeInvoiceUrgency(inv.status, inv.dueDate ?? null)
 }
 
-function urgencyMeta(inv: InvoiceItem): {
-  key: InvoiceUrgency
-  label: string
-  classes: string
-  dot: string
-} {
+function urgencyMeta(inv: InvoiceItem) {
   const key = resolveUrgency(inv)
-  const en = locale.value === 'en'
-  switch (key) {
-    case 'paid':
-      return {
-        key,
-        label: en ? 'Paid' : 'Bezahlt',
-        classes: 'border-emerald-500/35 bg-emerald-500/14 text-emerald-800 dark:text-emerald-200',
-        dot: 'bg-emerald-500',
-      }
-    case 'overdue':
-      return {
-        key,
-        label: en ? 'Overdue' : 'Überfällig',
-        classes: 'border-rose-500/40 bg-rose-500/16 text-rose-800 dark:text-rose-200',
-        dot: 'bg-rose-500',
-      }
-    case 'immediate':
-      return {
-        key,
-        label: en ? 'Pay immediately' : 'Sofort bezahlen',
-        classes: 'border-red-500/40 bg-red-500/15 text-red-800 dark:text-red-200',
-        dot: 'bg-red-500',
-      }
-    case 'very_important':
-      return {
-        key,
-        label: en ? 'Very important' : 'Sehr wichtig',
-        classes: 'border-orange-500/40 bg-orange-500/15 text-orange-800 dark:text-orange-200',
-        dot: 'bg-orange-500',
-      }
-    case 'due_soon':
-      return {
-        key,
-        label: en ? 'Due within 1 week' : 'In 1 Woche fällig',
-        classes: 'border-amber-500/40 bg-amber-500/15 text-amber-800 dark:text-amber-200',
-        dot: 'bg-amber-500',
-      }
-    case 'important':
-      return {
-        key,
-        label: en ? 'Important' : 'Wichtig',
-        classes: 'border-violet-500/35 bg-violet-500/14 text-violet-800 dark:text-violet-200',
-        dot: 'bg-violet-500',
-      }
-    case 'rejected':
-      return {
-        key,
-        label: en ? 'Rejected' : 'Abgelehnt',
-        classes: 'border-rose-400/35 bg-rose-500/10 text-rose-800 dark:text-rose-200',
-        dot: 'bg-rose-500',
-      }
-    case 'normal':
-    default:
-      return {
-        key: 'normal',
-        label: en ? 'Open · Normal' : 'Offen · Nicht dringend',
-        classes: 'border-sky-500/30 bg-sky-500/12 text-sky-800 dark:text-sky-200',
-        dot: 'bg-sky-500',
-      }
+  const style = URGENCY_STYLES[key]
+  return {
+    key,
+    label: locale.value === 'en' ? style.en : style.de,
+    classes: style.classes,
+    dot: style.dot,
   }
 }
 
@@ -228,10 +226,10 @@ async function saveInvoiceChanges() {
   if (!editNumber.value.trim() || !parsedAmount.success || parsedAmount.data <= 0) {
     toast.add({
       color: 'error',
-      title:
-        locale.value === 'en'
-          ? 'Please enter a valid invoice number and amount.'
-          : 'Bitte gültige Rechnungsnummer und Betrag eingeben.',
+      title: tr(
+        'Bitte gültige Rechnungsnummer und Betrag eingeben.',
+        'Please enter a valid invoice number and amount.',
+      ),
     })
     return
   }
@@ -250,7 +248,7 @@ async function saveInvoiceChanges() {
     })
     toast.add({
       color: 'success',
-      title: locale.value === 'en' ? 'Invoice updated.' : 'Rechnung aktualisiert.',
+      title: tr('Rechnung aktualisiert.', 'Invoice updated.'),
     })
     inspectorOpen.value = false
     emit('updated')
@@ -261,24 +259,33 @@ async function saveInvoiceChanges() {
   }
 }
 
-async function markChecked(target?: InvoiceItem) {
+async function mutateStatus(next: InvoiceStatus, target?: InvoiceItem) {
   const inv = target ?? selected.value
-  if (!inv || !isManagement.value) return
+  if (!inv || !canMutateInvoice(inv)) return
   if (target) togglingId.value = inv.id
   else busy.value = true
   try {
-    await $fetch(`/api/invoices/${inv.id}/status`, {
-      method: 'PATCH',
-      body: {
-        status: 'checked',
-        ...(!target && actionNotes.value.trim() ? { notes: actionNotes.value.trim() } : {}),
-      },
-    })
-    toast.add({
-      color: 'success',
-      title:
-        locale.value === 'en' ? 'Invoice marked as checked.' : 'Rechnung als geprüft markiert.',
-    })
+    const note = !target ? actionNotes.value.trim() : ''
+    if (next === 'paid') {
+      await $fetch(`/api/invoices/${inv.id}/pay`, {
+        method: 'POST',
+        body: { notes: note || undefined },
+      })
+    } else {
+      await $fetch(`/api/invoices/${inv.id}/status`, {
+        method: 'PATCH',
+        body: { status: next, ...(note || next === 'rejected' ? { notes: note } : {}) },
+      })
+    }
+    const toastTitle =
+      next === 'paid'
+        ? t('finance.invoicePaid')
+        : next === 'checked'
+          ? tr('Rechnung als geprüft markiert.', 'Invoice marked as checked.')
+          : next === 'rejected'
+            ? tr('Rechnung abgelehnt.', 'Invoice rejected.')
+            : tr('Rechnung wieder auf Offen gesetzt.', 'Invoice set back to Open.')
+    toast.add({ color: 'success', title: toastTitle })
     if (!target) inspectorOpen.value = false
     emit('updated')
   } catch (err) {
@@ -289,75 +296,10 @@ async function markChecked(target?: InvoiceItem) {
   }
 }
 
-async function markPaid(target?: InvoiceItem) {
-  const inv = target ?? selected.value
-  if (!inv || !isManagement.value) return
-  if (target) togglingId.value = inv.id
-  else busy.value = true
-  try {
-    await $fetch(`/api/invoices/${inv.id}/pay`, {
-      method: 'POST',
-      body: { notes: !target ? actionNotes.value.trim() || undefined : undefined },
-    })
-    toast.add({ color: 'success', title: t('finance.invoicePaid') })
-    if (!target) inspectorOpen.value = false
-    emit('updated')
-  } catch (err) {
-    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
-  } finally {
-    togglingId.value = null
-    busy.value = false
-  }
-}
-
-async function markOpen(target?: InvoiceItem) {
-  const inv = target ?? selected.value
-  if (!inv || !isManagement.value) return
-  if (target) togglingId.value = inv.id
-  else busy.value = true
-  try {
-    await $fetch(`/api/invoices/${inv.id}/status`, {
-      method: 'PATCH',
-      body: {
-        status: 'open',
-        ...(!target && actionNotes.value.trim() ? { notes: actionNotes.value.trim() } : {}),
-      },
-    })
-    toast.add({
-      color: 'success',
-      title:
-        locale.value === 'en' ? 'Invoice set back to Open.' : 'Rechnung wieder auf Offen gesetzt.',
-    })
-    if (!target) inspectorOpen.value = false
-    emit('updated')
-  } catch (err) {
-    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
-  } finally {
-    togglingId.value = null
-    busy.value = false
-  }
-}
-
-async function markRejected() {
-  if (!selected.value || !isManagement.value) return
-  busy.value = true
-  try {
-    await $fetch(`/api/invoices/${selected.value.id}/status`, {
-      method: 'PATCH',
-      body: { status: 'rejected', notes: actionNotes.value.trim() },
-    })
-    toast.add({
-      color: 'success',
-      title: locale.value === 'en' ? 'Invoice rejected.' : 'Rechnung abgelehnt.',
-    })
-    inspectorOpen.value = false
-    emit('updated')
-  } catch (err) {
-    toast.add({ color: 'error', title: formatApiError(err, locale.value) })
-  } finally {
-    busy.value = false
-  }
-}
+const markChecked = (target?: InvoiceItem) => mutateStatus('checked', target)
+const markPaid = (target?: InvoiceItem) => mutateStatus('paid', target)
+const markOpen = (target?: InvoiceItem) => mutateStatus('open', target)
+const markRejected = () => mutateStatus('rejected')
 
 function promptDeleteFromRow(inv: InvoiceItem) {
   selected.value = inv
@@ -371,7 +313,7 @@ async function confirmDeleteInvoice() {
     await $fetch(`/api/invoices/${selected.value.id}`, { method: 'DELETE' })
     toast.add({
       color: 'success',
-      title: locale.value === 'en' ? 'Invoice deleted.' : 'Rechnung gelöscht.',
+      title: tr('Rechnung gelöscht.', 'Invoice deleted.'),
     })
     deleteConfirmOpen.value = false
     inspectorOpen.value = false
@@ -383,18 +325,7 @@ async function confirmDeleteInvoice() {
   }
 }
 
-function statusTone(status: InvoiceStatus): 'yellow' | 'mint' | 'pink' | 'slate' {
-  switch (status) {
-    case 'open':
-      return 'yellow'
-    case 'paid':
-      return 'mint'
-    case 'rejected':
-      return 'pink'
-    default:
-      return 'slate'
-  }
-}
+const statusTone = resolveStatusTone
 </script>
 
 <template>
@@ -661,17 +592,19 @@ function statusTone(status: InvoiceStatus): 'yellow' | 'mint' | 'pink' | 'slate'
           >
             <template #description>
               <div class="flex flex-wrap items-center gap-2 text-xs">
-                <span>{{ locale === 'en' ? 'Expected:' : 'Erwartet:' }}</span>
+                <span>{{ tr('Erwartet:', 'Expected:') }}</span>
                 <MoneyText
                   :cents="selected.expectedAmountCents ?? 0"
-                  :currency="selected.currency ?? 'EUR'"
+                  :currency="selected.courseCurrency ?? selected.currency ?? 'EUR'"
                 />
-                <span>· Δ</span>
-                <MoneyText
-                  :cents="selected.deltaCents ?? 0"
-                  :currency="selected.currency ?? 'EUR'"
-                  :show-converted="false"
-                />
+                <template v-if="selected.deltaCents !== null && selected.deltaCents !== undefined">
+                  <span>· Δ</span>
+                  <MoneyText
+                    :cents="selected.deltaCents"
+                    :currency="selected.currency ?? 'EUR'"
+                    :show-converted="false"
+                  />
+                </template>
               </div>
             </template>
           </UAlert>
@@ -693,12 +626,12 @@ function statusTone(status: InvoiceStatus): 'yellow' | 'mint' | 'pink' | 'slate'
             <div class="flex justify-between gap-2">
               <span class="text-[var(--lum-muted)]">{{ t('common.date') }}</span>
               <span class="font-mono-num text-[var(--lum-fg)]">{{
-                selected.createdAt.slice(0, 10)
+                formatShortIsoDate(selected.createdAt)
               }}</span>
             </div>
             <div v-if="selected.dueDate" class="flex justify-between gap-2">
               <span class="text-[var(--lum-muted)]">
-                {{ locale === 'en' ? 'Due date' : 'Fälligkeitsdatum' }}
+                {{ tr('Fälligkeitsdatum', 'Due date') }}
               </span>
               <span class="font-mono-num font-semibold text-[var(--lum-fg)]">
                 {{ selected.dueDate }}
@@ -706,16 +639,16 @@ function statusTone(status: InvoiceStatus): 'yellow' | 'mint' | 'pink' | 'slate'
             </div>
             <div v-if="selected.checkedAt" class="flex justify-between gap-2">
               <span class="text-[var(--lum-muted)]">
-                {{ locale === 'en' ? 'Checked at' : 'Geprüft am' }}
+                {{ tr('Geprüft am', 'Checked at') }}
               </span>
               <span class="font-mono-num font-semibold text-[var(--lum-primary)]">
-                {{ selected.checkedAt.slice(0, 10) }}
+                {{ formatShortIsoDate(selected.checkedAt) }}
               </span>
             </div>
             <div v-if="selected.paidAt" class="flex justify-between gap-2">
               <span class="text-[var(--lum-muted)]">{{ t('finance.paidAt') }}</span>
               <span class="font-mono-num font-semibold text-[var(--lum-success)]">
-                {{ selected.paidAt.slice(0, 10) }}
+                {{ formatShortIsoDate(selected.paidAt) }}
               </span>
             </div>
           </div>
@@ -741,7 +674,7 @@ function statusTone(status: InvoiceStatus): 'yellow' | 'mint' | 'pink' | 'slate'
                 @click="openInvoicePreview(selected)"
               />
               <UButton
-                :to="`/api/files/${selected.fileId}`"
+                :to="fileUrl(selected.fileId)"
                 external
                 color="primary"
                 variant="soft"

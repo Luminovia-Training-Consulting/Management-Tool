@@ -1,4 +1,4 @@
-import { enqueueInviteEmail, getInviteTargetUser } from '../../../dao/user-onboarding.dao'
+import { getInviteTargetUser, issueAndEnqueueUserInvite } from '../../../dao/user-onboarding.dao'
 import {
   assertRateLimit,
   handleApiError,
@@ -7,7 +7,6 @@ import {
   requireRouteParam,
   resolvePublicAppBaseUrl,
 } from '../../../utils/api'
-import { issueInviteToken, revokeInviteTokensForUsers } from '../../../utils/invite-tokens'
 
 export default defineEventHandler(async (event) => {
   try {
@@ -17,17 +16,7 @@ export default defineEventHandler(async (event) => {
     recordRateLimitFailure(rateKey, 60_000)
     const id = requireRouteParam(event, 'id')
     const target = getInviteTargetUser(actor, id)
-    const entry = issueInviteToken(target.id, target.email, target.name)
-    const baseUrl = resolvePublicAppBaseUrl()
-    const inviteUrl = `${baseUrl}/activate?token=${entry.token}`
-    const expiresAt = new Date(entry.expiresAt).toISOString()
-    try {
-      enqueueInviteEmail(actor, target.id, inviteUrl, false)
-    } catch (err) {
-      revokeInviteTokensForUsers([target.id])
-      throw err
-    }
-    return { inviteUrl, expiresAt }
+    return issueAndEnqueueUserInvite(actor, target, resolvePublicAppBaseUrl(), false)
   } catch (error) {
     handleApiError(error)
   }

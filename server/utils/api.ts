@@ -108,6 +108,61 @@ export function isShortSessionExpired(session: SessionStateLike): boolean {
   )
 }
 
+function remainingShortSessionConfig(
+  rememberMe: boolean,
+  loggedInAt: string | undefined,
+): { maxAge: number } {
+  let config = sessionConfigFor(rememberMe)
+  if (!rememberMe && loggedInAt) {
+    const loggedInMs = Date.parse(String(loggedInAt))
+    if (Number.isFinite(loggedInMs)) {
+      const elapsedSec = Math.floor((Date.now() - loggedInMs) / 1000)
+      config = { maxAge: Math.max(1, SHORT_SESSION_MAX_AGE_SECONDS - elapsedSec) }
+    }
+  }
+  return config
+}
+
+export async function establishUserSession(
+  event: Parameters<typeof replaceUserSession>[0],
+  user: Parameters<typeof buildSessionUserPayload>[0],
+  rememberMe: boolean,
+): Promise<ReturnType<typeof buildSessionUserPayload>> {
+  const nowIso = new Date().toISOString()
+  const payload = buildSessionUserPayload(user)
+  await replaceUserSession(
+    event,
+    {
+      user: payload,
+      loggedInAt: nowIso,
+      refreshedAt: nowIso,
+      rememberMe,
+    } as Parameters<typeof replaceUserSession>[1],
+    sessionConfigFor(rememberMe),
+  )
+  return payload
+}
+
+export async function refreshCurrentActorSession(
+  event: Parameters<typeof replaceUserSession>[0],
+  freshUser: Parameters<typeof buildSessionUserPayload>[0],
+): Promise<void> {
+  const currentSession = (await getUserSession(event).catch(() => ({}))) as SessionStateLike
+  const rememberMe = currentSession.rememberMe !== false
+  const nowIso = new Date().toISOString()
+  const loggedInAt = currentSession.loggedInAt || nowIso
+  await replaceUserSession(
+    event,
+    {
+      user: buildSessionUserPayload(freshUser),
+      loggedInAt,
+      refreshedAt: nowIso,
+      rememberMe,
+    } as Parameters<typeof replaceUserSession>[1],
+    remainingShortSessionConfig(rememberMe, loggedInAt),
+  )
+}
+
 export async function resealSessionIfNeeded(
   event: Parameters<typeof replaceUserSession>[0],
   sessionState: SessionStateLike,
@@ -118,23 +173,16 @@ export async function resealSessionIfNeeded(
   const nowIso = new Date().toISOString()
   const rememberMe = sessionState.rememberMe !== false
   const freshUser = buildSessionUserPayload(verified)
-  let config = sessionConfigFor(rememberMe)
-  if (!rememberMe && sessionState.loggedInAt) {
-    const loggedInMs = Date.parse(String(sessionState.loggedInAt))
-    if (Number.isFinite(loggedInMs)) {
-      const elapsedSec = Math.floor((Date.now() - loggedInMs) / 1000)
-      config = { maxAge: Math.max(1, SHORT_SESSION_MAX_AGE_SECONDS - elapsedSec) }
-    }
-  }
+  const loggedInAt = sessionState.loggedInAt || nowIso
   await replaceUserSession(
     event,
     {
       user: freshUser,
-      loggedInAt: sessionState.loggedInAt || nowIso,
+      loggedInAt,
       refreshedAt: nowIso,
       rememberMe,
     } as Parameters<typeof replaceUserSession>[1],
-    config,
+    remainingShortSessionConfig(rememberMe, sessionState.loggedInAt),
   )
   sessionState.user = freshUser
   sessionState.refreshedAt = nowIso

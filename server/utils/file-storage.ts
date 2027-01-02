@@ -75,7 +75,7 @@ export function buildStoredRelativePath(opts: {
   return buildCanonicalStoredPath({ ...opts, fileName: `${randomUUID()}${safeExt}` })
 }
 
-export function resolveSafeStoredFilePath(filesDir: string, storedName: string): string {
+function resolveSafeStoredFilePath(filesDir: string, storedName: string): string {
   const normalized = storedName.replaceAll('\\', '/').replace(/^\/+/, '')
   return ensurePathInsideDir(filesDir, join(filesDir, normalized))
 }

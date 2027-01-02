@@ -5,35 +5,40 @@ import { companies, courses, invoices, ratings, users } from '../db/schema'
 import type { CourseRow, InvoiceRow } from '../db/schema'
 import { isLecturerRole, isManagementRole } from '../../shared/schemas/common'
 import type { CurrencyCode } from '../../shared/schemas/common'
-import { formatBerlinDate, STANDARD_WORKING_DAYS_PER_YEAR } from '../../shared/utils/dates'
-import {
-  computeAvgRating,
-  convertMoneyCents,
-  isCrossCurrencyAmountMismatch,
-} from '../../shared/utils/money'
+import { formatBerlinDate } from '../../shared/utils/dates'
+import { computeAvgRating, isCrossCurrencyAmountMismatch } from '../../shared/utils/money'
 import { getCachedExchangeRates } from '../utils/fx-rates'
-import { isLecturerUserSql, safeJsonParse } from './audit.dao'
+import { safeJsonParse } from './audit.dao'
 import type { SessionActor } from './audit.dao'
 import {
+  billingBucket,
+  bucket,
   buildCompanyFinanceSummary,
   buildLecturerFinanceSummary,
+  MONTHS,
+  pct1,
+  QUARTER_MONTHS,
+  sumBy,
+  toEurCents,
+  toOperationalItem,
+  utilizationPct,
 } from './finance-role-summaries.dao'
+import type {
+  AdminFinanceSummaryDto,
+  CompanyFinanceSummaryDto,
+  FinanceSummaryDto,
+  LecturerFinanceSummaryDto,
+  OperationalCourseItem,
+  PipelineBucket,
+} from './finance-analytics.types'
 
-const MONTHS = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'] as const
-const QUARTER_MONTHS = [
-  ['Q1', ['01', '02', '03']],
-  ['Q2', ['04', '05', '06']],
-  ['Q3', ['07', '08', '09']],
-  ['Q4', ['10', '11', '12']],
-] as const
-const pct1 = (num: number, den: number) => (den > 0 ? Math.round((num / den) * 1000) / 10 : 0)
-const sumBy = <T>(items: T[], fn: (item: T) => number) => items.reduce((acc, it) => acc + fn(it), 0)
-const toEurCents = (cents: number, currency: CurrencyCode): number =>
-  convertMoneyCents(cents, currency, 'EUR', getCachedExchangeRates())
-
-function utilizationPct(taughtDays: number, yearSpan = 1): number {
-  const denom = STANDARD_WORKING_DAYS_PER_YEAR * Math.max(1, yearSpan)
-  return Math.min(100, Math.round((taughtDays / denom) * 1000) / 10)
+export type {
+  AdminFinanceSummaryDto,
+  CompanyFinanceSummaryDto,
+  FinanceSummaryDto,
+  LecturerFinanceSummaryDto,
+  OperationalCourseItem,
+  PipelineBucket,
 }
 
 export function resolveExpectedAmount(
@@ -81,75 +86,6 @@ function invoiceMismatchCount(
     }
   }
   return count
-}
-
-import type {
-  AdminFinanceSummaryDto,
-  CompanyFinanceSummaryDto,
-  FinanceSummaryDto,
-  LecturerFinanceSummaryDto,
-  OperationalCourseItem,
-  PipelineBucket,
-} from './finance-analytics.types'
-
-export type {
-  AdminFinanceSummaryDto,
-  CompanyFinanceSummaryDto,
-  FinanceSummaryDto,
-  LecturerFinanceSummaryDto,
-  OperationalCourseItem,
-  PipelineBucket,
-}
-
-function bucket(items: readonly InvoiceRow[], status: InvoiceRow['status']): PipelineBucket {
-  const matched = items.filter((i) => i.status === status)
-  return {
-    count: matched.length,
-    amountCents: sumBy(matched, (i) => toEurCents(i.amountCents, i.currency)),
-  }
-}
-
-function billingBucket(
-  items: readonly CourseRow[],
-  status: CourseRow['clientBillingStatus'],
-): PipelineBucket {
-  const matched = items.filter((c) => c.clientBillingStatus === status)
-  return {
-    count: matched.length,
-    amountCents: sumBy(matched, (c) => toEurCents(c.companyPriceCents, c.currency)),
-  }
-}
-
-function toOperationalItem(
-  c: CourseRow,
-  companyName: string,
-  lecturerName: string | null,
-  roleView: 'admin' | 'lecturer' | 'company',
-): OperationalCourseItem {
-  const item: OperationalCourseItem = {
-    id: c.id,
-    courseCode: c.courseCode,
-    title: c.title,
-    companyName,
-    lecturerName,
-    firstStartDate: c.firstStartDate,
-    lastEndDate: c.lastEndDate,
-    totalDays: c.totalDays,
-    currency: c.currency,
-    status: c.status,
-  }
-  if (roleView === 'admin') {
-    item.clientBillingStatus = c.clientBillingStatus
-    item.companyPriceCents = c.companyPriceCents
-    item.lecturerFeeCents = c.lecturerFeeCents
-    item.marginCents = c.companyPriceCents - c.lecturerFeeCents
-  } else if (roleView === 'company') {
-    item.clientBillingStatus = c.clientBillingStatus
-    item.companyPriceCents = c.companyPriceCents
-  } else {
-    item.lecturerFeeCents = c.lecturerFeeCents
-  }
-  return item
 }
 
 function buildAdminSummary(
@@ -359,18 +295,34 @@ function buildAdminSummary(
     }
   }
 
-  const perLecturer = db
-    .select()
-    .from(users)
-    .where(isLecturerUserSql())
-    .all()
+  const invoicesByLecturer = new Map<string, InvoiceRow[]>()
+  for (const inv of allInvoices) {
+    const list = invoicesByLecturer.get(inv.lecturerId) ?? []
+    list.push(inv)
+    invoicesByLecturer.set(inv.lecturerId, list)
+  }
+  const ratingsByLecturer = new Map<string, number[]>()
+  for (const r of allRatings) {
+    const list = ratingsByLecturer.get(r.lecturerId) ?? []
+    list.push(r.stars)
+    ratingsByLecturer.set(r.lecturerId, list)
+  }
+  const billableByCompany = new Map<string, CourseRow[]>()
+  for (const c of billable) {
+    const list = billableByCompany.get(c.companyId) ?? []
+    list.push(c)
+    billableByCompany.set(c.companyId, list)
+  }
+
+  const perLecturer = allUsers
+    .filter((u) => isLecturerRole(u.role) || u.isLecturer)
     .map((lec) => {
       const stats = lecStats.get(lec.id)
       const lecCourses = stats?.courses ?? []
       const taughtDays = stats?.taughtDays ?? 0
       const totalFeeCents = stats?.totalFeeCents ?? 0
-      const lecInvs = allInvoices.filter((i) => i.lecturerId === lec.id)
-      const stars = allRatings.filter((r) => r.lecturerId === lec.id).map((r) => r.stars)
+      const lecInvs = invoicesByLecturer.get(lec.id) ?? []
+      const stars = ratingsByLecturer.get(lec.id) ?? []
       return {
         lecturerId: lec.id,
         lecturerName: lec.name,
@@ -399,7 +351,7 @@ function buildAdminSummary(
     })
 
   const perCompany = allCompanies.map((comp) => {
-    const compCourses = billable.filter((c) => c.companyId === comp.id)
+    const compCourses = billableByCompany.get(comp.id) ?? []
     const totalSpendCents = sumBy(compCourses, (c) => toEurCents(c.companyPriceCents, c.currency))
     const totalFeesCents = sumBy(compCourses, (c) => toEurCents(c.lecturerFeeCents, c.currency))
     const totalProfitCents = totalSpendCents - totalFeesCents

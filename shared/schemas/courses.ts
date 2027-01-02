@@ -8,7 +8,9 @@ import {
   coursePayoutModeSchema,
   courseStatusSchema,
   currencyCodeSchema,
+  hasDefinedValue,
   isoDateSchema,
+  isValidPercentBps,
   luminoviaToneSchema,
   optionalHttpUrlSchema,
   timeHhMmSchema,
@@ -72,8 +74,7 @@ export const createCourseSchema = z
   })
   .refine(
     (v) =>
-      v.lecturerPayoutMode !== 'percent' ||
-      ((v.lecturerPayoutValue ?? 0) <= 10000 && (v.seniorLecturerPayoutValue ?? 0) <= 10000),
+      isValidPercentBps(v.lecturerPayoutMode, v.lecturerPayoutValue, v.seniorLecturerPayoutValue),
     'Percentage payout values cannot exceed 100% (10000 bps)',
   )
   .refine(
@@ -118,8 +119,7 @@ export const updateCourseSchema = z
   })
   .refine(
     (v) =>
-      v.lecturerPayoutMode !== 'percent' ||
-      ((v.lecturerPayoutValue ?? 0) <= 10000 && (v.seniorLecturerPayoutValue ?? 0) <= 10000),
+      isValidPercentBps(v.lecturerPayoutMode, v.lecturerPayoutValue, v.seniorLecturerPayoutValue),
     'Percentage payout values cannot exceed 100% (10000 bps)',
   )
   .refine(
@@ -173,7 +173,7 @@ export const resolveCourseApplicantSchema = z.object({
 })
 export type ResolveCourseApplicantInput = z.infer<typeof resolveCourseApplicantSchema>
 
-export const payoutSplitItemSchema = z.object({
+const payoutSplitItemSchema = z.object({
   lecturerId: z.string().trim().min(1),
   amountCents: z.number().int().min(0).max(100_000_000),
   days: z.number().int().min(0).max(366).optional(),
@@ -237,9 +237,11 @@ export const courseTemplateSchema = z
   })
   .refine(
     (v) =>
-      v.lecturerPayoutOverrideMode !== 'percent' ||
-      ((v.lecturerPayoutOverrideValue ?? 0) <= 10000 &&
-        (v.seniorLecturerPayoutOverrideValue ?? 0) <= 10000),
+      isValidPercentBps(
+        v.lecturerPayoutOverrideMode,
+        v.lecturerPayoutOverrideValue,
+        v.seniorLecturerPayoutOverrideValue,
+      ),
     'Percentage payout values cannot exceed 100% (10000 bps)',
   )
 export type CourseTemplateInput = z.infer<typeof courseTemplateSchema>
@@ -271,15 +273,14 @@ export const updateCourseTemplateSchema = z
     defaultSessions: z.array(courseSessionSchema).max(MAX_SESSIONS).optional(),
     internalNotes: z.string().trim().max(4000).optional(),
   })
-  .refine(
-    (obj) => Object.values(obj).some((v) => v !== undefined),
-    'At least one template field must be provided',
-  )
+  .refine(hasDefinedValue, 'At least one template field must be provided')
   .refine(
     (v) =>
-      v.lecturerPayoutOverrideMode !== 'percent' ||
-      ((v.lecturerPayoutOverrideValue ?? 0) <= 10000 &&
-        (v.seniorLecturerPayoutOverrideValue ?? 0) <= 10000),
+      isValidPercentBps(
+        v.lecturerPayoutOverrideMode,
+        v.lecturerPayoutOverrideValue,
+        v.seniorLecturerPayoutOverrideValue,
+      ),
     'Percentage payout values cannot exceed 100% (10000 bps)',
   )
 
@@ -348,19 +349,7 @@ export const updateCalendarEventSchema = z
       path: ['endTime'],
     },
   )
-  .refine(
-    (event) =>
-      event.title !== undefined ||
-      event.description !== undefined ||
-      event.startDate !== undefined ||
-      event.endDate !== undefined ||
-      event.startTime !== undefined ||
-      event.endTime !== undefined ||
-      event.tone !== undefined ||
-      event.kind !== undefined ||
-      event.isBlackout !== undefined,
-    'At least one calendar event field must be provided',
-  )
+  .refine(hasDefinedValue, 'At least one calendar event field must be provided')
 export type UpdateCalendarEventInput = z.infer<typeof updateCalendarEventSchema>
 
 const CHANGE_REQUEST_TYPES = [

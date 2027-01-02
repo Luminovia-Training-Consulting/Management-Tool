@@ -33,7 +33,7 @@ const form = reactive({
 })
 
 const formatCompanyPayoutRaw = (mode: CoursePayoutMode, val?: number | null): string =>
-  formatPayoutValueInput(mode, val, 'de', '')
+  formatPayoutValueInput(mode, val, locale.value, '')
 
 function openCreate() {
   editingCompanyId.value = null

@@ -390,7 +390,7 @@ export function clearChangeRequestsStore(dbKey: object): void {
   writeChangeRequestsFile(dbKey, [])
 }
 
-export interface AccessReminderRecord {
+interface AccessReminderRecord {
   courseId: string
   firstStartDate: string
   accessType: string

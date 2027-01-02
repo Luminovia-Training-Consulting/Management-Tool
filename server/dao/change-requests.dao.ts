@@ -25,6 +25,7 @@ import {
   requireManagement,
 } from './audit.dao'
 import type { SessionActor } from './audit.dao'
+import { rejectPendingApplicantsJson } from './cascade-cleanup.dao'
 import { insertCompanyBlockAndCleanupInTx } from './company-blocks.dao'
 import {
   computeCoursePublicDiff,
@@ -486,6 +487,10 @@ export function resolveChangeRequest(
               lecturerId: null,
               lecturerFeeCents: 0,
               payoutSplitsJson: '[]',
+              applicantsJson: rejectPendingApplicantsJson(course.applicantsJson, null),
+              clientBillingStatus: 'unbilled',
+              clientInvoicedAt: null,
+              clientPaidAt: null,
               termsConfirmedAt: null,
               reminderSentAt: null,
               startNotificationSentAt: null,
@@ -631,14 +636,10 @@ export function resolveChangeRequest(
             .where(eq(courses.id, course.id))
             .returning()
             .get()
-          const afterSessions = p.sessions
-            ? tx
-                .select()
-                .from(courseSessions)
-                .where(eq(courseSessions.courseId, course.id))
-                .orderBy(asc(courseSessions.sortOrder), asc(courseSessions.startDate))
-                .all()
-            : beforeSessions
+          const afterSessions =
+            p.sessions && p.sessions.length > 0
+              ? computeCourseSchedule(p.sessions).sortedSessions
+              : beforeSessions
           if (updatedCourse) {
             const diffs = computeCoursePublicDiff(
               course,

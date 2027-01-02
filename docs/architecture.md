@@ -315,7 +315,7 @@ Benutzer-HTTP-Mutationen senden niemals direkt per SMTP. Stattdessen wird innerh
 ### 4. Geld- & Datumsregeln
 
 - **Währungsbeträge:** Ausschließlich ganzzahlige **Cent** (`145000` = `1.450,00 €`). `percent`-Regeln und `defaultPlatformShareBps` werden als **Basispunkte** gespeichert (`5000` = `50,00 %`).
-- **Kalenderdaten:** `YYYY-MM-DD` in **`Europe/Berlin`** (`@date-fns/tz`).
+- **Kalenderdaten:** `YYYY-MM-DD` in **`Europe/Berlin`** (natives `Intl.DateTimeFormat`).
 - **Zeitstempel:** UTC **ISO-8601** (z. B. `2027-03-15T08:00:00.000Z`).
 - **Auslastungsbasis:** `STANDARD_WORKING_DAYS_PER_YEAR = 220` Arbeitstage/Jahr.
 

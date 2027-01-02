@@ -26,12 +26,12 @@ interface ZipEntryInput {
   data: string | Uint8Array
 }
 
-export interface ExtractedJsonEntry {
+interface ExtractedJsonEntry {
   path: string
   parsed: unknown
 }
 
-export interface ZipExtractError {
+interface ZipExtractError {
   path: string
   message: string
 }

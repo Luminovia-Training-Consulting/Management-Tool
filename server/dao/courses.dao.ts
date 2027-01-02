@@ -32,11 +32,6 @@ import type { ComputedSchedule, CourseDto } from './course-rules.dao'
 import { rejectPendingApplicantsJson } from './cascade-cleanup.dao'
 import { ensureLabelsExistInTx } from './labels.dao'
 
-export {
-  computeCourseSchedule,
-  hasLecturerOverlapInTx,
-  isLecturerBlockedInTx,
-} from './course-rules.dao'
 export type { CourseDto } from './course-rules.dao'
 export { getCourseById, listCourses } from './course-queries.dao'
 export type { CourseFilters } from './course-queries.dao'
@@ -668,14 +663,7 @@ export function updateCourse(
           .where(eq(courseSessions.courseId, courseId))
           .run()
       }
-      const afterSessions = input.sessions
-        ? tx
-            .select()
-            .from(courseSessions)
-            .where(eq(courseSessions.courseId, courseId))
-            .orderBy(asc(courseSessions.sortOrder))
-            .all()
-        : beforeSessions
+      const afterSessions = input.sessions ? schedule.sortedSessions : beforeSessions
       const publicDiffs = computeCoursePublicDiff(existing, beforeSessions, updated, afterSessions)
 
       insertAuditLogInTx(tx, {

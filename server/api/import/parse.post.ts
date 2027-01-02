@@ -3,7 +3,7 @@ import {
   IMPORT_EXPORT_SCHEMA_VERSION,
   importCourseItemSchema,
 } from '../../../shared/schemas/import-export'
-import type { ImportCourseItem } from '../../../shared/schemas/import-export'
+import type { ImportCourseItem, ImportParseError } from '../../../shared/schemas/import-export'
 import { extractJsonFilesFromZipWithErrors } from '../../../shared/utils/zip'
 import {
   enrichCoursesWithCompanionEntities,
@@ -31,19 +31,12 @@ const COMPANION_ENTITIES = new Set([
   'finance',
 ])
 
-interface ParseErrorEntry {
-  sourceFile: string
-  index: number
-  title?: string
-  message: string
-}
-
 interface ParsedImportCandidate extends ImportCourseItem {
   clientKey: string
   sourceFile: string
 }
 
-function pushParseError(parseErrors: ParseErrorEntry[], entry: ParseErrorEntry): void {
+function pushParseError(parseErrors: ImportParseError[], entry: ImportParseError): void {
   if (parseErrors.length >= 500) return
   parseErrors.push({
     sourceFile: entry.sourceFile.slice(0, 260),
@@ -64,7 +57,7 @@ function badRequest(message: string, statusCode = 400): never {
 function unwrapLuminoviaV1Candidates(
   sourceFile: string,
   parsed: unknown,
-  parseErrors: ParseErrorEntry[],
+  parseErrors: ImportParseError[],
 ): unknown[] {
   if (Array.isArray(parsed)) {
     return parsed
@@ -151,7 +144,7 @@ function prepareLuminoviaV1Candidate(raw: unknown): unknown {
 function collectSources(
   sources: Array<{ sourceFile: string; parsed: unknown }>,
   validatedItems: ParsedImportCandidate[],
-  parseErrors: ParseErrorEntry[],
+  parseErrors: ImportParseError[],
 ): void {
   const usedClientKeys = new Set<string>()
   for (const source of sources) {
@@ -216,7 +209,7 @@ export default defineEventHandler(async (event) => {
     const contentType = (getRequestHeader(event, 'content-type') ?? '').toLowerCase()
     const sources: Array<{ sourceFile: string; parsed: unknown }> = []
     const validatedItems: ParsedImportCandidate[] = []
-    const parseErrors: ParseErrorEntry[] = []
+    const parseErrors: ImportParseError[] = []
 
     if (contentType.includes('multipart/form-data')) {
       assertMaxContentLength(event, MAX_IMPORT_BYTES + 2 * 1024 * 1024)

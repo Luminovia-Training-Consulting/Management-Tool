@@ -1,25 +1,24 @@
 import { execSync } from 'node:child_process'
+import { DEV_COMMIT_HASH, normalizeCommitHash } from './shared/utils/version.js'
 
 function resolveCommitHash(): string {
   const envCommit =
     process.env.NUXT_PUBLIC_COMMIT_HASH || process.env.BUILD_COMMIT || process.env.GITHUB_SHA || ''
   if (/^[0-9a-f]{6,40}$/i.test(envCommit)) {
-    return envCommit.slice(0, 6).toLowerCase()
+    return normalizeCommitHash(envCommit)
   }
   try {
     const gitCommit = execSync('git rev-parse --short=6 HEAD', {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
-    })
-      .trim()
-      .toLowerCase()
+    }).trim()
     if (/^[0-9a-f]{6,40}$/i.test(gitCommit)) {
-      return gitCommit.slice(0, 6)
+      return normalizeCommitHash(gitCommit)
     }
   } catch {
     // Fallback when git metadata is unavailable (e.g. clean container build).
   }
-  return 'dev000'
+  return DEV_COMMIT_HASH
 }
 
 const COMMIT_HASH = resolveCommitHash()
@@ -62,128 +61,15 @@ export default defineNuxtConfig({
       ],
     },
   },
+  ui: {
+    fonts: false,
+  },
   icon: {
     serverBundle: 'local',
     clientBundle: {
-      scan: true,
-      icons: [
-        'lucide:check-circle',
-        'lucide:check',
-        'lucide:clock',
-        'lucide:alert-triangle',
-        'lucide:x-circle',
-        'lucide:x',
-        'lucide:calendar',
-        'lucide:calendar-days',
-        'lucide:file-text',
-        'lucide:file-up',
-        'lucide:file-down',
-        'lucide:building-2',
-        'lucide:graduation-cap',
-        'lucide:shield',
-        'lucide:shield-alert',
-        'lucide:sun',
-        'lucide:moon',
-        'lucide:layout-dashboard',
-        'lucide:briefcase',
-        'lucide:book-open',
-        'lucide:users',
-        'lucide:wallet',
-        'lucide:arrow-left-right',
-        'lucide:life-buoy',
-        'lucide:scroll-text',
-        'lucide:user',
-        'lucide:log-out',
-        'lucide:search',
-        'lucide:plus',
-        'lucide:trash-2',
-        'lucide:pencil',
-        'lucide:download',
-        'lucide:upload',
-        'lucide:star',
-        'lucide:ban',
-        'lucide:lock',
-        'lucide:link',
-        'lucide:key-round',
-        'lucide:chevron-left',
-        'lucide:chevron-right',
-        'lucide:chevron-down',
-        'lucide:chevron-up',
-        'lucide:menu',
-        'lucide:panel-left-close',
-        'lucide:panel-left-open',
-        'lucide:languages',
-        'lucide:mail',
-        'lucide:phone',
-        'lucide:globe',
-        'lucide:map-pin',
-        'lucide:sparkles',
-        'lucide:inbox',
-        'lucide:copy',
-        'lucide:send',
-        'lucide:refresh-cw',
-        'lucide:info',
-        'lucide:award',
-        'lucide:clipboard-check',
-        'lucide:bookmark-plus',
-        'lucide:bookmark',
-        'lucide:archive',
-        'lucide:trending-up',
-        'lucide:more-horizontal',
-        'lucide:save',
-        'lucide:check-check',
-        'lucide:check-circle-2',
-        'lucide:folder-open',
-        'lucide:file-code',
-        'lucide:file-json-2',
-        'lucide:arrow-up-right',
-        'lucide:arrow-left',
-        'lucide:layers',
-        'lucide:activity',
-        'lucide:database',
-        'lucide:database-backup',
-        'lucide:book-text',
-        'lucide:alert-circle',
-        'lucide:message-square',
-        'lucide:badge-check',
-        'lucide:eye',
-        'lucide:eye-off',
-        'lucide:camera',
-        'lucide:lock-open',
-        'lucide:smartphone',
-        'lucide:settings',
-        'lucide:bell',
-        'lucide:bell-ring',
-        'lucide:mail-open',
-        'lucide:mail-check',
-        'lucide:mail-warning',
-        'lucide:sliders-horizontal',
-        'lucide:tag',
-        'lucide:tags',
-        'lucide:calendar-plus',
-        'lucide:calendar-check',
-        'lucide:user-check',
-        'lucide:percent',
-        'lucide:shield-check',
-        'lucide:shield-off',
-        'lucide:monitor',
-        'lucide:palette',
-        'lucide:user-circle',
-        'lucide:rotate-ccw',
-        'lucide:git-pull-request',
-        'lucide:server',
-        'lucide:link-2-off',
-        'lucide:book-marked',
-        'lucide:briefcase-business',
-        'lucide:folder-sync',
-        'lucide:receipt-euro',
-        'lucide:user-plus',
-        'lucide:arrow-right',
-        'lucide:receipt',
-        'lucide:user-search',
-        'lucide:check-square',
-        'lucide:square',
-      ],
+      scan: {
+        globInclude: ['app/**/*.{vue,ts}'],
+      },
     },
   },
   experimental: {
@@ -220,9 +106,6 @@ export default defineNuxtConfig({
         'cache-control': 'private, no-cache, no-store, must-revalidate',
       },
     },
-  },
-  fonts: {
-    provider: 'local',
   },
   runtimeConfig: {
     session: {

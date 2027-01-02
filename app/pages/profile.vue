@@ -137,8 +137,6 @@ const starDistribution = computed(() => {
     return { star, count, pct: total > 0 ? Math.round((count / total) * 100) : 0 }
   })
 })
-const resolveCourseTitle = (r: ReceivedRating): string | null => r.courseTitle || null
-
 async function loadProfile() {
   loading.value = true
   try {
@@ -146,6 +144,7 @@ async function loadProfile() {
     profileData.value = res
     setIcsToken(res.user.icsToken)
     Object.assign(adminForm, { name: res.user.name, bio: res.user.bio ?? '' })
+    lecForm.name = res.user.name
     if (res.lecturerProfile) {
       const { skills, payoutMode: _m, payoutValue: _v, ...lp } = res.lecturerProfile
       Object.assign(lecForm, lp, { name: res.user.name, skillsCsv: skills.join(', ') })
@@ -805,7 +804,7 @@ const fileActions = (file: UserFile) => [
                   <StarRatingInput :model-value="r.stars" readonly size="sm" />
                 </div>
                 <div
-                  v-if="r.courseCode || resolveCourseTitle(r)"
+                  v-if="r.courseCode || r.courseTitle"
                   class="lum-subtile flex flex-wrap items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs"
                 >
                   <UIcon
@@ -816,8 +815,8 @@ const fileActions = (file: UserFile) => [
                   <span v-if="r.courseCode" class="font-mono-num font-bold text-[var(--lum-fg)]">{{
                     r.courseCode
                   }}</span>
-                  <span v-if="resolveCourseTitle(r)" class="truncate text-[var(--lum-muted)]"
-                    >{{ r.courseCode ? '·' : '' }} {{ resolveCourseTitle(r) }}</span
+                  <span v-if="r.courseTitle" class="truncate text-[var(--lum-muted)]"
+                    >{{ r.courseCode ? '·' : '' }} {{ r.courseTitle }}</span
                   >
                 </div>
               </div>

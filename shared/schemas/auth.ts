@@ -1,17 +1,15 @@
 import { z } from 'zod'
 import {
   coursePayoutModeSchema,
+  createNonBlankPasswordSchema,
+  isValidPercentBps,
   luminoviaToneSchema,
   optionalHttpUrlSchema,
   payoutModeSchema,
   userRoleSchema,
 } from './common'
 
-const nonBlankPasswordSchema = z
-  .string()
-  .min(8, 'Password must be at least 8 characters')
-  .max(200)
-  .refine((v) => v.trim().length > 0, 'Password cannot consist only of whitespace')
+const nonBlankPasswordSchema = createNonBlankPasswordSchema()
 
 export const loginSchema = z.object({
   email: z.string().trim().email('Please enter a valid email address').max(254),
@@ -124,8 +122,11 @@ export const createCompanySchema = z
   })
   .refine(
     (v) =>
-      v.defaultLecturerPayoutMode !== 'percent' ||
-      ((v.defaultLecturerPayoutValue ?? 0) <= 10000 && (v.defaultSeniorPayoutValue ?? 0) <= 10000),
+      isValidPercentBps(
+        v.defaultLecturerPayoutMode,
+        v.defaultLecturerPayoutValue,
+        v.defaultSeniorPayoutValue,
+      ),
     'Percentage payout values cannot exceed 100% (10000 bps)',
   )
 export type CreateCompanyInput = z.infer<typeof createCompanySchema>
@@ -148,8 +149,11 @@ export const updateCompanySchema = z
   })
   .refine(
     (v) =>
-      v.defaultLecturerPayoutMode !== 'percent' ||
-      ((v.defaultLecturerPayoutValue ?? 0) <= 10000 && (v.defaultSeniorPayoutValue ?? 0) <= 10000),
+      isValidPercentBps(
+        v.defaultLecturerPayoutMode,
+        v.defaultLecturerPayoutValue,
+        v.defaultSeniorPayoutValue,
+      ),
     'Percentage payout values cannot exceed 100% (10000 bps)',
   )
 export type UpdateCompanyInput = z.infer<typeof updateCompanySchema>

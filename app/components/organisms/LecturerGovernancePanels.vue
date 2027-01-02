@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import type { PayoutModeType, UserRole } from '#shared/schemas/common'
-import { formatPayoutRule, formatPayoutValueInput, parsePayoutInput } from '#shared/utils/money'
+import {
+  defaultPayoutForRole,
+  formatPayoutRule,
+  formatPayoutValueInput,
+  parsePayoutInput,
+} from '#shared/utils/money'
 import { extractApiErrorCode, formatApiError } from '~/utils/error'
 
 export interface GovernanceCompanyOption {
@@ -36,6 +41,7 @@ const { locale, t, tr } = useLocale()
 const { user, isManagement, isCompany } = useAuthSession()
 const toast = useToast()
 
+const rolePayoutDefaults = computed(() => defaultPayoutForRole(props.detail?.role ?? 'lecturer'))
 const payoutMode = ref<PayoutModeType>('percent')
 const payoutRaw = ref('50')
 const togglingBooking = ref(false)
@@ -68,13 +74,15 @@ const unblockedCompanies = computed(() => {
 
 function syncFromDetail(data: GovernanceLecturerDetail) {
   isSyncingMode.value = true
-  const mode = data.payoutMode ?? 'percent'
+  const defaults = defaultPayoutForRole(data.role ?? 'lecturer')
+  const mode = data.payoutMode ?? defaults.mode
   payoutMode.value = mode
+  const fallbackVal = mode === defaults.mode ? defaults.value : 0
   payoutRaw.value = formatPayoutValueInput(
     mode,
-    data.payoutValue ?? (mode === 'percent' ? 5000 : 0),
+    data.payoutValue ?? fallbackVal,
     locale.value,
-    mode === 'percent' ? '50' : '0',
+    mode === 'percent' ? String(defaults.value / 100) : '0',
   )
   blockCompanyId.value =
     props.companies.find((c) => !(data.blockedByCompanyIds ?? []).includes(c.id))?.id ?? ''
@@ -84,7 +92,7 @@ function syncFromDetail(data: GovernanceLecturerDetail) {
 }
 
 watch(
-  () => [props.detail.id, props.detail.payoutMode, props.detail.payoutValue],
+  () => [props.detail.id, props.detail.role, props.detail.payoutMode, props.detail.payoutValue],
   () => syncFromDetail(props.detail),
   { immediate: true },
 )
@@ -92,7 +100,12 @@ watch(
 watch(payoutMode, (next, prev) => {
   if (isSyncingMode.value || next === prev) return
   if (next === 'percent') {
-    payoutRaw.value = '50'
+    payoutRaw.value = formatPayoutValueInput(
+      'percent',
+      rolePayoutDefaults.value.mode === 'percent' ? rolePayoutDefaults.value.value : 5000,
+      locale.value,
+      '50',
+    )
   } else {
     payoutRaw.value = formatPayoutValueInput(next, 0, locale.value, '0')
   }
@@ -115,12 +128,13 @@ async function applyPayoutUpdate(
 async function toggleCanBookCourses() {
   if (!isManagement.value) return
   const nextVal = !props.detail.canBookCourses
+  const defaults = rolePayoutDefaults.value
   togglingBooking.value = true
   try {
     await applyPayoutUpdate(
       {
-        payoutMode: props.detail.payoutMode ?? 'percent',
-        payoutValue: props.detail.payoutValue ?? 5000,
+        payoutMode: props.detail.payoutMode ?? defaults.mode,
+        payoutValue: props.detail.payoutValue ?? defaults.value,
         canBookCourses: nextVal,
       },
       nextVal

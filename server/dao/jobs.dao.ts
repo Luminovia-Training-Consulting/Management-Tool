@@ -9,13 +9,14 @@ import { nowUtcIso } from '../../shared/utils/dates'
 import {
   DaoError,
   insertAuditLogInTx,
+  redactSensitiveAuditData,
   requireAdmin,
   requireManagement,
   safeJsonParse,
 } from './audit.dao'
 import type { SessionActor } from './audit.dao'
 
-export interface EnqueueJobInput {
+interface EnqueueJobInput {
   id?: string
   type: string
   payload: unknown
@@ -44,7 +45,7 @@ export interface JobDto {
   updatedAt: string
 }
 
-export interface JobCountsDto {
+interface JobCountsDto {
   pending: number
   processing: number
   completed: number
@@ -52,28 +53,11 @@ export interface JobCountsDto {
   total: number
 }
 
-const REDACT_URL_TOKEN_RE = /([?&](?:token|pwd|passcode|password|api_key|secret)=)[^&#\s"'<>]+/gi
-
-function redactPayloadTokens(value: unknown): unknown {
-  if (typeof value === 'string') {
-    return value.replace(REDACT_URL_TOKEN_RE, '$1[REDACTED]')
-  }
-  if (Array.isArray(value)) return value.map(redactPayloadTokens)
-  if (value && typeof value === 'object') {
-    const out: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      out[k] = redactPayloadTokens(v)
-    }
-    return out
-  }
-  return value
-}
-
 function mapJobDto(row: JobRow): JobDto {
   return {
     id: row.id,
     type: row.type,
-    payload: redactPayloadTokens(safeJsonParse<unknown>(row.payloadJson, {})),
+    payload: redactSensitiveAuditData(safeJsonParse<unknown>(row.payloadJson, {})),
     status: row.status,
     attempts: row.attempts,
     maxAttempts: row.maxAttempts,

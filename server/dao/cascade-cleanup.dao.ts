@@ -1,105 +1,12 @@
 import { and, eq, gte, inArray, isNull, like, ne, or } from 'drizzle-orm'
-import {
-  companies,
-  courses,
-  courseSessions,
-  courseTemplates,
-  lecturerProfiles,
-  supportTickets,
-  users,
-} from '../db/schema'
+import { companies, courses, courseSessions, courseTemplates, supportTickets } from '../db/schema'
 import type { CompanyRow } from '../db/schema'
-import { isManagementRole, isSeniorLecturerRole } from '../../shared/schemas/common'
-import type { CoursePayoutMode, UserRole } from '../../shared/schemas/common'
-import type { AppDatabase } from '../db/client'
-import {
-  COMPANY_DELETE_MIN_DAYS_BEFORE,
-  countInclusiveDays,
-  daysBetweenBerlinDates,
-} from '../../shared/utils/dates'
-import { computeLecturerFeeCents } from '../../shared/utils/money'
+import { COMPANY_DELETE_MIN_DAYS_BEFORE, daysBetweenBerlinDates } from '../../shared/utils/dates'
+import { prorateSplitsBySessionDays } from '../../shared/utils/money'
 import { DaoError, safeJsonParse } from './audit.dao'
 import type { DbOrTx } from './audit.dao'
 import { reopenAssignedCourseInTx } from './course-notifications.dao'
-import { getDefaultPlatformShareBps } from './settings.dao'
-
-function resolveCourseLecturerFeeLocalInTx(
-  tx: DbOrTx,
-  params: {
-    companyPriceCents: number
-    totalDays: number
-    lecturerPayoutMode: CoursePayoutMode
-    lecturerPayoutValue: number | null | undefined
-    seniorLecturerPayoutValue?: number | null
-    companyId?: string | null
-    company?: Pick<
-      CompanyRow,
-      'defaultLecturerPayoutMode' | 'defaultLecturerPayoutValue' | 'defaultSeniorPayoutValue'
-    > | null
-    lecturerId: string
-  },
-): number {
-  const lec = tx
-    .select({ role: users.role, isLecturer: users.isLecturer })
-    .from(users)
-    .where(eq(users.id, params.lecturerId))
-    .get()
-  const effectiveRole: UserRole | null = lec?.role ?? null
-  const isSenior = isSeniorLecturerRole(effectiveRole)
-
-  if (params.lecturerPayoutMode !== 'auto') {
-    const courseVal =
-      isSenior && params.seniorLecturerPayoutValue != null
-        ? params.seniorLecturerPayoutValue
-        : params.lecturerPayoutValue
-    if (courseVal !== null && courseVal !== undefined) {
-      return computeLecturerFeeCents({
-        companyPriceCents: params.companyPriceCents,
-        mode: params.lecturerPayoutMode,
-        value: courseVal,
-        totalDays: params.totalDays,
-      })
-    }
-  }
-
-  const profile = tx
-    .select()
-    .from(lecturerProfiles)
-    .where(eq(lecturerProfiles.userId, params.lecturerId))
-    .get()
-
-  if (
-    effectiveRole &&
-    isManagementRole(effectiveRole) &&
-    (!profile || (profile.payoutMode === 'fixed' && profile.payoutValue === 0))
-  ) {
-    return 0
-  }
-
-  if (params.company && params.company.defaultLecturerPayoutMode !== 'auto') {
-    const companyVal =
-      isSenior && params.company.defaultSeniorPayoutValue != null
-        ? params.company.defaultSeniorPayoutValue
-        : params.company.defaultLecturerPayoutValue
-    if (companyVal !== null && companyVal !== undefined) {
-      return computeLecturerFeeCents({
-        companyPriceCents: params.companyPriceCents,
-        mode: params.company.defaultLecturerPayoutMode,
-        value: companyVal,
-        totalDays: params.totalDays,
-      })
-    }
-  }
-
-  const shareBps = getDefaultPlatformShareBps(tx as AppDatabase)
-  const fallbackBps = isSenior ? 6250 : Math.max(0, 10000 - shareBps)
-  return computeLecturerFeeCents({
-    companyPriceCents: params.companyPriceCents,
-    mode: profile?.payoutMode ?? 'percent',
-    value: profile?.payoutValue ?? fallbackBps,
-    totalDays: params.totalDays,
-  })
-}
+import { resolveCourseLecturerFeeInTx } from './course-rules.dao'
 
 interface LecturerRefEntry {
   lecturerId?: string
@@ -116,43 +23,6 @@ interface ApplicantEntry {
   appliedAt?: string
   note?: string
   status?: 'pending' | 'rejected'
-}
-
-export function prorateSplitsBySessionDays(
-  totalFeeCents: number,
-  primaryLecturerId: string,
-  sessions: ReadonlyArray<{ startDate: string; endDate: string; lecturerId: string | null }>,
-): Array<{ lecturerId: string; amountCents: number; days: number }> {
-  const daysByLecturer = new Map<string, number>()
-  const addDays = (lid: string, d: number) => {
-    daysByLecturer.set(lid, (daysByLecturer.get(lid) ?? 0) + Math.max(1, d))
-  }
-  for (const s of sessions) {
-    addDays(s.lecturerId ?? primaryLecturerId, countInclusiveDays(s.startDate, s.endDate))
-  }
-  if (
-    daysByLecturer.size === 0 ||
-    (daysByLecturer.size === 1 && daysByLecturer.has(primaryLecturerId))
-  ) {
-    return []
-  }
-  const orderedIds = [
-    ...(daysByLecturer.has(primaryLecturerId) ? [primaryLecturerId] : []),
-    ...[...daysByLecturer.keys()].filter((id) => id !== primaryLecturerId),
-  ]
-  const totalDays = orderedIds.reduce((sum, id) => sum + (daysByLecturer.get(id) ?? 0), 0)
-  if (totalDays <= 0) return []
-  let allocated = 0
-  const result = orderedIds.map((lid, idx) => {
-    const days = daysByLecturer.get(lid) ?? 0
-    const amountCents =
-      idx === orderedIds.length - 1
-        ? Math.max(0, totalFeeCents - allocated)
-        : Math.round((totalFeeCents * days) / totalDays)
-    allocated += amountCents
-    return { lecturerId: lid, amountCents, days }
-  })
-  return result
 }
 
 export function rejectPendingApplicantsJson(
@@ -327,22 +197,35 @@ export function cleanupBlockedLecturerForCompanyInTx(
           ),
         )
         .run()
-      const affectedIds = new Set(affectedSessionRows.map((r) => r.courseId))
-      for (const course of subCourseCandidates) {
-        if (!affectedIds.has(course.id) || !course.lecturerId) continue
-        const sessions = tx
+      const affectedIds = [...new Set(affectedSessionRows.map((r) => r.courseId))]
+      const sessionsByCourse = new Map<
+        string,
+        Array<{ startDate: string; endDate: string; lecturerId: string | null }>
+      >()
+      if (affectedIds.length > 0) {
+        const allSubSessions = tx
           .select({
+            courseId: courseSessions.courseId,
             startDate: courseSessions.startDate,
             endDate: courseSessions.endDate,
             lecturerId: courseSessions.lecturerId,
           })
           .from(courseSessions)
-          .where(eq(courseSessions.courseId, course.id))
+          .where(inArray(courseSessions.courseId, affectedIds))
           .all()
+        for (const s of allSubSessions) {
+          const list = sessionsByCourse.get(s.courseId) ?? []
+          list.push(s)
+          sessionsByCourse.set(s.courseId, list)
+        }
+      }
+      const affectedSet = new Set(affectedIds)
+      for (const course of subCourseCandidates) {
+        if (!affectedSet.has(course.id) || !course.lecturerId) continue
         const nextSplits = prorateSplitsBySessionDays(
           course.lecturerFeeCents,
           course.lecturerId,
-          sessions,
+          sessionsByCourse.get(course.id) ?? [],
         )
         tx.update(courses)
           .set({ payoutSplitsJson: JSON.stringify(nextSplits), updatedAt: nowIso })
@@ -428,6 +311,39 @@ export function stripLecturerFromCourseJsonInTx(
     .all()
 
   const affectedSet = new Set(mutableAffectedCourses)
+  const sessionsByCourse = new Map<
+    string,
+    Array<{ startDate: string; endDate: string; lecturerId: string | null }>
+  >()
+  if (mutableAffectedCourses.length > 0) {
+    const allRemainingSessions = tx
+      .select({
+        courseId: courseSessions.courseId,
+        startDate: courseSessions.startDate,
+        endDate: courseSessions.endDate,
+        lecturerId: courseSessions.lecturerId,
+      })
+      .from(courseSessions)
+      .where(inArray(courseSessions.courseId, mutableAffectedCourses))
+      .all()
+    for (const s of allRemainingSessions) {
+      const list = sessionsByCourse.get(s.courseId) ?? []
+      list.push(s)
+      sessionsByCourse.set(s.courseId, list)
+    }
+  }
+  const candidateCompanyIds = [...new Set(jsonCandidates.map((c) => c.companyId))]
+  const companiesById = new Map(
+    candidateCompanyIds.length > 0
+      ? tx
+          .select()
+          .from(companies)
+          .where(inArray(companies.id, candidateCompanyIds))
+          .all()
+          .map((c) => [c.id, c])
+      : [],
+  )
+
   let updatedCourses = 0
   for (const row of jsonCandidates) {
     const isCompleted = row.status === 'completed'
@@ -442,15 +358,7 @@ export function stripLecturerFromCourseJsonInTx(
       !isCompleted && Array.isArray(parsedSplits) && nextSplits.length !== parsedSplits.length
     let nextFeeOverride: number | undefined
     if (!isCompleted && affectedSet.has(row.id) && row.lecturerId) {
-      const remainingSessions = tx
-        .select({
-          startDate: courseSessions.startDate,
-          endDate: courseSessions.endDate,
-          lecturerId: courseSessions.lecturerId,
-        })
-        .from(courseSessions)
-        .where(eq(courseSessions.courseId, row.id))
-        .all()
+      const remainingSessions = sessionsByCourse.get(row.id) ?? []
       nextSplits = prorateSplitsBySessionDays(
         row.lecturerFeeCents,
         row.lecturerId,
@@ -463,23 +371,14 @@ export function stripLecturerFromCourseJsonInTx(
         nextSplits.length === 0 &&
         remainingSessions.every((s) => !s.lecturerId || s.lecturerId === row.lecturerId)
       ) {
-        const company = tx
-          .select({
-            defaultLecturerPayoutMode: companies.defaultLecturerPayoutMode,
-            defaultLecturerPayoutValue: companies.defaultLecturerPayoutValue,
-            defaultSeniorPayoutValue: companies.defaultSeniorPayoutValue,
-          })
-          .from(companies)
-          .where(eq(companies.id, row.companyId))
-          .get()
-        nextFeeOverride = resolveCourseLecturerFeeLocalInTx(tx, {
+        nextFeeOverride = resolveCourseLecturerFeeInTx(tx, {
           companyPriceCents: row.companyPriceCents,
           totalDays: row.totalDays,
           lecturerPayoutMode: row.lecturerPayoutMode,
           lecturerPayoutValue: row.lecturerPayoutValue,
           seniorLecturerPayoutValue: row.seniorLecturerPayoutValue,
           companyId: row.companyId,
-          company: company ?? null,
+          company: companiesById.get(row.companyId) ?? null,
           lecturerId: row.lecturerId,
         })
       }

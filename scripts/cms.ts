@@ -32,7 +32,6 @@ import { listTickets } from '../server/dao/support.dao'
 import { importEntityEnvelope } from '../server/dao/universal-import.dao'
 import { createUser, findUserForLogin, listUsers } from '../server/dao/users.dao'
 import { clearFilesDirectory, ensureFilesDir } from '../server/utils/file-storage'
-import { clearAllInviteTokens } from '../server/utils/invite-tokens'
 import { verifyAndSendTestEmail } from '../server/utils/mailer'
 
 type Flags = Record<string, string | boolean>
@@ -344,7 +343,6 @@ async function runLocal(pos: string[], f: Flags): Promise<unknown> {
   if (cmd === 'import' && sub) return importEntityEnvelope(actor, readJsonFile(sub))
   if (cmd === 'dataset' && sub === 'reset') {
     const res = resetPlatformDataset(actor, parseReset(f))
-    clearAllInviteTokens()
     clearFilesDirectory(ensureFilesDir())
     return { reset: true, deletedFiles: res.deletedFiles.length }
   }

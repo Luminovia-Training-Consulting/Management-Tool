@@ -209,6 +209,28 @@ export function formatZodIssue(
   return { field, message: field ? `${field}: ${first.message}` : first.message }
 }
 
+export function hasDefinedValue(obj: Record<string, unknown>): boolean {
+  return Object.values(obj).some((v) => v !== undefined)
+}
+
+export function isValidPercentBps(
+  mode: string | undefined,
+  ...values: Array<number | null | undefined>
+): boolean {
+  return mode !== 'percent' || values.every((v) => v == null || v <= 10000)
+}
+
+export function createNonBlankPasswordSchema(
+  minMsg = 'Password must be at least 8 characters',
+  blankMsg = 'Password cannot consist only of whitespace',
+) {
+  return z
+    .string()
+    .min(8, minMsg)
+    .max(200)
+    .refine((v) => v.trim().length > 0, blankMsg)
+}
+
 export function safeTone(
   tone: string | null | undefined,
   fallback: LuminoviaTone = 'slate',
@@ -395,6 +417,48 @@ export function fileCategoryTone(category?: string | null): LuminoviaTone {
     case 'invoice':
       return 'yellow'
     case 'material':
+      return 'lilac'
+    default:
+      return 'slate'
+  }
+}
+
+export function escapeHtml(raw: unknown): string {
+  return String(raw ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;')
+}
+
+export function resolveStatusTone(status: string): LuminoviaTone {
+  switch (status) {
+    case 'published':
+    case 'checked':
+    case 'in_progress':
+    case 'upcoming':
+    case 'processing':
+      return 'sky'
+    case 'assigned':
+    case 'invoiced':
+    case 'current':
+      return 'blue'
+    case 'completed':
+    case 'paid':
+    case 'resolved':
+      return 'mint'
+    case 'cancelled_billable':
+      return 'peach'
+    case 'cancelled':
+    case 'rejected':
+    case 'failed':
+      return 'pink'
+    case 'open':
+    case 'unbilled':
+    case 'pending':
+      return 'yellow'
+    case 'template':
       return 'lilac'
     default:
       return 'slate'

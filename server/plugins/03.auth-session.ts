@@ -9,24 +9,23 @@ export default defineNitroPlugin(() => {
       return
     }
 
-    if (isShortSessionExpired(session as SessionStateLike)) {
+    const invalidateSession = async () => {
       if (event) {
         delete (event.context as { _verifiedSessionUser?: VerifiedSessionUser })
           ._verifiedSessionUser
         await clearUserSession(event)
       }
       Reflect.deleteProperty(session, 'user')
+    }
+
+    if (isShortSessionExpired(session as SessionStateLike)) {
+      await invalidateSession()
       return
     }
 
     const verified = verifySessionUser(session.user.id, session.user.sessionVersion)
     if (!verified) {
-      if (event) {
-        delete (event.context as { _verifiedSessionUser?: VerifiedSessionUser })
-          ._verifiedSessionUser
-        await clearUserSession(event)
-      }
-      Reflect.deleteProperty(session, 'user')
+      await invalidateSession()
       return
     }
 

@@ -235,8 +235,9 @@ export function executeCourseImport(
         }))
         const schedule = computeCourseSchedule(rawNormalizedSessions)
 
+        let cachedCompanyRes: ReturnType<typeof resolveOrCreateImportCompanyInTx> = null
         if (targetMode !== 'template' && skipDuplicates) {
-          const existingCompany = resolveOrCreateImportCompanyInTx(sp, actor, {
+          cachedCompanyRes = resolveOrCreateImportCompanyInTx(sp, actor, {
             ...companyLookupOpts,
             autoCreate: false,
           })
@@ -251,10 +252,10 @@ export function executeCourseImport(
                 .where(
                   isMgmt
                     ? eq(courses.courseCode, item.courseCode.trim())
-                    : existingCompany
+                    : cachedCompanyRes
                       ? and(
                           eq(courses.courseCode, item.courseCode.trim()),
-                          eq(courses.companyId, existingCompany.id),
+                          eq(courses.companyId, cachedCompanyRes.id),
                         )
                       : eq(courses.courseCode, item.courseCode.trim()),
                 )
@@ -262,13 +263,13 @@ export function executeCourseImport(
             : undefined
           const keyMatch =
             !codeMatch &&
-            existingCompany &&
+            cachedCompanyRes &&
             sp
               .select({ id: courses.id, courseCode: courses.courseCode, title: courses.title })
               .from(courses)
               .where(
                 and(
-                  eq(courses.companyId, existingCompany.id),
+                  eq(courses.companyId, cachedCompanyRes.id),
                   eq(courses.firstStartDate, schedule.firstStartDate),
                   ne(courses.status, 'cancelled'),
                 ),
@@ -289,7 +290,7 @@ export function executeCourseImport(
                 outcome: 'skipped' as const,
                 courseCode: dup.courseCode,
                 entityId: dup.id,
-                companyName: existingCompany?.name ?? item.companyName ?? undefined,
+                companyName: cachedCompanyRes?.name ?? item.companyName ?? undefined,
                 reasonCode: 'DUPLICATE_COURSE',
                 message: `Übersprungen: Kurs existiert bereits (${dup.courseCode})`,
               },
@@ -297,10 +298,12 @@ export function executeCourseImport(
           }
         }
 
-        const companyRes = resolveOrCreateImportCompanyInTx(sp, actor, {
-          ...companyLookupOpts,
-          autoCreate: autoCreateCompanies,
-        })
+        const companyRes =
+          cachedCompanyRes ??
+          resolveOrCreateImportCompanyInTx(sp, actor, {
+            ...companyLookupOpts,
+            autoCreate: autoCreateCompanies,
+          })
         if (!companyRes) {
           throw new DaoError(400, 'COMPANY_REQUIRED', `Missing company mapping for "${item.title}"`)
         }
@@ -411,18 +414,18 @@ export function executeCourseImport(
           let inactiveEmailMatched = false
           if (item.lecturerEmail) {
             const byEmail = sp
-              .select({ id: users.id, isActive: users.isActive })
+              .select({
+                id: users.id,
+                isActive: users.isActive,
+                role: users.role,
+                isLecturer: users.isLecturer,
+              })
               .from(users)
               .where(eq(users.email, item.lecturerEmail.trim().toLowerCase()))
               .get()
             if (byEmail) {
               if (byEmail.isActive) {
-                const lec = sp
-                  .select({ id: users.id })
-                  .from(users)
-                  .where(and(eq(users.id, byEmail.id), isLecturerUserSql()))
-                  .get()
-                if (lec) lecturerId = lec.id
+                if (isLecturerRole(byEmail.role) || byEmail.isLecturer) lecturerId = byEmail.id
               } else {
                 inactiveEmailMatched = true
               }

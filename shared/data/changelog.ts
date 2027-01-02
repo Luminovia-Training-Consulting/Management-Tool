@@ -16,9 +16,43 @@ export interface ChangelogRelease {
   highlights: ChangelogItem[]
 }
 
-export const LATEST_CHANGELOG_VERSION = 'v2027.6.0'
+export const LATEST_CHANGELOG_VERSION = 'v2027.7.0'
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
+  {
+    version: 'v2027.7.0',
+    date: '2027-01-02',
+    titleDe:
+      'Code-Slim & DRY-Konsolidierung v2027.7.0: Zero-Dep-Datum, N+1-Eliminierung & 5-Rollen-Fixes',
+    titleEn:
+      'Code Slim & DRY Consolidation v2027.7.0: Native Dates, N+1 Elimination & 5-Role Fixes',
+    summaryDe:
+      'Schlankheits- und Qualitätsrunde ohne Feature-Verlust: date-fns/@date-fns/tz durch natives Intl.DateTimeFormat ersetzt, @nuxt/fonts-Warnungen und manuelles Icon-Array eliminiert, DAO-N+1-Abfragen gebündelt sowie 14 konkrete Backend-/Frontend-Edge-Cases behoben.',
+    summaryEn:
+      'Lean quality release with zero feature loss: replaced date-fns/@date-fns/tz with native Intl.DateTimeFormat, eliminated @nuxt/fonts warnings and the manual icon list, batched DAO N+1 queries, and fixed 14 backend/frontend edge cases.',
+    highlights: [
+      {
+        category: 'feature',
+        de: 'Abhängigkeiten & Build verschlankt: date-fns und @date-fns/tz entfernt, native Europe/Berlin-Datumslogik via Intl.DateTimeFormat, ui.fonts=false (0 Build-Warnungen) sowie automatischer @nuxt/icon-Scan (165 Icons).',
+        en: 'Slimmer dependencies & build: removed date-fns and @date-fns/tz in favor of native Intl.DateTimeFormat (Europe/Berlin), disabled missing local font warnings (ui.fonts=false), and switched to automatic @nuxt/icon scanning (165 icons).',
+      },
+      {
+        category: 'bugfix',
+        de: 'Backend-Präzision: Doppelte Ausschreibungs-Mail bei Ablehnung mit Sperre behoben, Erinnerungen/Change-Requests bereinigt, Vertretungs-Splits & Cancel-Workflows korrigiert, Short-Session-TTL bewahrt und Rechnungs-Import auf gültige Kursstatus/Zuweisungen geprüft.',
+        en: 'Backend precision: fixed duplicate tender email on reject-and-block, purged reminders/change requests, fixed substitute splits & cancel resets, preserved short-session TTL, and enforced course status/assignment checks on invoice imports.',
+      },
+      {
+        category: 'bugfix',
+        de: 'Performance & DRY: Zirkelimport zwischen course-rules und cascade-cleanup gelöst, doppelte Fee-/Helper-Logik zentralisiert und N+1-Queries in Import, Bulk-Aktionen, Ratings, Finance-Analytics und Cascade-Cleanup gebündelt.',
+        en: 'Performance & DRY: broke circular import between course-rules and cascade-cleanup, centralized shared fee/status/escape helpers, and batched N+1 queries in imports, bulk actions, ratings, finance analytics, and cascade cleanup.',
+      },
+      {
+        category: 'ui',
+        de: 'Frontend-Edge-Cases & CSS: Dual-Role-Scope-Guard im Kalender, währungskorrekte Abweichungsanzeige & canMutateInvoice-Guards in Rechnungen, rollenbasierte Standardvergütung, globale Suche nach isLecturer getrennt, Wiki-h2-Größe und reduzierte CSS-Motion-Regeln.',
+        en: 'Frontend edge cases & CSS: dual-role scope guard in calendar, cross-currency mismatch display & canMutateInvoice guards on invoices, role-based payout defaults, isLecturer-aware global search cache, Wiki h2 sizing, and reduced-motion polish.',
+      },
+    ],
+  },
   {
     version: 'v2027.6.0',
     date: '2027-01-02',

@@ -5,6 +5,8 @@ import {
   countInclusiveDays,
   formatBerlinDate,
   formatDateBadge as sharedFormatDateBadge,
+  formatIsoDateRange,
+  parseYmdUtc,
 } from '#shared/utils/dates'
 import type { CourseItem } from '~/components/organisms/CourseCardGrid.vue'
 
@@ -63,26 +65,14 @@ const anchorDate = ref(formatBerlinDate())
 const dayInspectorOpen = ref(false)
 const selectedDate = ref(formatBerlinDate())
 
-function parseYmd(ymd: string): Date {
-  const [y, m, d] = ymd.split('-').map(Number)
-  return new Date(Date.UTC(y || 2027, (m || 1) - 1, d || 1))
-}
-
-function formatYmd(date: Date): string {
-  const y = date.getUTCFullYear()
-  const m = String(date.getUTCMonth() + 1).padStart(2, '0')
-  const d = String(date.getUTCDate()).padStart(2, '0')
-  return `${y}-${m}-${d}`
-}
-
+const formatYmd = (date: Date): string => date.toISOString().slice(0, 10)
 const formatDateBadge = (ymd: string): { day: string; month: string } =>
   sharedFormatDateBadge(ymd, locale.value)
 
 function startOfIsoWeek(ymd: string): string {
-  const d = parseYmd(ymd)
+  const d = parseYmdUtc(ymd)
   const day = d.getUTCDay()
-  const diff = day === 0 ? -6 : 1 - day
-  d.setUTCDate(d.getUTCDate() + diff)
+  d.setUTCDate(d.getUTCDate() + (day === 0 ? -6 : 1 - day))
   return formatYmd(d)
 }
 
@@ -91,7 +81,7 @@ function shiftPeriod(direction: -1 | 1) {
     anchorDate.value = addBerlinDays(anchorDate.value, direction * 7)
     return
   }
-  const d = parseYmd(anchorDate.value)
+  const d = parseYmdUtc(anchorDate.value)
   d.setUTCDate(1)
   d.setUTCMonth(d.getUTCMonth() + direction)
   anchorDate.value = formatYmd(d)
@@ -105,14 +95,13 @@ const headerLabel = computed(() => {
   const intlLocale = locale.value === 'en' ? 'en-US' : 'de-DE'
   if (viewMode.value === 'week') {
     const start = startOfIsoWeek(anchorDate.value)
-    const end = addBerlinDays(start, 6)
-    return `${start} – ${end}`
+    return formatIsoDateRange(start, addBerlinDays(start, 6))
   }
   return new Intl.DateTimeFormat(intlLocale, {
     month: 'long',
     year: 'numeric',
     timeZone: 'UTC',
-  }).format(parseYmd(anchorDate.value))
+  }).format(parseYmdUtc(anchorDate.value))
 })
 
 const weekdayLabels = computed(() =>
@@ -204,14 +193,14 @@ const upcomingCourses = computed(() => {
 })
 
 const monthCells = computed(() => {
-  const anchor = parseYmd(anchorDate.value)
+  const anchor = parseYmdUtc(anchorDate.value)
   const monthIndex = anchor.getUTCMonth()
   const firstOfMonth = formatYmd(new Date(Date.UTC(anchor.getUTCFullYear(), monthIndex, 1)))
   const gridStart = startOfIsoWeek(firstOfMonth)
   const cells: Array<{ ymd: string; day: number; inMonth: boolean; isToday: boolean }> = []
   for (let i = 0; i < 42; i++) {
     const ymd = addBerlinDays(gridStart, i)
-    const dt = parseYmd(ymd)
+    const dt = parseYmdUtc(ymd)
     cells.push({
       ymd,
       day: dt.getUTCDate(),
@@ -227,7 +216,7 @@ const weekCells = computed(() => {
   const cells: Array<{ ymd: string; day: number; inMonth: boolean; isToday: boolean }> = []
   for (let i = 0; i < 7; i++) {
     const ymd = addBerlinDays(gridStart, i)
-    const dt = parseYmd(ymd)
+    const dt = parseYmdUtc(ymd)
     cells.push({
       ymd,
       day: dt.getUTCDate(),

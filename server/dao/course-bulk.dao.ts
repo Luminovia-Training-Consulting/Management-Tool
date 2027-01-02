@@ -14,8 +14,8 @@ import {
   insertAuditLogInTx,
 } from './audit.dao'
 import type { SessionActor } from './audit.dao'
+import { listCourses } from './course-queries.dao'
 import {
-  loadCourseDtoInTx,
   notifyAvailableLecturersInTx,
   reconcileCourseSubstitutesAndSplitsInTx,
   resolveCourseLecturerFeeInTx,
@@ -73,9 +73,29 @@ export function publishDraftCoursesBulk(
         list.push(s)
         sessionsByCourse.set(s.courseId, list)
       }
+      const assignedLecturerIds = [
+        ...new Set(drafts.map((c) => c.lecturerId).filter((id): id is string => Boolean(id))),
+      ]
+      const lecturerMap = new Map(
+        assignedLecturerIds.length > 0
+          ? tx
+              .select({ id: users.id, email: users.email, name: users.name })
+              .from(users)
+              .where(inArray(users.id, assignedLecturerIds))
+              .all()
+              .map((u) => [u.id, u])
+          : [],
+      )
+      const unassignedDraftIds = drafts.filter((c) => !c.lecturerId).map((c) => c.id)
+      if (unassignedDraftIds.length > 0) {
+        tx.update(courseSessions)
+          .set({ lecturerId: null })
+          .where(inArray(courseSessions.courseId, unassignedDraftIds))
+          .run()
+      }
       const managementEmails = getActiveManagementEmailsInTx(tx)
       const nowIso = nowUtcIso()
-      const publishedDtos: CourseDto[] = []
+      const publishedIds: string[] = []
 
       for (const course of drafts) {
         const company = companyMap.get(course.companyId)
@@ -121,11 +141,6 @@ export function publishDraftCoursesBulk(
             previousSplitsJson: course.payoutSplitsJson,
             sessions,
           })
-        } else {
-          tx.update(courseSessions)
-            .set({ lecturerId: null })
-            .where(eq(courseSessions.courseId, course.id))
-            .run()
         }
 
         const nextStatus: CourseStatus = isAssigned ? 'assigned' : 'published'
@@ -144,11 +159,7 @@ export function publishDraftCoursesBulk(
         if (!updated) throw new DaoError(500, 'COURSE_UPDATE_FAILED', 'Failed to publish course')
 
         if (isAssigned && course.lecturerId) {
-          const lec = tx
-            .select({ email: users.email, name: users.name })
-            .from(users)
-            .where(eq(users.id, course.lecturerId))
-            .get()
+          const lec = lecturerMap.get(course.lecturerId)
           if (lec) {
             enqueueEmailInTx(tx, {
               to: lec.email,
@@ -186,8 +197,18 @@ export function publishDraftCoursesBulk(
           details: { status: nextStatus, bulk: true },
           nowIso,
         })
-        publishedDtos.push(loadCourseDtoInTx(tx, actor, updated.id))
+        publishedIds.push(updated.id)
       }
+
+      const loaded = listCourses(
+        actor,
+        { ids: publishedIds, includeArchived: true },
+        tx as AppDatabase,
+      )
+      const byId = new Map(loaded.map((c) => [c.id, c]))
+      const publishedDtos = publishedIds
+        .map((id) => byId.get(id))
+        .filter((c): c is CourseDto => Boolean(c))
 
       return { published: publishedDtos.length, courses: publishedDtos }
     },

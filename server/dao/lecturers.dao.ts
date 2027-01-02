@@ -90,15 +90,6 @@ export interface LecturerDetailDto extends LecturerListItemDto {
   blocks?: CompanyBlockDto[]
 }
 
-const isLecturerPredicate = () => isLecturerUserSql()
-
-function defaultPayoutForUser(user: typeof users.$inferSelect): {
-  mode: PayoutModeType
-  value: number
-} {
-  return defaultPayoutForRole(user.role)
-}
-
 function mapLecturerItem(
   actor: SessionActor,
   user: typeof users.$inferSelect,
@@ -112,7 +103,7 @@ function mapLecturerItem(
     stripContactPii?: boolean
   },
 ): LecturerListItemDto {
-  const defaults = defaultPayoutForUser(user)
+  const defaults = defaultPayoutForRole(user.role)
   const maskPii = Boolean(stats.stripContactPii)
   const base: LecturerListItemDto = {
     id: user.id,
@@ -160,16 +151,16 @@ export function listLecturers(
     ? db
         .select()
         .from(users)
-        .where(and(eq(users.id, actor.id), isLecturerPredicate()))
+        .where(and(eq(users.id, actor.id), isLecturerUserSql()))
         .all()
     : actor.role === 'company'
       ? db
           .select()
           .from(users)
-          .where(and(isLecturerPredicate(), eq(users.isActive, true)))
+          .where(and(isLecturerUserSql(), eq(users.isActive, true)))
           .orderBy(asc(users.name))
           .all()
-      : db.select().from(users).where(isLecturerPredicate()).orderBy(asc(users.name)).all()
+      : db.select().from(users).where(isLecturerUserSql()).orderBy(asc(users.name)).all()
 
   if (lecturerRows.length === 0) return []
   const lecturerIds = lecturerRows.map((u) => u.id)
@@ -266,7 +257,7 @@ export function getLecturerDetail(
   const user = db
     .select()
     .from(users)
-    .where(and(eq(users.id, lecturerId), isLecturerPredicate()))
+    .where(and(eq(users.id, lecturerId), isLecturerUserSql()))
     .get()
   if (!user || (actor.role === 'company' && !user.isActive)) {
     throw new DaoError(404, 'LECTURER_NOT_FOUND', 'Lecturer not found')
@@ -476,7 +467,7 @@ export function updateLecturerProfile(
       const user = tx
         .select()
         .from(users)
-        .where(and(eq(users.id, lecturerId), isLecturerPredicate()))
+        .where(and(eq(users.id, lecturerId), isLecturerUserSql()))
         .get()
       if (!user) {
         throw new DaoError(404, 'LECTURER_NOT_FOUND', 'Lecturer not found')
@@ -569,7 +560,7 @@ export function updateLecturerProfile(
           .where(eq(lecturerProfiles.userId, lecturerId))
           .run()
       } else {
-        const defaults = defaultPayoutForUser(user)
+        const defaults = defaultPayoutForRole(user.role)
         tx.insert(lecturerProfiles)
           .values({
             userId: lecturerId,
@@ -623,7 +614,7 @@ export function updateLecturerPayout(
       const user = tx
         .select()
         .from(users)
-        .where(and(eq(users.id, lecturerId), isLecturerPredicate()))
+        .where(and(eq(users.id, lecturerId), isLecturerUserSql()))
         .get()
       if (!user) {
         throw new DaoError(404, 'LECTURER_NOT_FOUND', 'Lecturer not found')

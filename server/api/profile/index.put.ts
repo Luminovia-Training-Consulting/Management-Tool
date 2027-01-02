@@ -9,11 +9,10 @@ import { listFiles } from '../../dao/files.dao'
 import { updateLecturerProfile } from '../../dao/lecturers.dao'
 import { getUserProfile, updateOwnBasicProfile } from '../../dao/users.dao'
 import {
-  buildSessionUserPayload,
   handleApiError,
   parseWithSchema,
+  refreshCurrentActorSession,
   requireActor,
-  sessionConfigFor,
 } from '../../utils/api'
 
 export default defineEventHandler(async (event) => {
@@ -61,20 +60,8 @@ export default defineEventHandler(async (event) => {
     }
 
     const profile = getUserProfile(actor)
-    const currentSession = await getUserSession(event)
-    if (currentSession.user) {
-      const rememberMe = currentSession.rememberMe !== false
-      const nowIso = new Date().toISOString()
-      await replaceUserSession(
-        event,
-        {
-          user: buildSessionUserPayload(profile.user),
-          loggedInAt: currentSession.loggedInAt ?? nowIso,
-          refreshedAt: nowIso,
-          rememberMe,
-        },
-        sessionConfigFor(rememberMe),
-      )
+    if ((await getUserSession(event)).user) {
+      await refreshCurrentActorSession(event, profile.user)
     }
 
     const files = listFiles(actor, { ownerUserId: actor.id }).filter((f) => f.category !== 'avatar')

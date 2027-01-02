@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { roleTone, type UserRole } from '#shared/schemas/common'
+import { roleBadgeColor, roleTone, type UserRole } from '#shared/schemas/common'
 
 export interface AccountUserRow {
   id: string
@@ -31,21 +31,6 @@ const emit = defineEmits<{
 
 const { locale, t } = useLocale()
 const { isAdmin } = useAuthSession()
-
-function roleColor(role: UserRole): 'primary' | 'info' | 'success' | 'warning' {
-  switch (role) {
-    case 'admin':
-      return 'primary'
-    case 'manager':
-      return 'warning'
-    case 'senior_lecturer':
-      return 'warning'
-    case 'lecturer':
-      return 'success'
-    case 'company':
-      return 'info'
-  }
-}
 
 function canModifyTarget(acc: AccountUserRow): boolean {
   if (isAdmin.value) return true
@@ -125,7 +110,7 @@ function canModifyTarget(acc: AccountUserRow): boolean {
         </div>
 
         <div class="flex flex-wrap items-center gap-1.5">
-          <UBadge :color="roleColor(acc.role)" variant="subtle" size="xs" class="rounded-full">
+          <UBadge :color="roleBadgeColor(acc.role)" variant="subtle" size="xs" class="rounded-full">
             {{ t(`roles.${acc.role}`) }}
           </UBadge>
           <UBadge

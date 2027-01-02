@@ -3,7 +3,6 @@ import type { LuminoviaTone } from '#shared/schemas/common'
 import {
   MONTH_KEYS,
   normMonth,
-  type FinanceChartAdminPerCompany,
   type FinanceChartAdminPerLecturer,
   type FinanceChartSummary,
 } from '~/utils/finance-charts'
@@ -19,7 +18,7 @@ export type {
 const props = defineProps<{ summary: FinanceChartSummary | null }>()
 
 const { locale, t, tr } = useLocale()
-const { formatAmount } = useCurrency()
+const { formatAmount, formatDisplayText } = useCurrency()
 const uid = useId()
 
 const RING_RADIUS = 52
@@ -34,10 +33,8 @@ const monthLabels = computed(() =>
 const compactEuro = (cents: number): string =>
   formatAmount(cents, 'EUR', { compact: true, forceDisplayOnly: true }).primary
 
-const formatDisplayEur = (cents: number): string => {
-  const res = formatAmount(cents, 'EUR', { showConverted: true })
-  return res.converted ? `${res.primary} (≈ ${res.converted})` : res.primary
-}
+const formatDisplayEur = (cents: number): string =>
+  formatDisplayText(cents, 'EUR', { showConverted: true })
 
 const ringOffset = (pct: number): number => RING_CIRC * (1 - Math.max(0, Math.min(100, pct)) / 100)
 const activeMonthIdx = ref<number | null>(null)

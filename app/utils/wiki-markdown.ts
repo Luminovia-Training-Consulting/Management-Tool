@@ -1,13 +1,4 @@
-import { sanitizeHttpUrl } from '../../shared/schemas/common'
-
-function escapeHtml(raw: string): string {
-  return raw
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;')
-}
+import { escapeHtml, sanitizeHttpUrl } from '../../shared/schemas/common'
 
 function renderInlineMarkdown(raw: string): string {
   const codeSlots: string[] = []

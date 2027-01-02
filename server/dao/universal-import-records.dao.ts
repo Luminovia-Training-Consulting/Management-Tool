@@ -25,6 +25,7 @@ import {
 } from '../../shared/schemas/import-export'
 import { DaoError, importAuditLogRecords, isLecturerUserSql } from './audit.dao'
 import type { DbOrTx, SessionActor } from './audit.dao'
+import { isLecturerAssignedOrSplitOnCourseInTx } from './finance.dao'
 import { generateTicketCodeInTx } from './support.dao'
 
 export function parseImportItem<T>(
@@ -61,7 +62,7 @@ export function hasRecordId(
   return Boolean(tx.select({ id: table.id }).from(table).where(eq(table.id, id)).get())
 }
 
-export function existingIdOrNull(
+function existingIdOrNull(
   tx: DbOrTx,
   table: typeof companies | typeof courses | typeof files | typeof users,
   id: string | null | undefined,
@@ -69,7 +70,7 @@ export function existingIdOrNull(
   return id && hasRecordId(tx, table, id) ? id : null
 }
 
-export function resolveCourseIdByIdOrCodeInTx(
+function resolveCourseIdByIdOrCodeInTx(
   tx: DbOrTx,
   courseId?: string | null,
   courseCode?: string | null,
@@ -190,17 +191,36 @@ export function importInvoiceItemsInTx(
       }
     }
     if (resolvedCourseId) {
-      if (!isMgmt) {
-        const cRow = tx
-          .select({ lecturerId: courses.lecturerId })
-          .from(courses)
-          .where(eq(courses.id, resolvedCourseId))
-          .get()
-        if (cRow && cRow.lecturerId !== actor.id) {
+      const cRow = tx
+        .select({
+          id: courses.id,
+          status: courses.status,
+          lecturerId: courses.lecturerId,
+          payoutSplitsJson: courses.payoutSplitsJson,
+        })
+        .from(courses)
+        .where(eq(courses.id, resolvedCourseId))
+        .get()
+      if (cRow) {
+        if (cRow.status !== 'assigned' && cRow.status !== 'completed') {
+          throw new DaoError(
+            409,
+            'INVALID_COURSE_STATUS',
+            `Invoice item #${i + 1}: invoices can only link to assigned or completed courses`,
+          )
+        }
+        if (!isMgmt && !isLecturerAssignedOrSplitOnCourseInTx(tx, cRow, actor.id)) {
           throw new DaoError(
             403,
             'FORBIDDEN',
             `Invoice item #${i + 1}: cannot attach invoice to another lecturer's course`,
+          )
+        }
+        if (isMgmt && !isLecturerAssignedOrSplitOnCourseInTx(tx, cRow, lecturerId)) {
+          throw new DaoError(
+            409,
+            'LECTURER_COURSE_MISMATCH',
+            `Invoice item #${i + 1}: specified lecturer is not assigned or split on this course`,
           )
         }
       }

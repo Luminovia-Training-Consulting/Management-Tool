@@ -141,7 +141,7 @@ export function useGlobalSearch() {
       clearGlobalSearchCache()
       return
     }
-    const key = `${currentUser.id}:${currentUser.role}:${locale.value}`
+    const key = `${currentUser.id}:${currentUser.role}:${Boolean(currentUser.isLecturer)}:${locale.value}`
     const now = Date.now()
     if (!force && cachedForKey.value === key && now - cachedAt.value < INDEX_TTL_MS) {
       return
@@ -322,7 +322,9 @@ export function useGlobalSearch() {
 
     // Matching routes MUST always rank first so keyboard navigation & E2E jump tests stay deterministic.
     const matchedRoutes = routeItems.value.filter(matchesTokens)
-    const activeKey = user.value ? `${user.value.id}:${user.value.role}:${locale.value}` : ''
+    const activeKey = user.value
+      ? `${user.value.id}:${user.value.role}:${Boolean((user.value as { isLecturer?: boolean }).isLecturer)}:${locale.value}`
+      : ''
     const matchedEntities =
       activeKey && cachedForKey.value === activeKey ? cachedItems.value.filter(matchesTokens) : []
     return [...matchedRoutes, ...matchedEntities].slice(0, limit)

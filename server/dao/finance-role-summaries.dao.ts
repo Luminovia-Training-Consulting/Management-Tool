@@ -16,24 +16,39 @@ import type {
   PipelineBucket,
 } from './finance-analytics.types'
 
-const MONTHS = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'] as const
-const QUARTER_MONTHS = [
+export const MONTHS = [
+  '01',
+  '02',
+  '03',
+  '04',
+  '05',
+  '06',
+  '07',
+  '08',
+  '09',
+  '10',
+  '11',
+  '12',
+] as const
+export const QUARTER_MONTHS = [
   ['Q1', ['01', '02', '03']],
   ['Q2', ['04', '05', '06']],
   ['Q3', ['07', '08', '09']],
   ['Q4', ['10', '11', '12']],
 ] as const
-const pct1 = (num: number, den: number) => (den > 0 ? Math.round((num / den) * 1000) / 10 : 0)
-const sumBy = <T>(items: T[], fn: (item: T) => number) => items.reduce((acc, it) => acc + fn(it), 0)
-const toEurCents = (cents: number, currency: CurrencyCode): number =>
+export const pct1 = (num: number, den: number) =>
+  den > 0 ? Math.round((num / den) * 1000) / 10 : 0
+export const sumBy = <T>(items: T[], fn: (item: T) => number) =>
+  items.reduce((acc, it) => acc + fn(it), 0)
+export const toEurCents = (cents: number, currency: CurrencyCode): number =>
   convertMoneyCents(cents, currency, 'EUR', getCachedExchangeRates())
 
-function utilizationPct(taughtDays: number, yearSpan = 1): number {
+export function utilizationPct(taughtDays: number, yearSpan = 1): number {
   const denom = STANDARD_WORKING_DAYS_PER_YEAR * Math.max(1, yearSpan)
   return Math.min(100, Math.round((taughtDays / denom) * 1000) / 10)
 }
 
-function bucket(items: readonly InvoiceRow[], status: InvoiceRow['status']): PipelineBucket {
+export function bucket(items: readonly InvoiceRow[], status: InvoiceRow['status']): PipelineBucket {
   const matched = items.filter((i) => i.status === status)
   return {
     count: matched.length,
@@ -41,7 +56,7 @@ function bucket(items: readonly InvoiceRow[], status: InvoiceRow['status']): Pip
   }
 }
 
-function billingBucket(
+export function billingBucket(
   items: readonly CourseRow[],
   status: CourseRow['clientBillingStatus'],
 ): PipelineBucket {
@@ -52,11 +67,11 @@ function billingBucket(
   }
 }
 
-function toOperationalItem(
+export function toOperationalItem(
   c: CourseRow,
   companyName: string,
   lecturerName: string | null,
-  roleView: 'lecturer' | 'company',
+  roleView: 'admin' | 'lecturer' | 'company',
 ): OperationalCourseItem {
   const item: OperationalCourseItem = {
     id: c.id,
@@ -70,7 +85,12 @@ function toOperationalItem(
     currency: c.currency,
     status: c.status,
   }
-  if (roleView === 'company') {
+  if (roleView === 'admin') {
+    item.clientBillingStatus = c.clientBillingStatus
+    item.companyPriceCents = c.companyPriceCents
+    item.lecturerFeeCents = c.lecturerFeeCents
+    item.marginCents = c.companyPriceCents - c.lecturerFeeCents
+  } else if (roleView === 'company') {
     item.clientBillingStatus = c.clientBillingStatus
     item.companyPriceCents = c.companyPriceCents
   } else {

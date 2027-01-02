@@ -13,9 +13,28 @@ import {
   requireManagement,
 } from './audit.dao'
 import type { SessionActor } from './audit.dao'
-import { isCompanyActive, mapSessionUser } from './users.dao'
+import { isCompanyActive, isUserAndCompanyActive, mapSessionUser } from './users.dao'
 import type { VerifiedSessionUser } from './users.dao'
-import { revokeInviteTokensForUsers } from '../utils/invite-tokens'
+import { issueInviteToken, revokeInviteTokensForUsers } from '../utils/invite-tokens'
+
+export function issueAndEnqueueUserInvite(
+  actor: SessionActor,
+  target: { id: string; email: string; name: string },
+  baseUrl: string,
+  hasDefaultPassword: boolean,
+  db: AppDatabase = getDb().db,
+): { inviteUrl: string; expiresAt: string } {
+  const entry = issueInviteToken(target.id, target.email, target.name)
+  const inviteUrl = `${baseUrl}/activate?token=${entry.token}`
+  const expiresAt = new Date(entry.expiresAt).toISOString()
+  try {
+    enqueueInviteEmail(actor, target.id, inviteUrl, hasDefaultPassword, db)
+  } catch (err) {
+    revokeInviteTokensForUsers([target.id])
+    throw err
+  }
+  return { inviteUrl, expiresAt }
+}
 
 export function getInviteTargetUser(
   actor: SessionActor,
@@ -39,9 +58,7 @@ export function getInviteTargetUser(
   if (actor.role !== 'admin' && (row.role === 'admin' || row.role === 'manager'))
     throw new DaoError(403, 'FORBIDDEN', 'Only admins can invite admin or manager accounts')
   if (!row.isActive) throw new DaoError(409, 'USER_INACTIVE', 'Benutzerkonto ist deaktiviert.')
-  if (row.role === 'company' && (!row.companyId || !isCompanyActive(db, row.companyId)))
-    throw new DaoError(409, 'COMPANY_INACTIVE', 'Zugehöriges Unternehmen ist deaktiviert.')
-  if (row.companyId && !isCompanyActive(db, row.companyId))
+  if (!isUserAndCompanyActive(db, row))
     throw new DaoError(409, 'COMPANY_INACTIVE', 'Zugehöriges Unternehmen ist deaktiviert.')
   return { id: row.id, email: row.email, name: row.name, role: row.role, isActive: row.isActive }
 }
@@ -73,10 +90,7 @@ export function enqueueInviteEmail(
         throw new DaoError(403, 'FORBIDDEN', 'Only admins can invite admin or manager accounts')
       if (!target.isActive)
         throw new DaoError(409, 'USER_INACTIVE', 'Benutzerkonto ist deaktiviert.')
-      if (
-        (target.role === 'company' && !target.companyId) ||
-        !isCompanyActive(tx, target.companyId)
-      )
+      if (!isUserAndCompanyActive(tx, target))
         throw new DaoError(409, 'COMPANY_INACTIVE', 'Zugehöriges Unternehmen ist deaktiviert.')
       const nowIso = nowUtcIso()
       const note = hasDefaultPassword
@@ -112,13 +126,7 @@ export function getPublicInviteUser(
   db: AppDatabase = getDb().db,
 ): { id: string; email: string; name: string; role: UserRole } | null {
   const row = db.select().from(users).where(eq(users.id, userId)).get()
-  if (
-    !row ||
-    !row.isActive ||
-    (row.role === 'company' && !row.companyId) ||
-    !isCompanyActive(db, row.companyId)
-  )
-    return null
+  if (!row || !isUserAndCompanyActive(db, row)) return null
   return { id: row.id, email: row.email, name: row.name, role: row.role }
 }
 

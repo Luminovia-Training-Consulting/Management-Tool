@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { and, desc, eq } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
-import { companies, courses, courseSessions, ratings, users } from '../db/schema'
+import { courses, courseSessions, ratings, users } from '../db/schema'
 import type { RatingRow } from '../db/schema'
 import type { CreateRatingInput, UpdateRatingInput } from '../../shared/schemas/finance'
 import { isLecturerRole, isManagementRole } from '../../shared/schemas/common'
@@ -29,51 +29,51 @@ export interface RatingDto {
   createdAt: string
 }
 
-function loadRatingDtoInTx(tx: DbOrTx, row: RatingRow, includeEmail = false): RatingDto {
-  const lec = tx
-    .select({ name: users.name, email: users.email, avatarFileId: users.avatarFileId })
-    .from(users)
-    .where(eq(users.id, row.lecturerId))
-    .get()
-  const author = row.authorUserId
-    ? tx
-        .select({ avatarFileId: users.avatarFileId })
-        .from(users)
-        .where(eq(users.id, row.authorUserId))
-        .get()
-    : undefined
-  const companyName = row.companyId
-    ? (tx
-        .select({ name: companies.name })
-        .from(companies)
-        .where(eq(companies.id, row.companyId))
-        .get()?.name ?? null)
-    : null
-  const courseRef = row.courseId
-    ? tx
-        .select({ courseCode: courses.courseCode, title: courses.title })
-        .from(courses)
-        .where(eq(courses.id, row.courseId))
-        .get()
-    : undefined
+const RATING_WITH = {
+  lecturer: { columns: { name: true, email: true, avatarFileId: true } },
+  author: { columns: { avatarFileId: true } },
+  company: { columns: { name: true } },
+  course: { columns: { courseCode: true, title: true } },
+} as const
+
+type RatingWithRelations = RatingRow & {
+  lecturer: { name: string; email: string; avatarFileId: string | null } | null
+  author: { avatarFileId: string | null } | null
+  company: { name: string } | null
+  course: { courseCode: string; title: string } | null
+}
+
+function mapRatingDto(
+  r: RatingWithRelations,
+  opts: { includeEmail?: boolean; isRedacted?: boolean },
+): RatingDto {
+  const isRedacted = Boolean(opts.isRedacted)
   return {
-    id: row.id,
-    lecturerId: row.lecturerId,
-    lecturerName: lec?.name ?? 'Unknown',
-    ...(includeEmail ? { lecturerEmail: lec?.email ?? '' } : {}),
-    lecturerAvatarFileId: lec?.avatarFileId ?? null,
-    companyId: row.companyId,
-    companyName,
-    courseId: row.courseId,
-    courseCode: courseRef?.courseCode ?? null,
-    courseTitle: courseRef?.title ?? null,
-    authorUserId: row.authorUserId,
-    authorName: row.authorName,
-    authorAvatarFileId: author?.avatarFileId ?? null,
-    stars: row.stars,
-    comment: row.comment,
-    createdAt: row.createdAt,
+    id: r.id,
+    lecturerId: r.lecturerId,
+    lecturerName: r.lecturer?.name ?? 'Unknown',
+    ...(opts.includeEmail ? { lecturerEmail: r.lecturer?.email ?? '' } : {}),
+    lecturerAvatarFileId: r.lecturer?.avatarFileId ?? null,
+    companyId: isRedacted ? null : r.companyId,
+    companyName: isRedacted ? 'Verifiziertes Unternehmen' : (r.company?.name ?? null),
+    courseId: isRedacted ? null : r.courseId,
+    courseCode: isRedacted ? null : (r.course?.courseCode ?? null),
+    courseTitle: isRedacted ? null : (r.course?.title ?? null),
+    authorUserId: isRedacted ? null : r.authorUserId,
+    authorName: isRedacted ? 'Verifiziertes Unternehmen' : r.authorName,
+    authorAvatarFileId: isRedacted ? null : (r.author?.avatarFileId ?? null),
+    stars: r.stars,
+    comment: r.comment,
+    createdAt: r.createdAt,
   }
+}
+
+function loadRatingDtoInTx(tx: DbOrTx, ratingId: string, includeEmail = false): RatingDto {
+  const row = tx.query.ratings
+    .findFirst({ where: eq(ratings.id, ratingId), with: RATING_WITH })
+    .sync()
+  if (!row) throw new DaoError(404, 'RATING_NOT_FOUND', 'Rating not found')
+  return mapRatingDto(row, { includeEmail })
 }
 
 export function listRatings(
@@ -103,40 +103,20 @@ export function listRatings(
     .findMany({
       where: conditions.length > 0 ? and(...conditions) : undefined,
       orderBy: [desc(ratings.createdAt)],
-      with: {
-        lecturer: { columns: { name: true, email: true, avatarFileId: true } },
-        author: { columns: { avatarFileId: true } },
-        company: { columns: { name: true } },
-        course: { columns: { courseCode: true, title: true } },
-      },
+      with: RATING_WITH,
     })
     .sync()
 
   const isMgmt = isManagementRole(actor.role)
-  return rows.map((r) => {
-    const isRedacted =
-      actor.role === 'company' &&
-      Boolean(lecturerId) &&
-      !(actor.companyId && r.companyId === actor.companyId)
-    return {
-      id: r.id,
-      lecturerId: r.lecturerId,
-      lecturerName: r.lecturer?.name ?? 'Unknown',
-      ...(isMgmt ? { lecturerEmail: r.lecturer?.email ?? '' } : {}),
-      lecturerAvatarFileId: r.lecturer?.avatarFileId ?? null,
-      companyId: isRedacted ? null : r.companyId,
-      companyName: isRedacted ? 'Verifiziertes Unternehmen' : (r.company?.name ?? null),
-      courseId: isRedacted ? null : r.courseId,
-      courseCode: isRedacted ? null : (r.course?.courseCode ?? null),
-      courseTitle: isRedacted ? null : (r.course?.title ?? null),
-      authorUserId: isRedacted ? null : r.authorUserId,
-      authorName: isRedacted ? 'Verifiziertes Unternehmen' : r.authorName,
-      authorAvatarFileId: isRedacted ? null : (r.author?.avatarFileId ?? null),
-      stars: r.stars,
-      comment: r.comment,
-      createdAt: r.createdAt,
-    }
-  })
+  return rows.map((r) =>
+    mapRatingDto(r, {
+      includeEmail: isMgmt,
+      isRedacted:
+        actor.role === 'company' &&
+        Boolean(lecturerId) &&
+        !(actor.companyId && r.companyId === actor.companyId),
+    }),
+  )
 }
 
 export function createRating(
@@ -248,7 +228,7 @@ export function createRating(
         .get()
       if (!created) throw new DaoError(500, 'RATING_CREATE_FAILED', 'Failed to create rating')
 
-      const dto = loadRatingDtoInTx(tx, created, isManagementRole(actor.role))
+      const dto = loadRatingDtoInTx(tx, created.id, isManagementRole(actor.role))
       enqueueEmailInTx(tx, {
         to: lecturer.email,
         subject: `[Luminovia] Neue Bewertung erhalten (${input.stars}/5 Sterne)`,
@@ -331,7 +311,7 @@ export function updateRating(
           link: '/profile',
         })
       }
-      return loadRatingDtoInTx(tx, updated, isManagementRole(actor.role))
+      return loadRatingDtoInTx(tx, updated.id, isManagementRole(actor.role))
     },
     { behavior: 'immediate' },
   )

@@ -134,7 +134,11 @@ const canMarkCompleted = computed(
     props.course?.status === 'assigned' &&
     (isOwnAssignedCourseForLecturer.value || canManageCourse.value),
 )
-const canCreateCourseInvoice = computed(() => isOwnLecturerCourseWithMaterials.value)
+const canCreateCourseInvoice = computed(() => {
+  if (!isOwnLecturerCourseWithMaterials.value || !props.course) return false
+  const mySplit = props.course.payoutSplits?.find((s) => s.lecturerId === user.value?.id)
+  return (mySplit?.amountCents ?? props.course.lecturerFeeCents ?? 1) > 0
+})
 const canRateCourseLecturer = computed(
   () =>
     canManageCourse.value &&

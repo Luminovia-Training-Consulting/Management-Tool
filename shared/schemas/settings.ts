@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { createNonBlankPasswordSchema, hasDefinedValue } from './common'
 
 const strictIntInRange = (min: number, max: number) =>
   z.preprocess((val) => {
@@ -12,11 +13,10 @@ const strictIntInRange = (min: number, max: number) =>
     return val
   }, z.number().int().min(min).max(max).optional())
 
-const nonBlankPassword = z
-  .string()
-  .min(8, 'Das Passwort muss mindestens 8 Zeichen lang sein.')
-  .max(200)
-  .refine((v) => v.trim().length > 0, 'Das Passwort darf nicht nur aus Leerzeichen bestehen.')
+const nonBlankPassword = createNonBlankPasswordSchema(
+  'Das Passwort muss mindestens 8 Zeichen lang sein.',
+  'Das Passwort darf nicht nur aus Leerzeichen bestehen.',
+)
 
 export const updateSystemSettingsSchema = z.object({
   smtpHost: z
@@ -93,14 +93,7 @@ export const updateFileMetadataSchema = z
     courseId: z.string().trim().min(1).nullable().optional(),
     templateId: z.string().trim().min(1).nullable().optional(),
   })
-  .refine(
-    (data) =>
-      data.label !== undefined ||
-      data.category !== undefined ||
-      data.courseId !== undefined ||
-      data.templateId !== undefined,
-    'At least one file metadata field must be provided',
-  )
+  .refine(hasDefinedValue, 'At least one file metadata field must be provided')
 export type UpdateFileMetadataInput = z.infer<typeof updateFileMetadataSchema>
 
 export const NOTIFICATION_CATEGORIES = [

@@ -249,12 +249,6 @@ export function createDbClient(dbPath: string): DbClient {
       })
       if (pending.length === 0) return
 
-      const rebuildTargetTables = new Set<string>()
-      for (const raw of pending) {
-        const createNewMatch = raw.match(/^\s*CREATE\s+TABLE\s+[`"]__new_([^`"]+)[`"]/i)
-        if (createNewMatch?.[1]) rebuildTargetTables.add(createNewMatch[1])
-      }
-
       const createdNewTables = new Set<string>()
       const copiedNewTables = new Set<string>()
       const seenIndexStatements = new Set<string>()

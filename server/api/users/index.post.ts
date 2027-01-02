@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { createUserSchema } from '../../../shared/schemas/auth'
 import { getDefaultOnboardingPassword } from '../../dao/settings.dao'
-import { enqueueInviteEmail } from '../../dao/user-onboarding.dao'
+import { issueAndEnqueueUserInvite } from '../../dao/user-onboarding.dao'
 import { createUser, isCompanyIdActive } from '../../dao/users.dao'
 import {
   handleApiError,
@@ -9,7 +9,6 @@ import {
   requireManagementActor,
   resolvePublicAppBaseUrl,
 } from '../../utils/api'
-import { issueInviteToken, revokeInviteTokensForUsers } from '../../utils/invite-tokens'
 
 export default defineEventHandler(async (event) => {
   try {
@@ -35,16 +34,14 @@ export default defineEventHandler(async (event) => {
       (input.sendInvite || !hasExplicitPassword) &&
       (created.role !== 'company' || isCompanyIdActive(created.companyId))
     ) {
-      const entry = issueInviteToken(created.id, created.email, created.name)
-      const baseUrl = resolvePublicAppBaseUrl()
-      inviteUrl = `${baseUrl}/activate?token=${entry.token}`
-      inviteExpiresAt = new Date(entry.expiresAt).toISOString()
-      try {
-        enqueueInviteEmail(actor, created.id, inviteUrl, hasExplicitPassword || usedDefaultPassword)
-      } catch (err) {
-        revokeInviteTokensForUsers([created.id])
-        throw err
-      }
+      const issued = issueAndEnqueueUserInvite(
+        actor,
+        created,
+        resolvePublicAppBaseUrl(),
+        hasExplicitPassword || usedDefaultPassword,
+      )
+      inviteUrl = issued.inviteUrl
+      inviteExpiresAt = issued.expiresAt
     }
 
     setResponseStatus(event, 201)

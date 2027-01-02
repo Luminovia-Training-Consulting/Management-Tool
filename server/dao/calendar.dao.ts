@@ -124,17 +124,18 @@ export function listCoursesForIcs(
   db: AppDatabase = getDb().db,
 ): IcsCourseDto[] {
   const isLec = isLecturerRole(user.role)
-  const actsAsLec = isLec || Boolean(user.isLecturer)
-  const substituteCourseIds = actsAsLec
-    ? db
-        .select({ courseId: courseSessions.courseId })
-        .from(courseSessions)
-        .where(eq(courseSessions.lecturerId, user.id))
-        .all()
-        .map((r) => r.courseId)
-    : []
+  const isMgmt = isManagementRole(user.role)
+  const substituteCourseIds =
+    !isMgmt && isLec
+      ? db
+          .select({ courseId: courseSessions.courseId })
+          .from(courseSessions)
+          .where(eq(courseSessions.lecturerId, user.id))
+          .all()
+          .map((r) => r.courseId)
+      : []
 
-  const whereClause = isManagementRole(user.role)
+  const whereClause = isMgmt
     ? inArray(courses.status, ['published', 'assigned', 'completed'])
     : isLec
       ? and(

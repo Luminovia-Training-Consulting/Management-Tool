@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { luminoviaToneSchema } from './common'
+import { hasDefinedValue, luminoviaToneSchema } from './common'
 
 export const TICKET_CATEGORIES = ['course', 'billing', 'technical', 'account'] as const
 export type TicketCategory = (typeof TICKET_CATEGORIES)[number]
@@ -31,15 +31,7 @@ export const updateTicketStatusSchema = z
     priority: z.enum(TICKET_PRIORITIES).optional(),
     assignedToUserId: z.string().trim().min(1).nullable().optional(),
   })
-  .refine(
-    (data) =>
-      data.status !== undefined ||
-      data.subject !== undefined ||
-      data.category !== undefined ||
-      data.priority !== undefined ||
-      data.assignedToUserId !== undefined,
-    'At least one ticket field must be provided',
-  )
+  .refine(hasDefinedValue, 'At least one ticket field must be provided')
 export type UpdateTicketStatusInput = z.infer<typeof updateTicketStatusSchema>
 
 export const WIKI_CATEGORIES = [

@@ -3,13 +3,12 @@ import { findUserForLogin } from '../../dao/users.dao'
 import {
   assertMaxContentLength,
   assertRateLimit,
-  buildSessionUserPayload,
   clearRateLimit,
+  establishUserSession,
   getRateLimitClientIp,
   handleApiError,
   parseWithSchema,
   recordRateLimitFailure,
-  sessionConfigFor,
 } from '../../utils/api'
 
 const DUMMY_HASH_PROMISE = Bun.password.hash('luminovia-timing-guard-placeholder', {
@@ -63,21 +62,7 @@ export default defineEventHandler(async (event) => {
     }
     clearRateLimit(acctKey)
 
-    const user = buildSessionUserPayload(record)
-    const nowIso = new Date().toISOString()
-    const rememberMe = input.rememberMe !== false
-
-    await replaceUserSession(
-      event,
-      {
-        user,
-        loggedInAt: nowIso,
-        refreshedAt: nowIso,
-        rememberMe,
-      } as Parameters<typeof replaceUserSession>[1],
-      sessionConfigFor(rememberMe),
-    )
-
+    const user = await establishUserSession(event, record, input.rememberMe !== false)
     return { user }
   } catch (error) {
     handleApiError(error)

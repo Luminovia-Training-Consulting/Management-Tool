@@ -9,6 +9,7 @@ import {
   currencyCodeSchema,
   isoDateSchema,
   isoTimestampSchema,
+  isValidPercentBps,
   optionalHttpUrlSchema,
   payoutModeSchema,
 } from './common'
@@ -177,13 +178,12 @@ export const importCourseItemSchema = z
   })
   .refine(
     (v) =>
-      v.lecturerPayoutMode !== 'percent' ||
-      ((v.lecturerPayoutValue ?? 0) <= 10000 && (v.seniorLecturerPayoutValue ?? 0) <= 10000),
+      isValidPercentBps(v.lecturerPayoutMode, v.lecturerPayoutValue, v.seniorLecturerPayoutValue),
     'Percentage payout values cannot exceed 100% (10000 bps)',
   )
 export type ImportCourseItem = z.infer<typeof importCourseItemSchema>
 
-export const importParseErrorSchema = z.object({
+const importParseErrorSchema = z.object({
   sourceFile: z.string().trim().max(260),
   index: z.number().int().min(0),
   title: z.string().trim().max(200).optional(),
@@ -404,6 +404,6 @@ export const importLecturerItemSchema = z
     payoutValue: z.number().int().min(0).max(100_000_000).optional(),
   })
   .refine(
-    (v) => v.payoutMode !== 'percent' || (v.payoutValue ?? 0) <= 10000,
+    (v) => isValidPercentBps(v.payoutMode, v.payoutValue),
     'Percentage payout value cannot exceed 100% (10000 bps)',
   )

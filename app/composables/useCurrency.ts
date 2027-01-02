@@ -113,6 +113,15 @@ export function useCurrency() {
     return { primary, converted }
   }
 
+  function formatDisplayText(
+    cents: number,
+    nativeCurrency: CurrencyCode = 'EUR',
+    opts: { compact?: boolean; showConverted?: boolean; forceDisplayOnly?: boolean } = {},
+  ): string {
+    const res = formatAmount(cents, nativeCurrency, opts)
+    return res.converted ? `${res.primary} (≈ ${res.converted})` : res.primary
+  }
+
   return {
     currencies: SUPPORTED_CURRENCIES,
     displayCurrency,
@@ -124,5 +133,6 @@ export function useCurrency() {
     refreshRates: () => fetchRates(true),
     convertCents,
     formatAmount,
+    formatDisplayText,
   }
 }

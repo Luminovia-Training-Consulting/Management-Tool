@@ -1,11 +1,11 @@
 import { exportEntitySchema } from '../../../shared/schemas/import-export'
 import { exportCoursesAsZip, exportEntityData } from '../../dao/import-export.dao'
-import { handleApiError, parseWithSchema, requireActor } from '../../utils/api'
+import { handleApiError, parseWithSchema, requireActor, requireRouteParam } from '../../utils/api'
 
 export default defineEventHandler(async (event) => {
   try {
     const actor = await requireActor(event)
-    const entity = parseWithSchema(exportEntitySchema, getRouterParam(event, 'entity'))
+    const entity = parseWithSchema(exportEntitySchema, requireRouteParam(event, 'entity'))
     const query = getQuery(event)
     const format = typeof query.format === 'string' ? query.format.trim().toLowerCase() : ''
     const rawIds = query.ids

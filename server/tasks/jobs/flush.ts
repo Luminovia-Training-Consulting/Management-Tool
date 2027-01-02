@@ -96,9 +96,7 @@ async function runFlushOnce(): Promise<{ result: Record<string, unknown> }> {
     try {
       pruneOldJobsAndNotifications(db, nowIso)
       prunedAuditLogs = pruneOldAuditLogs(nowIso, 30, db)
-      if (typeof purgeStaleResolvedChangeRequests === 'function') {
-        purgeStaleResolvedChangeRequests(nowIso, 30, db)
-      }
+      purgeStaleResolvedChangeRequests(nowIso, 30, db)
       getDbSchemaSyncAdapter(db)?.optimizeDatabase()
       lastPruneAtMs = nowMs
     } catch (error) {

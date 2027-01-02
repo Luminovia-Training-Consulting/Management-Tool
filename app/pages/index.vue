@@ -26,7 +26,7 @@ interface FinanceSummary {
 }
 
 const { locale, t, tr } = useLocale()
-const { user, isManagement, isLecturer, isCompany, isDualLecturer } = useAuthSession()
+const { user, isManagement, isLecturer, isCompany } = useAuthSession()
 const { formatAmount, fetchRates } = useCurrency()
 
 interface PendingChangeRequest {
@@ -57,7 +57,7 @@ async function loadDashboard() {
     const [courseRes, summaryRes, invRes, crRes] = await Promise.all([
       $fetch<CourseItem[]>('/api/courses'),
       $fetch<FinanceSummary>('/api/finance/summary'),
-      isLecturer.value || isDualLecturer.value
+      !isManagement.value && isLecturer.value
         ? $fetch<InvoiceMini[]>('/api/invoices').catch(() => [])
         : Promise.resolve([] as InvoiceMini[]),
       isManagement.value

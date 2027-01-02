@@ -24,6 +24,10 @@ import { defaultPayoutForRole } from '../../shared/utils/money'
 import { DaoError, generateIcsToken, insertAuditLogInTx } from './audit.dao'
 import type { DbOrTx, SessionActor } from './audit.dao'
 import {
+  rejectLecturerPendingApplicationsInTx,
+  unassignOpenSupportTicketsForUserInTx,
+} from './cascade-cleanup.dao'
+import {
   computeCourseSchedule,
   hasLecturerOverlapInTx,
   isLecturerBlockedInTx,
@@ -96,6 +100,12 @@ function resolveAdminCompanyIdInTx(
 
 function importWikiItemsInTx(tx: DbOrTx, rawItems: unknown[], nowIso: string): number {
   let count = 0
+  const existingWiki = tx
+    .select({ id: wikiArticles.id, slug: wikiArticles.slug })
+    .from(wikiArticles)
+    .all()
+  const wikiIdBySlug = new Map(existingWiki.map((w) => [w.slug, w.id]))
+  const usedWikiIds = new Set(existingWiki.map((w) => w.id))
   for (let i = 0; i < rawItems.length; i += 1) {
     const raw = rawItems[i]
     const input = parseImportItem(
@@ -117,17 +127,17 @@ function importWikiItemsInTx(tx: DbOrTx, rawItems: unknown[], nowIso: string): n
       sortOrder: input.sortOrder,
       updatedAt: nowIso,
     }
-    const existing = tx
-      .select({ id: wikiArticles.id })
-      .from(wikiArticles)
-      .where(eq(wikiArticles.slug, slug))
-      .get()
-    if (existing) {
-      tx.update(wikiArticles).set(payload).where(eq(wikiArticles.id, existing.id)).run()
+    const existingId = wikiIdBySlug.get(slug)
+    if (existingId) {
+      tx.update(wikiArticles).set(payload).where(eq(wikiArticles.id, existingId)).run()
     } else {
+      const candidate = extractCandidateId(raw)
+      const nextId = candidate && !usedWikiIds.has(candidate) ? candidate : randomUUID()
       tx.insert(wikiArticles)
-        .values({ id: pickId(tx, wikiArticles, extractCandidateId(raw)), slug, ...payload })
+        .values({ id: nextId, slug, ...payload })
         .run()
+      wikiIdBySlug.set(slug, nextId)
+      usedWikiIds.add(nextId)
     }
     count += 1
   }
@@ -135,6 +145,19 @@ function importWikiItemsInTx(tx: DbOrTx, rawItems: unknown[], nowIso: string): n
 }
 
 function importCompanyItemsInTx(tx: DbOrTx, rawItems: unknown[], nowIso: string): number {
+  const existingCompanies = tx
+    .select({
+      id: companies.id,
+      code: companies.code,
+      labelTone: companies.labelTone,
+      description: companies.description,
+      isActive: companies.isActive,
+    })
+    .from(companies)
+    .all()
+  const companyByCode = new Map(existingCompanies.map((c) => [c.code, c]))
+  const usedCompanyIds = new Set(existingCompanies.map((c) => c.id))
+  const usedTones = existingCompanies.map((c) => c.labelTone)
   let count = 0
   for (let i = 0; i < rawItems.length; i += 1) {
     const raw = rawItems[i]
@@ -145,31 +168,16 @@ function importCompanyItemsInTx(tx: DbOrTx, rawItems: unknown[], nowIso: string)
       `Company item #${i + 1}`,
     )
     const code = input.code.trim().toUpperCase()
-    const existing = tx
-      .select({
-        id: companies.id,
-        labelTone: companies.labelTone,
-        description: companies.description,
-        isActive: companies.isActive,
-      })
-      .from(companies)
-      .where(eq(companies.code, code))
-      .get()
+    const existing = companyByCode.get(code)
     const rawHasDescription = isPlainObject(raw) && typeof raw.description === 'string'
     const rawHasIsActive = isPlainObject(raw) && typeof raw.isActive === 'boolean'
+    const nextTone =
+      input.labelTone ??
+      existing?.labelTone ??
+      resolveAutoTone(`${code} ${input.name.trim()}`, usedTones)
     const payload = {
       name: input.name.trim(),
-      labelTone:
-        input.labelTone ??
-        existing?.labelTone ??
-        resolveAutoTone(
-          `${code} ${input.name.trim()}`,
-          tx
-            .select({ labelTone: companies.labelTone })
-            .from(companies)
-            .all()
-            .map((r) => r.labelTone),
-        ),
+      labelTone: nextTone,
       contactPerson: input.contactPerson.trim(),
       contactEmail: input.contactEmail.trim().toLowerCase(),
       phone: input.phone.trim(),
@@ -189,15 +197,32 @@ function importCompanyItemsInTx(tx: DbOrTx, rawItems: unknown[], nowIso: string)
     }
     if (existing) {
       tx.update(companies).set(payload).where(eq(companies.id, existing.id)).run()
+      companyByCode.set(code, {
+        ...existing,
+        labelTone: nextTone,
+        description: payload.description,
+        isActive: payload.isActive,
+      })
     } else {
+      const candidate = extractCandidateId(raw)
+      const nextId = candidate && !usedCompanyIds.has(candidate) ? candidate : randomUUID()
       tx.insert(companies)
         .values({
-          id: pickId(tx, companies, extractCandidateId(raw)),
+          id: nextId,
           code,
           ...payload,
           createdAt: nowIso,
         })
         .run()
+      companyByCode.set(code, {
+        id: nextId,
+        code,
+        labelTone: nextTone,
+        description: payload.description,
+        isActive: payload.isActive,
+      })
+      usedCompanyIds.add(nextId)
+      usedTones.push(nextTone)
     }
     count += 1
   }
@@ -247,18 +272,26 @@ function importLecturerItemsInTx(
         )
       }
       lecturerId = existing.id
+      const nextIsActive = isLecturerRole(existing.role) ? input.isActive : existing.isActive
+      const nextCanBook = input.canBookCourses ?? existing.canBookCourses
+      const shouldBumpSession =
+        (existing.isActive && !nextIsActive) || existing.canBookCourses !== nextCanBook
       tx.update(users)
         .set({
           name: input.name.trim(),
-          ...(isLecturerRole(existing.role) ? { isActive: input.isActive } : {}),
+          ...(isLecturerRole(existing.role) ? { isActive: nextIsActive } : {}),
           ...(input.canBookCourses !== undefined ? { canBookCourses: input.canBookCourses } : {}),
-          ...(isLecturerRole(existing.role) && !input.isActive
-            ? { sessionVersion: existing.sessionVersion + 1 }
-            : {}),
+          ...(shouldBumpSession ? { sessionVersion: existing.sessionVersion + 1 } : {}),
           updatedAt: nowIso,
         })
         .where(eq(users.id, existing.id))
         .run()
+      if (!nextIsActive || !nextCanBook) {
+        rejectLecturerPendingApplicationsInTx(tx, existing.id, nowIso)
+      }
+      if (!nextIsActive) {
+        unassignOpenSupportTicketsForUserInTx(tx, existing.id, nowIso)
+      }
     } else {
       if (actor.role !== 'admin' && !isLecturerRole(targetRole)) {
         if (skipForbiddenManagement) continue
@@ -366,7 +399,12 @@ function importCourseItemsInTx(
   let count = 0
   for (let i = 0; i < rawItems.length; i += 1) {
     const raw = rawItems[i]
-    const item = parseItemCourse(raw, i)
+    const item = parseImportItem(
+      importCourseItemSchema,
+      raw,
+      'INVALID_COURSE_ITEM',
+      `Course item #${i + 1}`,
+    )
     const companyId =
       actor.role === 'company'
         ? actor.companyId
@@ -480,15 +518,6 @@ function importCourseItemsInTx(
     count += 1
   }
   return count
-}
-
-function parseItemCourse(raw: unknown, i: number) {
-  return parseImportItem(
-    importCourseItemSchema,
-    raw,
-    'INVALID_COURSE_ITEM',
-    `Course item #${i + 1}`,
-  )
 }
 
 function normalizeSingleCourseEnvelope(raw: unknown): unknown {

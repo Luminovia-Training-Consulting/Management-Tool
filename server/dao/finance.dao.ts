@@ -221,6 +221,16 @@ function isLecturerOnCourseInTx(
   return Boolean(sub)
 }
 
+export function isLecturerAssignedOrSplitOnCourseInTx(
+  tx: DbOrTx,
+  course: { id: string; lecturerId: string | null; payoutSplitsJson: string },
+  lecturerId: string,
+): boolean {
+  const splits = safeJsonParse<Array<{ lecturerId?: string }>>(course.payoutSplitsJson, [])
+  if (splits.some((s) => s.lecturerId === lecturerId)) return true
+  return isLecturerOnCourseInTx(tx, course.id, course.lecturerId, lecturerId)
+}
+
 function assertLecturerOnCourseOrSplitInTx(
   tx: DbOrTx,
   course: { id: string; lecturerId: string | null; payoutSplitsJson: string },
@@ -228,10 +238,7 @@ function assertLecturerOnCourseOrSplitInTx(
   isSelfCheck: boolean,
   mismatchMessage: string,
 ): void {
-  const splits = safeJsonParse<Array<{ lecturerId?: string }>>(course.payoutSplitsJson, [])
-  const inSplit = splits.some((s) => s.lecturerId === lecturerId)
-  const onCourse = isLecturerOnCourseInTx(tx, course.id, course.lecturerId, lecturerId)
-  if (!inSplit && !onCourse) {
+  if (!isLecturerAssignedOrSplitOnCourseInTx(tx, course, lecturerId)) {
     if (isSelfCheck) {
       throw new DaoError(403, 'FORBIDDEN', 'You can only invoice courses assigned to you')
     }

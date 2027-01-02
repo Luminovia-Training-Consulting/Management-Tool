@@ -30,25 +30,22 @@ import {
   sessionsOverlap,
 } from '../../shared/utils/dates'
 import type { SessionDateRange } from '../../shared/utils/dates'
-import { computeLecturerFeeCents } from '../../shared/utils/money'
+import { computeLecturerFeeCents, prorateSplitsBySessionDays } from '../../shared/utils/money'
 import type { AppDatabase } from '../db/client'
 import { DaoError, isLecturerUserSql, nextSequentialCode, safeJsonParse } from './audit.dao'
 import type { DbOrTx, SessionActor } from './audit.dao'
-import { prorateSplitsBySessionDays } from './cascade-cleanup.dao'
 import { computeMatchedSkills } from './course-notifications.dao'
 import { getDefaultPlatformShareBps } from './settings.dao'
 
 export {
   computeCoursePublicDiff,
-  computeMatchedSkills,
   dispatchCourseUpdateNotificationsInTx,
   notifyAvailableLecturersInTx,
   notifyCourseChangeInTx,
   reopenAssignedCourseInTx,
 } from './course-notifications.dao'
-export type { CourseFieldChange } from './course-notifications.dao'
 
-export interface CourseApplicantRecord {
+interface CourseApplicantRecord {
   lecturerId: string
   appliedAt: string
   note: string

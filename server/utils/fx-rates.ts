@@ -6,7 +6,7 @@ import type { ExchangeRatesMap } from '../../shared/utils/money'
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000 // 6 hours
 const MIN_REFRESH_COOLDOWN_MS = 60 * 1000 // 60 seconds
 
-export interface CachedExchangeRates {
+interface CachedExchangeRates {
   base: 'EUR'
   rates: ExchangeRatesMap
   source: 'live' | 'fallback'

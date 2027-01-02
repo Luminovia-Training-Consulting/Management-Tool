@@ -5,7 +5,7 @@ import type { CourseItem } from '~/components/organisms/CourseCardGrid.vue'
 import { formatApiError } from '~/utils/error'
 
 const { locale, t } = useLocale()
-const { user, isManagement, isLecturer } = useAuthSession()
+const { user, isManagement, isLecturer, isDualLecturer } = useAuthSession()
 const toast = useToast()
 
 const calendarScope = ref<'all' | 'mine'>('all')
@@ -391,7 +391,7 @@ async function confirmDeletePersonalEvent() {
 
     <!-- Management Scope Segmented Glass Tabs (NO <h2> here so CalendarView h2 stays first) -->
     <div
-      v-if="isManagement"
+      v-if="isManagement && isDualLecturer"
       class="lum-glass-panel inline-flex flex-wrap items-center gap-1.5 rounded-full p-1.5"
     >
       <button

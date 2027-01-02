@@ -16,13 +16,17 @@ function getAllowedHosts(eventHost: string): Set<string> {
   const hosts = new Set<string>()
   if (eventHost) hosts.add(eventHost.toLowerCase())
 
-  const siteDomain = process.env.SITE_DOMAIN?.trim()
-  if (siteDomain) {
-    const clean = siteDomain
-      .replace(/^https?:\/\//i, '')
-      .replace(/\/.*$/, '')
-      .toLowerCase()
-    if (clean) hosts.add(clean)
+  const rawSiteDomain = process.env.SITE_DOMAIN?.trim()
+  if (rawSiteDomain) {
+    for (const part of rawSiteDomain.split(',')) {
+      const clean = part
+        .trim()
+        .replace(/^"|"$/g, '')
+        .replace(/^https?:\/\//i, '')
+        .replace(/\/.*$/, '')
+        .toLowerCase()
+      if (clean) hosts.add(clean)
+    }
   }
 
   const appUrl = process.env.APP_URL?.trim()

@@ -62,6 +62,7 @@ export function insertCompanyBlockAndCleanupInTx(
     createdByUserId: string | null
     nowIso: string
     todayBerlin?: string
+    excludeCourseId?: string
   },
 ): {
   blockId: string
@@ -100,6 +101,7 @@ export function insertCompanyBlockAndCleanupInTx(
     params.lecturerId,
     params.todayBerlin ?? formatBerlinDate(),
     params.nowIso,
+    params.excludeCourseId,
   )
   return { blockId, alreadyBlocked: false, reopenedCourses }
 }

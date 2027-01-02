@@ -157,12 +157,17 @@ function summarizeSessions(
     .join('; ')
 }
 
+type DiffSessionShape = Pick<
+  CourseSessionRow,
+  'startDate' | 'endDate' | 'startTime' | 'endTime' | 'label'
+>
+
 /** Computes role-safe public course field diffs (strictly excludes prices, fees, margins, and internal notes). */
 export function computeCoursePublicDiff(
   before: CourseRow,
-  beforeSessions: readonly CourseSessionRow[],
+  beforeSessions: readonly DiffSessionShape[],
   after: CourseRow,
-  afterSessions: readonly CourseSessionRow[],
+  afterSessions: readonly DiffSessionShape[],
 ): CourseFieldChange[] {
   const changes: CourseFieldChange[] = []
   const compare = (field: string, prev: unknown, next: unknown) => {

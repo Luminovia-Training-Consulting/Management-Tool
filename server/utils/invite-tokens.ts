@@ -75,27 +75,17 @@ export function peekInviteToken(token: string): InviteTokenEntry | null {
   const cleaned = token.trim()
   if (!cleaned) return null
   const store = getStore()
-  const now = Date.now()
-  pruneExpired(store, now)
-  const entry = store.get(cleaned)
-  if (!entry || entry.expiresAt <= now) {
-    if (entry) store.delete(cleaned)
-    return null
-  }
-  return entry
+  pruneExpired(store)
+  return store.get(cleaned) ?? null
 }
 
 export function consumeInviteToken(token: string): InviteTokenEntry | null {
   const cleaned = token.trim()
   if (!cleaned) return null
   const store = getStore()
-  const now = Date.now()
-  pruneExpired(store, now)
+  pruneExpired(store)
   const entry = store.get(cleaned)
-  if (!entry || entry.expiresAt <= now) {
-    if (entry) store.delete(cleaned)
-    return null
-  }
+  if (!entry) return null
   store.delete(cleaned)
   return entry
 }

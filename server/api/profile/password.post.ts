@@ -4,13 +4,12 @@ import { changeOwnPassword } from '../../dao/user-onboarding.dao'
 import { findUserForLogin } from '../../dao/users.dao'
 import {
   assertRateLimit,
-  buildSessionUserPayload,
   clearRateLimit,
   handleApiError,
   parseWithSchema,
   recordRateLimitFailure,
+  refreshCurrentActorSession,
   requireActor,
-  sessionConfigFor,
 } from '../../utils/api'
 
 export default defineEventHandler(async (event) => {
@@ -42,22 +41,7 @@ export default defineEventHandler(async (event) => {
     const { sessionVersion } = changeOwnPassword(actor, newPasswordHash)
     clearRateLimit(rateKey)
 
-    const currentSession = await getUserSession(event)
-    const rememberMe = currentSession.rememberMe !== false
-    const nowIso = new Date().toISOString()
-    await replaceUserSession(
-      event,
-      {
-        user: buildSessionUserPayload({
-          ...record,
-          sessionVersion,
-        }),
-        loggedInAt: currentSession.loggedInAt ?? nowIso,
-        refreshedAt: nowIso,
-        rememberMe,
-      },
-      sessionConfigFor(rememberMe),
-    )
+    await refreshCurrentActorSession(event, { ...record, sessionVersion })
     delete (event.context as { _verifiedSessionUser?: unknown })._verifiedSessionUser
 
     return { ok: true, sessionVersion }

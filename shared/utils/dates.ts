@@ -1,10 +1,14 @@
-import { TZDate } from '@date-fns/tz'
-import { format } from 'date-fns'
-
 export const BERLIN_TIMEZONE = 'Europe/Berlin'
 export const LECTURER_CANCEL_MIN_DAYS_BEFORE = 14
 export const COMPANY_DELETE_MIN_DAYS_BEFORE = 7
 export const STANDARD_WORKING_DAYS_PER_YEAR = 220
+
+const BERLIN_YMD_FORMATTER = new Intl.DateTimeFormat('en-GB', {
+  timeZone: BERLIN_TIMEZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+})
 
 export interface SessionDateRange {
   startDate: string
@@ -18,8 +22,11 @@ export interface SessionDateRange {
  * Formats a Date as a YYYY-MM-DD calendar date in Europe/Berlin.
  */
 export function formatBerlinDate(date: Date = new Date()): string {
-  const berlinDate = new TZDate(date, BERLIN_TIMEZONE)
-  return format(berlinDate, 'yyyy-MM-dd')
+  const parts = BERLIN_YMD_FORMATTER.formatToParts(date)
+  const year = parts.find((p) => p.type === 'year')?.value ?? '1970'
+  const month = parts.find((p) => p.type === 'month')?.value ?? '01'
+  const day = parts.find((p) => p.type === 'day')?.value ?? '01'
+  return `${year}-${month}-${day}`
 }
 
 /**
@@ -52,13 +59,34 @@ export function countInclusiveDays(startDate: string, endDate: string): number {
 }
 
 /**
+ * Counts unique calendar days covered by a set of sessions (capped at 366 days per session).
+ */
+export function countUniqueSessionDays(
+  sessions: ReadonlyArray<{ startDate: string; endDate: string }>,
+): number {
+  if (sessions.length === 0) return 0
+  const unique = new Set<string>()
+  for (const s of sessions) {
+    const days = countInclusiveDays(s.startDate, s.endDate)
+    for (let i = 0; i < Math.min(days, 366); i++) unique.add(addBerlinDays(s.startDate, i))
+  }
+  return Math.max(1, unique.size)
+}
+
+/**
  * Adds a number of calendar days to a YYYY-MM-DD string strictly in UTC.
  */
 export function addBerlinDays(ymd: string, days: number): string {
-  const [y, m, d] = ymd.split('-').map(Number)
-  const date = new Date(0)
-  date.setUTCFullYear(y || 1970, (m || 1) - 1, (d || 1) + days)
+  const date = parseYmdUtc(ymd)
+  date.setUTCDate(date.getUTCDate() + days)
   return date.toISOString().slice(0, 10)
+}
+
+/**
+ * Formats a start/end ISO date range, collapsing equal single-day dates.
+ */
+export function formatIsoDateRange(startDate: string, endDate: string, sep = ' – '): string {
+  return !endDate || startDate === endDate ? startDate : `${startDate}${sep}${endDate}`
 }
 
 /**
@@ -132,14 +160,14 @@ const ISO_YMD_RE = /^\d{4}-\d{2}-\d{2}$/
 const MAX_GENERATED_SPAN_DAYS = 732
 const holidayCache = new Map<number, ReadonlySet<string>>()
 
-export interface WorkdaySessionOptions {
+interface WorkdaySessionOptions {
   skipWeekends: boolean
   skipHolidays: boolean
   mode: 'daily' | 'blocks'
   labelPrefix?: string
 }
 
-export interface GeneratedWorkdaySession {
+interface GeneratedWorkdaySession {
   startDate: string
   endDate: string
   startTime: string
@@ -147,13 +175,13 @@ export interface GeneratedWorkdaySession {
   label: string
 }
 
-export function isWeekendIsoDate(isoDate: string): boolean {
+function isWeekendIsoDate(isoDate: string): boolean {
   if (!ISO_YMD_RE.test(isoDate)) return false
   const day = parseYmdUtc(isoDate).getUTCDay()
   return day === 0 || day === 6
 }
 
-export function easterSundayIso(year: number): string {
+function easterSundayIso(year: number): string {
   const a = year % 19
   const b = Math.floor(year / 100)
   const c = year % 100

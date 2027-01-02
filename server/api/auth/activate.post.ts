@@ -3,12 +3,11 @@ import { DaoError } from '../../dao/audit.dao'
 import { activateUserWithPassword, getPublicInviteUser } from '../../dao/user-onboarding.dao'
 import {
   assertRateLimit,
-  buildSessionUserPayload,
+  establishUserSession,
   getRateLimitClientIp,
   handleApiError,
   parseWithSchema,
   recordRateLimitFailure,
-  sessionConfigFor,
 } from '../../utils/api'
 import { consumeInviteToken, restoreInviteToken } from '../../utils/invite-tokens'
 
@@ -53,19 +52,7 @@ export default defineEventHandler(async (event) => {
       throw error
     }
 
-    const user = buildSessionUserPayload(activatedUser)
-    const nowIso = new Date().toISOString()
-    await replaceUserSession(
-      event,
-      {
-        user,
-        loggedInAt: nowIso,
-        refreshedAt: nowIso,
-        rememberMe: true,
-      } as Parameters<typeof replaceUserSession>[1],
-      sessionConfigFor(true),
-    )
-
+    const user = await establishUserSession(event, activatedUser, true)
     return { ok: true, user }
   } catch (error) {
     handleApiError(error)

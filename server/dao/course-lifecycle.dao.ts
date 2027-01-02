@@ -605,13 +605,27 @@ function deleteCourseRecordsInTx(
       .all()
       .map((c) => [c.id, c]),
   )
-  const lecturerIds = [
-    ...new Set(courseList.map((c) => c.lecturerId).filter((id): id is string => Boolean(id))),
-  ]
+  const subRows = tx
+    .select({ courseId: courseSessions.courseId, lecturerId: courseSessions.lecturerId })
+    .from(courseSessions)
+    .where(inArray(courseSessions.courseId, courseIds))
+    .all()
+  const subsByCourse = new Map<string, Set<string>>()
+  const lecturerIdSet = new Set<string>(
+    courseList.map((c) => c.lecturerId).filter((id): id is string => Boolean(id)),
+  )
+  for (const s of subRows) {
+    if (!s.lecturerId) continue
+    lecturerIdSet.add(s.lecturerId)
+    const set = subsByCourse.get(s.courseId) ?? new Set<string>()
+    set.add(s.lecturerId)
+    subsByCourse.set(s.courseId, set)
+  }
+  const lecturerIds = [...lecturerIdSet]
   const lecturerMap = new Map(
     lecturerIds.length > 0
       ? tx
-          .select({ id: users.id, email: users.email, name: users.name })
+          .select({ id: users.id, email: users.email, name: users.name, isActive: users.isActive })
           .from(users)
           .where(inArray(users.id, lecturerIds))
           .all()
@@ -623,14 +637,20 @@ function deleteCourseRecordsInTx(
   for (const course of courseList) {
     if (course.status === 'assigned' || course.status === 'published') {
       const company = companyMap.get(course.companyId)
-      const assignedLecturer = course.lecturerId ? lecturerMap.get(course.lecturerId) : undefined
-      const recipients: string[] = [...managementEmails]
-      if (company?.contactEmail) recipients.push(company.contactEmail)
-      if (assignedLecturer) recipients.push(assignedLecturer.email)
-      if (recipients.length > 0) {
+      const recipientSet = new Set<string>(managementEmails)
+      if (company?.contactEmail) recipientSet.add(company.contactEmail)
+      const courseLecIds = new Set<string>([
+        ...(course.lecturerId ? [course.lecturerId] : []),
+        ...(subsByCourse.get(course.id) ?? []),
+      ])
+      for (const lid of courseLecIds) {
+        const u = lecturerMap.get(lid)
+        if (u?.isActive) recipientSet.add(u.email)
+      }
+      if (recipientSet.size > 0) {
         enqueueEmailsInTx(
           tx,
-          recipients,
+          [...recipientSet],
           `[Luminovia] Kurs gelöscht: ${course.title} (${course.courseCode})`,
           `Der Kurs "${course.title}" (${course.courseCode}) bei ${company?.name ?? course.companyId} (${course.firstStartDate} bis ${course.lastEndDate}) wurde von ${actor.name} (${actor.email}) gelöscht.`,
           undefined,

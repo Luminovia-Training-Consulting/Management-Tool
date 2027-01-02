@@ -109,6 +109,15 @@ export function isCompanyIdActive(companyId: string | null, db: AppDatabase = ge
   return isCompanyActive(db, companyId)
 }
 
+export function isUserAndCompanyActive(
+  dbOrTx: DbOrTx,
+  user: { role: UserRole; companyId: string | null; isActive: boolean },
+): boolean {
+  if (!user.isActive) return false
+  if (user.role === 'company' && !user.companyId) return false
+  return isCompanyActive(dbOrTx, user.companyId)
+}
+
 function requireCompanyForRole(
   tx: DbOrTx,
   role: UserRole,

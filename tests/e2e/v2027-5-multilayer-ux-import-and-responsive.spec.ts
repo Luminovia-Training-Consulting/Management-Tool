@@ -25,13 +25,13 @@ test('v2027.5.0 multilayer UX, opaque popovers, Wiki GFM tables, and responsive 
   await page.getByRole('button', { name: 'Anmelden', exact: true }).click()
   await expect(page).toHaveURL(/\/$/)
 
-  // Check sidebar version opens v2027.6.0 changelog modal
+  // Check sidebar version opens v2027.7.0 changelog modal
   const sidebarVersion = page
     .getByRole('complementary', { name: 'Luminovia CMS' })
     .getByTestId('sidebar-version')
   await sidebarVersion.click()
   const dialog = page.getByRole('dialog')
-  await expect(dialog.getByText('v2027.6.0').first()).toBeVisible()
+  await expect(dialog.getByText('v2027.7.0').first()).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(dialog).toBeHidden()
 

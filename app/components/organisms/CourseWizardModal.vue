@@ -11,9 +11,9 @@ import {
 import { addBerlinDays, countInclusiveDays, formatBerlinDate } from '#shared/utils/dates'
 import {
   centsToEuroInput,
-  computeLecturerFeeCents,
   formatPayoutValueInput,
   parsePayoutInput,
+  resolvePreviewLecturerFeeCents,
 } from '#shared/utils/money'
 import type { CourseItem } from '~/components/organisms/CourseCardGrid.vue'
 import type CourseWizardQuickCompany from '~/components/organisms/CourseWizardQuickCompany.vue'
@@ -261,7 +261,7 @@ function resetForm() {
     accessType: 'company_credentials' as AccessType,
     credentialsProvided: Boolean(matched?.defaultHasCredentials),
     meetingLink: '',
-    companyPriceEuro: '2500,00',
+    companyPriceEuro: centsToEuro(250000),
     lecturerPayoutMode: 'auto' as CoursePayoutMode,
     lecturerPayoutRaw: '50',
     seniorLecturerPayoutRaw: '',
@@ -315,7 +315,7 @@ watch(
           accessType: 'company_credentials' as AccessType,
           credentialsProvided: Boolean(matched?.defaultHasCredentials),
           meetingLink: '',
-          companyPriceEuro: '2500,00',
+          companyPriceEuro: centsToEuro(250000),
           lecturerPayoutMode: 'auto' as CoursePayoutMode,
           lecturerPayoutRaw: '50',
           seniorLecturerPayoutRaw: '',
@@ -407,52 +407,15 @@ const parsedSeniorPayoutValue = computed<number | null>(() => {
 const feePreviewCents = computed<number | null>(() => {
   if (!isManagement.value || parsedPriceCents.value === null) return null
   const lec = f.lecturerId !== NONE ? props.lecturers.find((l) => l.id === f.lecturerId) : undefined
-  const isSenior = lec?.role === 'senior_lecturer'
-  if (f.lecturerPayoutMode !== 'auto' && parsedPayoutValue.value !== null) {
-    const effective =
-      isSenior && parsedSeniorPayoutValue.value !== null
-        ? parsedSeniorPayoutValue.value
-        : parsedPayoutValue.value
-    return computeLecturerFeeCents({
-      companyPriceCents: parsedPriceCents.value,
-      mode: f.lecturerPayoutMode,
-      value: effective,
-      totalDays: totalDaysPreview.value,
-    })
-  }
-  if (
-    lec &&
-    (lec.role === 'admin' || lec.role === 'manager') &&
-    (lec.payoutMode ?? 'fixed') === 'fixed' &&
-    (lec.payoutValue ?? 0) === 0
-  ) {
-    return 0
-  }
   const comp = effectiveCompanies.value.find((c) => c.id === f.companyId)
-  if (
-    comp?.defaultLecturerPayoutMode &&
-    comp.defaultLecturerPayoutMode !== 'auto' &&
-    comp.defaultLecturerPayoutValue !== null &&
-    comp.defaultLecturerPayoutValue !== undefined
-  ) {
-    const effective =
-      isSenior &&
-      comp.defaultSeniorPayoutValue !== null &&
-      comp.defaultSeniorPayoutValue !== undefined
-        ? comp.defaultSeniorPayoutValue
-        : comp.defaultLecturerPayoutValue
-    return computeLecturerFeeCents({
-      companyPriceCents: parsedPriceCents.value,
-      mode: comp.defaultLecturerPayoutMode,
-      value: effective,
-      totalDays: totalDaysPreview.value,
-    })
-  }
-  return computeLecturerFeeCents({
+  return resolvePreviewLecturerFeeCents({
     companyPriceCents: parsedPriceCents.value,
-    mode: lec?.payoutMode ?? 'percent',
-    value: lec?.payoutValue ?? (isSenior ? 6250 : 5000),
     totalDays: totalDaysPreview.value,
+    courseMode: f.lecturerPayoutMode,
+    courseValue: parsedPayoutValue.value,
+    courseSeniorValue: parsedSeniorPayoutValue.value,
+    company: comp,
+    lecturer: lec,
   })
 })
 

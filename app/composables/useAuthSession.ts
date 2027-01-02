@@ -37,9 +37,11 @@ export function useAuthSession() {
   function setSessionUser(nextUser: Record<string, unknown> | null) {
     const prevId = user.value?.id ?? null
     const prevRole = effectiveRole.value ?? null
+    const prevIsLec = Boolean(extUser.value?.isLecturer)
     const nextId = typeof nextUser?.id === 'string' ? nextUser.id : null
     const nextRole = typeof nextUser?.role === 'string' ? nextUser.role : null
-    if (!nextUser || prevId !== nextId || prevRole !== nextRole) {
+    const nextIsLec = Boolean(nextUser?.isLecturer)
+    if (!nextUser || prevId !== nextId || prevRole !== nextRole || prevIsLec !== nextIsLec) {
       clearGlobalSearchCache()
     }
     session.value = nextUser ? { ...session.value, user: nextUser as never } : {}

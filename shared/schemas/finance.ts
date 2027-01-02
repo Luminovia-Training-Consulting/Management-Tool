@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { daysBetweenBerlinDates, formatBerlinDate } from '../utils/dates'
-import { currencyCodeSchema, isoDateSchema } from './common'
+import { currencyCodeSchema, hasDefinedValue, isoDateSchema } from './common'
 
 export const INVOICE_STATUSES = ['open', 'checked', 'paid', 'rejected'] as const
 export type InvoiceStatus = (typeof INVOICE_STATUSES)[number]
@@ -69,17 +69,7 @@ export const updateInvoiceSchema = z
     status: invoiceStatusSchema.optional(),
     notes: z.string().trim().max(1000).optional(),
   })
-  .refine(
-    (data) =>
-      data.invoiceNumber !== undefined ||
-      data.currency !== undefined ||
-      data.amountCents !== undefined ||
-      data.courseId !== undefined ||
-      data.dueDate !== undefined ||
-      data.status !== undefined ||
-      data.notes !== undefined,
-    'At least one invoice field must be provided',
-  )
+  .refine(hasDefinedValue, 'At least one invoice field must be provided')
 export type UpdateInvoiceInput = z.infer<typeof updateInvoiceSchema>
 
 export const createRatingSchema = z.object({

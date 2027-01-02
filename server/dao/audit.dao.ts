@@ -6,10 +6,12 @@ import { companies, jobs, notifications, users } from '../db/schema'
 import type { JobRow } from '../db/schema'
 import { getAuditStore } from '../utils/audit-file'
 import type { AuditLogRecord } from '../utils/audit-file'
-import { isManagementRole } from '../../shared/schemas/common'
+import { escapeHtml, isManagementRole } from '../../shared/schemas/common'
 import type { UserRole } from '../../shared/schemas/common'
 import type { NotificationCategory } from '../../shared/schemas/settings'
 import { nowUtcIso } from '../../shared/utils/dates'
+
+export { escapeHtml }
 
 type AppTx = Parameters<Parameters<AppDatabase['transaction']>[0]>[0]
 export type DbOrTx = AppDatabase | AppTx
@@ -87,15 +89,6 @@ export function safeJsonParse<T>(raw: string, fallback: T): T {
   }
 }
 
-export function escapeHtml(raw: unknown): string {
-  return String(raw ?? '')
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;')
-}
-
 export function requireAdmin(actor: SessionActor): void {
   if (actor.role !== 'admin') {
     throw new DaoError(403, 'FORBIDDEN', 'Admin privileges are required for this action')
@@ -147,7 +140,7 @@ export function redactSensitiveAuditData(value: unknown, depth = 0): unknown {
   return value
 }
 
-export function sanitizeEmailSubject(raw: string): string {
+function sanitizeEmailSubject(raw: string): string {
   return raw.replace(/[\r\n]+/g, ' ').trim()
 }
 

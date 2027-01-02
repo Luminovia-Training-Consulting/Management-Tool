@@ -9,8 +9,8 @@ import type { CourseStatus } from '../../shared/schemas/common'
 import { classifyCourseTimeline, formatBerlinDate } from '../../shared/utils/dates'
 import type { SessionDateRange } from '../../shared/utils/dates'
 import { DaoError, safeJsonParse } from './audit.dao'
-import type { DbOrTx, SessionActor } from './audit.dao'
-import { getBlockedCompanyIdsForLecturer as fetchBlockedCompanyIds } from './company-blocks.dao'
+import type { SessionActor } from './audit.dao'
+import { getBlockedCompanyIdsForLecturer } from './company-blocks.dao'
 import {
   loadCourseDtoInTx,
   mapCourseDto,
@@ -32,10 +32,6 @@ export interface CourseFilters {
   toDate?: string
   includeArchived?: boolean
   archivedOnly?: boolean
-}
-
-function getBlockedCompanyIdsForLecturer(db: DbOrTx, lecturerId: string): Set<string> {
-  return new Set(fetchBlockedCompanyIds(db, lecturerId))
 }
 
 export function listCourses(
@@ -128,7 +124,7 @@ export function listCourses(
   const lecturerAssignedSessions: SessionDateRange[] = []
   let lecturerBlackouts: SessionDateRange[] = []
   if (needsLecturerCtx) {
-    blockedCompanyIds = getBlockedCompanyIdsForLecturer(db, actor.id)
+    blockedCompanyIds = new Set(getBlockedCompanyIdsForLecturer(db, actor.id))
     lecturerProfile = isLecturerRole(actor.role)
       ? db.query.lecturerProfiles.findFirst({ where: eq(lecturerProfiles.userId, actor.id) }).sync()
       : undefined
@@ -265,7 +261,7 @@ export function getCourseById(
     if (course.status === 'draft') {
       throw new DaoError(403, 'FORBIDDEN', 'You do not have access to this course')
     }
-    isBlockedCompany = getBlockedCompanyIdsForLecturer(db, actor.id).has(course.companyId)
+    isBlockedCompany = new Set(getBlockedCompanyIdsForLecturer(db, actor.id)).has(course.companyId)
     if (course.lecturerId !== actor.id) {
       const isSubstitute = Boolean(
         db
