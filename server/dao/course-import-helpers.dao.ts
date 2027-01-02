@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { and, eq } from 'drizzle-orm'
+import { z } from 'zod'
 import { companies, lecturerProfiles, users } from '../db/schema'
 import { isManagementRole, isPlainObject, resolveAutoTone } from '../../shared/schemas/common'
 import type { ImportCourseItem } from '../../shared/schemas/import-export'
@@ -8,7 +9,9 @@ import { defaultPayoutForRole } from '../../shared/utils/money'
 import { DaoError, generateIcsToken, insertAuditLogInTx, isLecturerUserSql } from './audit.dao'
 import type { DbOrTx, SessionActor } from './audit.dao'
 
-const SIMPLE_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const EMAIL_VALIDATOR = z.string().email().max(254)
+const MAX_PAYOUT_VALUE = 100_000_000
+const isValidEmail = (val: string) => EMAIL_VALIDATOR.safeParse(val).success
 
 function slugifyAscii(raw: string, fallback = 'item'): string {
   const s = raw
@@ -148,7 +151,8 @@ export function resolveOrCreateImportCompanyInTx(
   }
 
   if (allowCreate && (trimmedName || trimmedCode)) {
-    const name = (trimmedName || trimmedCode).slice(0, 160)
+    const rawName = (trimmedName || trimmedCode).slice(0, 160)
+    const name = rawName.length >= 2 ? rawName : `${rawName}_`
     const baseCode = deriveCompanyCode(trimmedCode || name)
     const takenCodes = new Set(allCompanies.map((c) => c.code.toUpperCase()))
     let code = baseCode
@@ -165,9 +169,11 @@ export function resolveOrCreateImportCompanyInTx(
     const emailDomain = code.toLowerCase().replace(/[^a-z0-9-]/g, '') || 'company'
     const candidateEmail = opts.contactEmail?.trim().toLowerCase()
     const contactEmail =
-      candidateEmail && SIMPLE_EMAIL_RE.test(candidateEmail)
+      candidateEmail && isValidEmail(candidateEmail)
         ? candidateEmail
         : `kontakt@${emailDomain}.example`
+    const rawContactPerson = (opts.contactPerson?.trim() || name).slice(0, 120)
+    const contactPerson = rawContactPerson.length >= 2 ? rawContactPerson : 'Kontakt'
     const nowIso = nowUtcIso()
     const newId = randomUUID()
     tx.insert(companies)
@@ -176,9 +182,9 @@ export function resolveOrCreateImportCompanyInTx(
         code,
         name,
         labelTone,
-        contactPerson: (opts.contactPerson?.trim() || name).slice(0, 160),
+        contactPerson,
         contactEmail,
-        phone: opts.phone?.trim().slice(0, 80) || '',
+        phone: opts.phone?.trim().slice(0, 60) || '',
         website: null,
         address: opts.address?.trim().slice(0, 300) || null,
         description: '',
@@ -224,7 +230,7 @@ function readStr(obj: Record<string, unknown>, keys: readonly string[]): string 
 
 function readEmail(obj: Record<string, unknown>, keys: readonly string[]): string | undefined {
   const val = readStr(obj, keys)?.toLowerCase()
-  return val && val.length <= 254 && SIMPLE_EMAIL_RE.test(val) ? val : undefined
+  return val && isValidEmail(val) ? val : undefined
 }
 
 export function enrichCoursesWithCompanionEntities(
@@ -299,7 +305,7 @@ export function enrichCoursesWithCompanionEntities(
         item.companyDefaultPayoutValue =
           item.companyDefaultPayoutMode === 'percent'
             ? Math.min(10000, cMatch.defaultLecturerPayoutValue)
-            : cMatch.defaultLecturerPayoutValue
+            : Math.min(MAX_PAYOUT_VALUE, cMatch.defaultLecturerPayoutValue)
       }
       if (
         item.companyDefaultSeniorPayoutValue === undefined &&
@@ -310,7 +316,7 @@ export function enrichCoursesWithCompanionEntities(
         item.companyDefaultSeniorPayoutValue =
           item.companyDefaultPayoutMode === 'percent'
             ? Math.min(10000, cMatch.defaultSeniorPayoutValue)
-            : cMatch.defaultSeniorPayoutValue
+            : Math.min(MAX_PAYOUT_VALUE, cMatch.defaultSeniorPayoutValue)
       }
     }
 
@@ -347,7 +353,7 @@ export function enrichCoursesWithCompanionEntities(
         item.lecturerProfilePayoutValue =
           item.lecturerProfilePayoutMode === 'percent'
             ? Math.min(10000, lMatch.payoutValue)
-            : lMatch.payoutValue
+            : Math.min(MAX_PAYOUT_VALUE, lMatch.payoutValue)
       }
       if (!item.lecturerSkills && Array.isArray(lMatch.skills)) {
         item.lecturerSkills = lMatch.skills
@@ -391,7 +397,11 @@ export function createPlaceholderLecturerInTx(
   nowIso: string,
 ): { id: string; email: string; name: string; role: 'lecturer' | 'senior_lecturer' } {
   const rawEmail = item.lecturerEmail?.trim().toLowerCase()
-  const baseName = (item.lecturerName?.trim() || rawEmail?.split('@')[0] || 'Dozent').slice(0, 160)
+  const rawBaseName = (item.lecturerName?.trim() || rawEmail?.split('@')[0] || 'Dozent').slice(
+    0,
+    160,
+  )
+  const baseName = rawBaseName.length >= 2 ? rawBaseName : 'Dozent'
   const role: 'lecturer' | 'senior_lecturer' =
     item.lecturerRole === 'senior_lecturer' ? 'senior_lecturer' : 'lecturer'
 
@@ -477,7 +487,7 @@ export function maybeCreateCompanyAccountInTx(
   nowIso: string,
 ): { id: string; email: string; name: string; role: 'company' } | null {
   const email = company.contactEmail.trim().toLowerCase()
-  if (!email || !SIMPLE_EMAIL_RE.test(email) || email.endsWith('.example')) return null
+  if (!email || !isValidEmail(email) || email.endsWith('.example')) return null
   const existing = tx.select({ id: users.id }).from(users).where(eq(users.email, email)).get()
   if (existing) return null
   const userId = randomUUID()

@@ -39,6 +39,7 @@ watch(
 const canSubstitute = computed(
   () =>
     props.isManagement &&
+    !props.course.archivedAt &&
     (props.course.status === 'assigned' || props.course.status === 'completed') &&
     props.course.sessions.length > 0,
 )

@@ -115,13 +115,18 @@ const canDeleteCourse = computed(() => {
 })
 const canActAsLecturer = computed(() => isLecturer.value || isDualLecturer.value)
 const isOpenJobForLecturer = computed(
-  () => canActAsLecturer.value && props.course?.status === 'published' && !props.course.lecturerId,
+  () =>
+    canActAsLecturer.value &&
+    props.course?.status === 'published' &&
+    !props.course.lecturerId &&
+    !props.course.archivedAt,
 )
 const isOwnAssignedCourseForLecturer = computed(
   () =>
     canActAsLecturer.value &&
     props.course?.lecturerId === user.value?.id &&
-    props.course?.status === 'assigned',
+    props.course?.status === 'assigned' &&
+    !props.course.archivedAt,
 )
 const isOwnLecturerCourseWithMaterials = computed(
   () =>
@@ -133,6 +138,7 @@ const isOwnLecturerCourseWithMaterials = computed(
 const canMarkCompleted = computed(
   () =>
     props.course?.status === 'assigned' &&
+    !props.course.archivedAt &&
     (isOwnAssignedCourseForLecturer.value || canManageCourse.value),
 )
 const canCreateCourseInvoice = computed(() => {
@@ -142,6 +148,7 @@ const canCreateCourseInvoice = computed(() => {
 const canRateCourseLecturer = computed(
   () =>
     canManageCourse.value &&
+    !props.course?.archivedAt &&
     Boolean(props.course?.lecturerId) &&
     props.course?.lecturerId !== user.value?.id &&
     (props.course?.status === 'assigned' || props.course?.status === 'completed'),
@@ -753,7 +760,10 @@ async function handleSaveMeetingLink() {
             </UButton>
             <UButton
               v-if="
-                (isManagement && course.status === 'assigned' && course.lecturerId) ||
+                (isManagement &&
+                  course.status === 'assigned' &&
+                  course.lecturerId &&
+                  !course.archivedAt) ||
                 canCompanyRejectLecturer
               "
               color="warning"

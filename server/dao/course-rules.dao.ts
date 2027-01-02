@@ -618,6 +618,17 @@ export function mapCourseDto(
       base.isOpenJob = isOpenJob
       base.myApplicationStatus =
         rawApplicants.find((a) => a.lecturerId === actor.id)?.status ?? null
+      const ownSplit = rawSplits.find((sp) => sp.lecturerId === actor.id) ?? null
+      base.myPayoutSplit = ownSplit
+        ? { ...ownSplit, lecturerName: userNames?.get(ownSplit.lecturerId)?.name ?? actor.name }
+        : null
+      if (isOpenJob && lecturerContext) {
+        const profileSkills = safeJsonParse<string[]>(
+          lecturerContext.profile?.skillsJson ?? '[]',
+          [],
+        )
+        base.matchedSkills = computeMatchedSkills(labels, profileSkills)
+      }
       base.hasBlackoutConflict = isOpenJob
         ? (lecturerContext?.blackoutEvents ?? []).some((b) =>
             sessions.some((cand) => sessionsOverlap(b, cand)),
@@ -860,15 +871,16 @@ export function reconcileCourseSubstitutesAndSplitsInTx(
     }
   }
   if (
-    params.status === 'assigned' &&
-    (params.checkSubstitutesOverlap !== false || params.checkSubstitutesBlock)
+    params.sessionsReplaced ||
+    params.checkSubstitutesBlock ||
+    (params.status === 'assigned' && params.checkSubstitutesOverlap !== false)
   ) {
     for (const [subId, subSessions] of subsByLecturer) {
       validateAssignedLecturerInTx(tx, {
         companyId: params.companyId,
         lecturerId: subId,
         checkBlock: true,
-        checkOverlap: params.checkSubstitutesOverlap !== false,
+        checkOverlap: params.status === 'assigned' && params.checkSubstitutesOverlap !== false,
         sessions: subSessions,
         excludeCourseId: params.courseId,
         notFoundMessage: 'Substitute lecturer not found or inactive',

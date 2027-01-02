@@ -42,14 +42,17 @@ export default defineEventHandler(async (event) => {
         })
       }
       const companyInput = parseWithSchema(updateCompanySchema, bodyObj)
-      if (Object.keys(companyInput).length > 0) {
-        updateCompany(actor, actor.companyId, companyInput)
-      }
       const userPatch: { name?: unknown; bio?: unknown } = {}
       if (bodyObj.userName !== undefined) userPatch.name = bodyObj.userName
       if (bodyObj.userBio !== undefined) userPatch.bio = bodyObj.userBio
-      if (userPatch.name !== undefined || userPatch.bio !== undefined) {
-        const basic = parseWithSchema(updateBasicProfileSchema, userPatch)
+      const basic =
+        userPatch.name !== undefined || userPatch.bio !== undefined
+          ? parseWithSchema(updateBasicProfileSchema, userPatch)
+          : null
+      if (Object.keys(companyInput).length > 0) {
+        updateCompany(actor, actor.companyId, companyInput)
+      }
+      if (basic) {
         updateOwnBasicProfile(actor, basic)
       }
     } else {

@@ -274,7 +274,9 @@ async function confirmDeletePersonalEvent() {
         <UPopover
           v-model:open="icsPopoverOpen"
           :content="{ align: 'end', sideOffset: 8 }"
-          :ui="{ content: 'lum-glass-popover z-[60] w-80 rounded-2xl p-3.5' }"
+          :ui="{
+            content: 'lum-glass-popover z-[60] w-[min(20rem,calc(100vw-1.5rem))] rounded-2xl p-3.5',
+          }"
           @update:open="(val) => val && ensureIcsToken()"
         >
           <UButton color="neutral" variant="outline" icon="i-lucide-rss" class="rounded-full">

@@ -732,17 +732,22 @@ describe('Cascading delete completeness & SQLite index optimization', () => {
     }
   })
 
-  test('deleteCompanyCascading deletes template-attached files and strips company labels from other courses/templates', async () => {
+  test('deleteCompanyCascading deletes template-attached files and promotes shared company labels while deleting unshared ones', async () => {
     const w = await setupWorld()
     try {
-      const compLabel = createLabel(w.admin, { name: 'CBW-Only-Tag', companyId: w.cbw.id }, w.db)
+      const compLabel = createLabel(w.admin, { name: 'CBW-Shared-Tag', companyId: w.cbw.id }, w.db)
+      const exclusiveLabel = createLabel(
+        w.admin,
+        { name: 'CBW-Exclusive-Tag', companyId: w.cbw.id },
+        w.db,
+      )
       const cbwTpl = createTemplate(
         w.admin,
         courseTemplateSchema.parse({
           companyId: w.cbw.id,
           title: 'CBW Template',
           description: 'Template with material',
-          labels: [compLabel.name],
+          labels: [compLabel.name, exclusiveLabel.name],
           companyPriceCents: 200000,
           defaultSessions: [{ startDate: '2027-11-01', endDate: '2027-11-02' }],
         }),
@@ -772,7 +777,7 @@ describe('Cascading delete completeness & SQLite index optimization', () => {
         createCourseSchema.parse({
           companyId: w.otherComp.id,
           title: 'Other Course Using CBW Label',
-          description: 'Should have CBW label stripped on CBW delete',
+          description: 'Should preserve promoted shared CBW label on CBW delete',
           labels: [compLabel.name, 'Shared-Tag'],
           companyPriceCents: 250000,
           sessions: [{ startDate: '2027-11-08', endDate: '2027-11-09' }],
@@ -784,7 +789,7 @@ describe('Cascading delete completeness & SQLite index optimization', () => {
         courseTemplateSchema.parse({
           companyId: w.otherComp.id,
           title: 'Other Template',
-          description: 'Should have CBW label stripped',
+          description: 'Should preserve promoted shared CBW label',
           labels: [compLabel.name, 'Shared-Tag'],
           companyPriceCents: 250000,
           defaultSessions: [{ startDate: '2027-11-10', endDate: '2027-11-11' }],
@@ -802,8 +807,24 @@ describe('Cascading delete completeness & SQLite index optimization', () => {
           .all()
           .some((f) => f.id === tplFile.id),
       ).toBe(false)
-      expect(getCourseById(w.admin, otherCourse.id, w.db).labels).toEqual(['Shared-Tag'])
+      expect(
+        w.client.sqlite
+          .query('SELECT company_id FROM course_labels WHERE name = ?')
+          .get('CBW-Exclusive-Tag'),
+      ).toBeNull()
+      expect(
+        w.client.sqlite
+          .query<{ company_id: string | null }, [string]>(
+            'SELECT company_id FROM course_labels WHERE name = ?',
+          )
+          .get('CBW-Shared-Tag')?.company_id,
+      ).toBeNull()
+      expect(getCourseById(w.admin, otherCourse.id, w.db).labels).toEqual([
+        'CBW-Shared-Tag',
+        'Shared-Tag',
+      ])
       expect(listTemplates(w.admin, w.db).find((t) => t.id === otherTpl.id)?.labels).toEqual([
+        'CBW-Shared-Tag',
         'Shared-Tag',
       ])
       expect(w.client.sqlite.query('PRAGMA foreign_key_check').all()).toEqual([])

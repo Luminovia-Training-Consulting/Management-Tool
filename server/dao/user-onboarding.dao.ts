@@ -124,9 +124,17 @@ export function enqueueInviteEmail(
 export function getPublicInviteUser(
   userId: string,
   db: AppDatabase = getDb().db,
+  options?: { expectedEmail?: string; isRevoked?: () => boolean },
 ): { id: string; email: string; name: string; role: UserRole } | null {
+  if (options?.isRevoked?.()) return null
   const row = db.select().from(users).where(eq(users.id, userId)).get()
   if (!row || !isUserAndCompanyActive(db, row)) return null
+  if (
+    options?.expectedEmail &&
+    row.email.trim().toLowerCase() !== options.expectedEmail.trim().toLowerCase()
+  ) {
+    return null
+  }
   return { id: row.id, email: row.email, name: row.name, role: row.role }
 }
 
@@ -135,12 +143,22 @@ export function activateUserWithPassword(
   passwordHash: string,
   name?: string,
   db: AppDatabase = getDb().db,
+  options?: { expectedEmail?: string; isRevoked?: () => boolean },
 ): VerifiedSessionUser {
   const verified = db.transaction(
     (tx) => {
+      if (options?.isRevoked?.()) {
+        throw new DaoError(410, 'INVITE_EXPIRED', 'Einladungslink ist abgelaufen oder ungültig.')
+      }
       const existing = tx.select().from(users).where(eq(users.id, userId)).get()
       if (!existing || !existing.isActive) {
         throw new DaoError(404, 'INVITE_USER_INVALID', 'Benutzerkonto ist nicht aktiv.')
+      }
+      if (
+        options?.expectedEmail &&
+        existing.email.trim().toLowerCase() !== options.expectedEmail.trim().toLowerCase()
+      ) {
+        throw new DaoError(410, 'INVITE_EXPIRED', 'Einladungslink ist abgelaufen oder ungültig.')
       }
       if (
         (existing.role === 'company' && !existing.companyId) ||

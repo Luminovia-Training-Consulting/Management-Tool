@@ -58,7 +58,19 @@ export function listCourses(
     conditions.push(isNull(courses.archivedAt))
   }
   if (filters?.status) conditions.push(eq(courses.status, filters.status))
-  if (filters?.lecturerId) conditions.push(eq(courses.lecturerId, filters.lecturerId))
+  if (filters?.lecturerId) {
+    const subCourseIds = db
+      .selectDistinct({ courseId: courseSessions.courseId })
+      .from(courseSessions)
+      .where(eq(courseSessions.lecturerId, filters.lecturerId))
+      .all()
+      .map((r) => r.courseId)
+    conditions.push(
+      subCourseIds.length > 0
+        ? or(eq(courses.lecturerId, filters.lecturerId), inArray(courses.id, subCourseIds))!
+        : eq(courses.lecturerId, filters.lecturerId),
+    )
+  }
   if (filters?.fromDate) conditions.push(gte(courses.lastEndDate, filters.fromDate))
   if (filters?.toDate) conditions.push(lte(courses.firstStartDate, filters.toDate))
 
@@ -125,9 +137,9 @@ export function listCourses(
   let lecturerBlackouts: SessionDateRange[] = []
   if (needsLecturerCtx) {
     blockedCompanyIds = new Set(getBlockedCompanyIdsForLecturer(db, actor.id))
-    lecturerProfile = isLecturerRole(actor.role)
-      ? db.query.lecturerProfiles.findFirst({ where: eq(lecturerProfiles.userId, actor.id) }).sync()
-      : undefined
+    lecturerProfile = db.query.lecturerProfiles
+      .findFirst({ where: eq(lecturerProfiles.userId, actor.id) })
+      .sync()
     if (isLecturerRole(actor.role)) {
       defaultPlatformShareBps = getDefaultPlatformShareBps(db)
     }

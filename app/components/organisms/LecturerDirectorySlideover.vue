@@ -145,7 +145,7 @@ const contactRows = computed(() => {
   const d = detail.value
   if (!d) return []
   return [
-    { icon: 'i-lucide-mail', text: d.email, mono: false },
+    d.email ? { icon: 'i-lucide-mail', text: d.email, mono: false } : null,
     d.phone ? { icon: 'i-lucide-phone', text: d.phone, mono: true } : null,
     d.city ? { icon: 'i-lucide-map-pin', text: d.city, mono: false } : null,
   ].filter((r): r is { icon: string; text: string; mono: boolean } => Boolean(r))
@@ -406,7 +406,10 @@ async function onRatingsUpdated() {
             </div>
           </div>
 
-          <div class="space-y-1.5 text-sm text-[var(--lum-fg)]">
+          <div
+            v-if="contactRows.length > 0 || safeWebsite"
+            class="space-y-1.5 text-sm text-[var(--lum-fg)]"
+          >
             <div v-for="row in contactRows" :key="row.icon" class="flex items-center gap-2">
               <UIcon :name="row.icon" class="size-4 text-[var(--lum-muted)]" />
               <span class="truncate" :class="row.mono ? 'font-mono-num' : ''">{{ row.text }}</span>

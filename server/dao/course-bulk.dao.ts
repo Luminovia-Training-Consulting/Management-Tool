@@ -158,7 +158,7 @@ export function publishDraftCoursesBulk(
                     course.lecturerId,
                   ),
                 }
-              : {}),
+              : { applicantsJson: '[]' }),
             termsConfirmedAt: isAssigned ? nowIso : null,
             updatedAt: nowIso,
           })

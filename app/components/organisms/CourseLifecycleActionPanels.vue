@@ -1,5 +1,9 @@
 <script setup lang="ts">
-import { LECTURER_CANCEL_MIN_DAYS_BEFORE } from '#shared/utils/dates'
+import {
+  LECTURER_CANCEL_MIN_DAYS_BEFORE,
+  formatBerlinDate,
+  isWithinFreeCancellationWindow,
+} from '#shared/utils/dates'
 import type { CourseItem } from '~/components/organisms/CourseCardGrid.vue'
 import { formatApiError } from '~/utils/error'
 
@@ -32,6 +36,15 @@ const rejecting = ref(false)
 const ratingStars = ref(5)
 const ratingComment = ref('')
 const savingRating = ref(false)
+
+const canCancelByDeadline = computed(() =>
+  isWithinFreeCancellationWindow(
+    props.course.firstStartDate,
+    props.course.freeCancellationUntil,
+    formatBerlinDate(),
+    LECTURER_CANCEL_MIN_DAYS_BEFORE,
+  ),
+)
 
 watch(
   () => props.course.id,
@@ -149,7 +162,7 @@ async function handleSubmitCourseRating() {
           variant="soft"
           size="sm"
           icon="i-lucide-x-circle"
-          :disabled="props.daysUntilStart < LECTURER_CANCEL_MIN_DAYS_BEFORE"
+          :disabled="!canCancelByDeadline"
           @click="cancelOpen = !cancelOpen"
         >
           {{ t('courses.cancelByLecturer') }}

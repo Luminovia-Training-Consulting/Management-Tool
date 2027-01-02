@@ -285,7 +285,13 @@ async function resolveApplicant(lecturerId: string, decision: 'approve' | 'rejec
             </div>
           </div>
           <div class="flex shrink-0 items-center gap-1.5">
-            <template v-if="app.status === 'pending' && props.course.status === 'published'">
+            <template
+              v-if="
+                app.status === 'pending' &&
+                props.course.status === 'published' &&
+                !props.course.archivedAt
+              "
+            >
               <UButton
                 size="xs"
                 color="success"

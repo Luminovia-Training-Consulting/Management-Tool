@@ -11,7 +11,7 @@ import {
   resolveAutoTone,
   wikiCategoryTone,
 } from '../../shared/schemas/common'
-import type { CourseStatus } from '../../shared/schemas/common'
+import type { CourseStatus, UserRole } from '../../shared/schemas/common'
 import { courseTemplateSchema } from '../../shared/schemas/courses'
 import {
   importCourseItemSchema,
@@ -271,15 +271,22 @@ function importLecturerItemsInTx(
       `Lecturer item #${i + 1}`,
     )
     const email = input.email.trim().toLowerCase()
-    const targetRole = input.role ?? 'lecturer'
-    const roleDefault = defaultPayoutForRole(targetRole)
-    const resolvedPayoutMode = input.payoutMode ?? roleDefault.mode
-    const rawPayoutValue = input.payoutValue ?? roleDefault.value
-    const payoutValue =
-      resolvedPayoutMode === 'percent' ? Math.min(10000, rawPayoutValue) : rawPayoutValue
     const existing = tx.select().from(users).where(eq(users.email, email)).get()
+    const existingProfile = existing
+      ? tx
+          .select({
+            userId: lecturerProfiles.userId,
+            payoutMode: lecturerProfiles.payoutMode,
+            payoutValue: lecturerProfiles.payoutValue,
+          })
+          .from(lecturerProfiles)
+          .where(eq(lecturerProfiles.userId, existing.id))
+          .get()
+      : undefined
 
     let lecturerId: string
+    let resolvedPayoutMode: 'percent' | 'fixed' | 'daily'
+    let payoutValue: number
     if (existing) {
       if (!isLecturerRole(existing.role) && !existing.isLecturer) {
         if (skipForbiddenManagement && isManagementRole(existing.role)) continue
@@ -289,7 +296,11 @@ function importLecturerItemsInTx(
           `Lecturer item #${i + 1}: Email ${email} belongs to a non-lecturer account`,
         )
       }
-      if (actor.role !== 'admin' && !isLecturerRole(existing.role)) {
+      if (
+        actor.role !== 'admin' &&
+        (!isLecturerRole(existing.role) ||
+          (input.role !== undefined && !isLecturerRole(input.role)))
+      ) {
         if (skipForbiddenManagement) continue
         throw new DaoError(
           403,
@@ -298,13 +309,33 @@ function importLecturerItemsInTx(
         )
       }
       lecturerId = existing.id
+      const nextRole: UserRole =
+        isLecturerRole(existing.role) && input.role && isLecturerRole(input.role)
+          ? input.role
+          : existing.role
+      const roleDefault = defaultPayoutForRole(nextRole)
+      const preserveExistingPayout = Boolean(existingProfile) && nextRole === existing.role
+      resolvedPayoutMode =
+        input.payoutMode ??
+        (preserveExistingPayout ? existingProfile!.payoutMode : roleDefault.mode)
+      const rawPayoutValue =
+        input.payoutValue ??
+        (preserveExistingPayout && resolvedPayoutMode === existingProfile!.payoutMode
+          ? existingProfile!.payoutValue
+          : roleDefault.value)
+      payoutValue =
+        resolvedPayoutMode === 'percent' ? Math.min(10000, rawPayoutValue) : rawPayoutValue
+
       const nextIsActive = isLecturerRole(existing.role) ? input.isActive : existing.isActive
       const nextCanBook = input.canBookCourses ?? existing.canBookCourses
       const shouldBumpSession =
-        (existing.isActive && !nextIsActive) || existing.canBookCourses !== nextCanBook
+        nextRole !== existing.role ||
+        (existing.isActive && !nextIsActive) ||
+        existing.canBookCourses !== nextCanBook
       tx.update(users)
         .set({
           name: input.name.trim(),
+          role: nextRole,
           ...(isLecturerRole(existing.role) ? { isActive: nextIsActive } : {}),
           ...(input.canBookCourses !== undefined ? { canBookCourses: input.canBookCourses } : {}),
           ...(shouldBumpSession
@@ -324,6 +355,7 @@ function importLecturerItemsInTx(
         unassignOpenSupportTicketsForUserInTx(tx, existing.id, nowIso)
       }
     } else {
+      const targetRole: UserRole = input.role ?? 'lecturer'
       if (actor.role !== 'admin' && !isLecturerRole(targetRole)) {
         if (skipForbiddenManagement) continue
         throw new DaoError(
@@ -332,6 +364,11 @@ function importLecturerItemsInTx(
           `Lecturer item #${i + 1}: Only admins may create management accounts`,
         )
       }
+      const roleDefault = defaultPayoutForRole(targetRole)
+      resolvedPayoutMode = input.payoutMode ?? roleDefault.mode
+      const rawPayoutValue = input.payoutValue ?? roleDefault.value
+      payoutValue =
+        resolvedPayoutMode === 'percent' ? Math.min(10000, rawPayoutValue) : rawPayoutValue
       lecturerId = pickId(tx, users, input.id?.trim() || null)
       tx.insert(users)
         .values({
@@ -364,11 +401,6 @@ function importLecturerItemsInTx(
       payoutValue,
       updatedAt: nowIso,
     }
-    const existingProfile = tx
-      .select({ userId: lecturerProfiles.userId })
-      .from(lecturerProfiles)
-      .where(eq(lecturerProfiles.userId, lecturerId))
-      .get()
     if (existingProfile) {
       tx.update(lecturerProfiles)
         .set(profilePayload)
@@ -533,61 +565,61 @@ function importCourseItemsInTx(
     const existingByCode = rawCode
       ? tx.select({ id: courses.id }).from(courses).where(eq(courses.courseCode, rawCode)).get()
       : undefined
-    const created = createCourseInTx(tx, actor, {
-      courseCode: existingByCode ? undefined : rawCode,
-      companyId,
-      lecturerId,
-      templateId: null,
-      title: item.title,
-      description: item.description,
-      className: item.className ?? '',
-      labels: item.labels ?? [],
-      currency: item.currency ?? 'EUR',
-      claimMode: item.claimMode ?? 'instant',
-      freeCancellationUntil: item.freeCancellationUntil ?? null,
-      cancellationBilling: isMgmt ? item.cancellationBilling : undefined,
-      deliveryNote: isMgmt ? item.deliveryNote : undefined,
-      clientBillingStatus: isMgmt ? item.clientBillingStatus : undefined,
-      status,
-      requiresExam: item.requiresExam,
-      requiresCertification: item.requiresCertification,
-      accessType: item.accessType,
-      credentialsProvided: item.credentialsProvided,
-      meetingLink: item.meetingLink ?? null,
-      companyPriceCents: item.companyPriceCents,
-      lecturerPayoutMode: isMgmt ? item.lecturerPayoutMode : 'auto',
-      lecturerPayoutValue: isMgmt ? (item.lecturerPayoutValue ?? null) : null,
-      seniorLecturerPayoutValue: isMgmt ? (item.seniorLecturerPayoutValue ?? null) : null,
-      internalNotes: isMgmt ? item.internalNotes : '',
-      sessions: finalSessions,
-      saveAsTemplate: false,
-    })
+    const created = createCourseInTx(
+      tx,
+      actor,
+      {
+        courseCode: existingByCode ? undefined : rawCode,
+        companyId,
+        lecturerId,
+        templateId: null,
+        title: item.title,
+        description: item.description,
+        className: item.className ?? '',
+        labels: item.labels ?? [],
+        currency: item.currency ?? 'EUR',
+        claimMode: item.claimMode ?? 'instant',
+        freeCancellationUntil: item.freeCancellationUntil ?? null,
+        cancellationBilling: isMgmt ? item.cancellationBilling : undefined,
+        deliveryNote: isMgmt ? item.deliveryNote : undefined,
+        clientBillingStatus: isMgmt ? item.clientBillingStatus : undefined,
+        status,
+        requiresExam: item.requiresExam,
+        requiresCertification: item.requiresCertification,
+        accessType: item.accessType,
+        credentialsProvided: item.credentialsProvided,
+        meetingLink: item.meetingLink ?? null,
+        companyPriceCents: item.companyPriceCents,
+        lecturerPayoutMode: isMgmt ? item.lecturerPayoutMode : 'auto',
+        lecturerPayoutValue: isMgmt ? (item.lecturerPayoutValue ?? null) : null,
+        seniorLecturerPayoutValue: isMgmt ? (item.seniorLecturerPayoutValue ?? null) : null,
+        internalNotes: isMgmt ? item.internalNotes : '',
+        sessions: finalSessions,
+        saveAsTemplate: false,
+      },
+      undefined,
+      { archivedAt: isArchivedImport ? item.archivedAt : null },
+    )
     if (
       isMgmt &&
-      (item.clientInvoicedAt !== undefined ||
-        item.clientPaidAt !== undefined ||
-        item.completedAt !== undefined ||
-        item.archivedAt !== undefined)
+      (Boolean(item.clientInvoicedAt) || Boolean(item.clientPaidAt) || Boolean(item.completedAt))
     ) {
       const canInvoiced =
         created.clientBillingStatus === 'invoiced' || created.clientBillingStatus === 'paid'
       const canPaid = created.clientBillingStatus === 'paid'
-      tx.update(courses)
-        .set({
-          ...(item.clientInvoicedAt !== undefined && canInvoiced
-            ? { clientInvoicedAt: item.clientInvoicedAt }
-            : {}),
-          ...(item.clientPaidAt !== undefined && canPaid
-            ? { clientPaidAt: item.clientPaidAt }
-            : {}),
-          ...(item.completedAt !== undefined && status === 'completed'
-            ? { completedAt: item.completedAt }
-            : {}),
-          ...(item.archivedAt !== undefined ? { archivedAt: item.archivedAt } : {}),
-          updatedAt: nowIso,
-        })
-        .where(eq(courses.id, created.id))
-        .run()
+      const patch = {
+        ...(item.clientInvoicedAt && canInvoiced
+          ? { clientInvoicedAt: item.clientInvoicedAt }
+          : {}),
+        ...(item.clientPaidAt && canPaid ? { clientPaidAt: item.clientPaidAt } : {}),
+        ...(item.completedAt && status === 'completed' ? { completedAt: item.completedAt } : {}),
+      }
+      if (Object.keys(patch).length > 0) {
+        tx.update(courses)
+          .set({ ...patch, updatedAt: nowIso })
+          .where(eq(courses.id, created.id))
+          .run()
+      }
     }
     count += 1
   }

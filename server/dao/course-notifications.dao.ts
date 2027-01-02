@@ -199,6 +199,7 @@ export function notifyCourseChangeInTx(
   actorName: string,
   nowIso: string,
   changes: readonly CourseFieldChange[] = [],
+  wasAlreadyCancelled = false,
 ): void {
   const recipients = [...getActiveManagementEmailsInTx(tx)]
   if (companyEmail) recipients.push(companyEmail)
@@ -219,7 +220,7 @@ export function notifyCourseChangeInTx(
       .all()
     for (const l of lecs) if (l.isActive) recipients.push(l.email)
   }
-  const cancelled = course.status === 'cancelled'
+  const cancelled = course.status === 'cancelled' && !wasAlreadyCancelled
   const diffLines = changes.map((c) => `- ${c.field}: ${String(c.before)} → ${String(c.after)}`)
   const text = [
     `Der Kurs "${course.title}" (${course.courseCode}) wurde von ${actorName} ${cancelled ? 'storniert' : 'aktualisiert'}. Zeitraum: ${course.firstStartDate} bis ${course.lastEndDate}.`,
@@ -292,6 +293,7 @@ export function reopenAssignedCourseInTx(
       lecturerId: null,
       lecturerFeeCents: 0,
       payoutSplitsJson: '[]',
+      applicantsJson: '[]',
       clientBillingStatus: 'unbilled',
       clientInvoicedAt: null,
       clientPaidAt: null,
@@ -434,7 +436,15 @@ export function dispatchCourseUpdateNotificationsInTx(
         nowIso,
       })
     }
-    notifyCourseChangeInTx(tx, updated, company.contactEmail, actorName, nowIso, publicDiffs)
+    notifyCourseChangeInTx(
+      tx,
+      updated,
+      company.contactEmail,
+      actorName,
+      nowIso,
+      publicDiffs,
+      existing.status === 'cancelled',
+    )
     if (updated.status === 'published') {
       notifyAvailableLecturersInTx(
         tx,
@@ -448,7 +458,15 @@ export function dispatchCourseUpdateNotificationsInTx(
     notified = true
   }
   if (!notified && existing.status !== 'draft' && publicDiffs.length > 0) {
-    notifyCourseChangeInTx(tx, updated, company.contactEmail, actorName, nowIso, publicDiffs)
+    notifyCourseChangeInTx(
+      tx,
+      updated,
+      company.contactEmail,
+      actorName,
+      nowIso,
+      publicDiffs,
+      existing.status === 'cancelled',
+    )
   }
 }
 

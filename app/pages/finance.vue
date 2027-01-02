@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { ClientBillingStatus } from '#shared/schemas/common'
+import type { ClientBillingStatus, UserRole } from '#shared/schemas/common'
 import type { CourseItem } from '~/components/organisms/CourseCardGrid.vue'
 import type { InvoiceItem } from '~/components/organisms/InvoiceTableSlideover.vue'
 import type {
@@ -24,6 +24,7 @@ interface LecturerOption {
   id: string
   name: string
   email: string
+  role?: UserRole
 }
 
 const { locale, t, tr } = useLocale()
@@ -193,15 +194,16 @@ onMounted(async () => {
   const rawCourseId = route.query.invoiceCourseId
   if (canSubmitInvoices.value && typeof rawCourseId === 'string' && rawCourseId.trim()) {
     const matched = selectableCourses.value.find((c) => c.id === rawCourseId.trim())
-    const taken = uploadModalRef.value?.invoicedCourseIds?.has(matched?.id ?? '') ?? false
-    if (matched && !taken) {
+    if (matched) {
       const isMine =
         matched.lecturerId === user.value?.id ||
         Boolean(matched.sessions?.some((s) => s.lecturerId === user.value?.id))
       if (isManagement.value && isDualLecturer.value && isMine) {
         financeScope.value = 'personal'
+        await nextTick()
       }
-      uploadModalRef.value?.openModal(matched.id)
+      const taken = uploadModalRef.value?.invoicedCourseIds?.has(matched.id) ?? false
+      if (!taken) uploadModalRef.value?.openModal(matched.id)
     }
   }
 })

@@ -16,9 +16,46 @@ export interface ChangelogRelease {
   highlights: ChangelogItem[]
 }
 
-export const LATEST_CHANGELOG_VERSION = 'v2027.8.0'
+export const LATEST_CHANGELOG_VERSION = 'v2027.9.0'
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
+  {
+    version: 'v2027.9.0',
+    date: '2027-01-02',
+    titleDe: 'Wave-J Tiefenaudit v2027.9.0: RBAC-, Import-, Kaskaden-, Kurs- & Datei-Parität',
+    titleEn: 'Wave-J Deep Audit v2027.9.0: RBAC, Import, Cascade, Course & File Parity',
+    summaryDe:
+      'Abschließendes Härtungs-Release des 8,5-Stunden-System-Audits (6 weitere Audit-Subagenten): lückenloser Selbständerungs-Schutz für Dual-Role-Manager bei Rechnungen, exakte 0-€-Abweichungserkennung bei Vollvertretung, atomare Profil-/Einladungs-Validierung, verlustfreie Rollen-/Honorar-Imports, sichere Archiv-Imports, gemeinsame Kaskaden-Bereinigung bei Löschung/Entzug, Mandanten-Redaktion für fremde Dateien sowie konsistente 5-Rollen-UI-Guards.',
+    summaryEn:
+      'Final hardening release of the 8.5-hour system audit (6 additional auditors): airtight dual-role manager self-invoice lock, exact 0-EUR mismatch detection on 100%-substituted courses, atomic profile/invite validation, lossless role/payout imports, archived course imports, shared revocation/delete cleanup, cross-tenant file redaction, and consistent 5-role UI guards.',
+    highlights: [
+      {
+        category: 'security',
+        de: 'Auth, Einladungen & Finanzen: Dual-Role-Manager können eigene Rechnungen nicht mehr wiedereröffnen, zurücksetzen oder editieren (`403 SELF_EDIT_FORBIDDEN`); Einladungs-Tokens verfolgen Widerrufs-Zeitstempel und E-Mail-Gleichheit gegen asynchrone Argon2-Rennen; `PUT /api/profile` validiert Nutzerfelder atomar vor Firmen-Updates; `resolveExpectedAmount` liefert bei 0-€-Anteil/Vollvertretung `0` statt `null` für zuverlässige Abweichungswarnungen; Firmen-`completedSpendCents` enthält abrechenbare Stornos.',
+        en: 'Auth, invites & finance: dual-role managers can no longer reopen, reset, or edit their own invoices (`403 SELF_EDIT_FORBIDDEN`); invite tokens track revocation timestamps and email matching across async Argon2 hashing; `PUT /api/profile` validates user fields atomically before company updates; `resolveExpectedAmount` returns `0` instead of `null` for 0-EUR/100%-substituted shares; company `completedSpendCents` includes billable cancellations.',
+      },
+      {
+        category: 'bugfix',
+        de: 'ZIP-/JSON-Import & Round-Trip: Archivierte `assigned`-Kurse lassen sich trotz Kalenderüberschneidung ohne Live-Mails importieren; `completed`/`invoiced`/`paid`-Zeitstempel werden initialisiert; Dozenten-Imports ohne `role`/`payoutMode` erhalten Dual-Role-`0 €`, `senior_lecturer`-`62,5 %` und individuelle Honorarprofile; Manager-Self-Rating über `authorUserId` blockiert; Vorschau & Ausführung sind beim E-Mail-/Homonym-Matching angeglichen.',
+        en: 'ZIP/JSON import & round-trip: archived `assigned` courses import without overlap crashes or live emails; `completed`/`invoiced`/`paid` timestamps initialize properly; lecturer imports omitting `role`/`payoutMode` preserve dual-role `0 €`, `senior_lecturer` `62.5%`, and custom payouts; manager self-rating via `authorUserId` is blocked; preview and execution share identical email/homonym matching.',
+      },
+      {
+        category: 'bugfix',
+        de: 'Kaskaden, Sperren & Change-Requests: Gemeinsames `cleanupLecturerCoursesOnRevokeOrDeleteInTx` für User-Löschung und Dozenten-Entzug (benachrichtigt aktive Vertretungen, setzt Abrechnungsstatus/Bewerber/Draft-Sessions zurück); Firmen-Sperren bereinigen vorzugewiesene Entwürfe; Firmenlöschungen befördern geteilte Labels auf global; `block_lecturer`-Anträge überleben Kurs-Abschluss/-Storno, und Firmen-CRs bleiben beim Löschen einzelner Mitarbeiter erhalten.',
+        en: 'Cascades, blocks & change requests: shared `cleanupLecturerCoursesOnRevokeOrDeleteInTx` for user deletion and lecturer revocation (notifies active substitutes, resets billing/applicants/draft sessions); company blocks clean pre-assigned drafts; company deletes promote shared labels to global; `block_lecturer` requests survive course completion/cancellation, and company CRs persist when deleting an individual employee.',
+      },
+      {
+        category: 'bugfix',
+        de: 'Kurs-Engine & Dateien: Auto-Promotion `published → assigned` auch ohne explizites `status`-Feld; historische `completed`-Kurse ohne Dozent behalten Status/Honorar; Vertretungs-Validierung auch bei `draft`/`completed`; Wiedereröffnung leert `applicantsJson` (bei Ablehnung in derselben Runde bleibt Re-Apply gesperrt); keine falschen Storno-Mails bei bereits stornierten Kursen; mandantenbezogene Redaktion/Filter-Sperre für fremde `cv`/`qualification`-Links, Rechnungs-PDF-Upload nach Sperre/Split, Vor-Festplatten-RBAC in `resolveUploadStorageTarget` und RFC-9110-`Range: bytes=-` (`416`).',
+        en: 'Course engine & files: auto-promote `published → assigned` even without explicit `status`; historical `completed` courses with `lecturerId=null` keep status/fee; substitute validation on `draft`/`completed`; reopening clears `applicantsJson` (same-round re-apply stays blocked); no false cancellation emails on already-cancelled courses; cross-tenant redaction/filter gating on foreign `cv`/`qualification` links, invoice PDF upload after block/split, pre-disk RBAC in `resolveUploadStorageTarget`, and RFC 9110 `Range: bytes=-` (`416`).',
+      },
+      {
+        category: 'ui',
+        de: '5-Rollen-UI & Mobile: `FinanceInvoiceUploadModal` filtert Management-Dozenten für Manager, vermeidet 0-€-Vollvertretungs-Vorbelegung und behebt das `?invoiceCourseId=`-Timing; Stornierungs-Button berücksichtigt individuelle `freeCancellationUntil`-Fristen; Archiv-Kurse blenden Aktionsbuttons sauber aus; leere E-Mail-Zeile im `LecturerDirectorySlideover` ausgeblendet; kein Tab-Flash auf `/import-export`; `.ics`-Popover auf schmalen Mobilgeräten geklemmt.',
+        en: '5-role UI & mobile: `FinanceInvoiceUploadModal` filters management lecturers for managers, avoids 0-EUR fully-substituted prefills, and fixes `?invoiceCourseId=` timing; cancel button honors custom `freeCancellationUntil` deadlines; archived courses hide mutation controls; blank email row hidden in `LecturerDirectorySlideover`; no tab flash on `/import-export`; `.ics` popover clamped on narrow mobile screens.',
+      },
+    ],
+  },
   {
     version: 'v2027.8.0',
     date: '2027-01-02',

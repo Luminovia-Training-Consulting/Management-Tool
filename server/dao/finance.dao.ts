@@ -503,14 +503,18 @@ export function updateInvoiceStatus(
       const existing = tx.select().from(invoices).where(eq(invoices.id, invoiceId)).get()
       if (!existing) throw new DaoError(404, 'INVOICE_NOT_FOUND', 'Invoice not found')
       if (actor.role !== 'admin') {
-        if (
-          existing.lecturerId === actor.id &&
-          (input.status === 'checked' || input.status === 'paid')
-        ) {
+        if (existing.lecturerId === actor.id) {
+          if (input.status === 'checked' || input.status === 'paid') {
+            throw new DaoError(
+              403,
+              'SELF_APPROVAL_FORBIDDEN',
+              'Managers cannot approve or mark their own invoices as paid',
+            )
+          }
           throw new DaoError(
             403,
-            'SELF_APPROVAL_FORBIDDEN',
-            'Managers cannot approve or mark their own invoices as paid',
+            'SELF_EDIT_FORBIDDEN',
+            'Managers cannot modify their own invoices',
           )
         }
         if (existing.lecturerId !== actor.id) {
@@ -612,17 +616,11 @@ export function updateInvoiceByAdmin(
               'Managers cannot approve or mark their own invoices as paid',
             )
           }
-          if (
-            (input.amountCents !== undefined && input.amountCents !== existing.amountCents) ||
-            (input.currency !== undefined && input.currency !== existing.currency) ||
-            courseChanged
-          ) {
-            throw new DaoError(
-              403,
-              'SELF_EDIT_FORBIDDEN',
-              'Managers cannot modify the amount, currency, or linked course of their own invoice',
-            )
-          }
+          throw new DaoError(
+            403,
+            'SELF_EDIT_FORBIDDEN',
+            'Managers cannot modify their own invoices',
+          )
         } else {
           const owner = tx
             .select({ role: users.role })

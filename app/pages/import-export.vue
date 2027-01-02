@@ -14,11 +14,10 @@ interface LecturerOpt {
   email: string
 }
 
-const activeTab = ref<'import' | 'universal' | 'export'>('import')
+const canImport = computed(() => isManagement.value || isCompany.value)
+const activeTab = ref<'import' | 'universal' | 'export'>(canImport.value ? 'import' : 'export')
 const companies = ref<CompanyOpt[]>([])
 const lecturers = ref<LecturerOpt[]>([])
-
-const canImport = computed(() => isManagement.value || isCompany.value)
 
 async function loadOptions() {
   if (!canImport.value) {
@@ -270,7 +269,10 @@ const exportCards = computed(() => {
       @imported="loadOptions"
     />
 
-    <EntityJsonImportPanel v-else-if="activeTab === 'universal'" @imported="loadOptions" />
+    <EntityJsonImportPanel
+      v-else-if="activeTab === 'universal' && canImport"
+      @imported="loadOptions"
+    />
 
     <div v-else class="grid grid-cols-1 gap-4 @2xl:grid-cols-2 @5xl:grid-cols-3">
       <article

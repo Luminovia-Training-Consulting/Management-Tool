@@ -18,16 +18,19 @@ import type { DbOrTx, SessionActor } from './audit.dao'
 import {
   areCoursesEquivalent,
   canActorDeleteFile,
+  canActorUseCourseRef,
   canActorViewFile,
   COURSE_REF_COLUMNS,
   loadCompanyAffiliatedLecturerIds,
   loadLecturerFileContext,
   notifyMaterialChangeInTx,
+  redactFileRefsForActor,
   resolveLinkedRefsInTx,
 } from './file-access.dao'
 import type { CourseRef, TemplateRef } from './file-access.dao'
 
-export { areCoursesEquivalent } from './file-access.dao'
+export { areCoursesEquivalent, resolveUploadStorageTarget } from './file-access.dao'
+export type { UploadStorageTarget } from './file-access.dao'
 
 const getCompanyName = (q: DbOrTx, id: string | null): string | null =>
   id
@@ -84,12 +87,6 @@ export interface FileFilters {
   sameCourseForId?: string
 }
 
-export interface UploadStorageTarget {
-  ownerUserId: string
-  isLecturerOwner: boolean
-  companyId: string | null
-}
-
 function mapFileDto(
   actor: SessionActor,
   row: FileRow,
@@ -101,18 +98,24 @@ function mapFileDto(
   isLinkedToInvoice = false,
   ownerRoleForDelete?: string,
 ): FileDto {
+  const redacted = redactFileRefsForActor(actor, {
+    companyId: course?.companyId ?? template?.companyId ?? row.companyId,
+    companyName,
+    course,
+    template,
+  })
   return {
     id: row.id,
     ownerUserId: row.ownerUserId,
     ownerName,
     ownerAvatarFileId,
-    companyId: row.companyId,
-    companyName,
-    courseId: row.courseId,
-    courseCode: course?.courseCode ?? null,
-    courseTitle: course?.title ?? null,
-    templateId: row.templateId,
-    templateTitle: template?.title ?? null,
+    companyId: redacted.companyId,
+    companyName: redacted.companyName,
+    courseId: redacted.courseId,
+    courseCode: redacted.courseCode,
+    courseTitle: redacted.courseTitle,
+    templateId: redacted.templateId,
+    templateTitle: redacted.templateTitle,
     category: row.category,
     label: row.label,
     originalName: row.originalName,
@@ -124,62 +127,6 @@ function mapFileDto(
       (actor.role === 'admin' || !isLinkedToInvoice),
     isLinkedToInvoice,
     createdAt: row.createdAt,
-  }
-}
-
-export function resolveUploadStorageTarget(
-  actor: SessionActor,
-  input: {
-    category: FileCategory
-    ownerUserId?: string
-    companyId?: string | null
-    courseId?: string | null
-    templateId?: string | null
-  },
-  db: AppDatabase = getDb().db,
-): UploadStorageTarget {
-  const isMgmt = isManagementRole(actor.role)
-  const ownerUserId = isMgmt && input.ownerUserId ? input.ownerUserId : actor.id
-  const owner = db
-    .select({
-      id: users.id,
-      role: users.role,
-      isLecturer: users.isLecturer,
-      companyId: users.companyId,
-    })
-    .from(users)
-    .where(eq(users.id, ownerUserId))
-    .get()
-  if (!owner) throw new DaoError(404, 'USER_NOT_FOUND', 'File owner does not exist')
-  if (actor.role === 'manager' && owner.id !== actor.id && isManagementRole(owner.role)) {
-    throw new DaoError(
-      403,
-      'FORBIDDEN',
-      'Managers cannot upload files on behalf of admin or manager accounts',
-    )
-  }
-
-  let companyId: string | null =
-    actor.role === 'company' ? actor.companyId : (input.companyId ?? owner.companyId ?? null)
-  if (input.courseId && input.category === 'material') {
-    const course = db
-      .select({ companyId: courses.companyId })
-      .from(courses)
-      .where(eq(courses.id, input.courseId))
-      .get()
-    if (course) companyId = course.companyId
-  } else if (input.templateId && input.category === 'material') {
-    const tpl = db
-      .select({ companyId: courseTemplates.companyId })
-      .from(courseTemplates)
-      .where(eq(courseTemplates.id, input.templateId))
-      .get()
-    if (tpl) companyId = tpl.companyId
-  }
-  return {
-    ownerUserId: owner.id,
-    isLecturerOwner: isLecturerRole(owner.role) || Boolean(owner.isLecturer),
-    companyId,
   }
 }
 
@@ -250,10 +197,26 @@ export function listFiles(
           .map((c) => [c.id, c])
       : [],
   )
-  const referenceCourse = filters?.sameCourseForId
-    ? extraCourses.get(filters.sameCourseForId)
-    : undefined
-  const filteredCourse = filters?.courseId ? extraCourses.get(filters.courseId) : undefined
+  const referenceCourse =
+    filters?.sameCourseForId &&
+    canActorUseCourseRef(actor, extraCourses.get(filters.sameCourseForId), lecturerContext)
+      ? extraCourses.get(filters.sameCourseForId)
+      : undefined
+  const filteredCourse =
+    filters?.courseId &&
+    canActorUseCourseRef(actor, extraCourses.get(filters.courseId), lecturerContext)
+      ? extraCourses.get(filters.courseId)
+      : undefined
+  if (filters?.sameCourseForId && !referenceCourse) return []
+  if (filters?.courseId && !isManagementRole(actor.role) && !filteredCourse) return []
+  if (filters?.templateId && actor.role === 'company') {
+    const tpl = db
+      .select({ companyId: courseTemplates.companyId })
+      .from(courseTemplates)
+      .where(eq(courseTemplates.id, filters.templateId))
+      .get()
+    if (!tpl || !actor.companyId || tpl.companyId !== actor.companyId) return []
+  }
 
   const extraCompanyIds = [
     ...new Set(
@@ -462,8 +425,11 @@ export function createFileRecord(
       }
 
       const isAvatar = input.category === 'avatar'
-      const targetCourseId = isAvatar ? null : (input.courseId ?? null)
-      const targetTemplateId = isAvatar ? null : (input.templateId ?? null)
+      const targetCourseId =
+        input.category === 'material' || input.category === 'invoice'
+          ? (input.courseId ?? null)
+          : null
+      const targetTemplateId = input.category === 'material' ? (input.templateId ?? null) : null
       const baseCompanyId =
         actor.role === 'company' ? actor.companyId : (input.companyId ?? owner.companyId ?? null)
       const { courseRef, templateRef, resolvedCompanyId } = resolveLinkedRefsInTx(tx, actor, {
@@ -710,17 +676,24 @@ export function updateFileRecord(
       const nextCategory: FileCategory = input.category ?? existing.category
       const nextLabel = input.label !== undefined ? input.label.trim() : existing.label
       const nextCourseId =
-        existing.category === 'avatar'
-          ? null
-          : input.courseId !== undefined
+        nextCategory === 'material' || nextCategory === 'invoice'
+          ? input.courseId !== undefined
             ? input.courseId
             : existing.courseId
+          : null
+      const clearingTemplateOnCourseMove =
+        input.courseId !== undefined &&
+        input.courseId !== existing.courseId &&
+        input.templateId === undefined &&
+        existing.templateId !== null
       const nextTemplateId =
-        existing.category === 'avatar'
-          ? null
-          : input.templateId !== undefined
+        nextCategory === 'material'
+          ? input.templateId !== undefined
             ? input.templateId
-            : existing.templateId
+            : clearingTemplateOnCourseMove
+              ? null
+              : existing.templateId
+          : null
       const unlinkedBoth =
         !nextCourseId &&
         !nextTemplateId &&
@@ -728,7 +701,7 @@ export function updateFileRecord(
       const baseCompanyId =
         actor.role === 'company'
           ? actor.companyId
-          : unlinkedBoth || nextCategory !== 'material'
+          : unlinkedBoth || (nextCategory !== 'material' && nextCategory !== 'invoice')
             ? (owner?.companyId ?? null)
             : existing.companyId
       const {
@@ -741,6 +714,8 @@ export function updateFileRecord(
         category: nextCategory,
         baseCompanyId,
         checkTemplateRole: input.templateId !== undefined,
+        skipCourseAttachGuards:
+          nextCourseId === existing.courseId && nextCategory === existing.category,
       })
 
       previousState = {

@@ -323,11 +323,19 @@ export function applyForCourse(
           'Dein Dozentenkonto muss vor der ersten Bewerbung vom Management freigeschaltet werden.',
         )
       }
-      if (applicants.some((a) => a.lecturerId === actor.id && a.status === 'pending')) {
+      const existingApp = applicants.find((a) => a.lecturerId === actor.id)
+      if (existingApp?.status === 'pending') {
         throw new DaoError(
           409,
           'APPLICATION_ALREADY_EXISTS',
           'You have already applied for this course',
+        )
+      }
+      if (existingApp?.status === 'rejected') {
+        throw new DaoError(
+          409,
+          'APPLICATION_ALREADY_RESOLVED',
+          'Your application for this course was already declined',
         )
       }
       const sessions = tx

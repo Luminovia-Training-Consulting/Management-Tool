@@ -14,6 +14,7 @@ import {
   enqueueEmailsInTx,
   getActiveManagementEmailsInTx,
   insertAuditLogInTx,
+  safeJsonParse,
 } from './audit.dao'
 import type { DbOrTx, SessionActor } from './audit.dao'
 import { purgeChangeRequestsForScope } from './change-requests.dao'
@@ -76,6 +77,7 @@ export function createCourseInTx(
     seniorLecturerPayoutValue?: number | null
     internalNotes: string
   },
+  importMeta?: { archivedAt?: string | null },
 ): CourseDto {
   if (isLecturerRole(actor.role)) {
     throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot create courses')
@@ -88,6 +90,7 @@ export function createCourseInTx(
   if (!company) throw new DaoError(404, 'COMPANY_NOT_FOUND', 'Company not found')
 
   const isMgmt = isManagementRole(actor.role)
+  const isArchived = isMgmt && Boolean(importMeta?.archivedAt)
   if (!isMgmt && input.status !== 'draft' && input.status !== 'published') {
     throw new DaoError(403, 'FORBIDDEN', 'Companies can only create draft or published courses')
   }
@@ -95,9 +98,10 @@ export function createCourseInTx(
     ? input.sessions
     : input.sessions.map((s) => ({ ...s, lecturerId: null }))
   const schedule = computeCourseSchedule(sanitizedSessions)
-  const lecturerId = isMgmt ? input.lecturerId?.trim() || null : null
+  const rawLecturerId = isMgmt ? input.lecturerId?.trim() || null : null
   const status: CourseStatus =
-    lecturerId && input.status === 'published' ? 'assigned' : input.status
+    rawLecturerId && input.status === 'published' ? 'assigned' : input.status
+  const lecturerId = status === 'cancelled' || status === 'published' ? null : rawLecturerId
   if ((status === 'assigned' || status === 'completed') && !lecturerId) {
     throw new DaoError(
       400,
@@ -105,16 +109,21 @@ export function createCourseInTx(
       'A lecturer must be specified for assigned or completed courses',
     )
   }
+  const normalizedSessions = schedule.sortedSessions.map((s) => ({
+    ...s,
+    lecturerId:
+      !lecturerId || status === 'cancelled' || s.lecturerId === lecturerId ? null : s.lecturerId,
+  }))
 
   if (lecturerId) {
-    const primarySessions = schedule.sortedSessions.filter(
+    const primarySessions = normalizedSessions.filter(
       (s) => !s.lecturerId || s.lecturerId === lecturerId,
     )
     validateAssignedLecturerInTx(tx, {
       companyId,
       lecturerId,
       checkBlock: true,
-      checkOverlap: status === 'assigned',
+      checkOverlap: status === 'assigned' && !isArchived,
       sessions: primarySessions,
       notFoundMessage: 'Assigned lecturer not found or inactive',
       blockMessage: 'This lecturer is blocked by the selected company',
@@ -124,7 +133,7 @@ export function createCourseInTx(
   if (isMgmt) {
     const subIds = [
       ...new Set(
-        schedule.sortedSessions
+        normalizedSessions
           .map((s) => s.lecturerId)
           .filter((id): id is string => Boolean(id && id !== lecturerId)),
       ),
@@ -134,8 +143,8 @@ export function createCourseInTx(
         companyId,
         lecturerId: subId,
         checkBlock: true,
-        checkOverlap: status === 'assigned',
-        sessions: schedule.sortedSessions.filter((s) => s.lecturerId === subId),
+        checkOverlap: status === 'assigned' && !isArchived,
+        sessions: normalizedSessions.filter((s) => s.lecturerId === subId),
         notFoundMessage: 'Substitute lecturer not found or inactive',
         blockMessage: 'Substitute lecturer is blocked by the selected company',
         exposeConflictDetails: true,
@@ -167,11 +176,6 @@ export function createCourseInTx(
           companyId,
           lecturerId,
         })
-  const normalizedSessions = schedule.sortedSessions.map((s) => ({
-    ...s,
-    lecturerId:
-      !lecturerId || status === 'cancelled' || s.lecturerId === lecturerId ? null : s.lecturerId,
-  }))
   const initialSplitsJson =
     lecturerId && normalizedSessions.some((s) => s.lecturerId && s.lecturerId !== lecturerId)
       ? reconcileCourseSubstitutesAndSplitsInTx(tx, {
@@ -183,6 +187,7 @@ export function createCourseInTx(
           previousFeeCents: 0,
           lecturerChanged: true,
           sessionsReplaced: true,
+          checkSubstitutesOverlap: !isArchived,
           previousSplitsJson: '[]',
           sessions: normalizedSessions,
         })
@@ -262,6 +267,7 @@ export function createCourseInTx(
     (status === 'assigned' ||
       status === 'completed' ||
       (status === 'cancelled' && initialCancellationBilling === 'billable'))
+  const effectiveBilling = canBillInitially ? (input.clientBillingStatus ?? 'unbilled') : 'unbilled'
   const createdCourse = tx
     .insert(courses)
     .values({
@@ -275,15 +281,18 @@ export function createCourseInTx(
       seniorLecturerPayoutValue,
       lecturerFeeCents,
       payoutSplitsJson: status === 'cancelled' ? '[]' : initialSplitsJson,
-      clientBillingStatus: canBillInitially
-        ? (input.clientBillingStatus ?? 'unbilled')
-        : 'unbilled',
+      clientBillingStatus: effectiveBilling,
+      clientInvoicedAt:
+        effectiveBilling === 'invoiced' || effectiveBilling === 'paid' ? nowIso : null,
+      clientPaidAt: effectiveBilling === 'paid' ? nowIso : null,
+      completedAt: status === 'completed' ? nowIso : null,
+      archivedAt: isArchived ? importMeta!.archivedAt! : null,
       freeCancellationUntil: resolveFreeCancellationUntil(
         schedule.firstStartDate,
         input.freeCancellationUntil,
       ),
       cancellationBilling: initialCancellationBilling,
-      deliveryNote: input.deliveryNote?.trim() ?? '',
+      deliveryNote: isMgmt ? (input.deliveryNote?.trim() ?? '') : '',
       firstStartDate: schedule.firstStartDate,
       lastEndDate: schedule.lastEndDate,
       totalDays: schedule.totalDays,
@@ -314,7 +323,7 @@ export function createCourseInTx(
     nowIso,
   })
 
-  if (status === 'published' || status === 'assigned') {
+  if (!isArchived && (status === 'published' || status === 'assigned')) {
     enqueueEmailsInTx(
       tx,
       [...getActiveManagementEmailsInTx(tx), company.contactEmail],
@@ -324,7 +333,7 @@ export function createCourseInTx(
       nowIso,
     )
     if (status === 'published' && !lecturerId) {
-      notifyAvailableLecturersInTx(tx, createdCourse, company, schedule.sortedSessions, nowIso)
+      notifyAvailableLecturersInTx(tx, createdCourse, company, normalizedSessions, nowIso)
     } else if (status === 'assigned' && lecturerId) {
       const lec = tx
         .select({ email: users.email })
@@ -373,7 +382,17 @@ export function updateCourse(
         throw new DaoError(403, 'FORBIDDEN', 'You can only edit your own company courses')
       }
 
-      // Post-publish client lock: companies may only update access provisioning fields on non-draft courses.
+      // Post-publish client lock: companies may only update access provisioning fields on active non-draft courses.
+      if (
+        actor.role === 'company' &&
+        (existing.status === 'completed' || existing.status === 'cancelled')
+      ) {
+        throw new DaoError(
+          409,
+          'POST_PUBLISH_LOCKED',
+          'Completed or cancelled courses cannot be edited directly; please contact management.',
+        )
+      }
       if (actor.role === 'company' && existing.status !== 'draft') {
         const accessOnlyKeys = new Set(['credentialsProvided', 'meetingLink', 'accessType'])
         const requestedKeys = Object.entries(input)
@@ -438,17 +457,17 @@ export function updateCourse(
             .where(eq(companies.id, existing.companyId))
             .get()
         : undefined
+      const requestedStatus: CourseStatus = input.status ?? existing.status
       const rawStatus: CourseStatus =
-        rawNextLecturerId && input.status === 'published'
-          ? 'assigned'
-          : (input.status ?? existing.status)
+        rawNextLecturerId && requestedStatus === 'published' ? 'assigned' : requestedStatus
       const nextStatus: CourseStatus =
         !rawNextLecturerId &&
-        (rawStatus === 'assigned' || (rawStatus === 'completed' && input.status === undefined))
+        (rawStatus === 'assigned' ||
+          (rawStatus === 'completed' && existing.lecturerId !== null && input.status === undefined))
           ? 'published'
           : rawStatus
       const nextLecturerId = nextStatus === 'cancelled' ? null : rawNextLecturerId
-      if (nextStatus === 'completed' && !nextLecturerId) {
+      if (nextStatus === 'completed' && !nextLecturerId && existing.status !== 'completed') {
         throw new DaoError(
           400,
           'LECTURER_REQUIRED',
@@ -457,6 +476,10 @@ export function updateCourse(
       }
       const lecturerChanged = nextLecturerId !== existing.lecturerId
       const transitioningToAssigned = existing.status !== 'assigned' && nextStatus === 'assigned'
+      const activatingFromUnassigned =
+        existing.status !== 'assigned' &&
+        existing.status !== 'completed' &&
+        (nextStatus === 'assigned' || nextStatus === 'completed')
       const normalizedUpdateSessions = schedule.sortedSessions.map((s) => ({
         ...s,
         lecturerId:
@@ -470,8 +493,8 @@ export function updateCourse(
         (lecturerChanged ||
           companyChanged ||
           transitioningToAssigned ||
-          nextStatus === 'assigned' ||
-          nextStatus === 'completed')
+          activatingFromUnassigned ||
+          (nextStatus === 'assigned' && Boolean(input.sessions)))
       ) {
         const primarySessions = normalizedUpdateSessions.filter(
           (s) => !s.lecturerId || s.lecturerId === nextLecturerId,
@@ -479,9 +502,15 @@ export function updateCourse(
         validateAssignedLecturerInTx(tx, {
           companyId: nextCompanyId,
           lecturerId: nextLecturerId,
-          checkBlock: Boolean(lecturerChanged || companyChanged || transitioningToAssigned),
+          checkBlock: Boolean(
+            lecturerChanged ||
+            companyChanged ||
+            transitioningToAssigned ||
+            activatingFromUnassigned,
+          ),
           checkOverlap:
-            nextStatus === 'assigned' && Boolean(lecturerChanged || input.sessions || input.status),
+            nextStatus === 'assigned' &&
+            Boolean(lecturerChanged || transitioningToAssigned || input.sessions),
           sessions: primarySessions,
           excludeCourseId: courseId,
           notFoundMessage: 'Lecturer not found or inactive',
@@ -524,12 +553,15 @@ export function updateCourse(
         nextPayoutMode !== existing.lecturerPayoutMode ||
         nextPayoutValue !== existing.lecturerPayoutValue ||
         nextSeniorPayoutValue !== existing.seniorLecturerPayoutValue ||
+        (existing.status === 'draft' && nextStatus !== 'draft') ||
         (existing.status === 'cancelled' && nextStatus !== 'cancelled')
       let nextFee =
         nextStatus === 'cancelled'
           ? 0
           : !nextLecturerId
-            ? 0
+            ? existing.status === 'completed' && nextStatus === 'completed'
+              ? existing.lecturerFeeCents
+              : 0
             : payoutFieldsChanged
               ? resolveCourseLecturerFeeInTx(tx, {
                   companyPriceCents: nextPrice,
@@ -565,7 +597,10 @@ export function updateCourse(
         nextLecturerId &&
         nextStatus !== 'cancelled' &&
         existing.payoutSplitsJson !== '[]' &&
-        nextSplitsJson === '[]'
+        nextSplitsJson === '[]' &&
+        safeJsonParse<Array<{ lecturerId?: string }>>(existing.payoutSplitsJson, []).some(
+          (sp) => sp.lecturerId !== nextLecturerId,
+        )
       ) {
         nextFee = resolveCourseLecturerFeeInTx(tx, {
           companyPriceCents: nextPrice,
@@ -578,12 +613,14 @@ export function updateCourse(
         })
       }
       const nextApplicantsJson =
-        existing.status === 'published' && nextStatus !== 'published'
-          ? rejectPendingApplicantsJson(
-              existing.applicantsJson,
-              nextStatus === 'assigned' ? nextLecturerId : null,
-            )
-          : existing.applicantsJson
+        existing.status !== 'published' && nextStatus === 'published'
+          ? '[]'
+          : existing.status === 'published' && nextStatus !== 'published'
+            ? rejectPendingApplicantsJson(
+                existing.applicantsJson,
+                nextStatus === 'assigned' ? nextLecturerId : null,
+              )
+            : existing.applicantsJson
 
       const nowIso = nowUtcIso()
       const nextLabelsJson =
@@ -666,7 +703,9 @@ export function updateCourse(
           freeCancellationUntil: nextFreeCancel,
           cancellationBilling: nextCancellationBilling,
           deliveryNote:
-            input.deliveryNote !== undefined ? input.deliveryNote.trim() : existing.deliveryNote,
+            isMgmt && input.deliveryNote !== undefined
+              ? input.deliveryNote.trim()
+              : existing.deliveryNote,
           completedAt: nextStatus === 'completed' ? (existing.completedAt ?? nowIso) : null,
           internalNotes: nextNotes,
           firstStartDate: schedule.firstStartDate,
@@ -674,11 +713,12 @@ export function updateCourse(
           totalDays: schedule.totalDays,
           payoutSplitsJson: nextSplitsJson,
           applicantsJson: nextApplicantsJson,
-          termsConfirmedAt: !nextLecturerId
-            ? null
-            : lecturerChanged
-              ? nowIso
-              : existing.termsConfirmedAt,
+          termsConfirmedAt:
+            !nextLecturerId || nextStatus === 'draft' || nextStatus === 'published'
+              ? null
+              : lecturerChanged || !existing.termsConfirmedAt
+                ? nowIso
+                : existing.termsConfirmedAt,
           reminderSentAt: shouldResetReminders ? null : existing.reminderSentAt,
           startNotificationSentAt: shouldResetReminders ? null : existing.startNotificationSentAt,
           updatedAt: nowIso,

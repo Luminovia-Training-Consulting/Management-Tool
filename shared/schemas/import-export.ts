@@ -397,7 +397,7 @@ export const importLecturerItemSchema = z
     id: optId,
     email: z.string().trim().email().max(254),
     name: z.string().trim().min(2).max(160),
-    role: z.enum(['lecturer', 'senior_lecturer', 'admin', 'manager']).default('lecturer'),
+    role: z.enum(['lecturer', 'senior_lecturer', 'admin', 'manager']).optional(),
     isActive: z.boolean().default(true),
     canBookCourses: z.boolean().optional(),
     headline: z.string().trim().max(240).default(''),
@@ -413,7 +413,7 @@ export const importLecturerItemSchema = z
   .refine(
     (v) =>
       isValidPercentBps(
-        v.payoutMode ?? (isManagementRole(v.role) ? 'fixed' : 'percent'),
+        v.payoutMode ?? (isManagementRole(v.role ?? 'lecturer') ? 'fixed' : 'percent'),
         v.payoutValue,
       ),
     'Percentage payout value cannot exceed 100% (10000 bps)',

@@ -157,7 +157,7 @@ test('admin settings save, dataset reset confirmation guard, and RAM invite onbo
   await sidebarVersion.click()
   const changelogDialog = page.getByRole('dialog')
   await expect(changelogDialog.getByText('Update-Log & Neuigkeiten')).toBeVisible()
-  await expect(changelogDialog.getByText('v2027.8.0').first()).toBeVisible()
+  await expect(changelogDialog.getByText('v2027.9.0').first()).toBeVisible()
 
   await page.route('**/api/health*', async (route) => {
     await route.fulfill({

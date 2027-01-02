@@ -356,16 +356,25 @@ export function getLecturerDetail(
   )
 
   const courseIds = [
-    ...new Set(ratingRows.map((r) => r.courseId).filter((id): id is string => Boolean(id))),
+    ...new Set(
+      [...ratingRows.map((r) => r.courseId), ...fileQueryRows.map((f) => f.courseId)].filter(
+        (id): id is string => Boolean(id),
+      ),
+    ),
   ]
-  const courseTitleMap = new Map(
+  const courseMetaMap = new Map(
     courseIds.length > 0
       ? db
-          .select({ id: courses.id, title: courses.title })
+          .select({
+            id: courses.id,
+            title: courses.title,
+            companyId: courses.companyId,
+            archivedAt: courses.archivedAt,
+          })
           .from(courses)
           .where(inArray(courses.id, courseIds))
           .all()
-          .map((c) => [c.id, c.title])
+          .map((c) => [c.id, c])
       : [],
   )
   const authorIds = [
@@ -392,7 +401,7 @@ export function getLecturerDetail(
         companyId: redactForCompany ? null : r.companyId,
         courseId: redactForCompany ? null : r.courseId,
         courseTitle:
-          redactForCompany || !r.courseId ? null : (courseTitleMap.get(r.courseId) ?? null),
+          redactForCompany || !r.courseId ? null : (courseMetaMap.get(r.courseId)?.title ?? null),
         authorName: redactForCompany ? 'Verifiziertes Unternehmen' : r.authorName,
         authorAvatarFileId:
           redactForCompany || !r.authorUserId
@@ -403,19 +412,28 @@ export function getLecturerDetail(
         createdAt: r.createdAt,
       }
     }),
-    files: fileQueryRows.map((f) => ({
-      id: f.id,
-      category: f.category,
-      label: f.label,
-      originalName: f.originalName,
-      mimeType: f.mimeType,
-      sizeBytes: f.sizeBytes,
-      courseId: f.courseId,
-      canDelete:
-        canActorDeleteFile(actor, f, user.role) &&
-        (actor.role === 'admin' || !linkedInvoiceFileIds.has(f.id)),
-      createdAt: f.createdAt,
-    })),
+    files: fileQueryRows.map((f) => {
+      const cMeta = f.courseId ? courseMetaMap.get(f.courseId) : undefined
+      const redactCourse =
+        actor.role === 'company' &&
+        (!actor.companyId ||
+          !cMeta ||
+          Boolean(cMeta.archivedAt) ||
+          cMeta.companyId !== actor.companyId)
+      return {
+        id: f.id,
+        category: f.category,
+        label: f.label,
+        originalName: f.originalName,
+        mimeType: f.mimeType,
+        sizeBytes: f.sizeBytes,
+        courseId: redactCourse ? null : f.courseId,
+        canDelete:
+          canActorDeleteFile(actor, f, user.role) &&
+          (actor.role === 'admin' || !linkedInvoiceFileIds.has(f.id)),
+        createdAt: f.createdAt,
+      }
+    }),
   }
 
   if (isManagementRole(actor.role)) {

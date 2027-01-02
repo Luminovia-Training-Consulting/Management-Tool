@@ -60,9 +60,9 @@ export function resolveExpectedAmount(
   )
   if (splits.length > 0) {
     const own = splits.find((s) => s.lecturerId === lecturerId)
-    return typeof own?.amountCents === 'number' ? own.amountCents : null
+    return typeof own?.amountCents === 'number' ? own.amountCents : 0
   }
-  return course.lecturerId === lecturerId ? course.lecturerFeeCents : null
+  return course.lecturerId === lecturerId ? course.lecturerFeeCents : 0
 }
 
 function invoiceMismatchCount(

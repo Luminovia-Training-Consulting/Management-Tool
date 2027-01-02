@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { and, asc, eq, inArray } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
-import { companies, courses, courseSessions, users } from '../db/schema'
+import { companies, companyLecturerBlocks, courses, courseSessions, users } from '../db/schema'
 import {
   purgeAccessRemindersForCourses,
   readChangeRequestsFile,
@@ -58,23 +58,13 @@ export function purgeChangeRequestsForScope(
     const remaining = items.filter((r) => {
       if (typeSet && !typeSet.has(r.requestType)) return true
       if (scope.companyId && r.companyId === scope.companyId) return false
-      if (scope.courseId && r.courseId === scope.courseId) return false
-      if (courseIdSet && r.courseId && courseIdSet.has(r.courseId)) return false
-      if (scope.userId) {
-        const isLecReq = r.requestType === 'remove_lecturer' || r.requestType === 'block_lecturer'
-        if (r.requestedByUserId === scope.userId || (isLecReq && r.lecturerId === scope.userId)) {
-          return false
-        }
-      }
-      if (userIdSet) {
-        const isLecReq = r.requestType === 'remove_lecturer' || r.requestType === 'block_lecturer'
-        if (
-          userIdSet.has(r.requestedByUserId) ||
-          (isLecReq && r.lecturerId && userIdSet.has(r.lecturerId))
-        ) {
-          return false
-        }
-      }
+      const matchCourse =
+        r.requestType !== 'block_lecturer' || Boolean(typeSet?.has('block_lecturer'))
+      if (matchCourse && scope.courseId && r.courseId === scope.courseId) return false
+      if (matchCourse && courseIdSet && r.courseId && courseIdSet.has(r.courseId)) return false
+      const isLecReq = r.requestType === 'remove_lecturer' || r.requestType === 'block_lecturer'
+      if (scope.userId && isLecReq && r.lecturerId === scope.userId) return false
+      if (userIdSet && isLecReq && r.lecturerId && userIdSet.has(r.lecturerId)) return false
       return true
     })
     return { items: remaining, result: items.length - remaining.length }
@@ -124,14 +114,43 @@ export function purgeStaleResolvedChangeRequests(
       .select({ id: courses.id, status: courses.status, archivedAt: courses.archivedAt })
       .from(courses)
       .all()
-      .filter((c) => !c.archivedAt && c.status !== 'completed' && c.status !== 'cancelled')
+      .filter(
+        (c) =>
+          !c.archivedAt &&
+          c.status !== 'draft' &&
+          c.status !== 'completed' &&
+          c.status !== 'cancelled',
+      )
       .map((c) => c.id),
+  )
+  const activeLecturerIds = new Set(
+    db
+      .select({ id: users.id })
+      .from(users)
+      .where(and(eq(users.isActive, true), isLecturerUserSql()))
+      .all()
+      .map((u) => u.id),
+  )
+  const blockKeys = new Set(
+    db
+      .select({
+        companyId: companyLecturerBlocks.companyId,
+        lecturerId: companyLecturerBlocks.lecturerId,
+      })
+      .from(companyLecturerBlocks)
+      .all()
+      .map((b) => `${b.companyId}:${b.lecturerId}`),
   )
   return updateChangeRequestsStore<ChangeRequestDto, number>(db, (items) => {
     if (items.length === 0) return { items, result: 0 }
     const remaining = items.filter((r) => {
       if (!existingCompanyIds.has(r.companyId)) return false
-      if (r.courseId && !activeCourseIds.has(r.courseId)) return false
+      if (r.requestType === 'block_lecturer') {
+        if (!r.lecturerId || !activeLecturerIds.has(r.lecturerId)) return false
+        if (blockKeys.has(`${r.companyId}:${r.lecturerId}`)) return false
+      } else if (r.courseId && !activeCourseIds.has(r.courseId)) {
+        return false
+      }
       const createdMs = Date.parse(r.createdAt)
       if (!Number.isFinite(createdMs) || createdMs < cutoffMs) return false
       return true
@@ -203,7 +222,11 @@ export function createChangeRequest(
         }
       }
 
-      const targetLecturerId = input.lecturerId ?? courseRow?.lecturerId ?? null
+      const isLecturerTargetReq =
+        input.requestType === 'remove_lecturer' || input.requestType === 'block_lecturer'
+      const targetLecturerId = isLecturerTargetReq
+        ? (input.lecturerId ?? courseRow?.lecturerId ?? null)
+        : null
       if (input.requestType === 'block_lecturer' && !targetLecturerId) {
         throw new DaoError(
           400,
@@ -227,6 +250,8 @@ export function createChangeRequest(
           )
         }
       }
+      const normalizedMeetingLink =
+        input.patch?.meetingLink !== undefined ? input.patch.meetingLink?.trim() || null : undefined
       if (input.requestType === 'update_course' && courseRow && input.patch) {
         const beforeSessions = tx
           .select()
@@ -269,7 +294,7 @@ export function createChangeRequest(
           requiresCertification:
             input.patch.requiresCertification ?? courseRow.requiresCertification,
           meetingLink:
-            input.patch.meetingLink !== undefined ? input.patch.meetingLink : courseRow.meetingLink,
+            normalizedMeetingLink !== undefined ? normalizedMeetingLink : courseRow.meetingLink,
           credentialsProvided:
             input.patch.credentialsProvided !== undefined
               ? input.patch.credentialsProvided
@@ -295,7 +320,11 @@ export function createChangeRequest(
         const lec = tx
           .select({ name: users.name })
           .from(users)
-          .where(and(eq(users.id, targetLecturerId), isLecturerUserSql()))
+          .where(
+            input.requestType === 'block_lecturer'
+              ? and(eq(users.id, targetLecturerId), isLecturerUserSql())
+              : eq(users.id, targetLecturerId),
+          )
           .get()
         if (!lec) throw new DaoError(404, 'LECTURER_NOT_FOUND', 'Lecturer not found')
         lecturerName = lec.name
@@ -334,6 +363,9 @@ export function createChangeRequest(
           ? {
               patch: {
                 ...input.patch,
+                ...(normalizedMeetingLink !== undefined
+                  ? { meetingLink: normalizedMeetingLink }
+                  : {}),
                 ...(input.patch.sessions
                   ? { sessions: input.patch.sessions.map((s) => ({ ...s, lecturerId: null })) }
                   : {}),
@@ -655,7 +687,8 @@ export function resolveChangeRequest(
               accessType: p.accessType ?? course.accessType,
               requiresExam: p.requiresExam ?? course.requiresExam,
               requiresCertification: p.requiresCertification ?? course.requiresCertification,
-              meetingLink: p.meetingLink !== undefined ? p.meetingLink : course.meetingLink,
+              meetingLink:
+                p.meetingLink !== undefined ? p.meetingLink?.trim() || null : course.meetingLink,
               credentialsProvided:
                 p.credentialsProvided !== undefined
                   ? p.credentialsProvided
@@ -731,7 +764,11 @@ export function resolveChangeRequest(
 
   updateChangeRequestsStore<ChangeRequestDto, void>(db, (current) => ({
     items: current.filter(
-      (r) => r.id !== requestId && (!cancelledCourseId || r.courseId !== cancelledCourseId),
+      (r) =>
+        r.id !== requestId &&
+        (!cancelledCourseId ||
+          r.requestType === 'block_lecturer' ||
+          r.courseId !== cancelledCourseId),
     ),
     result: undefined,
   }))

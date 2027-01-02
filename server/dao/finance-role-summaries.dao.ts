@@ -442,7 +442,11 @@ export function buildCompanyFinanceSummary(
     avgCostPerDayCents: costPerDayCents,
     avgCostPerCourseCents: billable.length > 0 ? Math.round(totalSpendCents / billable.length) : 0,
     completedSpendCents: sumBy(
-      billable.filter((c) => c.status === 'completed'),
+      billable.filter(
+        (c) =>
+          c.status === 'completed' ||
+          (c.status === 'cancelled' && c.cancellationBilling === 'billable'),
+      ),
       (c) => toEurCents(c.companyPriceCents, c.currency),
     ),
     scheduledSpendCents: sumBy(

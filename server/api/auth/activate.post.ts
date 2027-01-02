@@ -9,7 +9,11 @@ import {
   parseWithSchema,
   recordRateLimitFailure,
 } from '../../utils/api'
-import { consumeInviteToken, restoreInviteToken } from '../../utils/invite-tokens'
+import {
+  consumeInviteToken,
+  isInviteEntryRevoked,
+  restoreInviteToken,
+} from '../../utils/invite-tokens'
 
 export default defineEventHandler(async (event) => {
   try {
@@ -29,7 +33,10 @@ export default defineEventHandler(async (event) => {
       )
     }
 
-    const publicUser = getPublicInviteUser(consumed.userId)
+    const publicUser = getPublicInviteUser(consumed.userId, undefined, {
+      expectedEmail: consumed.email,
+      isRevoked: () => isInviteEntryRevoked(consumed),
+    })
     if (!publicUser) {
       recordRateLimitFailure(rateKey)
       throw new DaoError(
@@ -44,7 +51,16 @@ export default defineEventHandler(async (event) => {
 
     let activatedUser
     try {
-      activatedUser = activateUserWithPassword(consumed.userId, passwordHash, input.name)
+      activatedUser = activateUserWithPassword(
+        consumed.userId,
+        passwordHash,
+        input.name,
+        undefined,
+        {
+          expectedEmail: consumed.email,
+          isRevoked: () => isInviteEntryRevoked(consumed),
+        },
+      )
     } catch (error) {
       if (!(error instanceof DaoError) || error.statusCode >= 500) {
         restoreInviteToken(consumed)

@@ -58,11 +58,20 @@ export function previewCourseImportResolution(
     .select({ id: companies.id, code: companies.code, name: companies.name })
     .from(companies)
     .all()
-  const allLecturers = db
-    .select({ id: users.id, name: users.name, email: users.email, role: users.role })
+  const allUsers = db
+    .select({
+      id: users.id,
+      name: users.name,
+      email: users.email,
+      role: users.role,
+      isLecturer: users.isLecturer,
+      isActive: users.isActive,
+    })
     .from(users)
-    .where(and(eq(users.isActive, true), isLecturerUserSql()))
     .all()
+  const allLecturers = allUsers.filter(
+    (u) => u.isActive && (isLecturerRole(u.role) || u.isLecturer),
+  )
 
   const compMap = new Map<string, ImportDetectedEntityDto>()
   const lecMap = new Map<string, ImportDetectedEntityDto>()
@@ -97,10 +106,22 @@ export function previewCourseImportResolution(
     if (lLabel || item.lecturerId) {
       const lowerEmail = item.lecturerEmail?.trim().toLowerCase()
       const lowerName = item.lecturerName?.trim().toLowerCase()
-      const matched =
-        (item.lecturerId ? allLecturers.find((l) => l.id === item.lecturerId) : undefined) ??
-        (lowerEmail ? allLecturers.find((l) => l.email.toLowerCase() === lowerEmail) : undefined) ??
-        (lowerName ? allLecturers.find((l) => l.name.toLowerCase() === lowerName) : undefined)
+      const byId = item.lecturerId ? allLecturers.find((l) => l.id === item.lecturerId) : undefined
+      const emailUser = lowerEmail
+        ? allUsers.find((u) => u.email.toLowerCase() === lowerEmail)
+        : undefined
+      const byEmail =
+        emailUser && emailUser.isActive && (isLecturerRole(emailUser.role) || emailUser.isLecturer)
+          ? emailUser
+          : undefined
+      const blockedByEmail = Boolean(emailUser && !byEmail)
+      const nameMatches =
+        !blockedByEmail && lowerName
+          ? allLecturers.filter((l) => l.name.trim().toLowerCase() === lowerName)
+          : []
+      const byUniqueName = nameMatches.length === 1 ? nameMatches[0] : undefined
+      const matched = byId ?? byEmail ?? (emailUser ? undefined : byUniqueName)
+      if (blockedByEmail && !byId) continue
       const key = matched ? `id:${matched.id}` : `new:${lowerEmail || lowerName}`
       const existing = lecMap.get(key)
       if (existing) {
@@ -241,26 +262,25 @@ export function executeCourseImport(
             ...companyLookupOpts,
             autoCreate: false,
           })
-          const codeMatch = item.courseCode?.trim()
-            ? sp
-                .select({
-                  id: courses.id,
-                  courseCode: courses.courseCode,
-                  companyId: courses.companyId,
-                })
-                .from(courses)
-                .where(
-                  isMgmt
-                    ? eq(courses.courseCode, item.courseCode.trim())
-                    : cachedCompanyRes
-                      ? and(
+          const codeMatch =
+            item.courseCode?.trim() && (isMgmt || cachedCompanyRes)
+              ? sp
+                  .select({
+                    id: courses.id,
+                    courseCode: courses.courseCode,
+                    companyId: courses.companyId,
+                  })
+                  .from(courses)
+                  .where(
+                    isMgmt
+                      ? eq(courses.courseCode, item.courseCode.trim())
+                      : and(
                           eq(courses.courseCode, item.courseCode.trim()),
-                          eq(courses.companyId, cachedCompanyRes.id),
-                        )
-                      : eq(courses.courseCode, item.courseCode.trim()),
-                )
-                .get()
-            : undefined
+                          eq(courses.companyId, cachedCompanyRes!.id),
+                        ),
+                  )
+                  .get()
+              : undefined
           const keyMatch =
             !codeMatch &&
             cachedCompanyRes &&
@@ -522,8 +542,8 @@ export function executeCourseImport(
           claimMode: item.claimMode ?? 'instant',
           freeCancellationUntil: item.freeCancellationUntil ?? null,
           clientBillingStatus: isMgmt ? item.clientBillingStatus : undefined,
-          cancellationBilling: item.cancellationBilling,
-          deliveryNote: item.deliveryNote,
+          cancellationBilling: isMgmt ? item.cancellationBilling : undefined,
+          deliveryNote: isMgmt ? item.deliveryNote : undefined,
           status: targetMode,
           requiresExam: item.requiresExam ?? false,
           requiresCertification: item.requiresCertification ?? false,

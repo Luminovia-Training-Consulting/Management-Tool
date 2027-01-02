@@ -98,6 +98,7 @@ export default defineEventHandler(async (event) => {
           end = size - 1
         }
         if (
+          (!startStr && !endStr) ||
           !Number.isInteger(start) ||
           !Number.isInteger(end) ||
           start < 0 ||

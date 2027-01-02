@@ -1,5 +1,11 @@
 <script setup lang="ts">
-import { SUPPORTED_CURRENCIES, euroToCentsSchema, type CurrencyCode } from '#shared/schemas/common'
+import {
+  SUPPORTED_CURRENCIES,
+  euroToCentsSchema,
+  isManagementRole,
+  type CurrencyCode,
+  type UserRole,
+} from '#shared/schemas/common'
 import { centsToEuroInput, resolveExpectedLecturerCourseFeeCents } from '#shared/utils/money'
 import type { CourseItem } from '~/components/organisms/CourseCardGrid.vue'
 import type { InvoiceItem } from '~/components/organisms/InvoiceTableSlideover.vue'
@@ -9,6 +15,7 @@ interface LecturerOption {
   id: string
   name: string
   email: string
+  role?: UserRole
 }
 
 const open = defineModel<boolean>('open', { default: false })
@@ -24,7 +31,7 @@ const emit = defineEmits<{
 }>()
 
 const { locale, t, tr } = useLocale()
-const { user, isManagement } = useAuthSession()
+const { user, isManagement, isAdmin } = useAuthSession()
 const toast = useToast()
 
 const SENTINEL_NONE = '__none__'
@@ -80,6 +87,12 @@ function isLecturerOnCourse(c: CourseItem, lecturerId: string): boolean {
   )
 }
 
+const selectableLecturers = computed(() =>
+  props.adminLecturers.filter(
+    (l) => isAdmin.value || l.id === user.value?.id || !l.role || !isManagementRole(l.role),
+  ),
+)
+
 const eligibleCourses = computed(() =>
   props.courses.filter((c) => {
     if (c.status !== 'assigned' && c.status !== 'completed') return false
@@ -90,7 +103,14 @@ const eligibleCourses = computed(() =>
       )
     }
     if (props.isPlatformManagementView && invoiceLecturerId.value !== SENTINEL_NONE) {
-      return isLecturerOnCourse(c, invoiceLecturerId.value)
+      if (!isLecturerOnCourse(c, invoiceLecturerId.value)) return false
+      if (
+        (c.payoutSplits?.length ?? 0) > 0 &&
+        resolveExpectedLecturerCourseFeeCents(c, invoiceLecturerId.value) === 0
+      ) {
+        return false
+      }
+      return true
     }
     return true
   }),
@@ -113,7 +133,7 @@ const courseOptions = computed(() => {
 
 const lecturerOptions = computed(() => [
   { label: tr('— Dozent wählen —', '— Select lecturer —'), value: SENTINEL_NONE },
-  ...props.adminLecturers.map((l) => ({ label: `${l.name} (${l.email})`, value: l.id })),
+  ...selectableLecturers.value.map((l) => ({ label: `${l.name} (${l.email})`, value: l.id })),
 ])
 
 watch(invoiceLecturerId, (lecId) => {
@@ -147,10 +167,20 @@ watch(invoiceCourseId, (courseId) => {
     props.isPlatformManagementView &&
     invoiceLecturerId.value !== SENTINEL_NONE &&
     isLecturerOnCourse(matched, invoiceLecturerId.value)
+  const preferredLecId =
+    matched.lecturerId &&
+    ((resolveExpectedLecturerCourseFeeCents(matched, matched.lecturerId) ?? 0) > 0 ||
+      !(matched.payoutSplits?.length ?? 0))
+      ? matched.lecturerId
+      : (matched.payoutSplits?.find((s) => s.amountCents > 0)?.lecturerId ?? matched.lecturerId)
+  const allowedPreferredLecId =
+    preferredLecId && selectableLecturers.value.some((l) => l.id === preferredLecId)
+      ? preferredLecId
+      : null
   const targetLecId = keepSelectedLec
     ? invoiceLecturerId.value
     : props.isPlatformManagementView
-      ? matched.lecturerId
+      ? allowedPreferredLecId
       : user.value?.id
   const feeCents =
     targetLecId && targetLecId !== SENTINEL_NONE
@@ -169,8 +199,8 @@ watch(invoiceCourseId, (courseId) => {
     invoiceNumber.value = suggested
     lastAutoNumber.value = suggested
   }
-  if (props.isPlatformManagementView && !keepSelectedLec && matched.lecturerId) {
-    invoiceLecturerId.value = matched.lecturerId
+  if (props.isPlatformManagementView && !keepSelectedLec && allowedPreferredLecId) {
+    invoiceLecturerId.value = allowedPreferredLecId
   }
 })
 
@@ -189,7 +219,7 @@ function openModal(prefillCourseId?: string) {
   invoiceCourseId.value = SENTINEL_NONE
   invoiceLecturerId.value = props.isPersonalLecturerView
     ? (user.value?.id ?? SENTINEL_NONE)
-    : (props.adminLecturers[0]?.id ?? SENTINEL_NONE)
+    : SENTINEL_NONE
   invoiceNotes.value = ''
   invoiceFile.value = null
   if (import.meta.client) {

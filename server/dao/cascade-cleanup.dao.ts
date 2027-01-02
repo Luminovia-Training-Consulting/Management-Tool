@@ -1,9 +1,16 @@
 import { and, eq, gte, inArray, isNull, like, ne, or } from 'drizzle-orm'
-import { companies, courses, courseSessions, courseTemplates, supportTickets } from '../db/schema'
+import {
+  companies,
+  courses,
+  courseSessions,
+  courseTemplates,
+  supportTickets,
+  users,
+} from '../db/schema'
 import type { CompanyRow } from '../db/schema'
 import { COMPANY_DELETE_MIN_DAYS_BEFORE, daysBetweenBerlinDates } from '../../shared/utils/dates'
 import { prorateSplitsBySessionDays } from '../../shared/utils/money'
-import { DaoError, safeJsonParse } from './audit.dao'
+import { DaoError, enqueueEmailInTx, safeJsonParse } from './audit.dao'
 import type { DbOrTx } from './audit.dao'
 import { reopenAssignedCourseInTx } from './course-notifications.dao'
 import { resolveCourseLecturerFeeInTx } from './course-rules.dao'
@@ -249,6 +256,130 @@ export function cleanupBlockedLecturerForCompanyInTx(
           .where(eq(courses.id, course.id))
           .run()
       }
+    }
+  }
+
+  const draftCourses = tx
+    .select()
+    .from(courses)
+    .where(and(eq(courses.companyId, companyId), eq(courses.status, 'draft')))
+    .all()
+  if (draftCourses.length > 0) {
+    const draftPrimaryIds = draftCourses.filter((c) => c.lecturerId === lecturerId).map((c) => c.id)
+    if (draftPrimaryIds.length > 0) {
+      tx.update(courses)
+        .set({ lecturerId: null, lecturerFeeCents: 0, payoutSplitsJson: '[]', updatedAt: nowIso })
+        .where(inArray(courses.id, draftPrimaryIds))
+        .run()
+      tx.update(courseSessions)
+        .set({ lecturerId: null })
+        .where(inArray(courseSessions.courseId, draftPrimaryIds))
+        .run()
+    }
+    const draftSubCandidates = draftCourses.filter((c) => c.lecturerId !== lecturerId)
+    if (draftSubCandidates.length > 0) {
+      const draftSubSessions = tx
+        .select({ id: courseSessions.id, courseId: courseSessions.courseId })
+        .from(courseSessions)
+        .where(
+          and(
+            inArray(
+              courseSessions.courseId,
+              draftSubCandidates.map((c) => c.id),
+            ),
+            eq(courseSessions.lecturerId, lecturerId),
+          ),
+        )
+        .all()
+      if (draftSubSessions.length > 0) {
+        tx.update(courseSessions)
+          .set({ lecturerId: null })
+          .where(
+            inArray(
+              courseSessions.id,
+              draftSubSessions.map((r) => r.id),
+            ),
+          )
+          .run()
+        const affectedDraftIds = [...new Set(draftSubSessions.map((r) => r.courseId))]
+        const allDraftSessions = tx
+          .select({
+            courseId: courseSessions.courseId,
+            startDate: courseSessions.startDate,
+            endDate: courseSessions.endDate,
+            lecturerId: courseSessions.lecturerId,
+          })
+          .from(courseSessions)
+          .where(inArray(courseSessions.courseId, affectedDraftIds))
+          .all()
+        const byDraft = new Map<
+          string,
+          Array<{ startDate: string; endDate: string; lecturerId: string | null }>
+        >()
+        for (const s of allDraftSessions) {
+          const list = byDraft.get(s.courseId) ?? []
+          list.push(s)
+          byDraft.set(s.courseId, list)
+        }
+        const affectedSet = new Set(affectedDraftIds)
+        for (const course of draftSubCandidates) {
+          if (!affectedSet.has(course.id) || !course.lecturerId) continue
+          const nextSplits = prorateSplitsBySessionDays(
+            course.lecturerFeeCents,
+            course.lecturerId,
+            byDraft.get(course.id) ?? [],
+          )
+          const nextFee =
+            nextSplits.length === 0
+              ? resolveCourseLecturerFeeInTx(tx, {
+                  companyPriceCents: course.companyPriceCents,
+                  totalDays: course.totalDays,
+                  lecturerPayoutMode: course.lecturerPayoutMode,
+                  lecturerPayoutValue: course.lecturerPayoutValue,
+                  seniorLecturerPayoutValue: course.seniorLecturerPayoutValue,
+                  companyId: course.companyId,
+                  company,
+                  lecturerId: course.lecturerId,
+                })
+              : course.lecturerFeeCents
+          tx.update(courses)
+            .set({
+              payoutSplitsJson: JSON.stringify(nextSplits),
+              lecturerFeeCents: nextFee,
+              updatedAt: nowIso,
+            })
+            .where(eq(courses.id, course.id))
+            .run()
+        }
+      }
+    }
+  }
+  const tplRows = tx
+    .select({ id: courseTemplates.id, defaultSessionsJson: courseTemplates.defaultSessionsJson })
+    .from(courseTemplates)
+    .where(
+      and(
+        eq(courseTemplates.companyId, companyId),
+        like(courseTemplates.defaultSessionsJson, `%${lecturerId}%`),
+      ),
+    )
+    .all()
+  for (const tpl of tplRows) {
+    const parsed = safeJsonParse<Array<Record<string, unknown>>>(tpl.defaultSessionsJson, [])
+    if (!Array.isArray(parsed)) continue
+    let changed = false
+    const next = parsed.map((s) => {
+      if (s && s.lecturerId === lecturerId) {
+        changed = true
+        return { ...s, lecturerId: null }
+      }
+      return s
+    })
+    if (changed) {
+      tx.update(courseTemplates)
+        .set({ defaultSessionsJson: JSON.stringify(next), updatedAt: nowIso })
+        .where(eq(courseTemplates.id, tpl.id))
+        .run()
     }
   }
 
@@ -521,4 +652,134 @@ export function stripLabelsFromCoursesAndTemplatesInTx(
   }
 
   return { updatedCourses, updatedTemplates }
+}
+
+/**
+ * Shared cleanup when deleting a user or revoking their lecturer capability:
+ * notifies active substitutes on non-archived assigned courses, reopens all
+ * assigned courses (preserving archivedAt & resetting billing/applicants/reminders),
+ * clears draft/non-completed course+session lecturer references, and strips JSON refs.
+ */
+export function cleanupLecturerCoursesOnRevokeOrDeleteInTx(
+  tx: DbOrTx,
+  userId: string,
+  nowIso: string,
+): { reopenedCourseIds: string[]; cleanedReferenceCourses: number } {
+  const assignedCourses = tx
+    .select({
+      id: courses.id,
+      courseCode: courses.courseCode,
+      title: courses.title,
+      archivedAt: courses.archivedAt,
+    })
+    .from(courses)
+    .where(and(eq(courses.lecturerId, userId), eq(courses.status, 'assigned')))
+    .all()
+  const reopenedCourseIds = assignedCourses.map((c) => c.id)
+
+  if (reopenedCourseIds.length > 0) {
+    const activeAssigned = assignedCourses.filter((c) => !c.archivedAt)
+    if (activeAssigned.length > 0) {
+      const courseById = new Map(activeAssigned.map((c) => [c.id, c]))
+      const subRows = tx
+        .selectDistinct({
+          courseId: courseSessions.courseId,
+          lecturerId: courseSessions.lecturerId,
+        })
+        .from(courseSessions)
+        .where(
+          and(
+            inArray(
+              courseSessions.courseId,
+              activeAssigned.map((c) => c.id),
+            ),
+            ne(courseSessions.lecturerId, userId),
+          ),
+        )
+        .all()
+      const subUserIds = [
+        ...new Set(subRows.map((r) => r.lecturerId).filter((id): id is string => Boolean(id))),
+      ]
+      if (subUserIds.length > 0) {
+        const subUsers = new Map(
+          tx
+            .select({
+              id: users.id,
+              email: users.email,
+              name: users.name,
+              isActive: users.isActive,
+            })
+            .from(users)
+            .where(inArray(users.id, subUserIds))
+            .all()
+            .filter((u) => u.isActive)
+            .map((u) => [u.id, u]),
+        )
+        for (const sr of subRows) {
+          if (!sr.lecturerId) continue
+          const subUser = subUsers.get(sr.lecturerId)
+          const c = courseById.get(sr.courseId)
+          if (!subUser || !c) continue
+          enqueueEmailInTx(tx, {
+            to: subUser.email,
+            subject: `[Luminovia] Vertretung aufgehoben: ${c.courseCode}`,
+            text: `Hallo ${subUser.name},\n\nder Kurs "${c.title}" (${c.courseCode}) wurde wieder zur Vergabe ausgeschrieben, da der Hauptdozent entfernt wurde. Ihre Vertretungszuweisung wurde daher aufgehoben.`,
+            nowIso,
+            category: 'course',
+            link: '/courses',
+          })
+        }
+      }
+    }
+
+    tx.update(courses)
+      .set({
+        status: 'published',
+        lecturerId: null,
+        lecturerFeeCents: 0,
+        payoutSplitsJson: '[]',
+        applicantsJson: '[]',
+        clientBillingStatus: 'unbilled',
+        clientInvoicedAt: null,
+        clientPaidAt: null,
+        termsConfirmedAt: null,
+        reminderSentAt: null,
+        startNotificationSentAt: null,
+        updatedAt: nowIso,
+      })
+      .where(inArray(courses.id, reopenedCourseIds))
+      .run()
+    tx.update(courseSessions)
+      .set({ lecturerId: null })
+      .where(inArray(courseSessions.courseId, reopenedCourseIds))
+      .run()
+  }
+
+  const remainingRefIds = tx
+    .select({ id: courses.id })
+    .from(courses)
+    .where(and(eq(courses.lecturerId, userId), ne(courses.status, 'completed')))
+    .all()
+    .map((c) => c.id)
+  if (remainingRefIds.length > 0) {
+    tx.update(courses)
+      .set({ lecturerId: null, lecturerFeeCents: 0, payoutSplitsJson: '[]', updatedAt: nowIso })
+      .where(and(inArray(courses.id, remainingRefIds), eq(courses.status, 'draft')))
+      .run()
+    tx.update(courses)
+      .set({ lecturerId: null, updatedAt: nowIso })
+      .where(inArray(courses.id, remainingRefIds))
+      .run()
+    tx.update(courseSessions)
+      .set({ lecturerId: null })
+      .where(inArray(courseSessions.courseId, remainingRefIds))
+      .run()
+  }
+
+  const { updatedCourses: cleanedReferenceCourses } = stripLecturerFromCourseJsonInTx(
+    tx,
+    userId,
+    nowIso,
+  )
+  return { reopenedCourseIds, cleanedReferenceCourses }
 }

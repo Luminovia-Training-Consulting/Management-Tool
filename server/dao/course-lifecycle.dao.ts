@@ -798,7 +798,7 @@ export function updateCourseBillingStatus(
       if (!existing) throw new DaoError(404, 'COURSE_NOT_FOUND', 'Course not found')
       const nonBillable =
         existing.status === 'draft' ||
-        (existing.status === 'published' && !existing.lecturerId) ||
+        existing.status === 'published' ||
         (existing.status === 'cancelled' && existing.cancellationBilling !== 'billable')
       if (nonBillable && status !== 'unbilled') {
         throw new DaoError(

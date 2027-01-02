@@ -1,12 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import { and, asc, count, eq, inArray, ne } from 'drizzle-orm'
+import { asc, count, eq, inArray } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import {
   companies,
   companyLecturerBlocks,
   courses,
-  courseSessions,
   files,
   invoices,
   lecturerProfiles,
@@ -38,8 +37,8 @@ import type { DbOrTx, SessionActor } from './audit.dao'
 import { purgeAccessRemindersForCourses } from '../utils/audit-file'
 import { revokeInviteTokensForUsers } from '../utils/invite-tokens'
 import {
+  cleanupLecturerCoursesOnRevokeOrDeleteInTx,
   rejectLecturerPendingApplicationsInTx,
-  stripLecturerFromCourseJsonInTx,
   unassignOpenSupportTicketsForUserInTx,
 } from './cascade-cleanup.dao'
 import { mapCompanyDto } from './companies.dao'
@@ -638,7 +637,14 @@ export function updateUserByAdmin(
           .get()
         if (!updated) throw new DaoError(500, 'USER_UPDATE_FAILED', 'Failed to update user')
 
-        if (!nextIsLecturer || !nextCanBookCourses) {
+        let revokedLecturerReopenedIds: string[] = []
+        let revokedLecturerStatus = false
+        if ((isLecturerRole(existing.role) || existing.isLecturer) && !nextIsLecturer) {
+          revokedLecturerStatus = true
+          const cleanup = cleanupLecturerCoursesOnRevokeOrDeleteInTx(tx, userId, nowIso)
+          revokedLecturerReopenedIds = cleanup.reopenedCourseIds
+          tx.delete(companyLecturerBlocks).where(eq(companyLecturerBlocks.lecturerId, userId)).run()
+        } else if (!nextIsLecturer || !nextCanBookCourses) {
           rejectLecturerPendingApplicationsInTx(tx, userId, nowIso)
         }
         if (isManagementRole(existing.role) && !isManagementRole(nextRole)) {
@@ -711,11 +717,20 @@ export function updateUserByAdmin(
         }
 
         const out = mapSafeUserDto(updated, { companyName, payoutMode, payoutValue })
-        return { out, shouldRevokeInvite: Boolean(passwordHash) || nextEmail !== existing.email }
+        return {
+          out,
+          shouldRevokeInvite: Boolean(passwordHash) || nextEmail !== existing.email,
+          revokedLecturerStatus,
+          revokedLecturerReopenedIds,
+        }
       },
       { behavior: 'immediate' },
     )
     if (result.shouldRevokeInvite) revokeInviteTokensForUsers([userId])
+    if (result.revokedLecturerStatus) purgeChangeRequestsForScope({ userId }, db)
+    if (result.revokedLecturerReopenedIds.length > 0) {
+      purgeAccessRemindersForCourses(result.revokedLecturerReopenedIds, db)
+    }
     return result.out
   } catch (error) {
     if (error instanceof DaoError) throw error
@@ -820,42 +835,9 @@ export function deleteUserCascading(
           .run()
         tx.update(invoices).set({ fileId: null }).where(inArray(invoices.fileId, fileIds)).run()
       }
-      // Re-open all assigned courses (preserving archivedAt) when their lecturer is deleted.
-      const reopenedCourseIds = tx
-        .update(courses)
-        .set({
-          status: 'published',
-          lecturerId: null,
-          lecturerFeeCents: 0,
-          payoutSplitsJson: '[]',
-          termsConfirmedAt: null,
-          reminderSentAt: null,
-          startNotificationSentAt: null,
-          updatedAt: nowIso,
-        })
-        .where(and(eq(courses.lecturerId, userId), eq(courses.status, 'assigned')))
-        .returning({ id: courses.id })
-        .all()
-        .map((c) => c.id)
-      if (reopenedCourseIds.length > 0) {
-        tx.update(courseSessions)
-          .set({ lecturerId: null })
-          .where(inArray(courseSessions.courseId, reopenedCourseIds))
-          .run()
-      }
-      tx.update(courses)
-        .set({ lecturerId: null, lecturerFeeCents: 0, payoutSplitsJson: '[]', updatedAt: nowIso })
-        .where(and(eq(courses.lecturerId, userId), eq(courses.status, 'draft')))
-        .run()
-      tx.update(courses)
-        .set({ lecturerId: null, updatedAt: nowIso })
-        .where(and(eq(courses.lecturerId, userId), ne(courses.status, 'completed')))
-        .run()
-      const { updatedCourses: cleanedReferenceCourses } = stripLecturerFromCourseJsonInTx(
-        tx,
-        userId,
-        nowIso,
-      )
+      // Re-open all assigned courses (preserving archivedAt), notify substitutes, and clear draft/session refs.
+      const { reopenedCourseIds, cleanedReferenceCourses } =
+        cleanupLecturerCoursesOnRevokeOrDeleteInTx(tx, userId, nowIso)
       tx.delete(users).where(eq(users.id, userId)).run()
       insertAuditLogInTx(tx, {
         actor,

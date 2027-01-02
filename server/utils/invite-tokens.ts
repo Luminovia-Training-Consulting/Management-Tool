@@ -14,6 +14,8 @@ const MAX_ENTRIES = 2000
 
 const globalForInvites = globalThis as typeof globalThis & {
   __luminoviaInviteTokens?: Map<string, InviteTokenEntry>
+  __luminoviaInviteRevokedAt?: Map<string, number>
+  __luminoviaInviteClearedAt?: number
 }
 
 function getStore(): Map<string, InviteTokenEntry> {
@@ -21,6 +23,22 @@ function getStore(): Map<string, InviteTokenEntry> {
     globalForInvites.__luminoviaInviteTokens = new Map<string, InviteTokenEntry>()
   }
   return globalForInvites.__luminoviaInviteTokens
+}
+
+function getRevokedMap(): Map<string, number> {
+  if (!globalForInvites.__luminoviaInviteRevokedAt) {
+    globalForInvites.__luminoviaInviteRevokedAt = new Map<string, number>()
+  }
+  return globalForInvites.__luminoviaInviteRevokedAt
+}
+
+export function isInviteEntryRevoked(
+  entry: Pick<InviteTokenEntry, 'userId' | 'createdAt'>,
+): boolean {
+  const clearedAt = globalForInvites.__luminoviaInviteClearedAt ?? 0
+  if (entry.createdAt <= clearedAt) return true
+  const userRevokedAt = getRevokedMap().get(entry.userId) ?? 0
+  return entry.createdAt <= userRevokedAt
 }
 
 function pruneExpired(store: Map<string, InviteTokenEntry>, now = Date.now()): void {
@@ -91,7 +109,7 @@ export function consumeInviteToken(token: string): InviteTokenEntry | null {
 }
 
 export function restoreInviteToken(entry: InviteTokenEntry): void {
-  if (entry.expiresAt <= Date.now()) return
+  if (entry.expiresAt <= Date.now() || isInviteEntryRevoked(entry)) return
   const store = getStore()
   pruneExpired(store)
   for (const existing of store.values()) {
@@ -102,7 +120,10 @@ export function restoreInviteToken(entry: InviteTokenEntry): void {
 
 export function revokeInviteTokensForUsers(userIds: readonly string[]): number {
   if (userIds.length === 0) return 0
+  const now = Date.now()
   const idSet = new Set(userIds)
+  const revokedMap = getRevokedMap()
+  for (const id of idSet) revokedMap.set(id, now)
   const store = getStore()
   let removed = 0
   for (const [token, entry] of store.entries()) {
@@ -115,5 +136,7 @@ export function revokeInviteTokensForUsers(userIds: readonly string[]): number {
 }
 
 export function clearAllInviteTokens(): void {
+  globalForInvites.__luminoviaInviteClearedAt = Date.now()
+  getRevokedMap().clear()
   getStore().clear()
 }

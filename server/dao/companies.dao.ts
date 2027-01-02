@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, asc, count, eq, inArray, isNull, notInArray, or } from 'drizzle-orm'
+import { and, asc, count, eq, inArray, isNull, ne, notInArray, or } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import {
@@ -27,6 +27,7 @@ import {
   isSqliteUniqueError,
   requireAdmin,
   requireManagement,
+  safeJsonParse,
 } from './audit.dao'
 import type { SessionActor } from './audit.dao'
 import { purgeAccessRemindersForCourses } from '../utils/audit-file'
@@ -661,7 +662,52 @@ export function deleteCompanyCascading(
       if (companyUserIds.length > 0) tx.delete(users).where(inArray(users.id, companyUserIds)).run()
 
       const nowIso = nowUtcIso()
-      const strippedLabels = stripLabelsFromCoursesAndTemplatesInTx(tx, companyLabelNames, nowIso)
+      let sharedLabelNames = new Set<string>()
+      if (companyLabelNames.length > 0) {
+        const lowerTargets = new Set(companyLabelNames.map((n) => n.trim().toLowerCase()))
+        const otherCourseLabels = tx
+          .select({ labelsJson: courses.labelsJson })
+          .from(courses)
+          .where(and(ne(courses.companyId, companyId), ne(courses.labelsJson, '[]')))
+          .all()
+        const otherTplLabels = tx
+          .select({ labelsJson: courseTemplates.labelsJson })
+          .from(courseTemplates)
+          .where(
+            and(ne(courseTemplates.companyId, companyId), ne(courseTemplates.labelsJson, '[]')),
+          )
+          .all()
+        for (const r of [...otherCourseLabels, ...otherTplLabels]) {
+          for (const lbl of safeJsonParse<unknown[]>(r.labelsJson, [])) {
+            if (typeof lbl === 'string' && lowerTargets.has(lbl.trim().toLowerCase())) {
+              sharedLabelNames.add(lbl.trim().toLowerCase())
+            }
+          }
+        }
+        const sharedToPromote = companyLabelNames.filter((n) =>
+          sharedLabelNames.has(n.trim().toLowerCase()),
+        )
+        if (sharedToPromote.length > 0) {
+          tx.update(courseLabels)
+            .set({ companyId: null })
+            .where(
+              and(
+                eq(courseLabels.companyId, companyId),
+                inArray(courseLabels.name, sharedToPromote),
+              ),
+            )
+            .run()
+        }
+      }
+      const unsharedLabels = companyLabelNames.filter(
+        (n) => !sharedLabelNames.has(n.trim().toLowerCase()),
+      )
+      const strippedLabels = stripLabelsFromCoursesAndTemplatesInTx(
+        tx,
+        unsharedLabels,
+        nowIso,
+        companyId,
+      )
       tx.delete(companies).where(eq(companies.id, companyId)).run()
 
       insertAuditLogInTx(tx, {

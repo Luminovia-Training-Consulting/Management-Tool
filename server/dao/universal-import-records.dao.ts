@@ -309,7 +309,7 @@ export function importRatingItemsInTx(
       actor.role === 'company'
         ? actor.id
         : (existingIdOrNull(tx, users, item.authorUserId) ?? actor.id)
-    if (lecturerId === effectiveAuthorId) {
+    if (lecturerId === effectiveAuthorId || (actor.role !== 'admin' && lecturerId === actor.id)) {
       throw new DaoError(403, 'FORBIDDEN', `Rating item #${i + 1}: self-rating is not allowed`)
     }
     const resolvedCourseId = resolveCourseIdByIdOrCodeInTx(tx, item.courseId, item.courseCode)

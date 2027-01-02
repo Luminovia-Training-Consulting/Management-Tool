@@ -34,7 +34,7 @@ export default defineEventHandler((event) => {
       )
     }
 
-    const user = getPublicInviteUser(entry.userId)
+    const user = getPublicInviteUser(entry.userId, undefined, { expectedEmail: entry.email })
     if (!user) {
       recordRateLimitFailure(rateKey)
       throw new DaoError(

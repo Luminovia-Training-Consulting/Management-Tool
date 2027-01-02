@@ -1,4 +1,5 @@
 import { and, eq, inArray, isNull, or } from 'drizzle-orm'
+import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import { companies, courses, courseSessions, courseTemplates, users } from '../db/schema'
 import type { FileRow } from '../db/schema'
@@ -25,6 +26,7 @@ export interface CourseRef {
   lecturerId: string | null
   status: string
   archivedAt?: string | null
+  payoutSplitsJson?: string
 }
 
 export interface TemplateRef {
@@ -42,6 +44,7 @@ export const COURSE_REF_COLUMNS = {
   lecturerId: courses.lecturerId,
   status: courses.status,
   archivedAt: courses.archivedAt,
+  payoutSplitsJson: courses.payoutSplitsJson,
 }
 
 export function loadLecturerFileContext(
@@ -185,6 +188,70 @@ export function canActorViewFile(
   return false
 }
 
+export function redactFileRefsForActor(
+  actor: SessionActor,
+  refs: {
+    companyId: string | null
+    companyName: string | null
+    course: CourseRef | undefined
+    template: TemplateRef | undefined
+  },
+): {
+  companyId: string | null
+  companyName: string | null
+  courseId: string | null
+  courseCode: string | null
+  courseTitle: string | null
+  templateId: string | null
+  templateTitle: string | null
+} {
+  if (actor.role !== 'company') {
+    return {
+      companyId: refs.companyId,
+      companyName: refs.companyName,
+      courseId: refs.course?.id ?? null,
+      courseCode: refs.course?.courseCode ?? null,
+      courseTitle: refs.course?.title ?? null,
+      templateId: refs.template?.id ?? null,
+      templateTitle: refs.template?.title ?? null,
+    }
+  }
+  const ownCompany = Boolean(actor.companyId)
+  const showCompany = ownCompany && refs.companyId === actor.companyId
+  const showCourse =
+    ownCompany &&
+    Boolean(refs.course) &&
+    !refs.course!.archivedAt &&
+    refs.course!.companyId === actor.companyId
+  const showTemplate =
+    ownCompany && Boolean(refs.template) && refs.template!.companyId === actor.companyId
+  return {
+    companyId: showCompany ? refs.companyId : null,
+    companyName: showCompany ? refs.companyName : null,
+    courseId: showCourse ? refs.course!.id : null,
+    courseCode: showCourse ? refs.course!.courseCode : null,
+    courseTitle: showCourse ? refs.course!.title : null,
+    templateId: showTemplate ? refs.template!.id : null,
+    templateTitle: showTemplate ? refs.template!.title : null,
+  }
+}
+
+export function canActorUseCourseRef(
+  actor: SessionActor,
+  course: CourseRef | undefined,
+  lecturerContext?: { blockedCompanyIds: Set<string>; takenCourses: CourseRef[] },
+): boolean {
+  if (!course) return false
+  if (isManagementRole(actor.role)) return true
+  if (actor.role === 'company') {
+    return Boolean(actor.companyId && !course.archivedAt && course.companyId === actor.companyId)
+  }
+  if (course.archivedAt || course.status === 'draft') return false
+  if (lecturerContext?.blockedCompanyIds.has(course.companyId)) return false
+  const isTaken = Boolean(lecturerContext?.takenCourses.some((m) => m.id === course.id))
+  return isTaken || (course.status === 'published' && course.lecturerId === null)
+}
+
 export function resolveLinkedRefsInTx(
   tx: DbOrTx,
   actor: SessionActor,
@@ -194,6 +261,7 @@ export function resolveLinkedRefsInTx(
     category: FileCategory
     baseCompanyId: string | null
     checkTemplateRole?: boolean
+    skipCourseAttachGuards?: boolean
   },
 ): { courseRef?: CourseRef; templateRef?: TemplateRef; resolvedCompanyId: string | null } {
   let courseRef: CourseRef | undefined
@@ -227,36 +295,48 @@ export function resolveLinkedRefsInTx(
       .where(eq(courses.id, params.courseId))
       .get()
     if (!courseRef) throw new DaoError(404, 'COURSE_NOT_FOUND', 'Linked course does not exist')
-    if (!isManagementRole(actor.role) && courseRef.archivedAt) {
-      throw new DaoError(409, 'COURSE_ARCHIVED', 'Cannot attach file to an archived course')
-    }
     if (actor.role === 'company' && courseRef.companyId !== actor.companyId) {
       throw new DaoError(403, 'FORBIDDEN', 'Cannot attach file to another company course')
     }
-    if (isLecturerRole(actor.role)) {
-      if (courseRef.status !== 'assigned' && courseRef.status !== 'completed') {
-        throw new DaoError(
-          403,
-          'FORBIDDEN',
-          'Lecturers can only attach files to assigned or completed courses',
-        )
+    if (!params.skipCourseAttachGuards) {
+      if (!isManagementRole(actor.role) && courseRef.archivedAt) {
+        throw new DaoError(409, 'COURSE_ARCHIVED', 'Cannot attach file to an archived course')
       }
-      const blockedCompanyIds = getBlockedCompanyIdsForLecturer(tx, actor.id)
-      if (blockedCompanyIds.includes(courseRef.companyId)) {
-        throw new DaoError(403, 'FORBIDDEN', 'Cannot attach file to a blocked company course')
-      }
-      const isSub = tx
-        .select({ id: courseSessions.id })
-        .from(courseSessions)
-        .where(
-          and(eq(courseSessions.courseId, courseRef.id), eq(courseSessions.lecturerId, actor.id)),
-        )
-        .get()
-      if (courseRef.lecturerId !== actor.id && !isSub) {
-        throw new DaoError(403, 'FORBIDDEN', 'Cannot attach file to an unassigned course')
+      if (isLecturerRole(actor.role)) {
+        if (courseRef.status !== 'assigned' && courseRef.status !== 'completed') {
+          throw new DaoError(
+            403,
+            'FORBIDDEN',
+            'Lecturers can only attach files to assigned or completed courses',
+          )
+        }
+        if (params.category !== 'invoice') {
+          const blockedCompanyIds = getBlockedCompanyIdsForLecturer(tx, actor.id)
+          if (blockedCompanyIds.includes(courseRef.companyId)) {
+            throw new DaoError(403, 'FORBIDDEN', 'Cannot attach file to a blocked company course')
+          }
+        }
+        const isSub = tx
+          .select({ id: courseSessions.id })
+          .from(courseSessions)
+          .where(
+            and(eq(courseSessions.courseId, courseRef.id), eq(courseSessions.lecturerId, actor.id)),
+          )
+          .get()
+        const isSplitRecipient =
+          params.category === 'invoice' &&
+          safeJsonParse<Array<{ lecturerId?: string }>>(
+            courseRef.payoutSplitsJson ?? '[]',
+            [],
+          ).some((s) => s?.lecturerId === actor.id)
+        if (courseRef.lecturerId !== actor.id && !isSub && !isSplitRecipient) {
+          throw new DaoError(403, 'FORBIDDEN', 'Cannot attach file to an unassigned course')
+        }
       }
     }
-    if (params.category === 'material') resolvedCompanyId = courseRef.companyId
+    if (params.category === 'material' || params.category === 'invoice') {
+      resolvedCompanyId = courseRef.companyId
+    }
   }
   if (courseRef && templateRef && courseRef.companyId !== templateRef.companyId) {
     throw new DaoError(
@@ -372,4 +452,74 @@ export function notifyMaterialChangeInTx(
     nowIso,
     { category: 'course', link: '/materials' },
   )
+}
+
+export interface UploadStorageTarget {
+  ownerUserId: string
+  isLecturerOwner: boolean
+  companyId: string | null
+}
+
+export function resolveUploadStorageTarget(
+  actor: SessionActor,
+  input: {
+    category: FileCategory
+    ownerUserId?: string
+    companyId?: string | null
+    courseId?: string | null
+    templateId?: string | null
+  },
+  db: AppDatabase = getDb().db,
+): UploadStorageTarget {
+  if (actor.role === 'company' && input.category !== 'material' && input.category !== 'avatar') {
+    throw new DaoError(
+      403,
+      'FORBIDDEN',
+      'Companies can only upload course material or profile avatar files',
+    )
+  }
+  const isMgmt = isManagementRole(actor.role)
+  const ownerUserId = isMgmt && input.ownerUserId ? input.ownerUserId : actor.id
+  const owner = db
+    .select({
+      id: users.id,
+      role: users.role,
+      isLecturer: users.isLecturer,
+      companyId: users.companyId,
+    })
+    .from(users)
+    .where(eq(users.id, ownerUserId))
+    .get()
+  if (!owner) throw new DaoError(404, 'USER_NOT_FOUND', 'File owner does not exist')
+  if (actor.role === 'manager' && owner.id !== actor.id && isManagementRole(owner.role)) {
+    throw new DaoError(
+      403,
+      'FORBIDDEN',
+      'Managers cannot upload files on behalf of admin or manager accounts',
+    )
+  }
+  if (owner.role === 'company' && input.category !== 'material' && input.category !== 'avatar') {
+    throw new DaoError(
+      400,
+      'INVALID_FILE_CATEGORY',
+      'Company accounts can only own course material or avatar files',
+    )
+  }
+  const baseCompanyId =
+    actor.role === 'company' ? actor.companyId : (input.companyId ?? owner.companyId ?? null)
+  const { resolvedCompanyId } = resolveLinkedRefsInTx(db, actor, {
+    templateId: input.category === 'material' ? (input.templateId ?? null) : null,
+    courseId:
+      input.category === 'material' || input.category === 'invoice'
+        ? (input.courseId ?? null)
+        : null,
+    category: input.category,
+    baseCompanyId,
+    checkTemplateRole: true,
+  })
+  return {
+    ownerUserId: owner.id,
+    isLecturerOwner: isLecturerRole(owner.role) || Boolean(owner.isLecturer),
+    companyId: resolvedCompanyId,
+  }
 }
