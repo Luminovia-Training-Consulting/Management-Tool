@@ -127,7 +127,12 @@ export async function resealSessionIfNeeded(
 }
 
 export async function requireActor(event: H3Event): Promise<SessionActor> {
-  if (!getCookie(event, USER_SESSION_COOKIE_NAME)) {
+  const cfgCookieName =
+    typeof useRuntimeConfig === 'function'
+      ? (useRuntimeConfig(event) as { session?: { name?: string } })?.session?.name
+      : undefined
+  const cookieName = cfgCookieName || USER_SESSION_COOKIE_NAME
+  if (!getCookie(event, cookieName)) {
     throw createError({
       statusCode: 401,
       statusMessage: 'Authentication required',
@@ -153,7 +158,7 @@ export async function requireActor(event: H3Event): Promise<SessionActor> {
       : verifySessionUser(user.id, user.sessionVersion)
   if (!verified) {
     delete ctx._verifiedSessionUser
-    await clearUserSession(event)
+    await clearUserSession(event).catch(() => {})
     throw createError({
       statusCode: 401,
       statusMessage: 'Authentication required',

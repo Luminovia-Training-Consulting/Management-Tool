@@ -124,11 +124,10 @@ export function relocateStoredFile(
     mkdirSync(dirname(toPath), { recursive: true })
     if (!existsSync(toPath)) {
       renameSync(fromPath, toPath)
-    } else {
-      rmSync(fromPath, { force: true })
+      pruneEmptyParents(filesDir, dirname(fromPath))
+      return true
     }
-    pruneEmptyParents(filesDir, dirname(fromPath))
-    return true
+    return false
   } catch {
     return false
   }

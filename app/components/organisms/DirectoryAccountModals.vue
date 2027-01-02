@@ -660,11 +660,13 @@ defineExpose({
           <UCheckbox
             v-if="isManagementTargetRole"
             v-model="userForm.isLecturer"
+            :disabled="!isAdmin && editingUserId === currentUserId"
             :label="dualLecturerCheckboxLabel"
           />
           <UCheckbox
             v-if="actsAsLecturerInForm"
             v-model="userForm.canBookCourses"
+            :disabled="!isAdmin && editingUserId === currentUserId"
             :label="t('directory.canBookCourses')"
           />
         </div>

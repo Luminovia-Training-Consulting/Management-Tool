@@ -12,7 +12,9 @@ import { resolveExpectedAmount } from './finance-analytics.dao'
 const UTF8_BOM = '\uFEFF'
 
 function csvEscape(val: unknown): string {
-  const str = String(val ?? '')
+  const raw = String(val ?? '')
+  const str =
+    raw.length > 0 && /^[=+\-@\t\r]/.test(raw) && !/^-?\d+(?:\.\d+)?$/.test(raw) ? `'${raw}` : raw
   if (/[",\r\n;]/.test(str)) {
     return `"${str.replaceAll('"', '""')}"`
   }
@@ -150,6 +152,7 @@ export function exportMonthlyAccountingPackage(
       course?.courseCode ?? '',
       course?.title ?? '',
       inv.currency,
+      course?.currency ?? '',
       (inv.amountCents / 100).toFixed(2),
       expectedCents !== null ? (expectedCents / 100).toFixed(2) : '',
       mismatch ? 'YES' : 'NO',
@@ -199,6 +202,7 @@ export function exportMonthlyAccountingPackage(
           'CourseCode',
           'CourseTitle',
           'Currency',
+          'CourseCurrency',
           'Amount',
           'ExpectedAmount',
           'Mismatch',
@@ -252,11 +256,11 @@ export function exportMonthlyAccountingPackage(
       const base = `invoices/${sanitizeZipFilename(inv.invoiceNumber)}_${sanitizeZipFilename(fileMeta.originalName)}`
       let targetName = base
       let counter = 2
-      while (usedNames.has(targetName)) {
+      while (usedNames.has(targetName.toLowerCase())) {
         targetName = `invoices/${counter}_${sanitizeZipFilename(inv.invoiceNumber)}_${sanitizeZipFilename(fileMeta.originalName)}`
         counter += 1
       }
-      usedNames.add(targetName)
+      usedNames.add(targetName.toLowerCase())
       entries.push({ name: targetName, data: new Uint8Array(readFileSync(absPath)) })
       attachedFilesCount += 1
     } catch {

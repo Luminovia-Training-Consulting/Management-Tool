@@ -721,7 +721,7 @@ describe('Cascading delete completeness & SQLite index optimization', () => {
       expect(readAccessRemindersMap(w.db).has(assigned.id)).toBe(false)
 
       const splitAfter = getCourseById(w.admin, splitCourse.id, w.db)
-      expect(splitAfter.payoutSplits?.map((p) => p.lecturerId)).toEqual([w.lecturer.id])
+      expect(splitAfter.payoutSplits ?? []).toEqual([])
       expect(splitAfter.sessions[1]?.lecturerId).toBeNull()
 
       const applyAfter = getCourseById(w.admin, applyCourse.id, w.db)

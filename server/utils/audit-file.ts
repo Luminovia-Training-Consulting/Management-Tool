@@ -110,6 +110,8 @@ function createStore(filePath: string | null): AuditFileStore {
   let memoryEntries: AuditLogRecord[] = []
   let txDepth = 0
   let stagedOps: StagedAuditOp[] = []
+  let stagedFrames: number[] = []
+  let failedOps: StagedAuditOp[] = []
 
   const applyOps = (ops: StagedAuditOp[]) => {
     if (ops.length === 0) return
@@ -147,25 +149,49 @@ function createStore(filePath: string | null): AuditFileStore {
     writeJsonlAtomic(filePath, current)
   }
 
+  const flushOpsResilient = (ops: StagedAuditOp[]) => {
+    const combined = failedOps.length > 0 ? [...failedOps, ...ops] : ops
+    if (combined.length === 0) return
+    try {
+      applyOps(combined)
+      failedOps = []
+    } catch (error) {
+      // Keep bounded retry buffer so post-commit audit events are not silently lost or break committed DB writes.
+      failedOps = combined.slice(-500)
+      console.error('[audit-file] Failed to flush audit log ops; buffered for retry:', error)
+    }
+  }
+
   return {
     filePath,
     beginTx: () => {
-      if (txDepth === 0) stagedOps = []
+      if (txDepth === 0) {
+        stagedOps = []
+        stagedFrames = []
+      }
+      stagedFrames.push(stagedOps.length)
       txDepth += 1
     },
     commitTx: () => {
       if (txDepth <= 0) return
+      stagedFrames.pop()
       txDepth -= 1
       if (txDepth === 0) {
         const ops = stagedOps
         stagedOps = []
-        applyOps(ops)
+        stagedFrames = []
+        flushOpsResilient(ops)
       }
     },
     rollbackTx: () => {
       if (txDepth <= 0) return
+      const frameStart = stagedFrames.pop() ?? 0
+      stagedOps.length = frameStart
       txDepth -= 1
-      if (txDepth === 0) stagedOps = []
+      if (txDepth === 0) {
+        stagedOps = []
+        stagedFrames = []
+      }
     },
     recordEntry: (entry) => {
       if (txDepth > 0) {
@@ -176,9 +202,10 @@ function createStore(filePath: string | null): AuditFileStore {
     },
     clear: () => {
       if (txDepth > 0) {
-        stagedOps = [{ type: 'clear' }]
+        stagedOps.push({ type: 'clear' })
         return
       }
+      failedOps = []
       applyOps([{ type: 'clear' }])
     },
     readEntries: (limit) => {

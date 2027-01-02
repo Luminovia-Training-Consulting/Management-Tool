@@ -119,8 +119,8 @@ function resolveEffectiveSmtp(stored: StoredPlatformSettings): EffectiveSmtpConf
       ? envPort
       : 587
   const secure = hasStoredHost ? stored.smtpSecure : process.env.SMTP_SECURE === 'true'
-  const user = stored.smtpUser.trim() || (process.env.SMTP_USER || '').trim()
-  const pass = stored.smtpPass || process.env.SMTP_PASS || ''
+  const user = hasStoredHost ? stored.smtpUser.trim() : (process.env.SMTP_USER || '').trim()
+  const pass = hasStoredHost ? stored.smtpPass : process.env.SMTP_PASS || ''
   const from =
     (stored.smtpFrom && stored.smtpFrom !== DEFAULT_FROM
       ? stored.smtpFrom
@@ -188,10 +188,10 @@ export function updateSystemSettings(
         ? normalize(safeJsonParse<Partial<StoredPlatformSettings>>(existingRow.valueJson, {}))
         : { ...DEFAULTS }
 
+      const nextHost = input.smtpHost !== undefined ? input.smtpHost.trim() : existing.smtpHost
       let nextPass = existing.smtpPass
-      if (input.clearSmtpPass) nextPass = ''
-      else if (typeof input.smtpPass === 'string' && input.smtpPass.length > 0)
-        nextPass = input.smtpPass
+      if (typeof input.smtpPass === 'string' && input.smtpPass.length > 0) nextPass = input.smtpPass
+      else if (input.clearSmtpPass || (input.smtpHost !== undefined && !nextHost)) nextPass = ''
 
       const next = normalize({
         smtpHost: input.smtpHost ?? existing.smtpHost,

@@ -243,6 +243,25 @@ export function updateTemplate(
 
       const isMgmt = isManagementRole(actor.role)
       const nextCompanyId = isMgmt && input.companyId ? input.companyId : existing.companyId
+      if (nextCompanyId !== existing.companyId) {
+        const linkedCourse = tx
+          .select({ id: courses.id })
+          .from(courses)
+          .where(eq(courses.templateId, templateId))
+          .get()
+        const linkedFile = tx
+          .select({ id: files.id })
+          .from(files)
+          .where(eq(files.templateId, templateId))
+          .get()
+        if (linkedCourse || linkedFile) {
+          throw new DaoError(
+            409,
+            'TEMPLATE_IN_USE',
+            'Template company cannot be changed while courses or files reference this template',
+          )
+        }
+      }
       const company = tx.select().from(companies).where(eq(companies.id, nextCompanyId)).get()
       if (!company) {
         throw new DaoError(404, 'COMPANY_NOT_FOUND', 'Company not found')

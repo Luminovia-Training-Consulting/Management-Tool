@@ -140,6 +140,7 @@ const canRateCourseLecturer = computed(
   () =>
     canManageCourse.value &&
     Boolean(props.course?.lecturerId) &&
+    props.course?.lecturerId !== user.value?.id &&
     (props.course?.status === 'assigned' || props.course?.status === 'completed'),
 )
 
@@ -350,16 +351,25 @@ async function handleSubmitCourseRating() {
         />
 
         <UAlert
-          v-if="isOpenJobForLecturer && course.hasConflict"
+          v-if="isOpenJobForLecturer && (course.hasConflict || course.hasBlackoutConflict)"
           color="warning"
           variant="subtle"
           icon="i-lucide-alert-triangle"
-          :title="tr('Mögliche Terminüberschneidung erkannt', 'Potential calendar overlap')"
+          :title="
+            course.hasBlackoutConflict
+              ? tr('Abwesenheit / Sperrtermin erkannt', 'Blackout date conflict')
+              : tr('Mögliche Terminüberschneidung erkannt', 'Potential calendar overlap')
+          "
           :description="
-            tr(
-              'Dieser Kurs überschneidet sich mit einem deiner zugewiesenen Kurse. Eine Übernahme wird serverseitig geprüft.',
-              'This course overlaps with one of your assigned courses. Claiming will be blocked server-side.',
-            )
+            course.hasBlackoutConflict
+              ? tr(
+                  'Dieser Kurs kollidiert mit einem deiner eingetragenen Sperrtermine. Eine Übernahme wird serverseitig geprüft.',
+                  'This course collides with one of your marked unavailable dates. Claiming will be blocked server-side.',
+                )
+              : tr(
+                  'Dieser Kurs überschneidet sich mit einem deiner zugewiesenen Kurse. Eine Übernahme wird serverseitig geprüft.',
+                  'This course overlaps with one of your assigned courses. Claiming will be blocked server-side.',
+                )
           "
         />
 
@@ -489,7 +499,14 @@ async function handleSubmitCourseRating() {
               "
               class="mt-1 text-xs text-[var(--lum-muted)]"
             >
-              {{ formatPayoutRule(course.lecturerPayoutMode, course.lecturerPayoutValue, locale) }}
+              {{
+                formatPayoutRule(
+                  course.lecturerPayoutMode,
+                  course.lecturerPayoutValue,
+                  locale,
+                  course.currency ?? 'EUR',
+                )
+              }}
             </div>
           </div>
 

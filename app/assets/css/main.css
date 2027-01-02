@@ -142,10 +142,12 @@ body {
   overflow-wrap: break-word;
 }
 
-img,
-video {
-  max-inline-size: 100%;
-  block-size: auto;
+@layer base {
+  img,
+  video {
+    max-inline-size: 100%;
+    block-size: auto;
+  }
 }
 
 h1,

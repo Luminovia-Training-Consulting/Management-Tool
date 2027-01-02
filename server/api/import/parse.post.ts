@@ -4,7 +4,7 @@ import {
   importCourseItemSchema,
 } from '../../../shared/schemas/import-export'
 import type { ImportCourseItem } from '../../../shared/schemas/import-export'
-import { extractJsonFilesFromZip } from '../../../shared/utils/zip'
+import { extractJsonFilesFromZipWithErrors } from '../../../shared/utils/zip'
 import {
   enrichCoursesWithCompanionEntities,
   previewCourseImportResolution,
@@ -42,6 +42,16 @@ interface ParsedImportCandidate extends ImportCourseItem {
   sourceFile: string
 }
 
+function pushParseError(parseErrors: ParseErrorEntry[], entry: ParseErrorEntry): void {
+  if (parseErrors.length >= 500) return
+  parseErrors.push({
+    sourceFile: entry.sourceFile.slice(0, 260),
+    index: entry.index,
+    ...(entry.title ? { title: entry.title.slice(0, 200) } : {}),
+    message: entry.message.slice(0, 1000),
+  })
+}
+
 function badRequest(message: string, statusCode = 400): never {
   throw createError({
     statusCode,
@@ -75,7 +85,7 @@ function unwrapLuminoviaV1Candidates(
   }
 
   if (parsed.schemaVersion !== undefined && parsed.schemaVersion !== IMPORT_EXPORT_SCHEMA_VERSION) {
-    parseErrors.push({
+    pushParseError(parseErrors, {
       sourceFile,
       index: 0,
       message: `schemaVersion: Expected "${IMPORT_EXPORT_SCHEMA_VERSION}"`,
@@ -85,6 +95,30 @@ function unwrapLuminoviaV1Candidates(
 
   const entityKey = typeof parsed.entity === 'string' ? parsed.entity.toLowerCase() : ''
   if (COMPANION_ENTITIES.has(entityKey)) {
+    return []
+  }
+
+  if (entityKey === 'courses') {
+    if (Array.isArray(parsed.data)) return parsed.data
+    if (Array.isArray(parsed.items)) return parsed.items
+    if (Array.isArray(parsed.courses)) return parsed.courses
+    pushParseError(parseErrors, {
+      sourceFile,
+      index: 0,
+      message: 'entity "courses" requires an array in "data", "items", or "courses"',
+    })
+    return []
+  }
+  if (entityKey === 'bundle') {
+    if (isPlainObject(parsed.data) && Array.isArray(parsed.data.courses)) {
+      return parsed.data.courses
+    }
+    if (Array.isArray(parsed.courses)) return parsed.courses
+    pushParseError(parseErrors, {
+      sourceFile,
+      index: 0,
+      message: 'entity "bundle" requires an array in "data.courses"',
+    })
     return []
   }
 
@@ -118,6 +152,7 @@ function collectSources(
   validatedItems: ParsedImportCandidate[],
   parseErrors: ParseErrorEntry[],
 ): void {
+  const usedClientKeys = new Set<string>()
   for (const source of sources) {
     const rawItems = unwrapLuminoviaV1Candidates(source.sourceFile, source.parsed, parseErrors)
     for (let idx = 0; idx < rawItems.length; idx += 1) {
@@ -131,7 +166,7 @@ function collectSources(
         candidate.schemaVersion !== undefined &&
         candidate.schemaVersion !== IMPORT_EXPORT_SCHEMA_VERSION
       ) {
-        parseErrors.push({
+        pushParseError(parseErrors, {
           sourceFile: source.sourceFile,
           index: idx,
           ...(candidateTitle ? { title: candidateTitle } : {}),
@@ -142,7 +177,7 @@ function collectSources(
 
       const result = importCourseItemSchema.safeParse(candidate)
       if (!result.success) {
-        parseErrors.push({
+        pushParseError(parseErrors, {
           sourceFile: source.sourceFile,
           index: idx,
           ...(candidateTitle ? { title: candidateTitle } : {}),
@@ -153,7 +188,14 @@ function collectSources(
         continue
       }
 
-      const clientKey = result.data.clientKey || `${source.sourceFile}#${idx + 1}`
+      const baseKey = (result.data.clientKey || `${source.sourceFile}#${idx + 1}`).slice(0, 114)
+      let clientKey = baseKey
+      let suffix = 2
+      while (usedClientKeys.has(clientKey)) {
+        clientKey = `${baseKey.slice(0, 119 - String(suffix).length)}#${suffix}`
+        suffix += 1
+      }
+      usedClientKeys.add(clientKey)
       validatedItems.push({
         ...result.data,
         clientKey: clientKey.slice(0, 120),
@@ -194,16 +236,26 @@ export default defineEventHandler(async (event) => {
 
       if (lower.endsWith('.zip')) {
         try {
-          const entries = extractJsonFilesFromZip(new Uint8Array(filePart.data))
+          const { entries, errors } = extractJsonFilesFromZipWithErrors(
+            new Uint8Array(filePart.data),
+          )
           for (const entry of entries) {
             sources.push({ sourceFile: entry.path, parsed: entry.parsed })
+          }
+          for (const zipErr of errors) {
+            pushParseError(parseErrors, {
+              sourceFile: zipErr.path,
+              index: 0,
+              message: zipErr.message,
+            })
           }
         } catch (error) {
           badRequest(error instanceof Error ? error.message : 'Invalid ZIP archive')
         }
       } else if (lower.endsWith('.json')) {
         try {
-          const parsed = JSON.parse(filePart.data.toString('utf8')) as unknown
+          const rawText = filePart.data.toString('utf8').replace(/^\uFEFF/, '')
+          const parsed = JSON.parse(rawText) as unknown
           sources.push({ sourceFile: filename, parsed })
         } catch {
           badRequest(`Invalid JSON in file "${filename}"`)
@@ -219,7 +271,7 @@ export default defineEventHandler(async (event) => {
       }
       let body: unknown
       try {
-        body = rawBuf ? JSON.parse(rawBuf.toString('utf8')) : undefined
+        body = rawBuf ? JSON.parse(rawBuf.toString('utf8').replace(/^\uFEFF/, '')) : undefined
       } catch {
         badRequest('Invalid JSON request body')
       }
@@ -230,7 +282,7 @@ export default defineEventHandler(async (event) => {
       let parsed: unknown = body.json
       if (typeof parsed === 'string') {
         try {
-          parsed = JSON.parse(parsed) as unknown
+          parsed = JSON.parse(parsed.replace(/^\uFEFF/, '')) as unknown
         } catch {
           badRequest('Invalid JSON payload string')
         }

@@ -171,6 +171,10 @@ const CODE_MESSAGES: Record<string, { de: string; en: string }> = {
     de: 'Datei wurde nicht gefunden.',
     en: 'File was not found.',
   },
+  FILE_ATTACHED_TO_INVOICE: {
+    de: 'Diese Datei ist mit einer Rechnung verknüpft und kann nur von Admins gelöscht werden.',
+    en: 'This file is attached to an invoice and can only be deleted by admins.',
+  },
   TICKET_NOT_FOUND: {
     de: 'Support-Ticket wurde nicht gefunden.',
     en: 'Support ticket was not found.',

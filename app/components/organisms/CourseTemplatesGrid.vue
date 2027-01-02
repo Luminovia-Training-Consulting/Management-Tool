@@ -60,12 +60,18 @@ const resolveLabelTone = (label: string): LuminoviaTone =>
         <div class="flex items-center justify-between gap-2">
           <ToneAvatarOrb icon="i-lucide-bookmark-plus" :tone="tpl.companyTone" size="md" />
           <div class="lum-subtile rounded-full px-3 py-1">
-            <MoneyText :cents="tpl.companyPriceCents" class="text-sm" />
+            <MoneyText
+              :cents="tpl.companyPriceCents"
+              :currency="tpl.currency ?? 'EUR'"
+              class="text-sm"
+            />
           </div>
         </div>
 
         <div class="space-y-1.5">
-          <h3 class="font-display text-base leading-snug font-bold text-[var(--lum-fg)] sm:text-lg">
+          <h3
+            class="font-display line-clamp-2 text-base leading-snug font-bold break-words text-[var(--lum-fg)] sm:text-lg"
+          >
             {{ tpl.title }}
           </h3>
           <p class="line-clamp-2 text-sm leading-relaxed text-[var(--lum-muted)]">

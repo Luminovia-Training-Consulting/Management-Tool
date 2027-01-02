@@ -1,13 +1,23 @@
 <script setup lang="ts">
 import {
   SAMPLE_COURSE_IMPORT_JSON,
-  type ImportCourseItem,
   type ImportDetectedEntityDto,
   type ImportExecutionReportDto,
   type ImportParseError,
   type ImportTargetMode,
 } from '#shared/schemas/import-export'
 import { formatApiError } from '~/utils/error'
+import {
+  IMPORT_MAX_FILE_BYTES,
+  IMPORT_SENTINEL_GLOBAL,
+  IMPORT_SENTINEL_IGNORE,
+  IMPORT_SENTINEL_NONE,
+  buildImportExecutePayload,
+  normalizeImportParseErrors,
+  type EditableImportRow,
+  type ParsedImportItemExtended,
+  type RawParseError,
+} from '~/utils/import-wizard'
 
 interface ImportCompanyOption {
   id: string
@@ -19,18 +29,6 @@ interface ImportLecturerOption {
   id: string
   name: string
   email: string
-}
-
-type ParsedImportItemExtended = Omit<ImportCourseItem, 'className' | 'labels'> & {
-  className?: string
-  labels?: string[]
-}
-
-interface EditableImportRow extends ParsedImportItemExtended {
-  selected: boolean
-  overrideCompanyId: string
-  overrideLecturerId: string
-  overrideTargetMode: string
 }
 
 const props = defineProps<{
@@ -46,9 +44,9 @@ const { locale, t } = useLocale()
 const { user, isManagement, isCompany } = useAuthSession()
 const toast = useToast()
 
-const SENTINEL_GLOBAL = '__global__'
-const SENTINEL_NONE = '__none__'
-const SENTINEL_IGNORE = '__ignore__'
+const SENTINEL_GLOBAL = IMPORT_SENTINEL_GLOBAL
+const SENTINEL_NONE = IMPORT_SENTINEL_NONE
+const SENTINEL_IGNORE = IMPORT_SENTINEL_IGNORE
 
 const step = ref<1 | 2 | 3 | 4>(1)
 const parsing = ref(false)
@@ -164,6 +162,15 @@ async function onFileSelected(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   if (!file) return
+  if (file.size > IMPORT_MAX_FILE_BYTES) {
+    errorMsg.value =
+      locale.value === 'en'
+        ? 'File is too large (max. 20 MB).'
+        : 'Die Datei ist zu groß (max. 20 MB).'
+    toast.add({ color: 'error', title: errorMsg.value })
+    input.value = ''
+    return
+  }
 
   errorMsg.value = null
   resultBanner.value = null
@@ -179,13 +186,7 @@ async function onFileSelected(event: Event) {
     fd.append('file', file)
     const res = await $fetch<{
       items: ParsedImportItemExtended[]
-      errors?: Array<{
-        file?: string
-        sourceFile?: string
-        index?: number
-        title?: string
-        message: string
-      }>
+      errors?: RawParseError[]
       detectedCompanies?: ImportDetectedEntityDto[]
       detectedLecturers?: ImportDetectedEntityDto[]
     }>('/api/import/parse', {
@@ -194,12 +195,7 @@ async function onFileSelected(event: Event) {
     })
     const items = res.items ?? []
     const parseErrors = res.errors ?? []
-    initialParseErrors.value = parseErrors.map((err, idx) => ({
-      sourceFile: err.sourceFile ?? err.file ?? file.name,
-      index: err.index ?? idx,
-      ...(err.title ? { title: err.title } : {}),
-      message: err.message,
-    }))
+    initialParseErrors.value = normalizeImportParseErrors(parseErrors, file.name)
     detectedCompanies.value = res.detectedCompanies ?? []
     detectedLecturers.value = res.detectedLecturers ?? []
     if (parseErrors.length > 0) {
@@ -286,6 +282,7 @@ function effectiveMode(row: EditableImportRow): ImportTargetMode {
 }
 
 async function runImport() {
+  if (executing.value) return
   if (selectedRows.value.length === 0) {
     errorMsg.value =
       locale.value === 'en'
@@ -296,79 +293,21 @@ async function runImport() {
 
   errorMsg.value = null
   executing.value = true
-  const ignoreFileLecturers = globalLecturerId.value === SENTINEL_IGNORE
   try {
-    const payload = {
+    const payload = buildImportExecutePayload({
+      rows: rows.value,
       globalTargetMode: globalTargetMode.value,
-      globalCompanyId: isCompany.value
-        ? (user.value?.companyId ?? null)
-        : globalCompanyId.value === SENTINEL_NONE
-          ? null
-          : globalCompanyId.value,
-      globalLecturerId:
-        isCompany.value || globalLecturerId.value === SENTINEL_NONE || ignoreFileLecturers
-          ? null
-          : globalLecturerId.value,
-      ignoreFileLecturers,
-      autoCreateCompanies: isManagement.value ? autoCreateCompanies.value : false,
-      autoCreateCompanyAccounts: isManagement.value ? autoCreateCompanyAccounts.value : false,
-      autoCreateLecturers: isManagement.value ? autoCreateLecturers.value : false,
+      globalCompanyId: globalCompanyId.value,
+      globalLecturerId: globalLecturerId.value,
+      autoCreateCompanies: autoCreateCompanies.value,
+      autoCreateCompanyAccounts: autoCreateCompanyAccounts.value,
+      autoCreateLecturers: autoCreateLecturers.value,
       skipDuplicates: skipDuplicates.value,
-      continueOnError: true,
       initialParseErrors: initialParseErrors.value,
-      items: rows.value.map((row) => ({
-        clientKey: row.clientKey,
-        sourceFile: row.sourceFile,
-        courseCode: row.courseCode,
-        title: row.title,
-        description: row.description,
-        ...(row.className !== undefined ? { className: row.className } : {}),
-        ...(Array.isArray(row.labels) ? { labels: row.labels } : {}),
-        companyCode: row.companyCode,
-        companyName: row.companyName,
-        companyId: row.companyId,
-        companyContactPerson: row.companyContactPerson,
-        companyContactEmail: row.companyContactEmail,
-        companyPhone: row.companyPhone,
-        companyAddress: row.companyAddress,
-        lecturerEmail: row.lecturerEmail,
-        lecturerName: row.lecturerName,
-        lecturerId: row.lecturerId,
-        lecturerRole: row.lecturerRole,
-        lecturerPhone: row.lecturerPhone,
-        lecturerBio: row.lecturerBio,
-        lecturerSkills: row.lecturerSkills,
-        requiresExam: row.requiresExam,
-        requiresCertification: row.requiresCertification,
-        accessType: row.accessType,
-        credentialsProvided: row.credentialsProvided,
-        meetingLink: row.meetingLink,
-        companyPriceCents: row.companyPriceCents,
-        lecturerPayoutMode: row.lecturerPayoutMode,
-        lecturerPayoutValue: row.lecturerPayoutValue,
-        seniorLecturerPayoutValue: row.seniorLecturerPayoutValue,
-        internalNotes: row.internalNotes,
-        sessions: row.sessions,
-        targetMode: row.targetMode,
-        selected: row.selected,
-        overrideCompanyId:
-          isCompany.value || row.overrideCompanyId === SENTINEL_GLOBAL
-            ? undefined
-            : row.overrideCompanyId === SENTINEL_NONE
-              ? null
-              : row.overrideCompanyId,
-        overrideLecturerId:
-          isCompany.value || row.overrideLecturerId === SENTINEL_GLOBAL
-            ? undefined
-            : row.overrideLecturerId === SENTINEL_NONE
-              ? null
-              : row.overrideLecturerId,
-        overrideTargetMode:
-          row.overrideTargetMode === SENTINEL_GLOBAL
-            ? undefined
-            : (row.overrideTargetMode as ImportTargetMode),
-      })),
-    }
+      isCompany: isCompany.value,
+      isManagement: isManagement.value,
+      userCompanyId: user.value?.companyId,
+    })
 
     const res = await $fetch<{
       importedCount: number
@@ -606,21 +545,24 @@ const steps = computed(() => [
       </div>
 
       <div
-        v-if="isManagement"
         class="lum-subtile flex flex-wrap items-center gap-x-5 gap-y-2 rounded-2xl px-4 py-3 text-xs"
       >
-        <UCheckbox
-          v-model="autoCreateCompanies"
-          :label="locale === 'en' ? 'Auto-create companies' : 'Unternehmen automatisch anlegen'"
-        />
-        <UCheckbox
-          v-model="autoCreateCompanyAccounts"
-          :label="locale === 'en' ? 'Create company login accounts' : 'Unternehmens-Logins anlegen'"
-        />
-        <UCheckbox
-          v-model="autoCreateLecturers"
-          :label="locale === 'en' ? 'Auto-create lecturer accounts' : 'Dozenten-Accounts anlegen'"
-        />
+        <template v-if="isManagement">
+          <UCheckbox
+            v-model="autoCreateCompanies"
+            :label="locale === 'en' ? 'Auto-create companies' : 'Unternehmen automatisch anlegen'"
+          />
+          <UCheckbox
+            v-model="autoCreateCompanyAccounts"
+            :label="
+              locale === 'en' ? 'Create company login accounts' : 'Unternehmens-Logins anlegen'
+            "
+          />
+          <UCheckbox
+            v-model="autoCreateLecturers"
+            :label="locale === 'en' ? 'Auto-create lecturer accounts' : 'Dozenten-Accounts anlegen'"
+          />
+        </template>
         <UCheckbox
           v-model="skipDuplicates"
           :label="locale === 'en' ? 'Skip duplicates' : 'Duplikate überspringen'"

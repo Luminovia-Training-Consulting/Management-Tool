@@ -271,19 +271,28 @@ export function createInvoice(
   return db.transaction(
     (tx) => {
       const lecturer = tx
-        .select({ id: users.id })
+        .select({ id: users.id, role: users.role })
         .from(users)
         .where(and(eq(users.id, lecturerId), isLecturerUserSql()))
         .get()
       if (!lecturer) {
         throw new DaoError(404, 'LECTURER_NOT_FOUND', 'Lecturer not found')
       }
+      if (actor.role === 'manager' && lecturer.id !== actor.id && isManagementRole(lecturer.role)) {
+        throw new DaoError(
+          403,
+          'FORBIDDEN',
+          'Managers cannot create invoices on behalf of other management accounts',
+        )
+      }
 
       let resolvedCurrency: CurrencyCode = input.currency ?? 'EUR'
+      let resolvedCourseCompanyId: string | null = null
       if (input.courseId) {
         const course = tx
           .select({
             id: courses.id,
+            companyId: courses.companyId,
             lecturerId: courses.lecturerId,
             currency: courses.currency,
             status: courses.status,
@@ -295,6 +304,7 @@ export function createInvoice(
         if (!course) {
           throw new DaoError(404, 'COURSE_NOT_FOUND', 'Linked course not found')
         }
+        resolvedCourseCompanyId = course.companyId
         if (course.status !== 'assigned' && course.status !== 'completed') {
           throw new DaoError(
             409,
@@ -305,7 +315,7 @@ export function createInvoice(
         const splits = safeJsonParse<Array<{ lecturerId?: string }>>(course.payoutSplitsJson, [])
         const inSplit = splits.some((s) => s.lecturerId === lecturerId)
         const onCourse = isLecturerOnCourseInTx(tx, course.id, course.lecturerId, lecturerId)
-        if (!isMgmt && !inSplit && !onCourse) {
+        if ((!isMgmt || lecturerId === actor.id) && !inSplit && !onCourse) {
           throw new DaoError(403, 'FORBIDDEN', 'You can only invoice courses assigned to you')
         }
         if (isMgmt && !inSplit && !onCourse) {
@@ -331,11 +341,30 @@ export function createInvoice(
         if (existingForPair) {
           throw new DaoError(409, 'COURSE_ALREADY_INVOICED', ALREADY_INVOICED_MSG)
         }
+      } else {
+        const normalizedNumber = input.invoiceNumber.trim().toLowerCase()
+        const dupNumber = tx
+          .select({ id: invoices.id, invoiceNumber: invoices.invoiceNumber })
+          .from(invoices)
+          .where(and(eq(invoices.lecturerId, lecturerId), ne(invoices.status, 'rejected')))
+          .all()
+          .some((row) => row.invoiceNumber.trim().toLowerCase() === normalizedNumber)
+        if (dupNumber) {
+          throw new DaoError(
+            409,
+            'DUPLICATE_INVOICE_NUMBER',
+            'An active invoice with this invoice number already exists for this lecturer',
+          )
+        }
       }
 
       if (input.fileId) {
         const file = tx
-          .select({ id: files.id, ownerUserId: files.ownerUserId, category: files.category })
+          .select({
+            id: files.id,
+            ownerUserId: files.ownerUserId,
+            category: files.category,
+          })
           .from(files)
           .where(eq(files.id, input.fileId))
           .get()
@@ -356,6 +385,12 @@ export function createInvoice(
             'FORBIDDEN',
             'Attached invoice file does not belong to the specified lecturer',
           )
+        }
+        if (input.courseId && resolvedCourseCompanyId) {
+          tx.update(files)
+            .set({ courseId: input.courseId, companyId: resolvedCourseCompanyId })
+            .where(eq(files.id, input.fileId))
+            .run()
         }
       }
 
@@ -433,6 +468,17 @@ export function updateInvoiceStatus(
     (tx) => {
       const existing = tx.select().from(invoices).where(eq(invoices.id, invoiceId)).get()
       if (!existing) throw new DaoError(404, 'INVOICE_NOT_FOUND', 'Invoice not found')
+      if (
+        actor.role !== 'admin' &&
+        existing.lecturerId === actor.id &&
+        (input.status === 'checked' || input.status === 'paid')
+      ) {
+        throw new DaoError(
+          403,
+          'SELF_APPROVAL_FORBIDDEN',
+          'Managers cannot approve or mark their own invoices as paid',
+        )
+      }
 
       if (existing.courseId && input.status !== 'rejected') {
         const duplicate = tx
@@ -506,10 +552,36 @@ export function updateInvoiceByAdmin(
 
       const nextStatus: InvoiceStatus = input.status ?? existing.status
       const nextCourseId = input.courseId !== undefined ? input.courseId : existing.courseId
+      const courseChanged = input.courseId !== undefined && input.courseId !== existing.courseId
+      if (actor.role !== 'admin' && existing.lecturerId === actor.id) {
+        if (
+          (input.status === 'checked' || input.status === 'paid') &&
+          input.status !== existing.status
+        ) {
+          throw new DaoError(
+            403,
+            'SELF_APPROVAL_FORBIDDEN',
+            'Managers cannot approve or mark their own invoices as paid',
+          )
+        }
+        if (
+          (input.amountCents !== undefined && input.amountCents !== existing.amountCents) ||
+          (input.currency !== undefined && input.currency !== existing.currency) ||
+          courseChanged
+        ) {
+          throw new DaoError(
+            403,
+            'SELF_EDIT_FORBIDDEN',
+            'Managers cannot modify the amount, currency, or linked course of their own invoice',
+          )
+        }
+      }
+
       if (nextCourseId) {
         const course = tx
           .select({
             id: courses.id,
+            companyId: courses.companyId,
             status: courses.status,
             lecturerId: courses.lecturerId,
             payoutSplitsJson: courses.payoutSplitsJson,
@@ -518,7 +590,7 @@ export function updateInvoiceByAdmin(
           .where(eq(courses.id, nextCourseId))
           .get()
         if (!course) throw new DaoError(404, 'COURSE_NOT_FOUND', 'Linked course not found')
-        if (course.status !== 'assigned' && course.status !== 'completed') {
+        if (courseChanged && course.status !== 'assigned' && course.status !== 'completed') {
           throw new DaoError(
             409,
             'INVALID_COURSE_STATUS',
@@ -554,6 +626,41 @@ export function updateInvoiceByAdmin(
             )
             .get()
           if (duplicate) throw new DaoError(409, 'COURSE_ALREADY_INVOICED', ALREADY_INVOICED_MSG)
+        }
+        if (courseChanged && existing.fileId) {
+          tx.update(files)
+            .set({ courseId: nextCourseId, companyId: course.companyId })
+            .where(eq(files.id, existing.fileId))
+            .run()
+        }
+      } else if (courseChanged && existing.fileId) {
+        tx.update(files)
+          .set({ courseId: null, companyId: null })
+          .where(eq(files.id, existing.fileId))
+          .run()
+      }
+
+      const nextNumber =
+        input.invoiceNumber !== undefined ? input.invoiceNumber.trim() : existing.invoiceNumber
+      if (!nextCourseId && nextStatus !== 'rejected' && nextNumber !== existing.invoiceNumber) {
+        const dupNumber = tx
+          .select({ id: invoices.id })
+          .from(invoices)
+          .where(
+            and(
+              eq(invoices.lecturerId, existing.lecturerId),
+              eq(invoices.invoiceNumber, nextNumber),
+              ne(invoices.id, invoiceId),
+              ne(invoices.status, 'rejected'),
+            ),
+          )
+          .get()
+        if (dupNumber) {
+          throw new DaoError(
+            409,
+            'DUPLICATE_INVOICE_NUMBER',
+            'An active invoice with this invoice number already exists for this lecturer',
+          )
         }
       }
 

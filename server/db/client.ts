@@ -1,5 +1,5 @@
 import { Database } from 'bun:sqlite'
-import { existsSync, mkdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, renameSync, rmSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { drizzle } from 'drizzle-orm/bun-sqlite'
 import type { BunSQLiteDatabase } from 'drizzle-orm/bun-sqlite'
@@ -83,6 +83,30 @@ export function createDbClient(dbPath: string): DbClient {
   const db = drizzle(sqlite, { schema })
   const auditStore = registerAuditStore(db, dbPath)
   const origTransaction = db.transaction.bind(db)
+  const wrapTxForAudit = (
+    txObj: AppDatabase | Parameters<Parameters<typeof origTransaction>[0]>[0],
+  ) => {
+    aliasAuditStore(txObj, db)
+    if (typeof txObj.transaction !== 'function') return
+    const innerOrig = txObj.transaction.bind(txObj)
+    txObj.transaction = ((
+      innerFn: Parameters<typeof innerOrig>[0],
+      innerConfig?: Parameters<typeof innerOrig>[1],
+    ) => {
+      auditStore.beginTx()
+      try {
+        const res = innerOrig((nestedTx) => {
+          wrapTxForAudit(nestedTx)
+          return innerFn(nestedTx)
+        }, innerConfig)
+        auditStore.commitTx()
+        return res
+      } catch (error) {
+        auditStore.rollbackTx()
+        throw error
+      }
+    }) as typeof txObj.transaction
+  }
   db.transaction = ((
     fn: Parameters<typeof origTransaction>[0],
     config?: Parameters<typeof origTransaction>[1],
@@ -91,7 +115,7 @@ export function createDbClient(dbPath: string): DbClient {
     try {
       const result = origTransaction(
         (tx) => {
-          aliasAuditStore(tx, db)
+          wrapTxForAudit(tx)
           return fn(tx)
         },
         config ?? { behavior: 'immediate' },
@@ -289,10 +313,17 @@ export function createDbClient(dbPath: string): DbClient {
     createPreSyncBackup: () => {
       if (dbPath === ':memory:' || !existsSync(dbPath)) return null
       const snap = `${dbPath}.pre-sync`
-      rmSync(snap, { force: true })
-      const escapedSnap = snap.replaceAll('"', '""')
-      sqlite.exec(`VACUUM INTO "${escapedSnap}";`)
-      return snap
+      const tmp = `${snap}.tmp-${process.pid}`
+      rmSync(tmp, { force: true })
+      const escapedTmp = tmp.replaceAll('"', '""')
+      try {
+        sqlite.exec(`VACUUM INTO "${escapedTmp}";`)
+        renameSync(tmp, snap)
+        return snap
+      } catch (error) {
+        rmSync(tmp, { force: true })
+        throw error
+      }
     },
     removePreSyncBackup: (backupPath) => {
       if (!backupPath) return

@@ -39,7 +39,12 @@ export function prorateSplitsBySessionDays(
   for (const s of sessions) {
     addDays(s.lecturerId ?? primaryLecturerId, countInclusiveDays(s.startDate, s.endDate))
   }
-  if (daysByLecturer.size <= 1) return []
+  if (
+    daysByLecturer.size === 0 ||
+    (daysByLecturer.size === 1 && daysByLecturer.has(primaryLecturerId))
+  ) {
+    return []
+  }
   const orderedIds = [
     ...(daysByLecturer.has(primaryLecturerId) ? [primaryLecturerId] : []),
     ...[...daysByLecturer.keys()].filter((id) => id !== primaryLecturerId),
@@ -276,6 +281,7 @@ export function stripLecturerFromCourseJsonInTx(
   const candidates = tx
     .select({
       id: courses.id,
+      lecturerId: courses.lecturerId,
       payoutSplitsJson: courses.payoutSplitsJson,
       applicantsJson: courses.applicantsJson,
     })
@@ -286,10 +292,18 @@ export function stripLecturerFromCourseJsonInTx(
   let updatedCourses = 0
   for (const row of candidates) {
     const parsedSplits = safeJsonParse<SplitEntry[]>(row.payoutSplitsJson, [])
-    const nextSplits = Array.isArray(parsedSplits)
+    let nextSplits = Array.isArray(parsedSplits)
       ? parsedSplits.filter((entry) => entry?.lecturerId !== lecturerId)
       : []
     const splitsChanged = Array.isArray(parsedSplits) && nextSplits.length !== parsedSplits.length
+    if (
+      splitsChanged &&
+      nextSplits.length === 1 &&
+      nextSplits[0]?.lecturerId &&
+      nextSplits[0].lecturerId === row.lecturerId
+    ) {
+      nextSplits = []
+    }
 
     const parsedApplicants = safeJsonParse<LecturerRefEntry[]>(row.applicantsJson, [])
     const nextApplicants = Array.isArray(parsedApplicants)
@@ -309,6 +323,33 @@ export function stripLecturerFromCourseJsonInTx(
       .where(eq(courses.id, row.id))
       .run()
     updatedCourses += 1
+  }
+
+  const tplCandidates = tx
+    .select({ id: courseTemplates.id, defaultSessionsJson: courseTemplates.defaultSessionsJson })
+    .from(courseTemplates)
+    .where(like(courseTemplates.defaultSessionsJson, pattern))
+    .all()
+  for (const tpl of tplCandidates) {
+    const parsedSessions = safeJsonParse<Array<Record<string, unknown>>>(
+      tpl.defaultSessionsJson,
+      [],
+    )
+    if (!Array.isArray(parsedSessions)) continue
+    let changed = false
+    const nextSessions = parsedSessions.map((s) => {
+      if (s && s.lecturerId === lecturerId) {
+        changed = true
+        return { ...s, lecturerId: null }
+      }
+      return s
+    })
+    if (changed) {
+      tx.update(courseTemplates)
+        .set({ defaultSessionsJson: JSON.stringify(nextSessions), updatedAt: nowIso })
+        .where(eq(courseTemplates.id, tpl.id))
+        .run()
+    }
   }
 
   return { updatedCourses }

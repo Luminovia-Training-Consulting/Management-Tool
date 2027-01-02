@@ -26,7 +26,7 @@ const emit = defineEmits<{
 }>()
 
 const { locale, t } = useLocale()
-const { isManagement, isCompany } = useAuthSession()
+const { isAdmin, isManagement, isCompany } = useAuthSession()
 const toast = useToast()
 
 const rawText = ref('')
@@ -132,13 +132,22 @@ const preview = computed<ParsedPreview | null>(() => {
           : `Nicht unterstützte oder fehlende Entität (${entity || 'keine'}).`,
     }
   }
-  if (isCompany.value && ['lecturers', 'invoices', 'wiki', 'logs'].includes(entity)) {
+  if (isCompany.value && ['companies', 'lecturers', 'invoices', 'wiki', 'logs'].includes(entity)) {
     return {
       valid: false,
       error:
         locale.value === 'en'
-          ? `Companies cannot import "${entity}". Allowed: courses, templates, companies, ratings, tickets, bundle.`
-          : `Unternehmen können "${entity}" nicht importieren. Erlaubt: Kurse, Vorlagen, Unternehmen, Bewertungen, Tickets, Bundle.`,
+          ? `Companies cannot import "${entity}". Allowed: courses, templates, ratings, tickets, bundle.`
+          : `Unternehmen können "${entity}" nicht importieren. Erlaubt: Kurse, Vorlagen, Bewertungen, Tickets, Bundle.`,
+    }
+  }
+  if (!isAdmin.value && entity === 'logs') {
+    return {
+      valid: false,
+      error:
+        locale.value === 'en'
+          ? 'Only admins can import audit logs.'
+          : 'Nur Administratoren können Audit-Protokolle importieren.',
     }
   }
 
@@ -182,6 +191,14 @@ async function onFileSelected(event: Event) {
 
   errorMsg.value = null
   resultBanner.value = null
+  if (file.size > 20 * 1024 * 1024) {
+    errorMsg.value =
+      locale.value === 'en'
+        ? 'File exceeds maximum allowed size of 20 MB.'
+        : 'Datei überschreitet die maximale Größe von 20 MB.'
+    input.value = ''
+    return
+  }
   try {
     rawText.value = await file.text()
     selectedFileName.value = file.name
@@ -215,7 +232,7 @@ function clearInput() {
 }
 
 async function runUniversalImport() {
-  if (!rawText.value.trim()) return
+  if (submitting.value || !rawText.value.trim()) return
   errorMsg.value = null
   resultBanner.value = null
   submitting.value = true

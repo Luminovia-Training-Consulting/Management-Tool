@@ -113,7 +113,7 @@ async function loadNotifications(silent = true) {
       const res = await $fetch<NotificationResponse>('/api/notifications', {
         query: { limit: requestedLimit },
       })
-      if (user.value?.id !== targetUserId) return
+      if (mySeq !== fetchSeq || user.value?.id !== targetUserId) return
       if (requestedLimit > 1) {
         items.value = Array.isArray(res?.items) ? res.items : []
       }
@@ -139,6 +139,7 @@ watch(
   () => user.value?.id,
   (nextId, prevId) => {
     if (nextId !== prevId) {
+      fetchSeq += 1
       items.value = []
       unreadCount.value = 0
       lastFetchedAt = 0
@@ -151,6 +152,7 @@ async function toggleRead(item: NotificationItem) {
   if (busy.value) return
   const nextRead = !item.isRead
   busy.value = true
+  fetchSeq += 1
   try {
     const updated = await $fetch<NotificationItem>(`/api/notifications/${item.id}`, {
       method: 'PATCH',
@@ -179,6 +181,7 @@ async function openNotification(item: NotificationItem) {
 async function markAllRead() {
   if (busy.value || unreadCount.value === 0) return
   busy.value = true
+  fetchSeq += 1
   try {
     await $fetch('/api/notifications/read-all', { method: 'POST' })
     const nowIso = new Date().toISOString()
@@ -198,6 +201,7 @@ async function markAllRead() {
 async function removeOne(item: NotificationItem) {
   if (busy.value) return
   busy.value = true
+  fetchSeq += 1
   try {
     await $fetch(`/api/notifications/${item.id}`, { method: 'DELETE' })
     items.value = items.value.filter((n) => n.id !== item.id)
@@ -212,6 +216,7 @@ async function removeOne(item: NotificationItem) {
 async function clearRead() {
   if (busy.value) return
   busy.value = true
+  fetchSeq += 1
   try {
     await $fetch('/api/notifications/clear-read', { method: 'DELETE' })
     items.value = items.value.filter((n) => !n.isRead)

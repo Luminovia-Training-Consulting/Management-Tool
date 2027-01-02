@@ -76,8 +76,8 @@ export function findUserByIcsToken(
   token: string,
   db: AppDatabase = getDb().db,
 ): SessionActor | null {
-  const cleaned = token.trim()
-  if (!/^[0-9a-f]{48}$/i.test(cleaned)) return null
+  const cleaned = token.trim().toLowerCase()
+  if (!/^[0-9a-f]{48}$/.test(cleaned)) return null
   const row = db
     .select({
       id: users.id,
@@ -95,7 +95,8 @@ export function findUserByIcsToken(
     .get()
 
   if (!row || !row.isActive || !row.icsToken) return null
-  const a = Buffer.from(cleaned.toLowerCase(), 'utf8')
+  if (row.role === 'company' && !row.companyId) return null
+  const a = Buffer.from(cleaned, 'utf8')
   const b = Buffer.from(row.icsToken.toLowerCase(), 'utf8')
   if (a.length !== b.length || !timingSafeEqual(a, b)) return null
   if (row.companyId) {

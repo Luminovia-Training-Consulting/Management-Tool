@@ -1,14 +1,9 @@
-import { randomBytes, randomUUID } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import { and, eq, ne } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
-import { companies, courses, lecturerProfiles, users } from '../db/schema'
-import {
-  isLecturerRole,
-  isManagementRole,
-  isPlainObject,
-  resolveAutoTone,
-} from '../../shared/schemas/common'
+import { companies, courses, users } from '../db/schema'
+import { isLecturerRole, isManagementRole } from '../../shared/schemas/common'
 import { IMPORT_EXPORT_SCHEMA_VERSION } from '../../shared/schemas/import-export'
 import type {
   ExecuteImportRequest,
@@ -20,9 +15,15 @@ import type {
   ImportTargetMode,
 } from '../../shared/schemas/import-export'
 import { nowUtcIso } from '../../shared/utils/dates'
-import { defaultPayoutForRole } from '../../shared/utils/money'
 import { DaoError, insertAuditLogInTx, isLecturerUserSql } from './audit.dao'
 import type { DbOrTx, SessionActor } from './audit.dao'
+import {
+  createPlaceholderLecturerInTx,
+  enrichCoursesWithCompanionEntities,
+  findUniqueLecturerByNameInTx,
+  maybeCreateCompanyAccountInTx,
+  resolveOrCreateImportCompanyInTx,
+} from './course-import-helpers.dao'
 import {
   computeCourseSchedule,
   hasLecturerOverlapInTx,
@@ -33,249 +34,13 @@ import type { CourseDto } from './course-rules.dao'
 import { createTemplateInTx } from './templates.dao'
 import type { CourseTemplateDto } from './templates.dao'
 
+export { enrichCoursesWithCompanionEntities, resolveOrCreateImportCompanyInTx }
+
 export interface ExecuteImportResult {
   importedCount: number
   courses: CourseDto[]
   templates: CourseTemplateDto[]
   report: ImportExecutionReportDto
-}
-
-function slugifyAscii(raw: string, fallback = 'item'): string {
-  const s = raw
-    .toLowerCase()
-    .replace(/ä/g, 'ae')
-    .replace(/ö/g, 'oe')
-    .replace(/ü/g, 'ue')
-    .replace(/ß/g, 'ss')
-    .replace(/[^a-z0-9]+/g, '.')
-    .replace(/^\.+|\.+$/g, '')
-    .slice(0, 48)
-    .replace(/\.+$/g, '')
-  return s || fallback
-}
-
-function deriveCompanyCode(rawName: string): string {
-  const stripped = rawName
-    .replace(
-      /\b(?:gmbh\s*&\s*co\.?\s*kg|gmbh|ug\s*\(haftungsbeschr(?:ä|ae)nkt\)|ug|ag|kg|ohg|gbr|mbh|se|inc\.?|ltd\.?|llc)\b/gi,
-      ' ',
-    )
-    .replace(/\be\.?\s*v\.?(?=\s|$)/gi, ' ')
-    .replace(/ä/gi, 'ae')
-    .replace(/ö/gi, 'oe')
-    .replace(/ü/gi, 'ue')
-    .replace(/ß/g, 'ss')
-    .toUpperCase()
-    .replace(/[^A-Z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 24)
-    .replace(/-+$/g, '')
-  if (stripped.length >= 2) return stripped
-  if (stripped.length === 1) return `${stripped}-CO`
-  return 'COMP'
-}
-
-export function resolveOrCreateImportCompanyInTx(
-  tx: DbOrTx,
-  actor: SessionActor,
-  opts: {
-    explicitCompanyId?: string | null
-    itemCompanyId?: string | null
-    companyCode?: string | null
-    companyName?: string | null
-    contactPerson?: string | null
-    contactEmail?: string | null
-    phone?: string | null
-    address?: string | null
-    autoCreate?: boolean
-  },
-): { id: string; name: string; code: string; contactEmail: string; created: boolean } | null {
-  const companyFields = {
-    id: companies.id,
-    name: companies.name,
-    code: companies.code,
-    contactEmail: companies.contactEmail,
-  }
-
-  if (actor.role === 'company') {
-    if (!actor.companyId) return null
-    const own = tx
-      .select(companyFields)
-      .from(companies)
-      .where(eq(companies.id, actor.companyId))
-      .get()
-    return own ? { ...own, created: false } : null
-  }
-  const targetId = opts.explicitCompanyId || opts.itemCompanyId
-  if (targetId) {
-    const byId = tx.select(companyFields).from(companies).where(eq(companies.id, targetId)).get()
-    if (byId) return { ...byId, created: false }
-  }
-
-  const trimmedCode = opts.companyCode?.trim().toUpperCase() || ''
-  if (trimmedCode) {
-    const byCode = tx
-      .select(companyFields)
-      .from(companies)
-      .where(eq(companies.code, trimmedCode))
-      .get()
-    if (byCode) return { ...byCode, created: false }
-  }
-
-  const trimmedName = opts.companyName?.trim() || ''
-  const allowCreate = opts.autoCreate !== false && isManagementRole(actor.role)
-  const allCompanies =
-    trimmedName || (allowCreate && (trimmedName || trimmedCode))
-      ? tx
-          .select({
-            id: companies.id,
-            code: companies.code,
-            name: companies.name,
-            contactEmail: companies.contactEmail,
-            labelTone: companies.labelTone,
-          })
-          .from(companies)
-          .all()
-      : []
-
-  if (trimmedName) {
-    const lowerName = trimmedName.toLowerCase()
-    const byName = allCompanies.find((c) => c.name.trim().toLowerCase() === lowerName)
-    if (byName) return { ...byName, created: false }
-  }
-
-  if (allowCreate && (trimmedName || trimmedCode)) {
-    const name = (trimmedName || trimmedCode).slice(0, 160)
-    const baseCode = deriveCompanyCode(trimmedCode || name)
-    const takenCodes = new Set(allCompanies.map((c) => c.code.toUpperCase()))
-    let code = baseCode
-    let suffix = 2
-    while (takenCodes.has(code)) {
-      const tag = `-${suffix}`
-      code = `${baseCode.slice(0, Math.max(2, 24 - tag.length))}${tag}`
-      suffix += 1
-    }
-    const labelTone = resolveAutoTone(
-      `${code} ${name}`,
-      allCompanies.map((c) => c.labelTone),
-    )
-    const emailDomain = code.toLowerCase().replace(/[^a-z0-9-]/g, '') || 'company'
-    const contactEmail = opts.contactEmail?.trim().toLowerCase() || `kontakt@${emailDomain}.example`
-    const nowIso = nowUtcIso()
-    const newId = randomUUID()
-    tx.insert(companies)
-      .values({
-        id: newId,
-        code,
-        name,
-        labelTone,
-        contactPerson: (opts.contactPerson?.trim() || name).slice(0, 160),
-        contactEmail,
-        phone: opts.phone?.trim().slice(0, 80) || '',
-        website: null,
-        address: opts.address?.trim().slice(0, 300) || null,
-        description: '',
-        logoFileId: null,
-        isActive: true,
-        defaultHasCredentials: false,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      })
-      .run()
-
-    insertAuditLogInTx(tx, {
-      actor,
-      action: 'company.created',
-      entityType: 'company',
-      entityId: newId,
-      summary: `Auto-created company ${name} (${code}) during course import`,
-      details: { code, name, contactEmail, autoCreated: true },
-      nowIso,
-    })
-
-    return { id: newId, name, code, contactEmail, created: true }
-  }
-  return null
-}
-
-function readStr(obj: Record<string, unknown>, keys: readonly string[]): string | undefined {
-  for (const k of keys) {
-    const v = obj[k]
-    if (typeof v === 'string' && v.trim()) return v.trim()
-  }
-  return undefined
-}
-
-export function enrichCoursesWithCompanionEntities(
-  sources: Array<{ sourceFile: string; parsed: unknown }>,
-  items: ImportCourseItem[],
-): void {
-  const companyList: Array<Record<string, unknown>> = []
-  const lecturerList: Array<Record<string, unknown>> = []
-
-  const collect = (raw: unknown) => {
-    if (!isPlainObject(raw)) return
-    const entity = typeof raw.entity === 'string' ? raw.entity.toLowerCase() : ''
-    if (entity === 'companies' && Array.isArray(raw.items)) {
-      for (const x of raw.items) if (isPlainObject(x)) companyList.push(x)
-    }
-    if (entity === 'lecturers' && Array.isArray(raw.items)) {
-      for (const x of raw.items) if (isPlainObject(x)) lecturerList.push(x)
-    }
-    if (entity === 'bundle' && isPlainObject(raw.data)) {
-      if (Array.isArray(raw.data.companies)) {
-        for (const x of raw.data.companies) if (isPlainObject(x)) companyList.push(x)
-      }
-      if (Array.isArray(raw.data.lecturers)) {
-        for (const x of raw.data.lecturers) if (isPlainObject(x)) lecturerList.push(x)
-      }
-    }
-  }
-  for (const s of sources) collect(s.parsed)
-  if (companyList.length === 0 && lecturerList.length === 0) return
-
-  for (const item of items) {
-    const cMatch = companyList.find(
-      (c) =>
-        (item.companyId && c.id === item.companyId) ||
-        (item.companyCode &&
-          readStr(c, ['code'])?.toUpperCase() === item.companyCode.toUpperCase()) ||
-        (item.companyName &&
-          readStr(c, ['name'])?.toLowerCase() === item.companyName.toLowerCase()),
-    )
-    if (cMatch) {
-      item.companyName ??= readStr(cMatch, ['name'])
-      item.companyCode ??= readStr(cMatch, ['code'])
-      item.companyContactPerson ??= readStr(cMatch, ['contactPerson', 'contact_person'])
-      item.companyContactEmail ??= readStr(cMatch, ['contactEmail', 'contact_email', 'email'])
-      item.companyPhone ??= readStr(cMatch, ['phone'])
-      item.companyAddress ??= readStr(cMatch, ['address'])
-    }
-
-    const lMatch = lecturerList.find(
-      (l) =>
-        (item.lecturerId && l.id === item.lecturerId) ||
-        (item.lecturerEmail &&
-          readStr(l, ['email'])?.toLowerCase() === item.lecturerEmail.toLowerCase()) ||
-        (item.lecturerName &&
-          readStr(l, ['name'])?.toLowerCase() === item.lecturerName.toLowerCase()),
-    )
-    if (lMatch) {
-      item.lecturerName ??= readStr(lMatch, ['name'])
-      item.lecturerEmail ??= readStr(lMatch, ['email'])
-      const role = readStr(lMatch, ['role'])
-      if (!item.lecturerRole && (role === 'lecturer' || role === 'senior_lecturer')) {
-        item.lecturerRole = role
-      }
-      item.lecturerPhone ??= readStr(lMatch, ['phone'])
-      item.lecturerBio ??= readStr(lMatch, ['bio'])
-      if (!item.lecturerSkills && Array.isArray(lMatch.skills)) {
-        item.lecturerSkills = lMatch.skills
-          .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
-          .slice(0, 30)
-      }
-    }
-  }
 }
 
 export function previewCourseImportResolution(
@@ -366,150 +131,6 @@ export function previewCourseImportResolution(
   }
 }
 
-function findUniqueLecturerByNameInTx(
-  tx: DbOrTx,
-  name: string,
-): { id: string; name: string } | null {
-  const lower = name.trim().toLowerCase()
-  if (!lower) return null
-  const matches = tx
-    .select({ id: users.id, name: users.name })
-    .from(users)
-    .where(and(eq(users.isActive, true), isLecturerUserSql()))
-    .all()
-    .filter((u) => u.name.trim().toLowerCase() === lower)
-  return matches.length === 1 ? matches[0]! : null
-}
-
-function createPlaceholderLecturerInTx(
-  tx: DbOrTx,
-  actor: SessionActor,
-  item: {
-    lecturerEmail?: string | null
-    lecturerName?: string | null
-    lecturerRole?: 'lecturer' | 'senior_lecturer' | null
-    lecturerBio?: string | null
-    lecturerPhone?: string | null
-    lecturerSkills?: string[] | null
-  },
-  passwordHash: string,
-  nowIso: string,
-): { id: string; email: string; name: string; role: 'lecturer' | 'senior_lecturer' } {
-  const rawEmail = item.lecturerEmail?.trim().toLowerCase()
-  const baseName = (item.lecturerName?.trim() || rawEmail?.split('@')[0] || 'Dozent').slice(0, 160)
-  const role: 'lecturer' | 'senior_lecturer' =
-    item.lecturerRole === 'senior_lecturer' ? 'senior_lecturer' : 'lecturer'
-
-  let email = rawEmail || `${slugifyAscii(baseName, 'dozent')}@dozent.luminovia.example`
-  if (rawEmail) {
-    const existing = tx
-      .select({ id: users.id, role: users.role })
-      .from(users)
-      .where(eq(users.email, rawEmail))
-      .get()
-    if (existing) {
-      throw new DaoError(
-        409,
-        'EMAIL_ROLE_CONFLICT',
-        `Lecturer email "${rawEmail}" already belongs to a non-lecturer account`,
-      )
-    }
-  } else {
-    let suffix = 2
-    while (tx.select({ id: users.id }).from(users).where(eq(users.email, email)).get()) {
-      email = `${slugifyAscii(baseName, 'dozent')}.${suffix}@dozent.luminovia.example`
-      suffix += 1
-    }
-  }
-
-  const userId = randomUUID()
-  tx.insert(users)
-    .values({
-      id: userId,
-      email,
-      name: baseName,
-      role,
-      companyId: null,
-      isLecturer: true,
-      canBookCourses: true,
-      passwordHash,
-      isActive: true,
-      sessionVersion: 1,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    })
-    .run()
-
-  const def = defaultPayoutForRole(role)
-  tx.insert(lecturerProfiles)
-    .values({
-      userId,
-      headline: role === 'senior_lecturer' ? 'Senior Dozent' : '',
-      bio: item.lecturerBio?.trim().slice(0, 4000) || '',
-      qualificationsText: '',
-      skillsJson: JSON.stringify(item.lecturerSkills ?? []),
-      phone: item.lecturerPhone?.trim().slice(0, 80) || '',
-      city: '',
-      website: '',
-      payoutMode: def.mode,
-      payoutValue: def.value,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    })
-    .run()
-
-  insertAuditLogInTx(tx, {
-    actor,
-    action: 'user.auto_created_on_import',
-    entityType: 'user',
-    entityId: userId,
-    summary: `Auto-created ${role} account ${baseName} (${email}) during course import`,
-    details: { email, role, autoCreated: true },
-    nowIso,
-  })
-  return { id: userId, email, name: baseName, role }
-}
-
-function maybeCreateCompanyAccountInTx(
-  tx: DbOrTx,
-  actor: SessionActor,
-  company: { id: string; name: string; contactEmail: string },
-  passwordHash: string,
-  nowIso: string,
-): { id: string; email: string; name: string; role: 'company' } | null {
-  const email = company.contactEmail.trim().toLowerCase()
-  if (!email) return null
-  const existing = tx.select({ id: users.id }).from(users).where(eq(users.email, email)).get()
-  if (existing) return null
-  const userId = randomUUID()
-  tx.insert(users)
-    .values({
-      id: userId,
-      email,
-      name: company.name.slice(0, 160),
-      role: 'company',
-      companyId: company.id,
-      isLecturer: false,
-      canBookCourses: false,
-      passwordHash,
-      isActive: true,
-      sessionVersion: 1,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    })
-    .run()
-  insertAuditLogInTx(tx, {
-    actor,
-    action: 'user.auto_created_on_import',
-    entityType: 'user',
-    entityId: userId,
-    summary: `Auto-created company account ${company.name} (${email}) during course import`,
-    details: { email, role: 'company', companyId: company.id, autoCreated: true },
-    nowIso,
-  })
-  return { id: userId, email, name: company.name.slice(0, 160), role: 'company' }
-}
-
 export async function executeCourseImportWithProvisioning(
   actor: SessionActor,
   request: ExecuteImportRequest | ExecuteImportRequestInput,
@@ -578,7 +199,9 @@ export function executeCourseImport(
 
         const companyRes = resolveOrCreateImportCompanyInTx(sp, actor, {
           explicitCompanyId: isMgmt
-            ? (item.overrideCompanyId ?? request.globalCompanyId ?? null)
+            ? item.overrideCompanyId !== undefined
+              ? item.overrideCompanyId
+              : (request.globalCompanyId ?? null)
             : actor.companyId,
           itemCompanyId: item.companyId ?? null,
           companyCode: item.companyCode ?? null,
@@ -592,9 +215,82 @@ export function executeCourseImport(
         if (!companyRes) {
           throw new DaoError(400, 'COMPANY_REQUIRED', `Missing company mapping for "${item.title}"`)
         }
-        let autoCreatedCompanyAccount = false
         const localCompanies: typeof createdCompanies = []
         const localAccounts: typeof createdAccounts = []
+        const hasExplicitLecturerOverride = Boolean(
+          isMgmt &&
+          (item.overrideLecturerId !== undefined || request.globalLecturerId !== undefined),
+        )
+        const clearSessionLecturers =
+          !isMgmt ||
+          ignoreFileLecturers ||
+          targetMode === 'published' ||
+          hasExplicitLecturerOverride
+        const normalizedSessions = item.sessions.map((s) => ({
+          ...s,
+          startTime: s.startTime ?? '09:00',
+          endTime: s.endTime ?? '17:00',
+          label: s.label ?? '',
+          ...(clearSessionLecturers ? { lecturerId: null } : {}),
+        }))
+        const schedule = computeCourseSchedule(normalizedSessions)
+
+        if (targetMode !== 'template' && skipDuplicates) {
+          const codeMatch = item.courseCode?.trim()
+            ? sp
+                .select({
+                  id: courses.id,
+                  courseCode: courses.courseCode,
+                  companyId: courses.companyId,
+                })
+                .from(courses)
+                .where(
+                  isMgmt
+                    ? eq(courses.courseCode, item.courseCode.trim())
+                    : and(
+                        eq(courses.courseCode, item.courseCode.trim()),
+                        eq(courses.companyId, companyRes.id),
+                      ),
+                )
+                .get()
+            : undefined
+          const keyMatch =
+            !codeMatch &&
+            sp
+              .select({ id: courses.id, courseCode: courses.courseCode, title: courses.title })
+              .from(courses)
+              .where(
+                and(
+                  eq(courses.companyId, companyRes.id),
+                  eq(courses.firstStartDate, schedule.firstStartDate),
+                  ne(courses.status, 'cancelled'),
+                ),
+              )
+              .all()
+              .find((c) => c.title.trim().toLowerCase() === item.title.trim().toLowerCase())
+          const dup = codeMatch || keyMatch
+          if (dup) {
+            return {
+              kind: 'skipped' as const,
+              localCompanies,
+              localAccounts,
+              report: {
+                clientKey,
+                sourceFile,
+                title: item.title,
+                targetMode,
+                outcome: 'skipped' as const,
+                courseCode: dup.courseCode,
+                entityId: dup.id,
+                companyName: companyRes.name,
+                reasonCode: 'DUPLICATE_COURSE',
+                message: `Übersprungen: Kurs existiert bereits (${dup.courseCode})`,
+              },
+            }
+          }
+        }
+
+        let autoCreatedCompanyAccount = false
         if (companyRes.created) {
           localCompanies.push({
             id: companyRes.id,
@@ -602,71 +298,14 @@ export function executeCourseImport(
             name: companyRes.name,
             contactEmail: companyRes.contactEmail,
           })
-        }
-        if (companyRes.created && autoCreateCompanyAccounts) {
-          const acc = maybeCreateCompanyAccountInTx(sp, actor, companyRes, passwordHash, nowIso)
-          if (acc) {
-            autoCreatedCompanyAccount = true
-            localAccounts.push(acc)
-          }
-        }
-
-        const hasExplicitLecturerOverride = Boolean(
-          isMgmt && (item.overrideLecturerId || request.globalLecturerId),
-        )
-        let lecturerId: string | null = !isMgmt
-          ? null
-          : item.overrideLecturerId !== undefined
-            ? item.overrideLecturerId
-            : request.globalLecturerId !== undefined
-              ? request.globalLecturerId
-              : ignoreFileLecturers
-                ? null
-                : (item.lecturerId ?? null)
-        let autoCreatedLecturerAccount = false
-        let resolvedLecturerName: string | null = item.lecturerName ?? null
-
-        if (isMgmt && !lecturerId && !ignoreFileLecturers && !hasExplicitLecturerOverride) {
-          if (item.lecturerEmail) {
-            const lec = sp
-              .select({ id: users.id, name: users.name })
-              .from(users)
-              .where(
-                and(
-                  eq(users.email, item.lecturerEmail.trim().toLowerCase()),
-                  eq(users.isActive, true),
-                  isLecturerUserSql(),
-                ),
-              )
-              .get()
-            if (lec) {
-              lecturerId = lec.id
-              resolvedLecturerName = lec.name
+          if (autoCreateCompanyAccounts) {
+            const acc = maybeCreateCompanyAccountInTx(sp, actor, companyRes, passwordHash, nowIso)
+            if (acc) {
+              autoCreatedCompanyAccount = true
+              localAccounts.push(acc)
             }
           }
-          if (!lecturerId && item.lecturerName) {
-            const byName = findUniqueLecturerByNameInTx(sp, item.lecturerName)
-            if (byName) {
-              lecturerId = byName.id
-              resolvedLecturerName = byName.name
-            }
-          }
-          if (!lecturerId && autoCreateLecturers && (item.lecturerEmail || item.lecturerName)) {
-            const created = createPlaceholderLecturerInTx(sp, actor, item, passwordHash, nowIso)
-            lecturerId = created.id
-            resolvedLecturerName = created.name
-            autoCreatedLecturerAccount = true
-            localAccounts.push(created)
-          }
         }
-
-        const normalizedSessions = item.sessions.map((s) => ({
-          ...s,
-          startTime: s.startTime ?? '09:00',
-          endTime: s.endTime ?? '17:00',
-          label: s.label ?? '',
-        }))
-        const schedule = computeCourseSchedule(normalizedSessions)
 
         if (targetMode === 'template') {
           const tpl = createTemplateInTx(sp, actor, {
@@ -711,47 +350,41 @@ export function executeCourseImport(
           }
         }
 
-        if (skipDuplicates) {
-          const codeMatch = item.courseCode?.trim()
-            ? sp
-                .select({ id: courses.id, courseCode: courses.courseCode })
-                .from(courses)
-                .where(eq(courses.courseCode, item.courseCode.trim()))
-                .get()
-            : undefined
-          const keyMatch =
-            !codeMatch &&
-            sp
-              .select({ id: courses.id, courseCode: courses.courseCode, title: courses.title })
-              .from(courses)
+        let lecturerId: string | null = !isMgmt
+          ? null
+          : item.overrideLecturerId !== undefined
+            ? item.overrideLecturerId
+            : request.globalLecturerId !== undefined
+              ? request.globalLecturerId
+              : ignoreFileLecturers
+                ? null
+                : (item.lecturerId ?? null)
+        let autoCreatedLecturerAccount = false
+        let downgradeReason: { code: string; msg: string } | null = null
+
+        if (isMgmt && !lecturerId && !ignoreFileLecturers && !hasExplicitLecturerOverride) {
+          if (item.lecturerEmail) {
+            const lec = sp
+              .select({ id: users.id })
+              .from(users)
               .where(
                 and(
-                  eq(courses.companyId, companyRes.id),
-                  eq(courses.firstStartDate, schedule.firstStartDate),
-                  ne(courses.status, 'cancelled'),
+                  eq(users.email, item.lecturerEmail.trim().toLowerCase()),
+                  eq(users.isActive, true),
+                  isLecturerUserSql(),
                 ),
               )
-              .all()
-              .find((c) => c.title.trim().toLowerCase() === item.title.trim().toLowerCase())
-          const dup = codeMatch || keyMatch
-          if (dup) {
-            return {
-              kind: 'skipped' as const,
-              localCompanies,
-              localAccounts,
-              report: {
-                clientKey,
-                sourceFile,
-                title: item.title,
-                targetMode,
-                outcome: 'skipped' as const,
-                courseCode: dup.courseCode,
-                entityId: dup.id,
-                companyName: companyRes.name,
-                reasonCode: 'DUPLICATE_COURSE',
-                message: `Übersprungen: Kurs existiert bereits (${dup.courseCode})`,
-              },
-            }
+              .get()
+            if (lec) lecturerId = lec.id
+          }
+          if (!lecturerId && item.lecturerName) {
+            lecturerId = findUniqueLecturerByNameInTx(sp, item.lecturerName)?.id ?? null
+          }
+          if (!lecturerId && autoCreateLecturers && (item.lecturerEmail || item.lecturerName)) {
+            const created = createPlaceholderLecturerInTx(sp, actor, item, passwordHash, nowIso)
+            lecturerId = created.id
+            autoCreatedLecturerAccount = true
+            localAccounts.push(created)
           }
         }
 
@@ -762,6 +395,10 @@ export function executeCourseImport(
             !hasExplicitLecturerOverride
           ) {
             targetMode = 'published'
+            downgradeReason = {
+              code: 'LECTURER_UNRESOLVED',
+              msg: 'Veröffentlicht (Dozent nicht aufgelöst/ignoriert)',
+            }
           } else {
             throw new DaoError(
               400,
@@ -781,7 +418,12 @@ export function executeCourseImport(
           if (blocked || overlap) {
             targetMode = 'draft'
             lecturerId = null
-            resolvedLecturerName = null
+            downgradeReason = blocked
+              ? {
+                  code: 'LECTURER_BLOCKED',
+                  msg: 'Als Entwurf importiert (Dozent beim Unternehmen gesperrt)',
+                }
+              : { code: 'CALENDAR_OVERLAP', msg: 'Als Entwurf importiert (Terminüberschneidung)' }
           }
         }
 
@@ -797,6 +439,9 @@ export function executeCourseImport(
           currency: item.currency ?? 'EUR',
           claimMode: item.claimMode ?? 'instant',
           freeCancellationUntil: item.freeCancellationUntil ?? null,
+          clientBillingStatus: isMgmt ? item.clientBillingStatus : undefined,
+          cancellationBilling: item.cancellationBilling,
+          deliveryNote: item.deliveryNote,
           status: targetMode,
           requiresExam: item.requiresExam ?? false,
           requiresCertification: item.requiresCertification ?? false,
@@ -825,11 +470,12 @@ export function executeCourseImport(
             courseCode: course.courseCode,
             entityId: course.id,
             companyName: companyRes.name,
-            lecturerName: targetMode === 'published' ? null : resolvedLecturerName,
+            lecturerName: targetMode === 'published' ? null : (course.lecturerName ?? null),
             autoCreatedCompany: companyRes.created,
             autoCreatedCompanyAccount,
             autoCreatedLecturerAccount,
-            message: '100% importiert',
+            ...(downgradeReason ? { reasonCode: downgradeReason.code } : {}),
+            message: downgradeReason?.msg ?? '100% importiert',
           },
         }
       }

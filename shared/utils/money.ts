@@ -23,9 +23,11 @@ interface ComputeLecturerFeeParams {
  * Computes lecturer compensation strictly in integer cents.
  */
 export function computeLecturerFeeCents(params: ComputeLecturerFeeParams): number {
-  const safePrice = Math.max(0, Math.round(params.companyPriceCents))
-  const safeValue = Math.max(0, Math.round(params.value))
-  const safeDays = Math.max(1, Math.round(params.totalDays))
+  const safePrice = Number.isFinite(params.companyPriceCents)
+    ? Math.max(0, Math.round(params.companyPriceCents))
+    : 0
+  const safeValue = Number.isFinite(params.value) ? Math.max(0, Math.round(params.value)) : 0
+  const safeDays = Number.isFinite(params.totalDays) ? Math.max(1, Math.round(params.totalDays)) : 1
 
   if (params.mode === 'percent') {
     const clampedBps = Math.min(10000, safeValue)
@@ -111,7 +113,9 @@ export function formatPayoutRule(
   currency: CurrencyCode = 'EUR',
 ): string {
   if (mode === 'percent') {
-    const pct = (value / 100).toFixed(value % 100 === 0 ? 0 : 2)
+    const safeVal = Number.isFinite(value) ? value : 0
+    const raw = (safeVal / 100).toFixed(safeVal % 100 === 0 ? 0 : 2)
+    const pct = locale === 'de' ? raw.replace('.', ',') : raw
     return `${pct}%`
   }
   const formatted = formatMoneyCents(value, currency, locale)
@@ -155,13 +159,16 @@ export function parsePayoutInput(
   raw: string,
 ): { ok: true; value: number } | { ok: false; kind: 'percent' | 'euro' } {
   if (mode === 'percent') {
-    const trimmed = raw.trim()
-    if (!trimmed) return { ok: false, kind: 'percent' }
-    const num = Number(trimmed.replace(',', '.'))
-    if (!Number.isFinite(num) || num < 0 || num > 100) {
+    const normalized = raw.trim().replace(',', '.')
+    const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(normalized)
+    if (!match) return { ok: false, kind: 'percent' }
+    const whole = Number(match[1])
+    const frac = Number((match[2] ?? '').padEnd(2, '0'))
+    const bps = whole * 100 + frac
+    if (!Number.isSafeInteger(bps) || bps < 0 || bps > 10000) {
       return { ok: false, kind: 'percent' }
     }
-    return { ok: true, value: Math.round(num * 100) }
+    return { ok: true, value: bps }
   }
   const res = euroToCentsSchema.safeParse(raw)
   if (!res.success) return { ok: false, kind: 'euro' }

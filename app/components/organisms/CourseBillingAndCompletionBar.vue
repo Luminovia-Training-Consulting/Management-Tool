@@ -21,6 +21,20 @@ const toast = useToast()
 const busyBilling = ref(false)
 const busyArchive = ref(false)
 const busyClone = ref(false)
+const pendingStorno = ref<CancellationBillingMode | null>(null)
+const stornoConfirmOpen = computed({
+  get: () => pendingStorno.value !== null,
+  set: (v: boolean) => {
+    if (!v) pendingStorno.value = null
+  },
+})
+
+const canStorno = computed(
+  () =>
+    props.course.status !== 'cancelled' &&
+    props.course.status !== 'completed' &&
+    !props.course.archivedAt,
+)
 
 const billingOptions = computed<Array<{ label: string; value: ClientBillingStatus }>>(() => [
   { label: tr('Nicht gestellt', 'Unbilled'), value: 'unbilled' },
@@ -96,6 +110,7 @@ async function handleArchive(payload: {
           ? tr('Kurs wiederhergestellt.', 'Course restored.')
           : tr('Storno-Status gespeichert.', 'Cancellation billing saved.'),
     })
+    pendingStorno.value = null
     emit('updated', updated)
   } catch (err) {
     const msg = formatApiError(err, locale.value)
@@ -157,24 +172,24 @@ async function handleArchive(payload: {
       </UButton>
       <template v-if="props.isManagement">
         <UButton
-          v-if="props.course.status !== 'cancelled' && !props.course.archivedAt"
+          v-if="canStorno"
           size="xs"
           color="warning"
           variant="soft"
           icon="i-lucide-ban"
           :loading="busyArchive"
-          @click="handleArchive({ stornoMode: 'billable', archived: true })"
+          @click="pendingStorno = 'billable'"
         >
           {{ tr('Storno (berechenbar)', 'Cancel (billable)') }}
         </UButton>
         <UButton
-          v-if="props.course.status !== 'cancelled' && !props.course.archivedAt"
+          v-if="canStorno"
           size="xs"
           color="neutral"
           variant="soft"
           icon="i-lucide-archive"
           :loading="busyArchive"
-          @click="handleArchive({ stornoMode: 'no_fee', archived: true })"
+          @click="pendingStorno = 'no_fee'"
         >
           {{ tr('Storno (kostenfrei)', 'Cancel (no fee)') }}
         </UButton>
@@ -191,5 +206,28 @@ async function handleArchive(payload: {
         </UButton>
       </template>
     </div>
+
+    <ConfirmActionModal
+      v-model:open="stornoConfirmOpen"
+      :title="
+        pendingStorno === 'billable'
+          ? tr('Kurs berechenbar stornieren & archivieren?', 'Cancel (billable) & archive course?')
+          : tr('Kurs kostenfrei stornieren & archivieren?', 'Cancel (no fee) & archive course?')
+      "
+      :description="
+        pendingStorno === 'billable'
+          ? tr(
+              'Der Kurs wird als berechenbar storniert und ins Archiv verschoben.',
+              'The course will be marked cancelled (billable) and moved to the archive.',
+            )
+          : tr(
+              'Der Kurs wird kostenfrei storniert und ins Archiv verschoben.',
+              'The course will be marked cancelled (no fee) and moved to the archive.',
+            )
+      "
+      :loading="busyArchive"
+      danger
+      @confirm="pendingStorno && handleArchive({ stornoMode: pendingStorno, archived: true })"
+    />
   </div>
 </template>

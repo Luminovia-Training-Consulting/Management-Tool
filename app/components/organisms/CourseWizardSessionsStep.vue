@@ -12,6 +12,7 @@ const meetingLink = defineModel<string>('meetingLink', { default: '' })
 
 const props = defineProps<{
   totalDaysPreview: number
+  allowEmpty?: boolean
 }>()
 
 const { t, tr } = useLocale()
@@ -44,7 +45,7 @@ function addSession() {
 }
 
 function removeSession(index: number) {
-  if (sessions.value.length > 1) sessions.value.splice(index, 1)
+  if (sessions.value.length > 1 || props.allowEmpty) sessions.value.splice(index, 1)
 }
 
 function applyWorkdayGenerator() {
@@ -55,18 +56,24 @@ function applyWorkdayGenerator() {
     })
     return
   }
-  const generated = generateWorkdaySessions(
-    rangeFrom.value,
-    rangeTo.value,
-    rangeStartTime.value || '09:00',
-    rangeEndTime.value || '17:00',
-    {
-      skipWeekends: skipWeekends.value,
-      skipHolidays: skipHolidays.value,
-      mode: 'daily',
-      labelPrefix: tr('Tag', 'Day'),
-    },
-  )
+  const sTime = rangeStartTime.value || '09:00'
+  const eTime = rangeEndTime.value || '17:00'
+  if (eTime <= sTime) {
+    toast.add({
+      color: 'error',
+      title: tr(
+        'Die Endzeit muss nach der Startzeit liegen.',
+        'End time must be after start time.',
+      ),
+    })
+    return
+  }
+  const generated = generateWorkdaySessions(rangeFrom.value, rangeTo.value, sTime, eTime, {
+    skipWeekends: skipWeekends.value,
+    skipHolidays: skipHolidays.value,
+    mode: 'daily',
+    labelPrefix: tr('Tag', 'Day'),
+  })
   if (generated.length === 0) {
     toast.add({
       color: 'warning',
@@ -165,7 +172,7 @@ function applyWorkdayGenerator() {
             >#{{ idx + 1 }}</span
           >
           <UButton
-            v-if="sessions.length > 1"
+            v-if="sessions.length > 1 || props.allowEmpty"
             color="error"
             variant="ghost"
             size="xs"

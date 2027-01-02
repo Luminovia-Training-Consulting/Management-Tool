@@ -60,7 +60,7 @@ self.addEventListener('fetch', (event) => {
 
   if (req.mode === 'navigate') {
     event.respondWith(
-      fetch(new Request(req, { cache: 'no-store' }))
+      fetch(req.url, { cache: 'no-store', credentials: 'same-origin', redirect: 'follow' })
         .catch(() => fetch(req))
         .catch(() =>
           new Response(OFFLINE_HTML, {
@@ -94,10 +94,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  const isBrandAsset =
-    url.pathname.endsWith('.webmanifest') ||
-    url.pathname.endsWith('.png') ||
-    url.pathname.endsWith('.svg');
+  const isBrandAsset = STATIC_ASSETS.includes(url.pathname);
 
   if (isBrandAsset) {
     event.respondWith(

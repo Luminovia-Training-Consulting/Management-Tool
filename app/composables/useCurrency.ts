@@ -36,7 +36,7 @@ export function useCurrency() {
   const ratesLoaded = useState<boolean>('lum_fx_loaded', () => false)
 
   async function fetchRates(forceRefresh = false): Promise<void> {
-    if (!loggedIn.value) return
+    if (import.meta.server || !loggedIn.value) return
     if (!forceRefresh && ratesLoaded.value) return
     if (ratesFetchPromise && !forceRefresh) return ratesFetchPromise
 
@@ -50,6 +50,7 @@ export function useCurrency() {
         }>('/api/finance/rates', {
           query: forceRefresh ? { refresh: '1' } : undefined,
         })
+        if (ratesFetchSeq !== mySeq) return
         if (res?.rates) {
           rates.value = { ...DEFAULT_EUR_RATES, ...res.rates }
         }

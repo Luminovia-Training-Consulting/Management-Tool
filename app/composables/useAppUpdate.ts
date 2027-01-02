@@ -33,11 +33,12 @@ function readAutoUpdatedVersion(): string | null {
   }
 }
 
-function saveAutoUpdatedVersion(version: string): void {
+function saveAutoUpdatedVersion(version: string): boolean {
   try {
     sessionStorage.setItem(AUTO_UPDATE_KEY, version)
+    return true
   } catch {
-    // Ignore sessionStorage errors in restricted contexts.
+    return false
   }
 }
 
@@ -62,10 +63,11 @@ export function useAppUpdate() {
   const applyingUpdate = useState<boolean>('app-update-applying', () => false)
   const lastCheckedAt = useState<number>('app-update-last-checked', () => 0)
 
-  async function applyUpdate(targetVersion?: string): Promise<void> {
-    if (!import.meta.client) return
+  async function applyUpdate(targetVersion?: string, auto = false): Promise<boolean> {
+    if (!import.meta.client) return false
     const target = normalizeCommitHash(targetVersion ?? liveVersion.value ?? commitHash.value)
     applyingUpdate.value = true
+    let saved = false
     try {
       await purgeStalePwaCaches(target)
       if ('serviceWorker' in navigator) {
@@ -73,10 +75,15 @@ export function useAppUpdate() {
         if (reg?.waiting) reg.waiting.postMessage('SKIP_WAITING')
         await reg?.update().catch(() => undefined)
       }
-      saveAutoUpdatedVersion(target)
+      saved = saveAutoUpdatedVersion(target)
     } finally {
-      window.location.reload()
+      if (!auto || saved) {
+        window.location.reload()
+      } else {
+        applyingUpdate.value = false
+      }
     }
+    return saved
   }
 
   async function checkForUpdate(options: CheckForUpdateOptions = {}): Promise<UpdateCheckResult> {
@@ -118,7 +125,7 @@ export function useAppUpdate() {
       updateAvailable.value = true
 
       if (allowAutoReload && !isUserActivelyEditing() && readAutoUpdatedVersion() !== live) {
-        await applyUpdate(live)
+        await applyUpdate(live, true)
         return 'reloading'
       }
 
@@ -137,7 +144,7 @@ export function useAppUpdate() {
     liveVersion.value = next
     updateAvailable.value = true
     if (!isUserActivelyEditing() && readAutoUpdatedVersion() !== next) {
-      void applyUpdate(next)
+      void applyUpdate(next, true)
     }
   }
 

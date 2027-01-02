@@ -6,6 +6,7 @@ import {
   companies,
   companyLecturerBlocks,
   courses,
+  courseSessions,
   files,
   invoices,
   lecturerProfiles,
@@ -523,7 +524,7 @@ export function updateUserByAdmin(
 ): SafeUserDto {
   requireManagement(actor)
   try {
-    return db.transaction(
+    const result = db.transaction(
       (tx) => {
         const existing = tx.select().from(users).where(eq(users.id, userId)).get()
         if (!existing) throw new DaoError(404, 'USER_NOT_FOUND', 'User not found')
@@ -692,10 +693,13 @@ export function updateUserByAdmin(
           })
         }
 
-        return mapSafeUserDto(updated, { companyName, payoutMode, payoutValue })
+        const out = mapSafeUserDto(updated, { companyName, payoutMode, payoutValue })
+        return { out, shouldRevokeInvite: Boolean(passwordHash) || nextEmail !== existing.email }
       },
       { behavior: 'immediate' },
     )
+    if (result.shouldRevokeInvite) revokeInviteTokensForUsers([userId])
+    return result.out
   } catch (error) {
     if (error instanceof DaoError) throw error
     if (isSqliteUniqueError(error)) {
@@ -805,6 +809,7 @@ export function deleteUserCascading(
           status: 'published',
           lecturerId: null,
           lecturerFeeCents: 0,
+          payoutSplitsJson: '[]',
           termsConfirmedAt: null,
           reminderSentAt: null,
           startNotificationSentAt: null,
@@ -814,6 +819,12 @@ export function deleteUserCascading(
         .returning({ id: courses.id })
         .all()
         .map((c) => c.id)
+      if (reopenedCourseIds.length > 0) {
+        tx.update(courseSessions)
+          .set({ lecturerId: null })
+          .where(inArray(courseSessions.courseId, reopenedCourseIds))
+          .run()
+      }
       tx.update(courses)
         .set({ lecturerId: null, updatedAt: nowIso })
         .where(eq(courses.lecturerId, userId))

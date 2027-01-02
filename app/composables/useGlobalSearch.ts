@@ -80,6 +80,7 @@ interface TicketLite {
 const INDEX_TTL_MS = 60_000
 
 let inFlight: Promise<void> | null = null
+let inFlightKey = ''
 let indexSeq = 0
 
 function useGlobalSearchState() {
@@ -99,6 +100,7 @@ export function clearGlobalSearchCache() {
   cachedAt.value = 0
   isLoading.value = false
   inFlight = null
+  inFlightKey = ''
 }
 
 export function useGlobalSearch() {
@@ -144,33 +146,40 @@ export function useGlobalSearch() {
     if (!force && cachedForKey.value === key && now - cachedAt.value < INDEX_TTL_MS) {
       return
     }
-    if (inFlight && !force) return inFlight
+    if (inFlight && inFlightKey === key && !force) return inFlight
 
     const mySeq = ++indexSeq
     isLoading.value = true
+    inFlightKey = key
     const run = (async () => {
       try {
         const isMgmt = isManagement.value
         const isLec = isLecturer.value
         const isCompany = currentUser.role === 'company'
+        let hadError = false
+        const safeFetch = <T>(url: string) =>
+          $fetch<T[]>(url).catch(() => {
+            hadError = true
+            return [] as T[]
+          })
 
         const [coursesRes, lecturersRes, companiesRes, invoicesRes, wikiRes, ticketsRes] =
           await Promise.all([
-            $fetch<CourseLite[]>('/api/courses').catch(() => []),
-            isMgmt || isCompany
-              ? $fetch<LecturerLite[]>('/api/lecturers').catch(() => [])
-              : Promise.resolve([]),
-            isMgmt || isCompany
-              ? $fetch<CompanyLite[]>('/api/companies').catch(() => [])
-              : Promise.resolve([]),
-            !isCompany
-              ? $fetch<InvoiceLite[]>('/api/invoices').catch(() => [])
-              : Promise.resolve([]),
-            $fetch<WikiLite[]>('/api/wiki').catch(() => []),
-            $fetch<TicketLite[]>('/api/support/tickets').catch(() => []),
+            safeFetch<CourseLite>('/api/courses'),
+            isMgmt || isCompany ? safeFetch<LecturerLite>('/api/lecturers') : Promise.resolve([]),
+            isMgmt || isCompany ? safeFetch<CompanyLite>('/api/companies') : Promise.resolve([]),
+            !isCompany ? safeFetch<InvoiceLite>('/api/invoices') : Promise.resolve([]),
+            safeFetch<WikiLite>('/api/wiki'),
+            safeFetch<TicketLite>('/api/support/tickets'),
           ])
 
         if (mySeq !== indexSeq || user.value?.id !== currentUser.id) return
+        if (hadError) {
+          cachedItems.value = []
+          cachedForKey.value = ''
+          cachedAt.value = 0
+          return
+        }
 
         const next: GlobalSearchItem[] = []
 

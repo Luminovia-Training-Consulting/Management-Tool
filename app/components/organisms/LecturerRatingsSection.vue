@@ -22,7 +22,7 @@ const emit = defineEmits<{
 }>()
 
 const { locale, t } = useLocale()
-const { user, isManagement, isCompany } = useAuthSession()
+const { user, isAdmin, isManagement, isCompany } = useAuthSession()
 const toast = useToast()
 
 const ratingStars = ref(5)
@@ -34,11 +34,17 @@ const editStars = ref(5)
 const editComment = ref('')
 const savingEdit = ref(false)
 
-function canMutate(r: LecturerRatingItem): boolean {
-  return (
-    isManagement.value ||
-    (isCompany.value && Boolean(r.companyId && r.companyId === user.value?.companyId))
-  )
+function isOwnCompanyRating(r: LecturerRatingItem): boolean {
+  return isCompany.value && Boolean(r.companyId && r.companyId === user.value?.companyId)
+}
+
+function canEdit(r: LecturerRatingItem): boolean {
+  if (props.lecturerId === user.value?.id && !isAdmin.value) return false
+  return isManagement.value || isOwnCompanyRating(r)
+}
+
+function canDelete(r: LecturerRatingItem): boolean {
+  return isAdmin.value || isOwnCompanyRating(r)
 }
 
 function startEdit(r: LecturerRatingItem) {
@@ -115,7 +121,7 @@ async function removeRating(ratingId: string) {
     </h3>
 
     <div
-      v-if="isManagement || isCompany"
+      v-if="(isManagement || isCompany) && props.lecturerId !== user?.id"
       class="space-y-2.5 rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)] p-3.5"
     >
       <div class="text-xs font-semibold text-[var(--lum-fg)]">
@@ -172,8 +178,9 @@ async function removeRating(ratingId: string) {
               </div>
             </div>
           </div>
-          <div v-if="canMutate(r)" class="flex shrink-0 items-center gap-1">
+          <div v-if="canEdit(r) || canDelete(r)" class="flex shrink-0 items-center gap-1">
             <UButton
+              v-if="canEdit(r)"
               color="neutral"
               variant="ghost"
               size="xs"
@@ -182,6 +189,7 @@ async function removeRating(ratingId: string) {
               @click="editingRatingId === r.id ? (editingRatingId = null) : startEdit(r)"
             />
             <UButton
+              v-if="canDelete(r)"
               color="error"
               variant="ghost"
               size="xs"

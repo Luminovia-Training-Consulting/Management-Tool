@@ -53,7 +53,18 @@ const changeRequestPrefill = ref<{
 } | null>(null)
 
 function onCoursesUpdated(updatedCourse?: CourseItem) {
+  clearGlobalSearchCache()
   if (updatedCourse?.id) {
+    const matchesArchiveTab = Boolean(updatedCourse.archivedAt) === (activeTab.value === 'archived')
+    if (isManagement.value && !matchesArchiveTab) {
+      courses.value = courses.value.filter((c) => c.id !== updatedCourse.id)
+      selectedCourseIds.value = selectedCourseIds.value.filter((id) => id !== updatedCourse.id)
+      if (selectedCourse.value?.id === updatedCourse.id) {
+        selectedCourse.value = null
+        detailOpen.value = false
+      }
+      return
+    }
     const isMineScope =
       isLecturer.value ||
       (isManagement.value && isDualLecturer.value && managementScope.value === 'mine')
@@ -242,13 +253,14 @@ async function applyRouteActions() {
   if (isCompany.value && reqCourseId) {
     const target = courses.value.find((c) => c.id === reqCourseId)
     if (target) {
+      const rt = route.query.requestType
       changeRequestPrefill.value = {
         courseId: target.id,
         lecturerId: target.lecturerId,
         requestType:
-          route.query.requestType === 'remove_lecturer' && target.lecturerId
-            ? 'remove_lecturer'
-            : route.query.requestType === 'update_course'
+          (rt === 'remove_lecturer' || rt === 'block_lecturer') && target.lecturerId
+            ? rt
+            : rt === 'update_course'
               ? 'update_course'
               : 'cancel_course',
       }
@@ -264,7 +276,17 @@ async function applyRouteActions() {
   }
   activeTab.value = 'all'
   const target = courses.value.find((c) => c.id === editId)
-  if (target) openEditWizard(target)
+  if (target) {
+    if (isCompany.value && target.status !== 'draft') {
+      changeRequestPrefill.value = {
+        courseId: target.id,
+        lecturerId: target.lecturerId,
+        requestType: 'update_course',
+      }
+    } else {
+      openEditWizard(target)
+    }
+  }
   stripConsumedQuery()
 }
 

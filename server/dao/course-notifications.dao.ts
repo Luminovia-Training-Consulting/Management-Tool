@@ -414,7 +414,82 @@ export function dispatchCourseUpdateNotificationsInTx(
     }
     notified = true
   }
-  if (!notified && existing.status !== 'draft') {
+  if (!notified && existing.status !== 'draft' && publicDiffs.length > 0) {
     notifyCourseChangeInTx(tx, updated, company.contactEmail, actorName, nowIso, publicDiffs)
   }
+}
+
+export function notifyCourseAssignmentInTx(
+  tx: DbOrTx,
+  params: {
+    course: CourseRow
+    company: CompanyRow | undefined
+    sessions: readonly CourseSessionRow[]
+    targetUser: { id: string; name: string; email: string }
+    lockedFee: number
+    profile: { phone?: string | null; headline?: string | null } | undefined
+    latestCv: { id: string; originalName: string } | undefined
+    nowIso: string
+  },
+): void {
+  const { course, company, sessions, targetUser, lockedFee, profile, latestCv, nowIso } = params
+  const sessionSummary = sessions
+    .map(
+      (s) =>
+        `- ${s.startDate}${s.endDate !== s.startDate ? ` bis ${s.endDate}` : ''} (${s.startTime}–${s.endTime})${s.label ? `: ${s.label}` : ''}`,
+    )
+    .join('\n')
+  const accessNote =
+    course.accessType === 'meeting_link'
+      ? `Zugang: ${course.meetingLink ? `Meeting-Link ${course.meetingLink}` : 'Der Meeting-Link wird vom Unternehmen bereitgestellt.'}`
+      : course.credentialsProvided
+        ? 'Zugang: Die Unternehmens-Zugangsdaten sind hinterlegt / werden bereitgestellt.'
+        : 'Zugang: Die Unternehmens-Zugangsdaten werden rechtzeitig vor Kursbeginn übermittelt.'
+  const feeFormatted = `${(lockedFee / 100).toFixed(2)} ${course.currency}`
+  const priceFormatted = `${(course.companyPriceCents / 100).toFixed(2)} ${course.currency}`
+
+  enqueueEmailInTx(tx, {
+    to: targetUser.email,
+    subject: `[Luminovia] Buchungsbestätigung: ${course.title} (${course.courseCode})`,
+    text: `Hallo ${targetUser.name},\n\nSie haben den Kurs "${course.title}" (${course.courseCode})${company ? ` für ${company.name}` : ''} verbindlich übernommen.\nZeitraum: ${course.firstStartDate} bis ${course.lastEndDate} (${course.totalDays} Tage)\nVereinbartes Honorar: ${feeFormatted}\n${accessNote}${sessionSummary ? `\n\nTermine:\n${sessionSummary}` : ''}`,
+    nowIso,
+    category: 'course',
+    link: '/courses',
+  })
+
+  const claimSubject = `[Luminovia] Kurs übernommen: ${course.title} (${course.courseCode})`
+  if (company?.contactEmail) {
+    const actionNote =
+      course.accessType === 'company_credentials' && !course.credentialsProvided
+        ? '\n\nHinweis: Bitte übermitteln Sie dem Dozenten rechtzeitig die Zugangsdaten.'
+        : course.accessType === 'meeting_link' && !course.meetingLink
+          ? '\n\nHinweis: Bitte hinterlegen Sie noch den Meeting-Link.'
+          : ''
+    const cvNote = latestCv ? `\nLebenslauf im Anhang: ${latestCv.originalName}` : ''
+    const phoneLine = profile?.phone?.trim() ? `\nTelefon: ${profile.phone.trim()}` : ''
+    const headlineLine = profile?.headline?.trim()
+      ? `\nSchwerpunkt: ${profile.headline.trim()}`
+      : ''
+    enqueueEmailInTx(tx, {
+      to: company.contactEmail,
+      subject: claimSubject,
+      text: `Dozent ${targetUser.name} (${targetUser.email}) hat den Kurs "${course.title}" (${course.courseCode}) verbindlich übernommen.\nZeitraum: ${course.firstStartDate} bis ${course.lastEndDate} (${course.totalDays} Tage).\n\nKontaktdaten Dozent:\nName: ${targetUser.name}\nE-Mail: ${targetUser.email}${phoneLine}${headlineLine}${cvNote}${actionNote}`,
+      attachments: latestCv
+        ? [{ fileId: latestCv.id, filename: latestCv.originalName }]
+        : undefined,
+      nowIso,
+      category: 'course',
+      link: '/courses',
+    })
+  }
+
+  enqueueEmailsInTx(
+    tx,
+    getActiveManagementEmailsInTx(tx),
+    claimSubject,
+    `Dozent ${targetUser.name} (${targetUser.email}) hat den Kurs "${course.title}" (${course.courseCode})${company ? ` bei ${company.name}` : ''} verbindlich übernommen.\nZeitraum: ${course.firstStartDate} bis ${course.lastEndDate} (${course.totalDays} Tage).\nUnternehmenspreis: ${priceFormatted}\nDozentenhonorar: ${feeFormatted}`,
+    undefined,
+    nowIso,
+    { category: 'course', link: '/courses' },
+  )
 }

@@ -16,9 +16,11 @@ interface CachedRates {
 }
 
 let cached: CachedRates | null = null
+let lastAttemptAtMs = 0
 let inFlightRates: Promise<CachedRates> | null = null
 
 async function fetchOrFallbackRates(now: number): Promise<CachedRates> {
+  lastAttemptAtMs = now
   try {
     const response = await fetch(
       'https://api.frankfurter.dev/v1/latest?base=EUR&symbols=USD,AUD,CHF',
@@ -29,17 +31,20 @@ async function fetchOrFallbackRates(now: number): Promise<CachedRates> {
         rates?: Partial<Record<CurrencyCode, number>>
       }
       const nextRates: ExchangeRatesMap = { ...DEFAULT_EUR_RATES }
+      let allPresent = true
       for (const cur of SUPPORTED_CURRENCIES) {
         if (cur === 'EUR') continue
         const val = json.rates?.[cur]
         if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
           nextRates[cur] = val
+        } else {
+          allPresent = false
         }
       }
       cached = {
         base: 'EUR',
         rates: nextRates,
-        source: 'live',
+        source: allPresent ? 'live' : 'fallback',
         updatedAt: new Date(now).toISOString(),
         fetchedAtMs: now,
       }
@@ -49,14 +54,14 @@ async function fetchOrFallbackRates(now: number): Promise<CachedRates> {
     // Offline, rate-limited, or timed out — gracefully fall back to cached/default rates
   }
 
-  const fallback: CachedRates = cached ?? {
+  if (cached) return cached
+  cached = {
     base: 'EUR',
     rates: { ...DEFAULT_EUR_RATES },
     source: 'fallback',
     updatedAt: new Date(now).toISOString(),
-    fetchedAtMs: now - (CACHE_TTL_MS - 5 * 60 * 1000),
+    fetchedAtMs: now,
   }
-  cached = cached ? { ...cached, fetchedAtMs: now - (CACHE_TTL_MS - 5 * 60 * 1000) } : fallback
   return cached
 }
 
@@ -69,8 +74,8 @@ export default defineEventHandler(async (event) => {
 
     if (
       cached &&
-      ((!forceRefresh && now - cached.fetchedAtMs < CACHE_TTL_MS) ||
-        (forceRefresh && now - cached.fetchedAtMs < MIN_REFRESH_COOLDOWN_MS))
+      ((!forceRefresh && cached.source === 'live' && now - cached.fetchedAtMs < CACHE_TTL_MS) ||
+        now - lastAttemptAtMs < MIN_REFRESH_COOLDOWN_MS)
     ) {
       return {
         base: cached.base,

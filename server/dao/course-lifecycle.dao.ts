@@ -90,6 +90,9 @@ export function completeCourse(
           'Only management, the owning company, or the assigned lecturer can mark this course as completed',
         )
       }
+      if (existing.archivedAt) {
+        throw new DaoError(409, 'COURSE_ARCHIVED', 'Archived courses cannot be marked as completed')
+      }
       if (existing.status !== 'assigned') {
         throw new DaoError(
           409,
@@ -99,7 +102,8 @@ export function completeCourse(
       }
 
       const nowIso = nowUtcIso()
-      const deliveryNote = input?.deliveryNote?.trim() ?? existing.deliveryNote
+      const deliveryNote =
+        input?.deliveryNote !== undefined ? input.deliveryNote.trim() : existing.deliveryNote
       const updated = tx
         .update(courses)
         .set({ status: 'completed', completedAt: nowIso, deliveryNote, updatedAt: nowIso })
@@ -173,6 +177,13 @@ export function archiveCourse(
       let nextArchivedAt = existing.archivedAt
 
       if (input.stornoMode) {
+        if (existing.status === 'completed') {
+          throw new DaoError(
+            409,
+            'INVALID_STATUS',
+            'Completed courses cannot be cancelled via storno',
+          )
+        }
         nextStatus = 'cancelled'
         nextCancellationBilling = input.stornoMode
       }

@@ -189,7 +189,9 @@ export function createRating(
             'The selected course is not assigned to this lecturer',
           )
         }
-        resolvedCompanyId = resolvedCompanyId ?? course.companyId
+        if (actor.role === 'company') {
+          resolvedCompanyId = resolvedCompanyId ?? course.companyId
+        }
         const existingRating = tx
           .select({ id: ratings.id })
           .from(ratings)
@@ -268,6 +270,9 @@ export function updateRating(
     (tx) => {
       const existing = tx.select().from(ratings).where(eq(ratings.id, ratingId)).get()
       if (!existing) throw new DaoError(404, 'RATING_NOT_FOUND', 'Rating not found')
+      if (actor.role !== 'admin' && existing.lecturerId === actor.id) {
+        throw new DaoError(403, 'FORBIDDEN', 'You cannot edit ratings about yourself')
+      }
       if (
         actor.role === 'company' &&
         (!actor.companyId || existing.companyId !== actor.companyId)
@@ -329,6 +334,9 @@ export function deleteRating(
     (tx) => {
       const existing = tx.select().from(ratings).where(eq(ratings.id, ratingId)).get()
       if (!existing) throw new DaoError(404, 'RATING_NOT_FOUND', 'Rating not found')
+      if (actor.role !== 'admin' && existing.lecturerId === actor.id) {
+        throw new DaoError(403, 'FORBIDDEN', 'You cannot delete ratings about yourself')
+      }
       if (
         actor.role === 'company' &&
         (!actor.companyId || existing.companyId !== actor.companyId)

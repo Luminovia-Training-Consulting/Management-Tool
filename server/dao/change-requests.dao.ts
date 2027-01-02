@@ -107,6 +107,7 @@ export function createChangeRequest(
             companyId: string
             lecturerId: string | null
             status: string
+            archivedAt: string | null
           }
         | undefined
       if (input.courseId) {
@@ -118,6 +119,7 @@ export function createChangeRequest(
             companyId: courses.companyId,
             lecturerId: courses.lecturerId,
             status: courses.status,
+            archivedAt: courses.archivedAt,
           })
           .from(courses)
           .where(eq(courses.id, input.courseId))
@@ -125,6 +127,13 @@ export function createChangeRequest(
         if (!courseRow) throw new DaoError(404, 'COURSE_NOT_FOUND', 'Course not found')
         if (courseRow.companyId !== companyId) {
           throw new DaoError(403, 'FORBIDDEN', 'You can only request changes for your own courses')
+        }
+        if (courseRow.archivedAt) {
+          throw new DaoError(
+            409,
+            'COURSE_ARCHIVED',
+            'Für archivierte Kurse können keine Änderungsanträge gestellt werden.',
+          )
         }
         if (courseRow.status === 'completed' || courseRow.status === 'cancelled') {
           throw new DaoError(
@@ -264,7 +273,13 @@ export function resolveChangeRequest(
       if (input.decision === 'approve') {
         if (req.requestType === 'remove_lecturer' && req.courseId) {
           const course = tx.select().from(courses).where(eq(courses.id, req.courseId)).get()
-          if (course && course.status === 'assigned' && course.lecturerId) {
+          if (
+            course &&
+            !course.archivedAt &&
+            course.status === 'assigned' &&
+            course.lecturerId &&
+            (!req.lecturerId || course.lecturerId === req.lecturerId)
+          ) {
             const prevLecturerId = course.lecturerId
             const prevLecturer = tx
               .select({ email: users.email })

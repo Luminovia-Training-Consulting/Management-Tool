@@ -189,6 +189,13 @@ export function resolveLinkedRefsInTx(
     }
     if (params.category === 'material') resolvedCompanyId = courseRef.companyId
   }
+  if (courseRef && templateRef && courseRef.companyId !== templateRef.companyId) {
+    throw new DaoError(
+      400,
+      'COMPANY_MISMATCH',
+      'Linked course and course template must belong to the same company',
+    )
+  }
   return { courseRef, templateRef, resolvedCompanyId }
 }
 

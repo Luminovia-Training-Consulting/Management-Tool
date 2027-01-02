@@ -113,26 +113,37 @@ async function loadSettings() {
 
 onMounted(loadSettings)
 
+watch(
+  () => form.smtpPass,
+  (val) => {
+    if (val) clearSmtpPass.value = false
+  },
+)
+
 async function saveSettings(section: 'smtp' | 'defaults') {
   if (section === 'smtp') savingSmtp.value = true
   else savingDefaults.value = true
   try {
-    const defaultPlatformShareBps = Math.round(clampedSharePercent.value * 100)
+    const body =
+      section === 'smtp'
+        ? {
+            smtpHost: form.smtpHost.trim(),
+            smtpPort: Number(form.smtpPort) || 587,
+            smtpSecure: form.smtpSecure,
+            smtpUser: form.smtpUser.trim(),
+            ...(form.smtpPass ? { smtpPass: form.smtpPass } : {}),
+            clearSmtpPass: form.smtpPass ? false : clearSmtpPass.value,
+            smtpFrom: form.smtpFrom.trim() || 'noreply@luminovia.org',
+          }
+        : {
+            defaultLocale: form.defaultLocale,
+            defaultColorMode: form.defaultColorMode,
+            defaultOnboardingPassword: form.defaultOnboardingPassword,
+            defaultPlatformShareBps: Math.round(clampedSharePercent.value * 100),
+          }
     const dto = await $fetch<SystemSettingsDto>('/api/admin/settings', {
       method: 'PUT',
-      body: {
-        smtpHost: form.smtpHost.trim(),
-        smtpPort: Number(form.smtpPort) || 587,
-        smtpSecure: form.smtpSecure,
-        smtpUser: form.smtpUser.trim(),
-        ...(form.smtpPass ? { smtpPass: form.smtpPass } : {}),
-        clearSmtpPass: clearSmtpPass.value,
-        smtpFrom: form.smtpFrom.trim() || 'noreply@luminovia.org',
-        defaultLocale: form.defaultLocale,
-        defaultColorMode: form.defaultColorMode,
-        defaultOnboardingPassword: form.defaultOnboardingPassword,
-        defaultPlatformShareBps,
-      },
+      body,
     })
     applyDto(dto)
     if (section === 'defaults') {

@@ -12,6 +12,9 @@ import {
 export default defineEventHandler(async (event) => {
   try {
     const query = getQuery(event)
+    if (Array.isArray(query.token)) {
+      throw createError({ statusCode: 400, statusMessage: 'Invalid calendar token parameter' })
+    }
     const token = typeof query.token === 'string' ? query.token.trim() : ''
     const rateKey = `ics-token:${getRateLimitClientIp(event)}`
     if (token) {
@@ -34,7 +37,21 @@ export default defineEventHandler(async (event) => {
       timezone: BERLIN_TIMEZONE,
     })
 
+    const safeMeetingLink = (raw?: string | null): string | undefined => {
+      if (!raw || /[\r\n]/.test(raw)) return undefined
+      try {
+        const parsed = new URL(raw.trim())
+        return parsed.protocol === 'https:' || parsed.protocol === 'http:'
+          ? parsed.toString()
+          : undefined
+      } catch {
+        return undefined
+      }
+    }
+
     for (const course of courses) {
+      const meetingUrl =
+        course.accessType === 'meeting_link' ? safeMeetingLink(course.meetingLink) : undefined
       for (const session of course.sessions) {
         const startTime = session.startTime || '09:00'
         const endTime = session.endTime || '17:00'
@@ -43,18 +60,14 @@ export default defineEventHandler(async (event) => {
           `Unternehmen: ${course.companyName}`,
           `Status: ${course.status}`,
         ]
-        if (course.accessType === 'meeting_link' && course.meetingLink) {
-          descLines.push(`Meeting-Link: ${course.meetingLink}`)
+        if (meetingUrl) {
+          descLines.push(`Meeting-Link: ${meetingUrl}`)
         }
         if (course.description) {
           descLines.push('', course.description)
         }
         const description = descLines.join('\n')
         const location = course.companyName
-        const url =
-          course.accessType === 'meeting_link' && course.meetingLink
-            ? course.meetingLink
-            : undefined
 
         const totalDays = Math.min(countInclusiveDays(session.startDate, session.endDate), 90)
         if (totalDays <= 1) {
@@ -66,7 +79,7 @@ export default defineEventHandler(async (event) => {
             summary: `[${course.courseCode}] ${course.title}${session.label ? ` — ${session.label}` : ''}`,
             description,
             location,
-            url,
+            url: meetingUrl,
           })
         } else {
           for (let i = 0; i < totalDays; i++) {
@@ -79,7 +92,7 @@ export default defineEventHandler(async (event) => {
               summary: `[${course.courseCode}] ${course.title}${session.label ? ` — ${session.label}` : ''} (Tag ${i + 1}/${totalDays})`,
               description,
               location,
-              url,
+              url: meetingUrl,
             })
           }
         }

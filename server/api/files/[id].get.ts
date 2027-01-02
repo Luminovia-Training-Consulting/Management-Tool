@@ -1,4 +1,4 @@
-import { createReadStream, existsSync, statSync } from 'node:fs'
+import { createReadStream, existsSync, lstatSync } from 'node:fs'
 import { sendStream } from 'h3'
 import { getFileRecordById } from '../../dao/files.dao'
 import {
@@ -30,6 +30,10 @@ export default defineEventHandler(async (event) => {
         statusMessage: 'File content not found on disk',
       })
     }
+    const stat = lstatSync(fullPath)
+    if (!stat.isFile()) {
+      throw createError({ statusCode: 403, statusMessage: 'Invalid file entry' })
+    }
 
     const query = getQuery(event)
     const wantInline = query.inline === '1' || query.inline === 'true'
@@ -51,12 +55,12 @@ export default defineEventHandler(async (event) => {
       (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
     )
     const asciiFallback = toHttpStatusMessage(downloadName, 'file').replaceAll('"', '_')
-    const size = statSync(fullPath).size
+    const size = stat.size
     setResponseHeader(event, 'Content-Type', mimeType)
     setResponseHeader(event, 'Content-Length', size)
     setResponseHeader(event, 'X-Content-Type-Options', 'nosniff')
     setResponseHeader(event, 'Cache-Control', 'private, no-cache, no-store, must-revalidate')
-    if (disposition === 'inline') {
+    if (disposition === 'inline' && mimeType !== 'application/pdf') {
       setResponseHeader(
         event,
         'Content-Security-Policy',

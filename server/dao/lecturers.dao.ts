@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, inArray, ne } from 'drizzle-orm'
+import { and, asc, count, desc, eq, inArray, isNull, ne } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import {
@@ -275,7 +275,14 @@ export function getLecturerDetail(
       .select({ count: count() })
       .from(courses)
       .where(
-        and(eq(courses.lecturerId, lecturerId), inArray(courses.status, ['assigned', 'completed'])),
+        and(
+          eq(courses.lecturerId, lecturerId),
+          inArray(courses.status, ['assigned', 'completed']),
+          isNull(courses.archivedAt),
+          actor.role === 'company' && actor.companyId
+            ? eq(courses.companyId, actor.companyId)
+            : undefined,
+        ),
       )
       .get()?.count ?? 0
 

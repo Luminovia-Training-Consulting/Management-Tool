@@ -376,15 +376,26 @@ export function updateCompany(
           : existing.contactEmail
         if (!isMgmt && nextContactEmail !== existing.contactEmail) {
           const conflictingUser = tx
-            .select({ role: users.role })
+            .select({ role: users.role, companyId: users.companyId })
             .from(users)
             .where(eq(users.email, nextContactEmail))
             .get()
-          if (conflictingUser && conflictingUser.role !== 'company') {
+          if (
+            conflictingUser &&
+            (conflictingUser.role !== 'company' || conflictingUser.companyId !== companyId)
+          ) {
+            throw new DaoError(409, 'EMAIL_CONFLICT', 'Contact email belongs to another account')
+          }
+          const conflictingCompany = tx
+            .select({ id: companies.id })
+            .from(companies)
+            .where(eq(companies.contactEmail, nextContactEmail))
+            .get()
+          if (conflictingCompany && conflictingCompany.id !== companyId) {
             throw new DaoError(
               409,
               'EMAIL_CONFLICT',
-              'Contact email belongs to a non-company account',
+              'Contact email is already used by another company',
             )
           }
         }

@@ -16,9 +16,46 @@ export interface ChangelogRelease {
   highlights: ChangelogItem[]
 }
 
-export const LATEST_CHANGELOG_VERSION = 'v2027.3.1'
+export const LATEST_CHANGELOG_VERSION = 'v2027.4.0'
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
+  {
+    version: 'v2027.4.0',
+    date: '2027-01-02',
+    titleDe: '33-Agenten-Tiefenaudit: Import-Härtung, Multi-Currency, Vertretung & RBAC',
+    titleEn: '33-Agent Deep Audit: Import Hardening, Multi-Currency, Substitutes & RBAC',
+    summaryDe:
+      'Ergebnisse des umfassenden 33-Subagenten-Audits: gehärteter ZIP-/JSON-Import, EUR-Normalisierung in allen Finanzanalysen, lückenlose Vertretungs-/Split-Logik, Datei- & Rechnungsschutz sowie verfeinerte Rollen- & UI-Grenzen.',
+    summaryEn:
+      'Outcomes of the 33-subagent deep audit: hardened ZIP/JSON import, EUR normalization across finance analytics, robust substitute/split logic, file & invoice link protection, and tightened RBAC & UI boundaries.',
+    highlights: [
+      {
+        category: 'security',
+        de: 'ZIP-Parser prüft CRC-32, lehnt verschlüsselte/ZIP64-Einträge ab und begrenzt Dekompression dynamisch; .example-Logins werden beim Import unterdrückt.',
+        en: 'ZIP parser verifies CRC-32, rejects encrypted/ZIP64 entries, and caps decompression to remaining budget; .example login provisioning is suppressed.',
+      },
+      {
+        category: 'security',
+        de: 'Verschärfte RBAC- & Self-Service-Grenzen: Dual-Role-Manager können eigene Rechnungen/Bewertungen/Buchungsrechte nicht selbst genehmigen; Cross-Tenant-Schutz für Firmen-E-Mails und SMTP-Credentials.',
+        en: 'Tightened RBAC & self-service boundaries: dual-role managers cannot self-approve own invoices, ratings, or booking rights; cross-tenant guards on company emails and SMTP credentials.',
+      },
+      {
+        category: 'bugfix',
+        de: 'Finanzanalysen normalisieren Fremdwährungen konsistent in EUR (inkl. Jahresübergreifendem Abweichungs-Check); Formatierung von Beträgen in Executive Insights behoben.',
+        en: 'Finance analytics normalize foreign currencies consistently to EUR (including cross-year mismatch checks); fixed Executive Insights amount formatting.',
+      },
+      {
+        category: 'bugfix',
+        de: '100-%-Vertretungs-Splits, kostenfreie Stornofrist (`freeCancellationUntil`), verschachtelte Savepoint-Rollbacks im Audit-Log sowie Schutz verknüpfter Rechnungs-PDFs vor versehentlichem Löschen.',
+        en: '100% substitute payout splits, free cancellation window honoring (`freeCancellationUntil`), nested savepoint rollbacks for audit logs, and protection of invoice-linked PDFs.',
+      },
+      {
+        category: 'ui',
+        de: 'Import-Wizard gibt alle Kursfelder weiter (20-MB-Limit, Duplikate für Firmen); Bewerbung zurückziehen, Storno-Bestätigung, Avatar-CSS-Layer-Fix und race-freie Suche/Benachrichtigungen.',
+        en: 'Import wizard forwards all course fields (20 MB cap, duplicate toggle for companies); withdraw application, Storno confirm modal, avatar CSS layer fix, and race-free search/notifications.',
+      },
+    ],
+  },
   {
     version: 'v2027.3.1',
     date: '2027-01-02',

@@ -122,12 +122,34 @@ export function claimDueJobs(db: AppDatabase, input: ClaimDueJobsInput): JobRow[
       ),
     ),
   )
+  const staleExhaustedPredicate = and(
+    eq(jobs.status, 'processing'),
+    or(isNull(jobs.lockedUntil), lte(jobs.lockedUntil, input.nowIso)),
+    lte(jobs.maxAttempts, jobs.attempts),
+  )
   // Avoid acquiring a write lock on idle scheduler ticks.
   const hasDue = db.select({ id: jobs.id }).from(jobs).where(duePredicate).limit(1).get()
-  if (!hasDue) return []
+  const hasStaleExhausted = db
+    .select({ id: jobs.id })
+    .from(jobs)
+    .where(staleExhaustedPredicate)
+    .limit(1)
+    .get()
+  if (!hasDue && !hasStaleExhausted) return []
 
   return db.transaction(
     (tx) => {
+      if (hasStaleExhausted) {
+        tx.update(jobs)
+          .set({
+            status: 'failed',
+            lockedUntil: null,
+            lastError: 'Worker lock expired after reaching max attempts',
+            updatedAt: input.nowIso,
+          })
+          .where(staleExhaustedPredicate)
+          .run()
+      }
       const dueRows = tx
         .select()
         .from(jobs)

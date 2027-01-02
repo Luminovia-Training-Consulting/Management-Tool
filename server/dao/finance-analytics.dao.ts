@@ -10,7 +10,7 @@ import {
   formatBerlinDate,
   STANDARD_WORKING_DAYS_PER_YEAR,
 } from '../../shared/utils/dates'
-import { computeAvgRating } from '../../shared/utils/money'
+import { computeAvgRating, convertMoneyCents } from '../../shared/utils/money'
 import { isLecturerUserSql, safeJsonParse } from './audit.dao'
 import type { SessionActor } from './audit.dao'
 
@@ -23,6 +23,8 @@ const QUARTER_MONTHS = [
 ] as const
 const pct1 = (num: number, den: number) => (den > 0 ? Math.round((num / den) * 1000) / 10 : 0)
 const sumBy = <T>(items: T[], fn: (item: T) => number) => items.reduce((acc, it) => acc + fn(it), 0)
+const toEurCents = (cents: number, currency: CurrencyCode): number =>
+  convertMoneyCents(cents, currency, 'EUR')
 
 function utilizationPct(taughtDays: number, yearSpan = 1): number {
   const denom = STANDARD_WORKING_DAYS_PER_YEAR * Math.max(1, yearSpan)
@@ -88,7 +90,10 @@ export type {
 
 function bucket(items: readonly InvoiceRow[], status: InvoiceRow['status']): PipelineBucket {
   const matched = items.filter((i) => i.status === status)
-  return { count: matched.length, amountCents: sumBy(matched, (i) => i.amountCents) }
+  return {
+    count: matched.length,
+    amountCents: sumBy(matched, (i) => toEurCents(i.amountCents, i.currency)),
+  }
 }
 
 function billingBucket(
@@ -96,7 +101,10 @@ function billingBucket(
   status: CourseRow['clientBillingStatus'],
 ): PipelineBucket {
   const matched = items.filter((c) => c.clientBillingStatus === status)
-  return { count: matched.length, amountCents: sumBy(matched, (c) => c.companyPriceCents) }
+  return {
+    count: matched.length,
+    amountCents: sumBy(matched, (c) => toEurCents(c.companyPriceCents, c.currency)),
+  }
 }
 
 function toOperationalItem(
@@ -157,6 +165,22 @@ function buildAdminSummary(
   const companyById = new Map(allCompanies.map((c) => [c.id, c]))
   const userById = new Map(allUsers.map((u) => [u.id, u]))
   const courseById = new Map(allCourses.map((c) => [c.id, c]))
+  const missingInvCourseIds = [
+    ...new Set(
+      allInvoices
+        .map((i) => i.courseId)
+        .filter((id): id is string => Boolean(id) && !courseById.has(id!)),
+    ),
+  ]
+  if (missingInvCourseIds.length > 0) {
+    for (const c of db
+      .select()
+      .from(courses)
+      .where(inArray(courses.id, missingInvCourseIds))
+      .all()) {
+      courseById.set(c.id, c)
+    }
+  }
 
   const billable = allCourses.filter(
     (c) =>
@@ -165,8 +189,8 @@ function buildAdminSummary(
       (c.status === 'cancelled' && c.cancellationBilling === 'billable'),
   )
   const activeNonArchived = allCourses.filter((c) => !c.archivedAt && c.status !== 'cancelled')
-  const totalRevenueCents = sumBy(billable, (c) => c.companyPriceCents)
-  const totalLecturerFeesCents = sumBy(billable, (c) => c.lecturerFeeCents)
+  const totalRevenueCents = sumBy(billable, (c) => toEurCents(c.companyPriceCents, c.currency))
+  const totalLecturerFeesCents = sumBy(billable, (c) => toEurCents(c.lecturerFeeCents, c.currency))
   const yearSpanFor = (list: Array<{ firstStartDate: string }>) =>
     year === undefined
       ? Math.max(1, new Set(list.map((c) => c.firstStartDate.slice(0, 4))).size)
@@ -235,8 +259,8 @@ function buildAdminSummary(
   const monthlySeries = MONTHS.map((month) => {
     const mCourses = billable.filter((c) => c.firstStartDate.slice(5, 7) === month)
     const mInvs = allInvoices.filter((i) => i.createdAt.slice(5, 7) === month)
-    const revenueCents = sumBy(mCourses, (c) => c.companyPriceCents)
-    const feesCents = sumBy(mCourses, (c) => c.lecturerFeeCents)
+    const revenueCents = sumBy(mCourses, (c) => toEurCents(c.companyPriceCents, c.currency))
+    const feesCents = sumBy(mCourses, (c) => toEurCents(c.lecturerFeeCents, c.currency))
     const profitCents = revenueCents - feesCents
     cumRev += revenueCents
     cumProfit += profitCents
@@ -249,23 +273,23 @@ function buildAdminSummary(
       cumulativeProfitCents: cumProfit,
       arUnbilledCents: sumBy(
         mCourses.filter((c) => c.clientBillingStatus === 'unbilled'),
-        (c) => c.companyPriceCents,
+        (c) => toEurCents(c.companyPriceCents, c.currency),
       ),
       arInvoicedCents: sumBy(
         mCourses.filter((c) => c.clientBillingStatus === 'invoiced'),
-        (c) => c.companyPriceCents,
+        (c) => toEurCents(c.companyPriceCents, c.currency),
       ),
       arPaidCents: sumBy(
         mCourses.filter((c) => c.clientBillingStatus === 'paid'),
-        (c) => c.companyPriceCents,
+        (c) => toEurCents(c.companyPriceCents, c.currency),
       ),
       apPaidCents: sumBy(
         mInvs.filter((i) => i.status === 'paid'),
-        (i) => i.amountCents,
+        (i) => toEurCents(i.amountCents, i.currency),
       ),
       apPendingCents: sumBy(
         mInvs.filter((i) => i.status === 'open' || i.status === 'checked'),
-        (i) => i.amountCents,
+        (i) => toEurCents(i.amountCents, i.currency),
       ),
       coursesCount: mCourses.length,
     }
@@ -281,6 +305,7 @@ function buildAdminSummary(
     >(c.payoutSplitsJson, [])
     if (splits.length > 0) {
       const totalSplitDays = sumBy(splits, (s) => (typeof s.days === 'number' ? s.days : 0))
+      const seenLecturers = new Set<string>()
       for (const s of splits) {
         if (!s.lecturerId) continue
         const bucket = lecStats.get(s.lecturerId) ?? {
@@ -289,15 +314,21 @@ function buildAdminSummary(
           totalFeeCents: 0,
           courses: [],
         }
-        bucket.coursesCount += 1
+        if (!seenLecturers.has(s.lecturerId)) {
+          bucket.coursesCount += 1
+          bucket.courses.push(c)
+          seenLecturers.add(s.lecturerId)
+        }
         bucket.taughtDays +=
           typeof s.days === 'number'
             ? s.days
             : totalSplitDays === 0
               ? Math.round(c.totalDays / splits.length)
               : 0
-        bucket.totalFeeCents += typeof s.amountCents === 'number' ? s.amountCents : 0
-        bucket.courses.push(c)
+        bucket.totalFeeCents += toEurCents(
+          typeof s.amountCents === 'number' ? s.amountCents : 0,
+          c.currency,
+        )
         lecStats.set(s.lecturerId, bucket)
       }
     } else if (c.lecturerId) {
@@ -309,7 +340,7 @@ function buildAdminSummary(
       }
       bucket.coursesCount += 1
       bucket.taughtDays += c.totalDays
-      bucket.totalFeeCents += c.lecturerFeeCents
+      bucket.totalFeeCents += toEurCents(c.lecturerFeeCents, c.currency)
       bucket.courses.push(c)
       lecStats.set(c.lecturerId, bucket)
     }
@@ -337,15 +368,15 @@ function buildAdminSummary(
         totalFeeCents,
         paidCents: sumBy(
           lecInvs.filter((i) => i.status === 'paid'),
-          (i) => i.amountCents,
+          (i) => toEurCents(i.amountCents, i.currency),
         ),
         checkedInvoicesCents: sumBy(
           lecInvs.filter((i) => i.status === 'checked'),
-          (i) => i.amountCents,
+          (i) => toEurCents(i.amountCents, i.currency),
         ),
         openInvoicesCents: sumBy(
           lecInvs.filter((i) => i.status === 'open'),
-          (i) => i.amountCents,
+          (i) => toEurCents(i.amountCents, i.currency),
         ),
         utilizationPercent: utilizationPct(taughtDays, yearSpanFor(lecCourses)),
         avgDayRateCents: taughtDays > 0 ? Math.round(totalFeeCents / taughtDays) : 0,
@@ -356,8 +387,8 @@ function buildAdminSummary(
 
   const perCompany = allCompanies.map((comp) => {
     const compCourses = billable.filter((c) => c.companyId === comp.id)
-    const totalSpendCents = sumBy(compCourses, (c) => c.companyPriceCents)
-    const totalFeesCents = sumBy(compCourses, (c) => c.lecturerFeeCents)
+    const totalSpendCents = sumBy(compCourses, (c) => toEurCents(c.companyPriceCents, c.currency))
+    const totalFeesCents = sumBy(compCourses, (c) => toEurCents(c.lecturerFeeCents, c.currency))
     const totalProfitCents = totalSpendCents - totalFeesCents
     return {
       companyId: comp.id,
@@ -373,15 +404,15 @@ function buildAdminSummary(
         totalSpendCents > 0 ? Math.round((totalProfitCents / totalSpendCents) * 1000) / 10 : 0,
       unbilledCents: sumBy(
         compCourses.filter((c) => c.clientBillingStatus === 'unbilled'),
-        (c) => c.companyPriceCents,
+        (c) => toEurCents(c.companyPriceCents, c.currency),
       ),
       invoicedCents: sumBy(
         compCourses.filter((c) => c.clientBillingStatus === 'invoiced'),
-        (c) => c.companyPriceCents,
+        (c) => toEurCents(c.companyPriceCents, c.currency),
       ),
       paidCents: sumBy(
         compCourses.filter((c) => c.clientBillingStatus === 'paid'),
-        (c) => c.companyPriceCents,
+        (c) => toEurCents(c.companyPriceCents, c.currency),
       ),
     }
   })
@@ -398,10 +429,18 @@ function buildAdminSummary(
   const totalBillableDays = sumBy(billable, (c) => c.totalDays)
   const completedBillable = billable.filter((c) => c.status === 'completed')
   const assignedBillable = billable.filter((c) => c.status === 'assigned')
-  const realizedRevenueCents = sumBy(completedBillable, (c) => c.companyPriceCents)
-  const realizedFeesCents = sumBy(completedBillable, (c) => c.lecturerFeeCents)
-  const scheduledRevenueCents = sumBy(assignedBillable, (c) => c.companyPriceCents)
-  const scheduledFeesCents = sumBy(assignedBillable, (c) => c.lecturerFeeCents)
+  const realizedRevenueCents = sumBy(completedBillable, (c) =>
+    toEurCents(c.companyPriceCents, c.currency),
+  )
+  const realizedFeesCents = sumBy(completedBillable, (c) =>
+    toEurCents(c.lecturerFeeCents, c.currency),
+  )
+  const scheduledRevenueCents = sumBy(assignedBillable, (c) =>
+    toEurCents(c.companyPriceCents, c.currency),
+  )
+  const scheduledFeesCents = sumBy(assignedBillable, (c) =>
+    toEurCents(c.lecturerFeeCents, c.currency),
+  )
 
   return {
     role: 'admin',
@@ -438,9 +477,9 @@ function buildAdminSummary(
     apSummary,
     stornoSummary: {
       billableCount: cancelledBillable.length,
-      billableCents: sumBy(cancelledBillable, (c) => c.companyPriceCents),
+      billableCents: sumBy(cancelledBillable, (c) => toEurCents(c.companyPriceCents, c.currency)),
       noFeeCount: cancelledNoFee.length,
-      noFeeCents: sumBy(cancelledNoFee, (c) => c.companyPriceCents),
+      noFeeCents: sumBy(cancelledNoFee, (c) => toEurCents(c.companyPriceCents, c.currency)),
       archivedCount: allCourses.filter((c) => Boolean(c.archivedAt)).length,
     },
     perCurrency: Array.from(perCurrencyMap.values()),
@@ -587,7 +626,7 @@ export function getFinanceSummary(
       .map((c) => ({ course: c, ...actorShareFor(c) }))
       .filter((e) => e.feeCents > 0 || e.days > 0 || e.course.lecturerId === actor.id)
     const taughtDays = sumBy(billable, (e) => e.days)
-    const totalEarnedCents = sumBy(billable, (e) => e.feeCents)
+    const totalEarnedCents = sumBy(billable, (e) => toEurCents(e.feeCents, e.course.currency))
     const invoicePipeline = {
       open: bucket(ownInvs, 'open'),
       checked: bucket(ownInvs, 'checked'),
@@ -665,11 +704,11 @@ export function getFinanceSummary(
         billable.length > 0 ? Math.round(totalEarnedCents / billable.length) : 0,
       realizedEarningsCents: sumBy(
         billable.filter((e) => e.course.status === 'completed'),
-        (e) => e.feeCents,
+        (e) => toEurCents(e.feeCents, e.course.currency),
       ),
       scheduledEarningsCents: sumBy(
         billable.filter((e) => e.course.status === 'assigned'),
-        (e) => e.feeCents,
+        (e) => toEurCents(e.feeCents, e.course.currency),
       ),
       invoicedRatePercent: pct1(invoicedTotal, totalEarnedCents),
       utilizationPercent: utilizationPct(taughtDays, yearSpanFor(billable.map((e) => e.course))),
@@ -700,13 +739,13 @@ export function getFinanceSummary(
         const mInvs = ownInvs.filter(
           (i) => i.createdAt.slice(5, 7) === month && i.status === 'paid',
         )
-        const earnedCents = sumBy(mEntries, (e) => e.feeCents)
+        const earnedCents = sumBy(mEntries, (e) => toEurCents(e.feeCents, e.course.currency))
         cumEarned += earnedCents
         return {
           month,
           earnedCents,
           cumulativeEarnedCents: cumEarned,
-          paidCents: sumBy(mInvs, (i) => i.amountCents),
+          paidCents: sumBy(mInvs, (i) => toEurCents(i.amountCents, i.currency)),
           coursesCount: mEntries.length,
         }
       }),
@@ -715,7 +754,7 @@ export function getFinanceSummary(
         const qEntries = billable.filter((e) => mSet.has(e.course.firstStartDate.slice(5, 7)))
         return {
           quarter,
-          earningsCents: sumBy(qEntries, (e) => e.feeCents),
+          earningsCents: sumBy(qEntries, (e) => toEurCents(e.feeCents, e.course.currency)),
           taughtDays: sumBy(qEntries, (e) => e.days),
           coursesCount: qEntries.length,
         }
@@ -745,7 +784,7 @@ export function getFinanceSummary(
       c.status === 'completed' ||
       (c.status === 'cancelled' && c.cancellationBilling === 'billable'),
   )
-  const totalSpendCents = sumBy(billable, (c) => c.companyPriceCents)
+  const totalSpendCents = sumBy(billable, (c) => toEurCents(c.companyPriceCents, c.currency))
   const totalDays = sumBy(billable, (c) => c.totalDays)
   const assignedIds = [
     ...new Set(billable.map((c) => c.lecturerId).filter((id): id is string => Boolean(id))),
@@ -784,10 +823,11 @@ export function getFinanceSummary(
     cur.coursesCount += 1
     cur.spendCents += c.companyPriceCents
     perCurrencyMap.set(c.currency, cur)
+    const eurPrice = toEurCents(c.companyPriceCents, c.currency)
     for (const label of safeJsonParse<string[]>(c.labelsJson, [])) {
       const t = topicMap.get(label) ?? { label, coursesCount: 0, spendCents: 0 }
       t.coursesCount += 1
-      t.spendCents += c.companyPriceCents
+      t.spendCents += eurPrice
       topicMap.set(label, t)
     }
     if (!c.lecturerId) continue
@@ -822,11 +862,11 @@ export function getFinanceSummary(
     avgCostPerCourseCents: billable.length > 0 ? Math.round(totalSpendCents / billable.length) : 0,
     completedSpendCents: sumBy(
       billable.filter((c) => c.status === 'completed'),
-      (c) => c.companyPriceCents,
+      (c) => toEurCents(c.companyPriceCents, c.currency),
     ),
     scheduledSpendCents: sumBy(
       billable.filter((c) => c.status === 'assigned'),
-      (c) => c.companyPriceCents,
+      (c) => toEurCents(c.companyPriceCents, c.currency),
     ),
     paidRatePercent: pct1(billedSummary.paid.amountCents, totalSpendCents),
     billedSummary,
@@ -851,7 +891,7 @@ export function getFinanceSummary(
     }),
     monthlySpend: MONTHS.map((month) => {
       const mCourses = billable.filter((c) => c.firstStartDate.slice(5, 7) === month)
-      const spendCents = sumBy(mCourses, (c) => c.companyPriceCents)
+      const spendCents = sumBy(mCourses, (c) => toEurCents(c.companyPriceCents, c.currency))
       cumSpend += spendCents
       return {
         month,
@@ -865,7 +905,7 @@ export function getFinanceSummary(
       const qCourses = billable.filter((c) => mSet.has(c.firstStartDate.slice(5, 7)))
       return {
         quarter,
-        spendCents: sumBy(qCourses, (c) => c.companyPriceCents),
+        spendCents: sumBy(qCourses, (c) => toEurCents(c.companyPriceCents, c.currency)),
         bookedDays: sumBy(qCourses, (c) => c.totalDays),
         coursesCount: qCourses.length,
       }

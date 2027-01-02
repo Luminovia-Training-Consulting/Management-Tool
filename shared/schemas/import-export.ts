@@ -249,7 +249,7 @@ const executeImportItemSchema = importCourseItemSchema.extend({
 })
 
 export const executeImportRequestSchema = z.object({
-  globalTargetMode: importTargetModeSchema.default('draft'),
+  globalTargetMode: importTargetModeSchema.optional(),
   globalCompanyId: z.string().trim().min(1).nullable().optional(),
   globalLecturerId: z.string().trim().min(1).nullable().optional(),
   ignoreFileLecturers: z.boolean().default(false),

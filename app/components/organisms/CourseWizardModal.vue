@@ -155,6 +155,7 @@ function hydrateSource(
   payoutVal?: number | null,
   applyMgmtCompany = true,
   seniorPayoutVal?: number | null,
+  allowEmptySessions = false,
 ) {
   Object.assign(f, {
     title: src.title,
@@ -175,13 +176,17 @@ function hydrateSource(
     sessions:
       rawSessions.length > 0
         ? rawSessions.map((s) => ({
+            ...(s.id ? { id: s.id } : {}),
             startDate: s.startDate,
             endDate: s.endDate,
             startTime: s.startTime || '09:00',
             endTime: s.endTime || '17:00',
             label: s.label || '',
+            ...(s.lecturerId !== undefined ? { lecturerId: s.lecturerId } : {}),
           }))
-        : [makeDefaultSession()],
+        : allowEmptySessions
+          ? []
+          : [makeDefaultSession()],
     lecturerPayoutMode: payoutMode ?? 'auto',
     lecturerPayoutRaw: formatPayoutInput(payoutMode, payoutVal),
     seniorLecturerPayoutRaw:
@@ -192,7 +197,7 @@ function hydrateSource(
   })
 }
 
-function applyTemplate(tpl: WizardTemplateOption) {
+function applyTemplate(tpl: WizardTemplateOption, allowEmptySessions = false) {
   hydrateSource(
     tpl,
     tpl.defaultSessions,
@@ -200,6 +205,7 @@ function applyTemplate(tpl: WizardTemplateOption) {
     tpl.lecturerPayoutOverrideValue,
     isManagement.value,
     tpl.seniorLecturerPayoutOverrideValue,
+    allowEmptySessions,
   )
 }
 
@@ -226,7 +232,7 @@ function resetForm() {
     return
   }
   if (props.editingTemplate) {
-    applyTemplate(props.editingTemplate)
+    applyTemplate(props.editingTemplate, true)
     Object.assign(f, {
       companyId: props.editingTemplate.companyId,
       lecturerId: NONE,
@@ -457,13 +463,15 @@ function validateStep(current: 1 | 2 | 3): string | null {
     if (!f.companyId) return tr('Unternehmen wählen.', 'Select a company.')
   }
   if (current === 2) {
-    if (f.sessions.length === 0)
+    if (!isTemplateMode.value && f.sessions.length === 0)
       return tr('Mindestens ein Termin nötig.', 'At least one session required.')
     for (const s of f.sessions) {
       if (!s.startDate || !s.endDate)
         return tr('Start- und Enddatum nötig.', 'Start and end dates required.')
       if (s.endDate < s.startDate)
         return tr('Enddatum vor Startdatum.', 'End date before start date.')
+      if (s.endDate === s.startDate && (s.endTime || '17:00') <= (s.startTime || '09:00'))
+        return tr('Endzeit muss nach der Startzeit liegen.', 'End time must be after start time.')
     }
   }
   if (current === 3) {
@@ -499,6 +507,7 @@ function goBack() {
 }
 
 async function handleSubmit() {
+  if (submitting.value) return
   labelsPickerRef.value?.flushPendingLabel()
   const err = validateStep(1) ?? validateStep(2) ?? validateStep(3)
   if (err) {
@@ -514,6 +523,7 @@ async function handleSubmit() {
     startTime: s.startTime || '09:00',
     endTime: s.endTime || '17:00',
     label: s.label.trim(),
+    ...(s.lecturerId !== undefined ? { lecturerId: s.lecturerId } : {}),
   }))
   const baseFields: Record<string, unknown> = {
     companyId: isManagement.value ? f.companyId : undefined,
@@ -738,6 +748,7 @@ const stepBadgeClass = (n: 1 | 2 | 3) =>
           v-model:credentials-provided="f.credentialsProvided"
           v-model:meeting-link="f.meetingLink"
           :total-days-preview="totalDaysPreview"
+          :allow-empty="isTemplateMode"
         />
 
         <!-- Step 3: Compensation, Currency, Claim Mode & Publish -->

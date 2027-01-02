@@ -32,9 +32,11 @@ describe('shared schemas & Europe/Berlin date helpers', () => {
     expect(isoDateSchema.safeParse('28.12.2026').success).toBe(false)
   })
 
-  test('userRoleSchema allows only admin, lecturer, and company', () => {
+  test('userRoleSchema allows all 5 platform roles', () => {
     expect(userRoleSchema.parse('admin')).toBe('admin')
+    expect(userRoleSchema.parse('manager')).toBe('manager')
     expect(userRoleSchema.parse('lecturer')).toBe('lecturer')
+    expect(userRoleSchema.parse('senior_lecturer')).toBe('senior_lecturer')
     expect(userRoleSchema.parse('company')).toBe('company')
     expect(userRoleSchema.safeParse('superadmin').success).toBe(false)
   })

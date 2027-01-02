@@ -1,9 +1,4 @@
 <script setup lang="ts">
-import {
-  COMPANY_DELETE_MIN_DAYS_BEFORE,
-  daysBetweenBerlinDates,
-  formatBerlinDate,
-} from '#shared/utils/dates'
 import type { CourseItem } from '~/components/organisms/CourseCardGrid.vue'
 import { downloadBlob } from '~/utils/download'
 import { formatApiError } from '~/utils/error'
@@ -39,12 +34,9 @@ const deletableSelected = computed(() => {
   if (isAdmin.value) return selectedCourses.value
   if (isManager.value) return selectedCourses.value.filter((c) => c.status === 'draft')
   if (isCompany.value) {
-    const today = formatBerlinDate()
-    return selectedCourses.value.filter((c) => {
-      if (c.companyId !== user.value?.companyId) return false
-      if (c.status === 'draft') return true
-      return daysBetweenBerlinDates(today, c.firstStartDate) >= COMPANY_DELETE_MIN_DAYS_BEFORE
-    })
+    return selectedCourses.value.filter(
+      (c) => c.companyId === user.value?.companyId && c.status === 'draft',
+    )
   }
   return []
 })

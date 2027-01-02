@@ -38,11 +38,13 @@ export interface WizardLabelOption {
 }
 
 export interface DraftSession {
+  id?: string
   startDate: string
   endDate: string
   startTime: string
   endTime: string
   label: string
+  lecturerId?: string | null
 }
 
 export interface WizardTemplateOption {
@@ -55,6 +57,8 @@ export interface WizardTemplateOption {
   description: string
   className?: string
   labels?: string[]
+  currency?: CurrencyCode
+  claimMode?: 'instant' | 'apply'
   requiresExam: boolean
   requiresCertification: boolean
   accessType: AccessType
@@ -223,16 +227,17 @@ function resetFields() {
 }
 
 async function handleQuickCreate() {
+  if (saving.value) return
   localError.value = null
   const code = form.code.trim().toUpperCase()
   const name = form.name.trim()
   const contactPerson = form.contactPerson.trim()
   const contactEmail = form.contactEmail.trim()
 
-  if (code.length < 2 || !/^[A-Za-z0-9-]+$/.test(code)) {
+  if (code.length < 2 || code.length > 24 || !/^[A-Za-z0-9-]+$/.test(code)) {
     localError.value = tr(
-      'Code benötigt mind. 2 Buchstaben/Ziffern/Bindestriche (z. B. MUSTER).',
-      'Code requires min. 2 letters/digits/hyphens (e.g. SAMPLE).',
+      'Code benötigt 2–24 Buchstaben/Ziffern/Bindestriche (z. B. MUSTER).',
+      'Code requires 2–24 letters/digits/hyphens (e.g. SAMPLE).',
     )
     return
   }
@@ -251,28 +256,44 @@ async function handleQuickCreate() {
       body: { code, name, contactPerson, contactEmail },
     })
     let accountCreated = false
+    let accountError: string | null = null
     if (form.createAccount && contactEmail) {
-      const userRes = await $fetch('/api/users', {
-        method: 'POST',
-        body: {
-          name: contactPerson,
-          email: contactEmail,
-          role: 'company',
-          companyId: created.id,
-          sendInvite: true,
-        },
-      }).catch(() => null)
-      accountCreated = Boolean(userRes)
+      try {
+        const userRes = await $fetch('/api/users', {
+          method: 'POST',
+          body: {
+            name: contactPerson,
+            email: contactEmail,
+            role: 'company',
+            companyId: created.id,
+            sendInvite: true,
+          },
+        })
+        accountCreated = Boolean(userRes)
+      } catch (userErr) {
+        accountError = formatApiError(userErr, locale.value)
+      }
     }
-    toast.add({
-      color: 'success',
-      title: accountCreated
-        ? tr(
-            'Unternehmen & Account angelegt — Einladungs-E-Mail gesendet.',
-            'Company & account created — invite email queued.',
-          )
-        : tr('Unternehmen angelegt & ausgewählt.', 'Company created & selected.'),
-    })
+    if (accountError) {
+      toast.add({
+        color: 'warning',
+        title: tr(
+          'Unternehmen angelegt, aber Benutzerkonto fehlgeschlagen.',
+          'Company created, but user account creation failed.',
+        ),
+        description: accountError,
+      })
+    } else {
+      toast.add({
+        color: 'success',
+        title: accountCreated
+          ? tr(
+              'Unternehmen & Account angelegt — Einladungs-E-Mail gesendet.',
+              'Company & account created — invite email queued.',
+            )
+          : tr('Unternehmen angelegt & ausgewählt.', 'Company created & selected.'),
+      })
+    }
     resetFields()
     expanded.value = false
     emit('created', created)

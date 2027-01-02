@@ -67,7 +67,10 @@ async function loadDashboard() {
     const allCourses = Array.isArray(courseRes) ? courseRes : []
     if (isPureLecturer) {
       courses.value = allCourses.filter(
-        (c) => c.lecturerId === user.value?.id && c.status !== 'draft',
+        (c) =>
+          (c.lecturerId === user.value?.id ||
+            Boolean(c.sessions?.some((s) => s.lecturerId === user.value?.id))) &&
+          c.status !== 'draft',
       )
       openBoardCount.value = allCourses.filter(
         (c) => c.status === 'published' && !c.lecturerId,

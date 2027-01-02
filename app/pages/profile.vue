@@ -59,6 +59,7 @@ interface UserFile {
   mimeType: string
   sizeBytes: number
   createdAt: string
+  canDelete?: boolean
 }
 
 interface ReceivedRating {
@@ -350,13 +351,17 @@ const fileActions = (file: UserFile) => [
     to: `/api/files/${file.id}`,
     run: undefined,
   },
-  {
-    color: 'error' as const,
-    icon: 'i-lucide-trash-2',
-    label: t('common.delete'),
-    to: undefined,
-    run: () => askRemoveFile(file),
-  },
+  ...(file.canDelete !== false
+    ? [
+        {
+          color: 'error' as const,
+          icon: 'i-lucide-trash-2',
+          label: t('common.delete'),
+          to: undefined,
+          run: () => askRemoveFile(file),
+        },
+      ]
+    : []),
 ]
 </script>
 

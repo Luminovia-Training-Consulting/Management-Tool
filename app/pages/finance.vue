@@ -326,7 +326,10 @@ onMounted(async () => {
   if (canSubmitInvoices.value && typeof rawCourseId === 'string' && rawCourseId.trim()) {
     const matched = selectableCourses.value.find((c) => c.id === rawCourseId.trim())
     if (matched && !invoicedCourseIds.value.has(matched.id)) {
-      if (isManagement.value && isDualLecturer.value && matched.lecturerId === user.value?.id) {
+      const isMine =
+        matched.lecturerId === user.value?.id ||
+        Boolean(matched.sessions?.some((s) => s.lecturerId === user.value?.id))
+      if (isManagement.value && isDualLecturer.value && isMine) {
         financeScope.value = 'personal'
       }
       openUploadModal()
@@ -483,6 +486,10 @@ function openUploadModal() {
     : (adminLecturers.value[0]?.id ?? SENTINEL_NONE)
   invoiceNotes.value = ''
   invoiceFile.value = null
+  if (import.meta.client) {
+    const el = document.getElementById('invoice-pdf-file') as HTMLInputElement | null
+    if (el) el.value = ''
+  }
   uploadOpen.value = true
 }
 
@@ -523,8 +530,8 @@ async function submitInvoice() {
   }
 
   uploading.value = true
+  let uploadedFileId: string | null = null
   try {
-    let fileId: string | null = null
     const effectiveLecturerId = isPersonalLecturerView.value
       ? user.value?.id
       : invoiceLecturerId.value !== SENTINEL_NONE
@@ -543,7 +550,7 @@ async function submitInvoice() {
         method: 'POST',
         body: fd,
       })
-      fileId = uploaded.id
+      uploadedFileId = uploaded.id
     }
 
     await $fetch('/api/invoices', {
@@ -551,7 +558,7 @@ async function submitInvoice() {
       body: {
         invoiceNumber: invoiceNumber.value.trim(),
         courseId: invoiceCourseId.value === SENTINEL_NONE ? null : invoiceCourseId.value,
-        fileId,
+        fileId: uploadedFileId,
         currency: invoiceCurrency.value,
         amountCents: parsedAmount.data,
         dueDate: invoiceDueDate.value.trim() || null,
@@ -564,6 +571,9 @@ async function submitInvoice() {
     uploadOpen.value = false
     await loadFinance()
   } catch (err) {
+    if (uploadedFileId) {
+      await $fetch(`/api/files/${uploadedFileId}`, { method: 'DELETE' }).catch(() => {})
+    }
     toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   } finally {
     uploading.value = false

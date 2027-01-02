@@ -220,8 +220,10 @@ async function changeStatus(nextStatus: TicketStatus) {
       color: 'success',
       title: locale.value === 'en' ? 'Status updated.' : 'Status aktualisiert.',
     })
+    clearGlobalSearchCache()
     emit('updated')
   } catch (err) {
+    if (ticket.value) syncMeta(ticket.value)
     toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   } finally {
     updatingStatus.value = false
@@ -244,8 +246,10 @@ async function changeAssignee(nextVal: string) {
       color: 'success',
       title: locale.value === 'en' ? 'Ticket assignment updated.' : 'Zuständigkeit aktualisiert.',
     })
+    clearGlobalSearchCache()
     emit('updated')
   } catch (err) {
+    if (ticket.value) syncMeta(ticket.value)
     toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   } finally {
     updatingAssignee.value = false
@@ -271,8 +275,10 @@ async function saveMetadata() {
       color: 'success',
       title: locale.value === 'en' ? 'Ticket updated.' : 'Ticket aktualisiert.',
     })
+    clearGlobalSearchCache()
     emit('updated')
   } catch (err) {
+    if (ticket.value) syncMeta(ticket.value)
     toast.add({ color: 'error', title: formatApiError(err, locale.value) })
   } finally {
     savingMeta.value = false

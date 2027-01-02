@@ -26,6 +26,7 @@ import {
   countInclusiveDays,
   daysBetweenBerlinDates,
   formatBerlinDate,
+  isWithinFreeCancellationWindow,
   LECTURER_CANCEL_MIN_DAYS_BEFORE,
   nowUtcIso,
 } from '../../shared/utils/dates'
@@ -53,6 +54,7 @@ import {
 } from './course-rules.dao'
 import type { CourseDto, CoursePayoutSplitRecord } from './course-rules.dao'
 import { notifyCompanyAndAdminsInTx } from './course-lifecycle.dao'
+import { notifyCourseAssignmentInTx } from './course-notifications.dao'
 
 export {
   archiveCourse,
@@ -125,6 +127,10 @@ function finalizeCourseAssignmentInTx(
       'This course is no longer available on the Job Board',
     )
   }
+  tx.update(courseSessions)
+    .set({ lecturerId: null })
+    .where(eq(courseSessions.courseId, course.id))
+    .run()
 
   const company = tx.select().from(companies).where(eq(companies.id, course.companyId)).get()
   const profile = tx
@@ -139,66 +145,16 @@ function finalizeCourseAssignmentInTx(
     .orderBy(desc(files.createdAt))
     .get()
 
-  const sessionSummary = sessions
-    .map(
-      (s) =>
-        `- ${s.startDate}${s.endDate !== s.startDate ? ` bis ${s.endDate}` : ''} (${s.startTime}–${s.endTime})${s.label ? `: ${s.label}` : ''}`,
-    )
-    .join('\n')
-  const accessNote =
-    course.accessType === 'meeting_link'
-      ? `Zugang: ${course.meetingLink ? `Meeting-Link ${course.meetingLink}` : 'Der Meeting-Link wird vom Unternehmen bereitgestellt.'}`
-      : course.credentialsProvided
-        ? 'Zugang: Die Unternehmens-Zugangsdaten sind hinterlegt / werden bereitgestellt.'
-        : 'Zugang: Die Unternehmens-Zugangsdaten werden rechtzeitig vor Kursbeginn übermittelt.'
-
-  const feeFormatted = `${(lockedFee / 100).toFixed(2)} ${course.currency}`
-  const priceFormatted = `${(course.companyPriceCents / 100).toFixed(2)} ${course.currency}`
-
-  enqueueEmailInTx(tx, {
-    to: targetUser.email,
-    subject: `[Luminovia] Buchungsbestätigung: ${course.title} (${course.courseCode})`,
-    text: `Hallo ${targetUser.name},\n\nSie haben den Kurs "${course.title}" (${course.courseCode})${company ? ` für ${company.name}` : ''} verbindlich übernommen.\nZeitraum: ${course.firstStartDate} bis ${course.lastEndDate} (${course.totalDays} Tage)\nVereinbartes Honorar: ${feeFormatted}\n${accessNote}${sessionSummary ? `\n\nTermine:\n${sessionSummary}` : ''}`,
+  notifyCourseAssignmentInTx(tx, {
+    course,
+    company,
+    sessions,
+    targetUser,
+    lockedFee,
+    profile,
+    latestCv,
     nowIso: options.nowIso,
-    category: 'course',
-    link: '/courses',
   })
-
-  const claimSubject = `[Luminovia] Kurs übernommen: ${course.title} (${course.courseCode})`
-  if (company?.contactEmail) {
-    const actionNote =
-      course.accessType === 'company_credentials' && !course.credentialsProvided
-        ? '\n\nHinweis: Bitte übermitteln Sie dem Dozenten rechtzeitig die Zugangsdaten.'
-        : course.accessType === 'meeting_link' && !course.meetingLink
-          ? '\n\nHinweis: Bitte hinterlegen Sie noch den Meeting-Link.'
-          : ''
-    const cvNote = latestCv ? `\nLebenslauf im Anhang: ${latestCv.originalName}` : ''
-    const phoneLine = profile?.phone?.trim() ? `\nTelefon: ${profile.phone.trim()}` : ''
-    const headlineLine = profile?.headline?.trim()
-      ? `\nSchwerpunkt: ${profile.headline.trim()}`
-      : ''
-    enqueueEmailInTx(tx, {
-      to: company.contactEmail,
-      subject: claimSubject,
-      text: `Dozent ${targetUser.name} (${targetUser.email}) hat den Kurs "${course.title}" (${course.courseCode}) verbindlich übernommen.\nZeitraum: ${course.firstStartDate} bis ${course.lastEndDate} (${course.totalDays} Tage).\n\nKontaktdaten Dozent:\nName: ${targetUser.name}\nE-Mail: ${targetUser.email}${phoneLine}${headlineLine}${cvNote}${actionNote}`,
-      attachments: latestCv
-        ? [{ fileId: latestCv.id, filename: latestCv.originalName }]
-        : undefined,
-      nowIso: options.nowIso,
-      category: 'course',
-      link: '/courses',
-    })
-  }
-
-  enqueueEmailsInTx(
-    tx,
-    getActiveManagementEmailsInTx(tx),
-    claimSubject,
-    `Dozent ${targetUser.name} (${targetUser.email}) hat den Kurs "${course.title}" (${course.courseCode})${company ? ` bei ${company.name}` : ''} verbindlich übernommen.\nZeitraum: ${course.firstStartDate} bis ${course.lastEndDate} (${course.totalDays} Tage).\nUnternehmenspreis: ${priceFormatted}\nDozentenhonorar: ${feeFormatted}`,
-    undefined,
-    options.nowIso,
-    { category: 'course', link: '/courses' },
-  )
 
   insertAuditLogInTx(tx, {
     actor,
@@ -580,6 +536,13 @@ export function assignSessionSubstitute(
     (tx) => {
       const course = tx.select().from(courses).where(eq(courses.id, courseId)).get()
       if (!course) throw new DaoError(404, 'COURSE_NOT_FOUND', 'Course not found')
+      if (course.archivedAt) {
+        throw new DaoError(
+          409,
+          'COURSE_ARCHIVED',
+          'Cannot assign substitutes on an archived course',
+        )
+      }
       if (course.status !== 'assigned' && course.status !== 'completed') {
         throw new DaoError(
           409,
@@ -595,9 +558,16 @@ export function assignSessionSubstitute(
         .all()
       const selectedIdSet = new Set(input.sessionIds)
       const targetSessions = allSessions.filter((s) => selectedIdSet.has(s.id))
-      if (targetSessions.length === 0) {
-        throw new DaoError(400, 'EMPTY_SELECTION', 'No matching sessions found for this course')
+      if (targetSessions.length === 0 || targetSessions.length !== selectedIdSet.size) {
+        throw new DaoError(
+          400,
+          'INVALID_SESSION_SELECTION',
+          'One or more selected sessions do not belong to this course',
+        )
       }
+      const previousSubIds = allSessions
+        .map((s) => s.lecturerId)
+        .filter((id): id is string => Boolean(id))
 
       if (input.substituteLecturerId) {
         validateAssignedLecturerInTx(tx, {
@@ -642,6 +612,24 @@ export function assignSessionSubstitute(
       let splits: CoursePayoutSplitRecord[] = []
       let nextTotalFee = course.lecturerFeeCents
       if (input.splits && input.splits.length > 0) {
+        const seenSplitIds = new Set<string>()
+        for (const sp of input.splits) {
+          if (seenSplitIds.has(sp.lecturerId)) {
+            throw new DaoError(
+              400,
+              'DUPLICATE_SPLIT_LECTURER',
+              'Duplicate lecturer in payout splits',
+            )
+          }
+          seenSplitIds.add(sp.lecturerId)
+          if (!byLecturer.has(sp.lecturerId) && sp.lecturerId !== course.lecturerId) {
+            throw new DaoError(
+              400,
+              'INVALID_SPLIT_LECTURER',
+              'Split lecturer is not assigned to this course',
+            )
+          }
+        }
         splits = input.splits.map((sp) => ({
           lecturerId: sp.lecturerId,
           amountCents: sp.amountCents,
@@ -649,7 +637,10 @@ export function assignSessionSubstitute(
           note: sp.note ?? '',
         }))
         nextTotalFee = splits.reduce((sum, sp) => sum + sp.amountCents, 0)
-      } else if (byLecturer.size > 1) {
+      } else if (
+        byLecturer.size > 1 ||
+        (byLecturer.size === 1 && !byLecturer.has(course.lecturerId ?? ''))
+      ) {
         const entries = [...byLecturer.entries()].map(([lecId, list]) => ({
           lecturerId: lecId,
           days: countUniqueSessionDays(list),
@@ -679,7 +670,11 @@ export function assignSessionSubstitute(
         .get()
 
       const involvedIds = [
-        ...new Set([...byLecturer.keys(), ...(course.lecturerId ? [course.lecturerId] : [])]),
+        ...new Set([
+          ...previousSubIds,
+          ...byLecturer.keys(),
+          ...(course.lecturerId ? [course.lecturerId] : []),
+        ]),
       ]
       if (involvedIds.length > 0) {
         const lecs = tx
@@ -733,15 +728,26 @@ export function cancelCourseByLecturer(
       if (course.lecturerId !== actor.id) {
         throw new DaoError(403, 'FORBIDDEN', 'You are not assigned to this course')
       }
+      if (course.archivedAt) {
+        throw new DaoError(409, 'COURSE_ARCHIVED', 'Archived courses cannot be cancelled')
+      }
       if (course.status !== 'assigned') {
         throw new DaoError(409, 'INVALID_STATUS', 'Only assigned courses can be cancelled')
       }
-      const daysUntilStart = daysBetweenBerlinDates(formatBerlinDate(), course.firstStartDate)
-      if (daysUntilStart < LECTURER_CANCEL_MIN_DAYS_BEFORE) {
+      const todayBerlin = formatBerlinDate()
+      const daysUntilStart = daysBetweenBerlinDates(todayBerlin, course.firstStartDate)
+      if (
+        !isWithinFreeCancellationWindow(
+          course.firstStartDate,
+          course.freeCancellationUntil,
+          todayBerlin,
+          LECTURER_CANCEL_MIN_DAYS_BEFORE,
+        )
+      ) {
         throw new DaoError(
           409,
           'CANCEL_DEADLINE_PASSED',
-          `Courses can only be cancelled at least ${LECTURER_CANCEL_MIN_DAYS_BEFORE} days before start (${daysUntilStart} days remaining)`,
+          `Free cancellation deadline has passed (${daysUntilStart} days remaining)`,
         )
       }
 
@@ -787,6 +793,13 @@ export function rejectLecturerFromCourse(
       if (!course) throw new DaoError(404, 'COURSE_NOT_FOUND', 'Course not found')
       if (actor.role === 'company' && course.companyId !== actor.companyId) {
         throw new DaoError(403, 'FORBIDDEN', 'You can only manage lecturers on your own courses')
+      }
+      if (course.archivedAt) {
+        throw new DaoError(
+          409,
+          'COURSE_ARCHIVED',
+          'Cannot remove lecturers from an archived course',
+        )
       }
       if (course.status !== 'assigned') {
         throw new DaoError(

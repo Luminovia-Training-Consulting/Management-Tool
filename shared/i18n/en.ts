@@ -1,7 +1,7 @@
 export const en = {
   brand: {
     name: 'Luminovia CMS',
-    subtitle: 'Luminovia CMS',
+    subtitle: 'Training & Course Management',
     version: 'Version',
   },
   nav: {
@@ -422,7 +422,7 @@ export const en = {
   },
   activate: {
     eyebrow: 'Account Activation',
-    title: 'Welcome to Luminovia',
+    title: 'Welcome to Luminovia CMS',
     subtitle: 'Choose your personal password to activate your account.',
     submit: 'Activate account',
     success: 'Your account has been activated. Welcome!',

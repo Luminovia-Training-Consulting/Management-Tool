@@ -14,6 +14,7 @@ import {
 import type { SessionActor } from './audit.dao'
 import { isCompanyActive, mapSessionUser } from './users.dao'
 import type { VerifiedSessionUser } from './users.dao'
+import { revokeInviteTokensForUsers } from '../utils/invite-tokens'
 
 export function getInviteTargetUser(
   actor: SessionActor,
@@ -169,7 +170,7 @@ export function changeOwnPassword(
   newPasswordHash: string,
   db: AppDatabase = getDb().db,
 ): { sessionVersion: number } {
-  return db.transaction(
+  const result = db.transaction(
     (tx) => {
       const existing = tx.select().from(users).where(eq(users.id, actor.id)).get()
       if (!existing || !existing.isActive)
@@ -198,4 +199,6 @@ export function changeOwnPassword(
     },
     { behavior: 'immediate' },
   )
+  revokeInviteTokensForUsers([actor.id])
+  return result
 }

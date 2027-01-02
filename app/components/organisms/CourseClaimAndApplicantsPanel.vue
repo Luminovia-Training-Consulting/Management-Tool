@@ -46,14 +46,18 @@ async function handleClaim() {
     emit('updated', updated)
     emit('claimed')
   } catch (err) {
-    const isOverlap = extractApiErrorCode(err) === 'CALENDAR_OVERLAP'
+    const code = extractApiErrorCode(err)
+    const isOverlap = code === 'CALENDAR_OVERLAP'
+    const isBlackout = code === 'BLACKOUT_CONFLICT'
     const msg = formatApiError(err, locale.value)
     emit('error', msg)
     toast.add({
       color: 'error',
-      title: isOverlap
-        ? tr('Terminüberschneidung', 'Calendar overlap')
-        : tr('Kurs konnte nicht übernommen werden', 'Could not claim course'),
+      title: isBlackout
+        ? tr('Abwesenheit / Sperrtermin', 'Blackout date conflict')
+        : isOverlap
+          ? tr('Terminüberschneidung', 'Calendar overlap')
+          : tr('Kurs konnte nicht übernommen werden', 'Could not claim course'),
       description: msg,
     })
   } finally {
@@ -74,6 +78,27 @@ async function handleApply() {
       title: tr('Bewerbung eingereicht!', 'Application submitted!'),
     })
     applyNote.value = ''
+    emit('updated', updated)
+  } catch (err) {
+    const msg = formatApiError(err, locale.value)
+    emit('error', msg)
+    toast.add({ color: 'error', title: msg })
+  } finally {
+    busy.value = false
+  }
+}
+
+async function handleWithdraw() {
+  busy.value = true
+  try {
+    const updated = await $fetch<CourseItem>(`/api/courses/${props.course.id}/apply`, {
+      method: 'POST',
+      body: { withdraw: true },
+    })
+    toast.add({
+      color: 'success',
+      title: tr('Bewerbung zurückgezogen.', 'Application withdrawn.'),
+    })
     emit('updated', updated)
   } catch (err) {
     const msg = formatApiError(err, locale.value)
@@ -130,15 +155,27 @@ async function resolveApplicant(lecturerId: string, decision: 'approve' | 'rejec
 
       <div
         v-if="props.course.myApplicationStatus === 'pending'"
-        class="lum-pill-tone tone-sky flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold"
+        class="lum-pill-tone tone-sky flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-semibold"
       >
-        <UIcon name="i-lucide-clock" class="size-4 shrink-0" />
-        <span>{{
-          tr(
-            'Deine Bewerbung liegt beim Management zur Prüfung vor.',
-            'Your application is pending management approval.',
-          )
-        }}</span>
+        <div class="flex items-center gap-2">
+          <UIcon name="i-lucide-clock" class="size-4 shrink-0" />
+          <span>{{
+            tr(
+              'Deine Bewerbung liegt beim Management zur Prüfung vor.',
+              'Your application is pending management approval.',
+            )
+          }}</span>
+        </div>
+        <UButton
+          size="xs"
+          color="neutral"
+          variant="soft"
+          icon="i-lucide-undo-2"
+          :loading="busy"
+          @click="handleWithdraw"
+        >
+          {{ tr('Zurückziehen', 'Withdraw') }}
+        </UButton>
       </div>
       <div
         v-else-if="props.course.myApplicationStatus === 'rejected'"

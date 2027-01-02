@@ -21,6 +21,7 @@ interface LecturerFile {
   originalName: string
   mimeType: string
   sizeBytes: number
+  canDelete?: boolean
 }
 interface LecturerBlock {
   id: string
@@ -104,6 +105,10 @@ const canEditLecturerTarget = computed(() => {
   if (!detail.value || !isManagement.value) return false
   if (isAdmin.value || detail.value.id === user.value?.id) return true
   return detail.value.role !== 'admin' && detail.value.role !== 'manager'
+})
+const canEditPayoutAndBooking = computed(() => {
+  if (!detail.value || !isManagement.value) return false
+  return isAdmin.value || (detail.value.role !== 'admin' && detail.value.role !== 'manager')
 })
 const payoutValueLabel = computed(() =>
   ui.payoutMode === 'percent'
@@ -599,7 +604,7 @@ async function onRatingsUpdated() {
 
         <!-- Management Quick Booking Approval Card -->
         <div
-          v-if="canEditLecturerTarget"
+          v-if="canEditPayoutAndBooking"
           :class="detail.canBookCourses ? 'tone-mint' : 'tone-yellow'"
           class="lum-glass-panel flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4"
         >
@@ -703,7 +708,7 @@ async function onRatingsUpdated() {
 
         <!-- Management Individual Payout Rule -->
         <div
-          v-if="canEditLecturerTarget"
+          v-if="canEditPayoutAndBooking"
           class="space-y-3 rounded-2xl border border-[var(--lum-hairline)] bg-[var(--lum-surface)] p-4"
         >
           <div class="flex items-center justify-between gap-2">
@@ -878,7 +883,7 @@ async function onRatingsUpdated() {
                   :aria-label="t('common.download')"
                 />
                 <UButton
-                  v-if="isManagement"
+                  v-if="isManagement && file.canDelete !== false"
                   color="error"
                   variant="ghost"
                   size="xs"

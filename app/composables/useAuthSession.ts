@@ -47,8 +47,8 @@ export function useAuthSession() {
 
   async function logout() {
     clearGlobalSearchCache()
-    setSessionUser(null)
     await clear().catch(() => undefined)
+    setSessionUser(null)
     await navigateTo('/login')
   }
 

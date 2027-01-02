@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { euroToCentsSchema } from '#shared/schemas/common'
+import { SUPPORTED_CURRENCIES, euroToCentsSchema } from '#shared/schemas/common'
 import type { CurrencyCode } from '#shared/schemas/common'
 import type { InvoiceStatus } from '#shared/schemas/finance'
 import { daysBetweenBerlinDates, formatBerlinDate } from '#shared/utils/dates'
@@ -73,13 +73,14 @@ const emit = defineEmits<{
 }>()
 
 const { locale, t } = useLocale()
-const { isAdmin, isManagement } = useAuthSession()
+const { user, isAdmin, isManagement } = useAuthSession()
 const toast = useToast()
 
 const selected = ref<InvoiceItem | null>(null)
 const inspectorOpen = ref(false)
 const editNumber = ref('')
 const editAmountEuro = ref('')
+const editCurrency = ref<CurrencyCode>('EUR')
 const editDueDate = ref('')
 const editStatus = ref<InvoiceStatus>('open')
 const actionNotes = ref('')
@@ -89,6 +90,12 @@ const deleteConfirmOpen = ref(false)
 const deleting = ref(false)
 
 const showManagementControls = computed(() => isManagement.value && !props.personalView)
+const currencyItems = computed(() => SUPPORTED_CURRENCIES.map((c) => ({ label: c, value: c })))
+
+function canMutateInvoice(inv: InvoiceItem | null | undefined): boolean {
+  if (!inv || !showManagementControls.value) return false
+  return isAdmin.value || inv.lecturerId !== user.value?.id
+}
 
 const statusItems = computed(() => [
   { label: t('statuses.open'), value: 'open' },
@@ -188,6 +195,7 @@ function openInvoice(inv: InvoiceItem) {
   selected.value = inv
   editNumber.value = inv.invoiceNumber
   editAmountEuro.value = formatEuroInput(inv.amountCents)
+  editCurrency.value = inv.currency ?? 'EUR'
   editDueDate.value = inv.dueDate ?? ''
   editStatus.value = inv.status
   actionNotes.value = inv.notes ?? ''
@@ -210,15 +218,15 @@ watch(
 )
 
 async function saveInvoiceChanges() {
-  if (!selected.value || !isManagement.value) return
+  if (!selected.value || !canMutateInvoice(selected.value)) return
   const parsedAmount = euroToCentsSchema.safeParse(editAmountEuro.value)
   if (!editNumber.value.trim() || !parsedAmount.success || parsedAmount.data <= 0) {
     toast.add({
       color: 'error',
       title:
         locale.value === 'en'
-          ? 'Please enter a valid invoice number and Euro amount.'
-          : 'Bitte gültige Rechnungsnummer und Euro-Betrag eingeben.',
+          ? 'Please enter a valid invoice number and amount.'
+          : 'Bitte gültige Rechnungsnummer und Betrag eingeben.',
     })
     return
   }
@@ -229,6 +237,7 @@ async function saveInvoiceChanges() {
       body: {
         invoiceNumber: editNumber.value.trim(),
         amountCents: parsedAmount.data,
+        currency: editCurrency.value,
         dueDate: editDueDate.value.trim() || null,
         status: editStatus.value,
         notes: actionNotes.value.trim(),
@@ -548,7 +557,7 @@ function statusTone(status: InvoiceStatus): 'yellow' | 'mint' | 'pink' | 'slate'
             >
               <div class="inline-flex items-center justify-end gap-1">
                 <UButton
-                  v-if="inv.status === 'open'"
+                  v-if="canMutateInvoice(inv) && inv.status === 'open'"
                   color="info"
                   variant="soft"
                   size="xs"
@@ -560,7 +569,9 @@ function statusTone(status: InvoiceStatus): 'yellow' | 'mint' | 'pink' | 'slate'
                   {{ locale === 'en' ? 'Check' : 'Prüfen' }}
                 </UButton>
                 <UButton
-                  v-if="inv.status === 'open' || inv.status === 'checked'"
+                  v-if="
+                    canMutateInvoice(inv) && (inv.status === 'open' || inv.status === 'checked')
+                  "
                   color="success"
                   variant="soft"
                   size="xs"
@@ -572,7 +583,7 @@ function statusTone(status: InvoiceStatus): 'yellow' | 'mint' | 'pink' | 'slate'
                   {{ locale === 'en' ? 'Pay' : 'Bezahlen' }}
                 </UButton>
                 <UButton
-                  v-else
+                  v-else-if="canMutateInvoice(inv)"
                   color="neutral"
                   variant="soft"
                   size="xs"
@@ -735,17 +746,25 @@ function statusTone(status: InvoiceStatus): 'yellow' | 'mint' | 'pink' | 'slate'
             <p class="whitespace-pre-line text-[var(--lum-fg)]">{{ selected.notes }}</p>
           </div>
 
-          <!-- Management Edit Form (Admin & Manager) -->
+          <!-- Management Edit Form (Admin & Manager, blocked on manager's own invoice) -->
           <div
-            v-if="showManagementControls"
+            v-if="canMutateInvoice(selected)"
             class="space-y-3 border-t border-[var(--lum-hairline)] pt-4"
           >
-            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <UFormField :label="t('finance.invoiceNumber')">
                 <UInput v-model="editNumber" class="font-mono-num w-full" />
               </UFormField>
               <UFormField :label="t('finance.amount')">
                 <UInput v-model="editAmountEuro" class="font-mono-num w-full" />
+              </UFormField>
+              <UFormField :label="locale === 'en' ? 'Currency' : 'Währung'">
+                <USelect
+                  v-model="editCurrency"
+                  :items="currencyItems"
+                  value-key="value"
+                  class="w-full"
+                />
               </UFormField>
             </div>
             <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">

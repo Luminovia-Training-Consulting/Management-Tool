@@ -53,6 +53,7 @@ export interface FileDto {
   mimeType: string
   sizeBytes: number
   canDelete: boolean
+  isLinkedToInvoice?: boolean
   createdAt: string
 }
 
@@ -96,6 +97,7 @@ function mapFileDto(
   companyName: string | null,
   course: CourseRef | undefined,
   template: TemplateRef | undefined,
+  isLinkedToInvoice = false,
 ): FileDto {
   return {
     id: row.id,
@@ -115,7 +117,8 @@ function mapFileDto(
     storedName: row.storedName,
     mimeType: row.mimeType,
     sizeBytes: row.sizeBytes,
-    canDelete: canActorDeleteFile(actor, row),
+    canDelete: canActorDeleteFile(actor, row) && (actor.role === 'admin' || !isLinkedToInvoice),
+    isLinkedToInvoice,
     createdAt: row.createdAt,
   }
 }
@@ -267,6 +270,19 @@ export function listFiles(
       : [],
   )
 
+  const invoiceFileIds = allRows.filter((r) => r.category === 'invoice').map((r) => r.id)
+  const linkedInvoiceFileIds = new Set(
+    invoiceFileIds.length > 0
+      ? db
+          .select({ fileId: invoices.fileId })
+          .from(invoices)
+          .where(inArray(invoices.fileId, invoiceFileIds))
+          .all()
+          .map((i) => i.fileId)
+          .filter((id): id is string => Boolean(id))
+      : [],
+  )
+
   return allRows
     .filter((row) => {
       const fileCourse = row.course ?? undefined
@@ -319,6 +335,7 @@ export function listFiles(
         resolvedCompanyId ? (companyMap.get(resolvedCompanyId) ?? row.company?.name ?? null) : null,
         row.course ?? undefined,
         row.template ?? undefined,
+        linkedInvoiceFileIds.has(row.id),
       )
     })
 }
@@ -348,6 +365,9 @@ export function getFileRecordById(
   ) {
     throw new DaoError(403, 'FORBIDDEN', 'You do not have permission to access this file')
   }
+  const isLinkedToInvoice =
+    row.category === 'invoice' &&
+    Boolean(db.select({ id: invoices.id }).from(invoices).where(eq(invoices.fileId, row.id)).get())
   const resolvedCompanyId = row.course?.companyId ?? row.template?.companyId ?? row.companyId
   return mapFileDto(
     actor,
@@ -357,6 +377,7 @@ export function getFileRecordById(
     getCompanyName(db, resolvedCompanyId),
     row.course ?? undefined,
     row.template ?? undefined,
+    isLinkedToInvoice,
   )
 }
 

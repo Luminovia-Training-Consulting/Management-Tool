@@ -7,7 +7,10 @@ const props = defineProps<{
 
 const { tr } = useLocale()
 const { formatAmount } = useCurrency()
-const fmt = (cents: number) => formatAmount(cents, 'EUR', { showConverted: true })
+const fmt = (cents: number) => {
+  const res = formatAmount(cents, 'EUR', { showConverted: true })
+  return res.converted ? `${res.primary} (≈ ${res.converted})` : res.primary
+}
 
 const metrics = computed(() => {
   const s = props.summary

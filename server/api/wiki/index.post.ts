@@ -7,7 +7,7 @@ export default defineEventHandler(async (event) => {
     const actor = await requireManagementActor(event)
     const rawBody = await readBody(event).catch(() => undefined)
     const input = parseWithSchema(wikiArticleSchema, rawBody)
-    return upsertWikiArticle(actor, input)
+    return upsertWikiArticle(actor, input, undefined, undefined, { createOnly: true })
   } catch (error) {
     handleApiError(error)
   }

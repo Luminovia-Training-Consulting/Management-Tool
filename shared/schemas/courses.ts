@@ -128,7 +128,7 @@ export const cancelCourseSchema = z.object({
 })
 
 export const completeCourseSchema = z.object({
-  deliveryNote: z.string().trim().max(2000).optional().default(''),
+  deliveryNote: z.string().trim().max(2000).optional(),
 })
 export type CompleteCourseInput = z.infer<typeof completeCourseSchema>
 

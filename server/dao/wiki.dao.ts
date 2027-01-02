@@ -55,7 +55,11 @@ export function listWikiArticles(
 }
 
 export function getWikiArticleBySlug(slug: string, db: AppDatabase = getDb().db): WikiArticleDto {
-  const row = db.select().from(wikiArticles).where(eq(wikiArticles.slug, slug.trim())).get()
+  const row = db
+    .select()
+    .from(wikiArticles)
+    .where(eq(wikiArticles.slug, slug.trim().toLowerCase()))
+    .get()
   if (!row) {
     throw new DaoError(404, 'WIKI_NOT_FOUND', 'Wiki article not found')
   }
@@ -67,6 +71,7 @@ export function upsertWikiArticle(
   input: WikiArticleInput,
   targetId?: string,
   db: AppDatabase = getDb().db,
+  options?: { createOnly?: boolean },
 ): WikiArticleDto {
   requireManagement(actor)
 
@@ -80,6 +85,13 @@ export function upsertWikiArticle(
 
       if (targetId && !existing) {
         throw new DaoError(404, 'WIKI_NOT_FOUND', 'Wiki article not found')
+      }
+      if (!targetId && options?.createOnly && existing) {
+        throw new DaoError(
+          409,
+          'WIKI_SLUG_CONFLICT',
+          `A wiki article with slug "${slug}" already exists`,
+        )
       }
 
       const values = {

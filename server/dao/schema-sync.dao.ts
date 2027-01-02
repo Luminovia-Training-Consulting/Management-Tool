@@ -104,7 +104,11 @@ export async function syncDatabaseSchema(
   }
 
   if ((totalApplied > 0 || droppedTables.length > 0) && existingTables.length > 0 && adapter) {
-    adapter.compactDatabase()
+    try {
+      adapter.compactDatabase()
+    } catch (error) {
+      console.warn('[schema-sync] Post-sync compactDatabase skipped:', error)
+    }
   }
   if (preSyncBackup && adapter) {
     adapter.removePreSyncBackup(preSyncBackup)

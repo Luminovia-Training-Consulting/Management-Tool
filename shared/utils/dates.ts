@@ -11,6 +11,7 @@ export interface SessionDateRange {
   endDate: string
   startTime?: string
   endTime?: string
+  continuous?: boolean
 }
 
 /**
@@ -30,7 +31,9 @@ export function nowUtcIso(): string {
 
 function parseYmdUtc(ymd: string): Date {
   const [y, m, d] = ymd.split('-').map(Number)
-  return new Date(Date.UTC(y || 1970, (m || 1) - 1, d || 1))
+  const date = new Date(0)
+  date.setUTCFullYear(y || 1970, (m || 1) - 1, d || 1)
+  return date
 }
 
 /**
@@ -53,7 +56,9 @@ export function countInclusiveDays(startDate: string, endDate: string): number {
  */
 export function addBerlinDays(ymd: string, days: number): string {
   const [y, m, d] = ymd.split('-').map(Number)
-  return new Date(Date.UTC(y || 1970, (m || 1) - 1, (d || 1) + days)).toISOString().slice(0, 10)
+  const date = new Date(0)
+  date.setUTCFullYear(y || 1970, (m || 1) - 1, (d || 1) + days)
+  return date.toISOString().slice(0, 10)
 }
 
 /**
@@ -66,6 +71,7 @@ export function sessionsOverlap(a: SessionDateRange, b: SessionDateRange): boole
     return false
   }
   const resolveWindow = (s: SessionDateRange): [string, string] => {
+    if (s.continuous && s.endDate > s.startDate) return ['00:00', '24:00']
     if (!s.startTime || !s.endTime) return ['00:00', '24:00']
     if (s.endDate > s.startDate && s.endTime <= s.startTime) return ['00:00', '24:00']
     return [s.startTime, s.endTime]

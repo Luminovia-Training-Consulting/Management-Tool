@@ -19,16 +19,21 @@ function crc32(bytes: Uint8Array): number {
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
+const strictUtf8Decoder = new TextDecoder('utf-8', { fatal: true })
 
 interface ZipEntryInput {
   name: string
   data: string | Uint8Array
 }
 
-interface ExtractedJsonEntry {
+export interface ExtractedJsonEntry {
   path: string
-  content: string
   parsed: unknown
+}
+
+export interface ZipExtractError {
+  path: string
+  message: string
 }
 
 function readU16(bytes: Uint8Array, offset: number): number {
@@ -162,6 +167,7 @@ interface ZipExtractionState {
   maxEntryBytes: number
   maxTotalBytes: number
   results: ExtractedJsonEntry[]
+  errors: ZipExtractError[]
 }
 
 function extractZipRecursive(
@@ -179,16 +185,34 @@ function extractZipRecursive(
   let eocdOffset = -1
   for (let i = zipBytes.length - 22; i >= minEocdOffset; i--) {
     if (readU32(zipBytes, i) === 0x06054b50) {
-      eocdOffset = i
-      break
+      const commentLen = readU16(zipBytes, i + 20)
+      if (i + 22 + commentLen === zipBytes.length) {
+        eocdOffset = i
+        break
+      }
     }
   }
   if (eocdOffset === -1) {
     throw new Error('Invalid ZIP archive: missing end of central directory record')
   }
 
+  const diskNumber = readU16(zipBytes, eocdOffset + 4)
+  const centralDiskNumber = readU16(zipBytes, eocdOffset + 6)
   const archiveEntries = readU16(zipBytes, eocdOffset + 10)
+  const centralDirSize = readU32(zipBytes, eocdOffset + 12)
   const centralDirOffset = readU32(zipBytes, eocdOffset + 16)
+  if (
+    diskNumber !== 0 ||
+    centralDiskNumber !== 0 ||
+    archiveEntries === 0xffff ||
+    centralDirSize === 0xffffffff ||
+    centralDirOffset === 0xffffffff
+  ) {
+    throw new Error('Unsupported ZIP archive: multi-disk or ZIP64 archives are not supported')
+  }
+  if (centralDirOffset > eocdOffset || centralDirOffset + centralDirSize > eocdOffset) {
+    throw new Error('Invalid ZIP archive: central directory bounds exceed archive')
+  }
   let cursor = centralDirOffset
 
   for (let i = 0; i < archiveEntries; i++) {
@@ -197,11 +221,13 @@ function extractZipRecursive(
       throw new Error(`ZIP archive exceeds maximum total entry count (${state.maxEntries})`)
     }
 
-    if (cursor + 46 > zipBytes.length || readU32(zipBytes, cursor) !== 0x02014b50) {
+    if (cursor + 46 > eocdOffset || readU32(zipBytes, cursor) !== 0x02014b50) {
       throw new Error('Invalid ZIP archive: corrupt central directory entry')
     }
 
+    const flags = readU16(zipBytes, cursor + 8)
     const compressionMethod = readU16(zipBytes, cursor + 10)
+    const expectedCrc = readU32(zipBytes, cursor + 16)
     const compressedSize = readU32(zipBytes, cursor + 20)
     const uncompressedSize = readU32(zipBytes, cursor + 24)
     const fileNameLength = readU16(zipBytes, cursor + 28)
@@ -210,38 +236,61 @@ function extractZipRecursive(
     const localHeaderOffset = readU32(zipBytes, cursor + 42)
 
     const nextCursor = cursor + 46 + fileNameLength + extraLength + commentLength
-    if (nextCursor > zipBytes.length) {
+    if (nextCursor > eocdOffset) {
       throw new Error('Invalid ZIP archive: corrupt central directory entry')
     }
 
-    const entryPath = decoder
-      .decode(zipBytes.subarray(cursor + 46, cursor + 46 + fileNameLength))
-      .replaceAll('\\', '/')
+    const nameSlice = zipBytes.subarray(cursor + 46, cursor + 46 + fileNameLength)
+    const nameDecoder = (flags & 0x0800) !== 0 ? strictUtf8Decoder : decoder
+    let entryPath: string
+    try {
+      entryPath = nameDecoder.decode(nameSlice).replaceAll('\\', '/')
+    } catch {
+      state.errors.push({
+        path: prefix || 'archive.zip',
+        message: 'Invalid UTF-8 filename in ZIP archive',
+      })
+      cursor = nextCursor
+      continue
+    }
     cursor = nextCursor
 
-    // Skip directories, __MACOSX metadata, dotfiles, and path-traversal entries
+    // Skip directories, __MACOSX metadata, dot-segments, and path-traversal entries
     const segments = entryPath.split('/')
-    const basename = segments[segments.length - 1] || ''
     if (
       entryPath.endsWith('/') ||
       entryPath.startsWith('/') ||
       entryPath.startsWith('__MACOSX/') ||
       entryPath.includes('/__MACOSX/') ||
       segments.includes('..') ||
-      entryPath.includes('..') ||
-      basename.startsWith('.')
+      segments.some((seg) => seg.startsWith('.') && seg !== '')
     ) {
       continue
     }
 
     const lowerPath = entryPath.toLowerCase()
     const isJson = lowerPath.endsWith('.json')
-    const isNestedZip = lowerPath.endsWith('.zip') && depth < state.maxDepth
-    if (!isJson && !isNestedZip) {
+    const isZipEntry = lowerPath.endsWith('.zip')
+    if (!isJson && !isZipEntry) {
       continue
     }
 
     const displayPath = prefix ? `${prefix}::${entryPath}` : entryPath
+    if (isZipEntry && depth >= state.maxDepth) {
+      state.errors.push({
+        path: displayPath,
+        message: `Skipped nested ZIP archive exceeding maximum depth (${state.maxDepth})`,
+      })
+      continue
+    }
+
+    if ((flags & 0x0001) !== 0) {
+      state.errors.push({
+        path: displayPath,
+        message: 'Encrypted ZIP entries are not supported',
+      })
+      continue
+    }
 
     if (
       uncompressedSize > state.maxEntryBytes ||
@@ -250,8 +299,14 @@ function extractZipRecursive(
       throw new Error(`ZIP entry ${displayPath} exceeds 10 MB limit`)
     }
 
+    const remainingBudget = state.maxTotalBytes - state.totalBytes
+    if (remainingBudget <= 0) {
+      throw new Error('ZIP archive exceeds maximum total extracted size (50 MB)')
+    }
+    const effectiveMaxOutput = Math.min(state.maxEntryBytes, remainingBudget)
+
     if (
-      localHeaderOffset + 30 > zipBytes.length ||
+      localHeaderOffset + 30 > centralDirOffset ||
       readU32(zipBytes, localHeaderOffset) !== 0x04034b50
     ) {
       throw new Error(`Invalid ZIP local header for ${displayPath}`)
@@ -261,7 +316,7 @@ function extractZipRecursive(
     const localExtraLen = readU16(zipBytes, localHeaderOffset + 28)
     const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen
     const dataEnd = dataStart + compressedSize
-    if (dataEnd > zipBytes.length) {
+    if (dataEnd > centralDirOffset) {
       throw new Error(`Truncated ZIP entry data for ${displayPath}`)
     }
 
@@ -270,28 +325,62 @@ function extractZipRecursive(
     if (compressionMethod === 0) {
       rawBytes = compressedSlice
     } else if (compressionMethod === 8) {
-      rawBytes = new Uint8Array(
-        inflateRawSync(compressedSlice, { maxOutputLength: state.maxEntryBytes }),
-      )
+      try {
+        rawBytes = new Uint8Array(
+          inflateRawSync(compressedSlice, { maxOutputLength: effectiveMaxOutput }),
+        )
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Failed to decompress ZIP entry'
+        if (/maxOutputLength|output buffer/i.test(msg)) {
+          throw new Error(
+            effectiveMaxOutput < state.maxEntryBytes
+              ? 'ZIP archive exceeds maximum total extracted size (50 MB)'
+              : `ZIP entry ${displayPath} exceeds 10 MB limit`,
+          )
+        }
+        state.errors.push({ path: displayPath, message: msg })
+        continue
+      }
     } else {
-      throw new Error(`Unsupported ZIP compression method ${compressionMethod} in ${displayPath}`)
+      state.errors.push({
+        path: displayPath,
+        message: `Unsupported ZIP compression method ${compressionMethod}`,
+      })
+      continue
     }
 
     if (rawBytes.length > state.maxEntryBytes) {
       throw new Error(`ZIP entry ${displayPath} exceeds 10 MB limit`)
     }
-
     state.totalBytes += rawBytes.length
     if (state.totalBytes > state.maxTotalBytes) {
       throw new Error('ZIP archive exceeds maximum total extracted size (50 MB)')
     }
 
-    if (isNestedZip) {
-      extractZipRecursive(rawBytes, displayPath, depth + 1, state)
+    if (crc32(rawBytes) !== expectedCrc) {
+      state.errors.push({ path: displayPath, message: 'CRC-32 checksum mismatch in ZIP entry' })
+      continue
+    }
+
+    if (isZipEntry) {
+      try {
+        extractZipRecursive(rawBytes, displayPath, depth + 1, state)
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Invalid nested ZIP archive'
+        if (/exceeds maximum total|exceeds 10 MB/i.test(msg)) throw err
+        state.errors.push({ path: displayPath, message: msg })
+      }
     } else {
-      const content = decoder.decode(rawBytes)
-      const parsed = JSON.parse(content)
-      state.results.push({ path: displayPath, content, parsed })
+      try {
+        const content = strictUtf8Decoder.decode(rawBytes).replace(/^\uFEFF/, '')
+        const parsed = JSON.parse(content)
+        state.results.push({ path: displayPath, parsed })
+      } catch (err) {
+        state.errors.push({
+          path: displayPath,
+          message: err instanceof Error ? err.message : 'Invalid JSON syntax',
+        })
+      }
     }
   }
 }
@@ -300,11 +389,12 @@ function extractZipRecursive(
  * Pure TypeScript ZIP reader supporting Stored (0) and Deflate (8) entries.
  * Extracts and JSON-parses all non-hidden .json files across directories and nested .zip archives
  * (bounded to maxDepth = 2 with shared cumulative entry-count and uncompressed-byte limits).
+ * Collects per-entry decode/JSON/CRC/encryption errors without aborting valid siblings.
  */
-export function extractJsonFilesFromZip(
+export function extractJsonFilesFromZipWithErrors(
   zipBytes: Uint8Array,
   options: ExtractZipOptions = {},
-): ExtractedJsonEntry[] {
+): { entries: ExtractedJsonEntry[]; errors: ZipExtractError[] } {
   const state: ZipExtractionState = {
     totalEntries: 0,
     totalBytes: 0,
@@ -313,7 +403,15 @@ export function extractJsonFilesFromZip(
     maxEntryBytes: Math.max(1, options.maxEntryBytes ?? MAX_EXTRACTED_ENTRY_BYTES),
     maxTotalBytes: Math.max(1, options.maxTotalBytes ?? MAX_TOTAL_EXTRACTED_BYTES),
     results: [],
+    errors: [],
   }
   extractZipRecursive(zipBytes, '', 0, state)
-  return state.results
+  return { entries: state.results, errors: state.errors }
+}
+
+export function extractJsonFilesFromZip(
+  zipBytes: Uint8Array,
+  options: ExtractZipOptions = {},
+): ExtractedJsonEntry[] {
+  return extractJsonFilesFromZipWithErrors(zipBytes, options).entries
 }
