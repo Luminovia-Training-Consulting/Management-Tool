@@ -13,7 +13,7 @@ import type {
   UpdateInvoiceStatusInput,
 } from '../../shared/schemas/finance'
 import { isLecturerRole, isManagementRole } from '../../shared/schemas/common'
-import type { CurrencyCode } from '../../shared/schemas/common'
+import type { CurrencyCode, UserRole } from '../../shared/schemas/common'
 import { formatBerlinDate, nowUtcIso } from '../../shared/utils/dates'
 import { isCrossCurrencyAmountMismatch } from '../../shared/utils/money'
 import { getCachedExchangeRates } from '../utils/fx-rates'
@@ -52,6 +52,7 @@ export interface InvoiceDto {
   lecturerId: string
   lecturerName: string
   lecturerEmail: string
+  lecturerRole?: UserRole
   lecturerAvatarFileId: string | null
   courseId: string | null
   courseCode: string | null
@@ -78,7 +79,10 @@ export interface InvoiceDto {
 
 function buildInvoiceDto(
   row: InvoiceRow,
-  lecturer: { name: string; email: string; avatarFileId: string | null } | null | undefined,
+  lecturer:
+    | { name: string; email: string; role?: UserRole; avatarFileId: string | null }
+    | null
+    | undefined,
   course:
     | {
         lecturerId: string | null
@@ -119,6 +123,7 @@ function buildInvoiceDto(
     lecturerId: row.lecturerId,
     lecturerName: lecturer?.name ?? 'Unknown',
     lecturerEmail: lecturer?.email ?? '',
+    ...(includeAuditActors && lecturer?.role ? { lecturerRole: lecturer.role } : {}),
     lecturerAvatarFileId: lecturer?.avatarFileId ?? null,
     courseId: row.courseId,
     courseCode: course?.courseCode ?? null,
@@ -145,7 +150,7 @@ function buildInvoiceDto(
 }
 
 const INVOICE_WITH = {
-  lecturer: { columns: { name: true, email: true, avatarFileId: true } },
+  lecturer: { columns: { name: true, email: true, role: true, avatarFileId: true } },
   course: {
     columns: {
       lecturerId: true,
@@ -497,16 +502,31 @@ export function updateInvoiceStatus(
     (tx) => {
       const existing = tx.select().from(invoices).where(eq(invoices.id, invoiceId)).get()
       if (!existing) throw new DaoError(404, 'INVOICE_NOT_FOUND', 'Invoice not found')
-      if (
-        actor.role !== 'admin' &&
-        existing.lecturerId === actor.id &&
-        (input.status === 'checked' || input.status === 'paid')
-      ) {
-        throw new DaoError(
-          403,
-          'SELF_APPROVAL_FORBIDDEN',
-          'Managers cannot approve or mark their own invoices as paid',
-        )
+      if (actor.role !== 'admin') {
+        if (
+          existing.lecturerId === actor.id &&
+          (input.status === 'checked' || input.status === 'paid')
+        ) {
+          throw new DaoError(
+            403,
+            'SELF_APPROVAL_FORBIDDEN',
+            'Managers cannot approve or mark their own invoices as paid',
+          )
+        }
+        if (existing.lecturerId !== actor.id) {
+          const owner = tx
+            .select({ role: users.role })
+            .from(users)
+            .where(eq(users.id, existing.lecturerId))
+            .get()
+          if (owner && isManagementRole(owner.role)) {
+            throw new DaoError(
+              403,
+              'FORBIDDEN',
+              'Managers cannot modify invoices belonging to admin or peer manager accounts',
+            )
+          }
+        }
       }
 
       if (input.status !== 'rejected') {
@@ -580,27 +600,42 @@ export function updateInvoiceByAdmin(
       const nextStatus: InvoiceStatus = input.status ?? existing.status
       const nextCourseId = input.courseId !== undefined ? input.courseId : existing.courseId
       const courseChanged = input.courseId !== undefined && input.courseId !== existing.courseId
-      if (actor.role !== 'admin' && existing.lecturerId === actor.id) {
-        if (
-          (input.status === 'checked' || input.status === 'paid') &&
-          input.status !== existing.status
-        ) {
-          throw new DaoError(
-            403,
-            'SELF_APPROVAL_FORBIDDEN',
-            'Managers cannot approve or mark their own invoices as paid',
-          )
-        }
-        if (
-          (input.amountCents !== undefined && input.amountCents !== existing.amountCents) ||
-          (input.currency !== undefined && input.currency !== existing.currency) ||
-          courseChanged
-        ) {
-          throw new DaoError(
-            403,
-            'SELF_EDIT_FORBIDDEN',
-            'Managers cannot modify the amount, currency, or linked course of their own invoice',
-          )
+      if (actor.role !== 'admin') {
+        if (existing.lecturerId === actor.id) {
+          if (
+            (input.status === 'checked' || input.status === 'paid') &&
+            input.status !== existing.status
+          ) {
+            throw new DaoError(
+              403,
+              'SELF_APPROVAL_FORBIDDEN',
+              'Managers cannot approve or mark their own invoices as paid',
+            )
+          }
+          if (
+            (input.amountCents !== undefined && input.amountCents !== existing.amountCents) ||
+            (input.currency !== undefined && input.currency !== existing.currency) ||
+            courseChanged
+          ) {
+            throw new DaoError(
+              403,
+              'SELF_EDIT_FORBIDDEN',
+              'Managers cannot modify the amount, currency, or linked course of their own invoice',
+            )
+          }
+        } else {
+          const owner = tx
+            .select({ role: users.role })
+            .from(users)
+            .where(eq(users.id, existing.lecturerId))
+            .get()
+          if (owner && isManagementRole(owner.role)) {
+            throw new DaoError(
+              403,
+              'FORBIDDEN',
+              'Managers cannot modify invoices belonging to admin or peer manager accounts',
+            )
+          }
         }
       }
 

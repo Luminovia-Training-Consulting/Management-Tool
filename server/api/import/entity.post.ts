@@ -1,9 +1,11 @@
 import { isPlainObject } from '../../../shared/schemas/common'
 import { importEntityEnvelope } from '../../dao/universal-import.dao'
+import { getUserProfile } from '../../dao/users.dao'
 import {
   assertMaxContentLength,
   handleApiError,
   readBoundedRawBody,
+  refreshCurrentActorSession,
   requireActor,
   safeFilename,
 } from '../../utils/api'
@@ -98,6 +100,9 @@ export default defineEventHandler(async (event) => {
     }
 
     const result = importEntityEnvelope(actor, parsed)
+    if (result.details.lecturers) {
+      await refreshCurrentActorSession(event, getUserProfile(actor).user)
+    }
     setResponseStatus(event, 201)
     return result
   } catch (error) {

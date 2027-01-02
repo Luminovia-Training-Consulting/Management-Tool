@@ -424,7 +424,7 @@ export function hasLecturerOverlapInTx(
     .all()
   for (const b of blackouts) {
     for (const candidate of candidateSessions) {
-      if (sessionsOverlap(b, candidate)) {
+      if (sessionsOverlap({ ...b, continuous: true }, candidate)) {
         return {
           overlap: true,
           reason: 'blackout',
@@ -797,6 +797,7 @@ export function loadCourseDtoInTx(
       .from(calendarEvents)
       .where(and(eq(calendarEvents.userId, actor.id), eq(calendarEvents.kind, 'blackout')))
       .all()
+      .map((b) => ({ ...b, continuous: true }))
     lecturerContext = {
       db: tx,
       actorRole: actor.role,
@@ -833,6 +834,7 @@ export function reconcileCourseSubstitutesAndSplitsInTx(
     lecturerChanged: boolean
     sessionsReplaced: boolean
     checkSubstitutesOverlap?: boolean
+    checkSubstitutesBlock?: boolean
     previousSplitsJson: string
     sessions: ReadonlyArray<{
       startDate: string
@@ -857,13 +859,16 @@ export function reconcileCourseSubstitutesAndSplitsInTx(
       subsByLecturer.set(s.lecturerId, list)
     }
   }
-  if (params.status === 'assigned' && params.checkSubstitutesOverlap !== false) {
+  if (
+    params.status === 'assigned' &&
+    (params.checkSubstitutesOverlap !== false || params.checkSubstitutesBlock)
+  ) {
     for (const [subId, subSessions] of subsByLecturer) {
       validateAssignedLecturerInTx(tx, {
         companyId: params.companyId,
         lecturerId: subId,
         checkBlock: true,
-        checkOverlap: true,
+        checkOverlap: params.checkSubstitutesOverlap !== false,
         sessions: subSessions,
         excludeCourseId: params.courseId,
         notFoundMessage: 'Substitute lecturer not found or inactive',

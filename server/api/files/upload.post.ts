@@ -1,11 +1,13 @@
 import { extname } from 'node:path'
 import { fileCategorySchema, isManagementRole } from '../../../shared/schemas/common'
 import { createFileRecord, resolveUploadStorageTarget } from '../../dao/files.dao'
+import { getUserProfile } from '../../dao/users.dao'
 import {
   assertMaxContentLength,
   getSafeFilesDir,
   handleApiError,
   parseWithSchema,
+  refreshCurrentActorSession,
   requireActor,
   safeFilename,
 } from '../../utils/api'
@@ -231,6 +233,10 @@ export default defineEventHandler(async (event) => {
     const { replacedStoredNames, ...dto } = created
     if (replacedStoredNames && replacedStoredNames.length > 0) {
       removeStoredFiles(filesDir, replacedStoredNames)
+    }
+
+    if (dto.category === 'avatar' && dto.ownerUserId === actor.id) {
+      await refreshCurrentActorSession(event, getUserProfile(actor).user)
     }
 
     setResponseStatus(event, 201)

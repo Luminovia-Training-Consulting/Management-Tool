@@ -147,7 +147,9 @@ export async function refreshCurrentActorSession(
   event: Parameters<typeof replaceUserSession>[0],
   freshUser: Parameters<typeof buildSessionUserPayload>[0],
 ): Promise<void> {
+  if (typeof getUserSession !== 'function' || typeof replaceUserSession !== 'function') return
   const currentSession = (await getUserSession(event).catch(() => ({}))) as SessionStateLike
+  if (!currentSession.user || currentSession.user.id !== freshUser.id) return
   const rememberMe = currentSession.rememberMe !== false
   const nowIso = new Date().toISOString()
   const loggedInAt = currentSession.loggedInAt || nowIso
@@ -161,6 +163,8 @@ export async function refreshCurrentActorSession(
     } as Parameters<typeof replaceUserSession>[1],
     remainingShortSessionConfig(rememberMe, loggedInAt),
   )
+  const ctx = (event as { context?: { _verifiedSessionUser?: VerifiedSessionUser } }).context
+  if (ctx) delete ctx._verifiedSessionUser
 }
 
 export async function resealSessionIfNeeded(
@@ -439,7 +443,7 @@ export function safeFilename(raw: string): string {
   let stem = Array.from(hasExt ? cleaned.slice(0, dotIdx) : cleaned)
     .slice(0, 180 - ext.length)
     .join('')
-    .replace(/\.+$/, '')
+    .replace(/[.\s]+$/, '')
   if (!stem || WINDOWS_RESERVED_STEM_RE.test(stem)) {
     stem = stem ? `_${stem}` : 'file'
   }

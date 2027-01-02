@@ -48,7 +48,9 @@ export default defineEventHandler(async (event) => {
     )
     const asciiFallback = toHttpStatusMessage(downloadName, 'file').replaceAll(/[\\"]/g, '_')
     const size = verified.size
-    const contentType = mimeType.startsWith('text/') ? `${mimeType}; charset=utf-8` : mimeType
+    const contentType = mimeType.startsWith('text/')
+      ? `${disposition === 'inline' ? 'text/plain' : mimeType}; charset=utf-8`
+      : mimeType
 
     setResponseHeader(event, 'Content-Type', contentType)
     setResponseHeader(event, 'Accept-Ranges', 'bytes')

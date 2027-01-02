@@ -60,14 +60,43 @@ export function purgeChangeRequestsForScope(
       if (scope.companyId && r.companyId === scope.companyId) return false
       if (scope.courseId && r.courseId === scope.courseId) return false
       if (courseIdSet && r.courseId && courseIdSet.has(r.courseId)) return false
-      if (scope.userId && (r.requestedByUserId === scope.userId || r.lecturerId === scope.userId)) {
-        return false
+      if (scope.userId) {
+        const isLecReq = r.requestType === 'remove_lecturer' || r.requestType === 'block_lecturer'
+        if (r.requestedByUserId === scope.userId || (isLecReq && r.lecturerId === scope.userId)) {
+          return false
+        }
       }
-      if (
-        userIdSet &&
-        (userIdSet.has(r.requestedByUserId) || (r.lecturerId && userIdSet.has(r.lecturerId)))
-      ) {
-        return false
+      if (userIdSet) {
+        const isLecReq = r.requestType === 'remove_lecturer' || r.requestType === 'block_lecturer'
+        if (
+          userIdSet.has(r.requestedByUserId) ||
+          (isLecReq && r.lecturerId && userIdSet.has(r.lecturerId))
+        ) {
+          return false
+        }
+      }
+      return true
+    })
+    return { items: remaining, result: items.length - remaining.length }
+  })
+}
+
+export function purgeChangeRequestsForCompanyBlock(
+  companyId: string,
+  lecturerId: string,
+  reopenedCourseIds: readonly string[],
+  db: AppDatabase = getDb().db,
+): number {
+  const reopenedSet = new Set(reopenedCourseIds)
+  return updateChangeRequestsStore<ChangeRequestDto, number>(db, (items) => {
+    if (items.length === 0) return { items, result: 0 }
+    const remaining = items.filter((r) => {
+      if (r.requestType === 'block_lecturer') {
+        return !(r.companyId === companyId && r.lecturerId === lecturerId)
+      }
+      if (r.requestType === 'remove_lecturer') {
+        if (r.courseId !== null && reopenedSet.has(r.courseId)) return false
+        return !(r.companyId === companyId && r.lecturerId === lecturerId)
       }
       return true
     })
@@ -384,6 +413,11 @@ export function resolveChangeRequest(
 
   let cancelledCourseId: string | null = null
   let resetReminderCourseId: string | null = null
+  let blockedCleanup: {
+    companyId: string
+    lecturerId: string
+    reopenedCourseIds: string[]
+  } | null = null
   db.transaction(
     (tx) => {
       const nowIso = nowUtcIso()
@@ -444,6 +478,11 @@ export function resolveChangeRequest(
             createdByUserId: actor.id,
             nowIso,
           })
+          blockedCleanup = {
+            companyId: req.companyId,
+            lecturerId: req.lecturerId,
+            reopenedCourseIds: reopenedCourses.map((c) => c.id),
+          }
           for (const course of reopenedCourses) {
             enqueueEmailInTx(tx, {
               to: lec.email,
@@ -484,6 +523,7 @@ export function resolveChangeRequest(
           tx.update(courses)
             .set({
               status: 'cancelled',
+              cancellationBilling: 'no_fee',
               lecturerId: null,
               lecturerFeeCents: 0,
               payoutSplitsJson: '[]',
@@ -695,6 +735,14 @@ export function resolveChangeRequest(
     ),
     result: undefined,
   }))
+  if (blockedCleanup) {
+    const bc: { companyId: string; lecturerId: string; reopenedCourseIds: string[] } =
+      blockedCleanup
+    purgeChangeRequestsForCompanyBlock(bc.companyId, bc.lecturerId, bc.reopenedCourseIds, db)
+    if (bc.reopenedCourseIds.length > 0) {
+      purgeAccessRemindersForCourses(bc.reopenedCourseIds, db)
+    }
+  }
   if (cancelledCourseId) purgeAccessRemindersForCourses([cancelledCourseId], db)
   else if (resetReminderCourseId) purgeAccessRemindersForCourses([resetReminderCourseId], db)
   return { resolved: true, id: requestId, decision: input.decision, requestType: req.requestType }

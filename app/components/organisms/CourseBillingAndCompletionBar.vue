@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { CancellationBillingMode, ClientBillingStatus } from '#shared/schemas/common'
 import type { CourseItem } from '~/components/organisms/CourseCardGrid.vue'
+import { clearGlobalSearchCache } from '~/composables/useGlobalSearch'
 import { formatApiError } from '~/utils/error'
 
 const props = defineProps<{
@@ -74,6 +75,7 @@ async function handleClone() {
     const cloned = await $fetch<CourseItem>(`/api/courses/${props.course.id}/clone`, {
       method: 'POST',
     })
+    clearGlobalSearchCache()
     toast.add({
       color: 'success',
       title: tr(

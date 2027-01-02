@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, asc, count, eq, gte, inArray, isNull, ne } from 'drizzle-orm'
+import { and, asc, count, eq, inArray, ne } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import {
@@ -20,7 +20,7 @@ import type {
 } from '../../shared/schemas/auth'
 import { isLecturerRole, isManagementRole } from '../../shared/schemas/common'
 import type { PayoutModeType, UserRole } from '../../shared/schemas/common'
-import { formatBerlinDate, nowUtcIso } from '../../shared/utils/dates'
+import { nowUtcIso } from '../../shared/utils/dates'
 import { defaultPayoutForRole } from '../../shared/utils/money'
 import {
   DaoError,
@@ -433,7 +433,10 @@ export function createUser(
   }
   const normalizedEmail = input.email.trim().toLowerCase()
   const roleDefaults = defaultPayoutForRole(input.role)
-  if (input.payoutMode === 'percent' && (input.payoutValue ?? roleDefaults.value) > 10000) {
+  if (
+    (input.payoutMode ?? roleDefaults.mode) === 'percent' &&
+    (input.payoutValue ?? roleDefaults.value) > 10000
+  ) {
     throw new DaoError(400, 'INVALID_PAYOUT', 'Percent payout cannot exceed 100% (10000 bps)')
   }
 
@@ -817,8 +820,7 @@ export function deleteUserCascading(
           .run()
         tx.update(invoices).set({ fileId: null }).where(inArray(invoices.fileId, fileIds)).run()
       }
-      // Re-open currently assigned non-archived active/upcoming courses to the Job Board when their lecturer is deleted.
-      const todayBerlin = formatBerlinDate()
+      // Re-open all assigned courses (preserving archivedAt) when their lecturer is deleted.
       const reopenedCourseIds = tx
         .update(courses)
         .set({
@@ -831,14 +833,7 @@ export function deleteUserCascading(
           startNotificationSentAt: null,
           updatedAt: nowIso,
         })
-        .where(
-          and(
-            eq(courses.lecturerId, userId),
-            eq(courses.status, 'assigned'),
-            isNull(courses.archivedAt),
-            gte(courses.lastEndDate, todayBerlin),
-          ),
-        )
+        .where(and(eq(courses.lecturerId, userId), eq(courses.status, 'assigned')))
         .returning({ id: courses.id })
         .all()
         .map((c) => c.id)

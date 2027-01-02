@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { asc, eq } from 'drizzle-orm'
+import { and, asc, eq } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import { companies, courses, courseSessions, courseTemplates, users } from '../db/schema'
@@ -167,8 +167,13 @@ export function createCourseInTx(
           companyId,
           lecturerId,
         })
+  const normalizedSessions = schedule.sortedSessions.map((s) => ({
+    ...s,
+    lecturerId:
+      !lecturerId || status === 'cancelled' || s.lecturerId === lecturerId ? null : s.lecturerId,
+  }))
   const initialSplitsJson =
-    lecturerId && schedule.sortedSessions.some((s) => s.lecturerId && s.lecturerId !== lecturerId)
+    lecturerId && normalizedSessions.some((s) => s.lecturerId && s.lecturerId !== lecturerId)
       ? reconcileCourseSubstitutesAndSplitsInTx(tx, {
           courseId: '',
           companyId,
@@ -179,7 +184,7 @@ export function createCourseInTx(
           lecturerChanged: true,
           sessionsReplaced: true,
           previousSplitsJson: '[]',
-          sessions: schedule.sortedSessions,
+          sessions: normalizedSessions,
         })
       : '[]'
 
@@ -246,11 +251,17 @@ export function createCourseInTx(
         lecturerPayoutOverrideMode: lecturerPayoutMode,
         lecturerPayoutOverrideValue: lecturerPayoutValue,
         seniorLecturerPayoutOverrideValue: seniorLecturerPayoutValue,
-        defaultSessionsJson: JSON.stringify(schedule.sortedSessions),
+        defaultSessionsJson: JSON.stringify(normalizedSessions),
         ...baseFields,
       })
       .run()
   }
+  const initialCancellationBilling = isMgmt ? (input.cancellationBilling ?? 'none') : 'none'
+  const canBillInitially =
+    isMgmt &&
+    (status === 'assigned' ||
+      status === 'completed' ||
+      (status === 'cancelled' && initialCancellationBilling === 'billable'))
   const createdCourse = tx
     .insert(courses)
     .values({
@@ -264,12 +275,14 @@ export function createCourseInTx(
       seniorLecturerPayoutValue,
       lecturerFeeCents,
       payoutSplitsJson: status === 'cancelled' ? '[]' : initialSplitsJson,
-      clientBillingStatus: isMgmt ? (input.clientBillingStatus ?? 'unbilled') : 'unbilled',
+      clientBillingStatus: canBillInitially
+        ? (input.clientBillingStatus ?? 'unbilled')
+        : 'unbilled',
       freeCancellationUntil: resolveFreeCancellationUntil(
         schedule.firstStartDate,
         input.freeCancellationUntil,
       ),
-      cancellationBilling: isMgmt ? (input.cancellationBilling ?? 'none') : 'none',
+      cancellationBilling: initialCancellationBilling,
       deliveryNote: input.deliveryNote?.trim() ?? '',
       firstStartDate: schedule.firstStartDate,
       lastEndDate: schedule.lastEndDate,
@@ -282,13 +295,7 @@ export function createCourseInTx(
     .get()
   if (!createdCourse) throw new DaoError(500, 'COURSE_CREATE_FAILED', 'Failed to create course')
 
-  replaceSessionsInTx(
-    tx,
-    courseId,
-    status === 'cancelled'
-      ? schedule.sortedSessions.map((s) => ({ ...s, lecturerId: null }))
-      : schedule.sortedSessions,
-  )
+  replaceSessionsInTx(tx, courseId, normalizedSessions)
 
   insertAuditLogInTx(tx, {
     actor,
@@ -449,26 +456,30 @@ export function updateCourse(
         )
       }
       const lecturerChanged = nextLecturerId !== existing.lecturerId
-      const transitioningFromDraftToAssigned =
-        existing.status === 'draft' && nextStatus === 'assigned'
+      const transitioningToAssigned = existing.status !== 'assigned' && nextStatus === 'assigned'
+      const normalizedUpdateSessions = schedule.sortedSessions.map((s) => ({
+        ...s,
+        lecturerId:
+          !nextLecturerId || nextStatus === 'cancelled' || s.lecturerId === nextLecturerId
+            ? null
+            : s.lecturerId,
+      }))
 
       if (
         nextLecturerId &&
         (lecturerChanged ||
           companyChanged ||
-          transitioningFromDraftToAssigned ||
+          transitioningToAssigned ||
           nextStatus === 'assigned' ||
           nextStatus === 'completed')
       ) {
-        const primarySessions = schedule.sortedSessions.filter(
+        const primarySessions = normalizedUpdateSessions.filter(
           (s) => !s.lecturerId || s.lecturerId === nextLecturerId,
         )
         validateAssignedLecturerInTx(tx, {
           companyId: nextCompanyId,
           lecturerId: nextLecturerId,
-          checkBlock: Boolean(
-            lecturerChanged || companyChanged || transitioningFromDraftToAssigned,
-          ),
+          checkBlock: Boolean(lecturerChanged || companyChanged || transitioningToAssigned),
           checkOverlap:
             nextStatus === 'assigned' && Boolean(lecturerChanged || input.sessions || input.status),
           sessions: primarySessions,
@@ -514,7 +525,7 @@ export function updateCourse(
         nextPayoutValue !== existing.lecturerPayoutValue ||
         nextSeniorPayoutValue !== existing.seniorLecturerPayoutValue ||
         (existing.status === 'cancelled' && nextStatus !== 'cancelled')
-      const nextFee =
+      let nextFee =
         nextStatus === 'cancelled'
           ? 0
           : !nextLecturerId
@@ -543,11 +554,31 @@ export function updateCourse(
               lecturerChanged,
               sessionsReplaced: Boolean(input.sessions),
               checkSubstitutesOverlap: Boolean(input.sessions || nextStatus !== existing.status),
+              checkSubstitutesBlock: Boolean(
+                input.sessions || companyChanged || nextStatus !== existing.status,
+              ),
               previousSplitsJson: existing.payoutSplitsJson,
-              sessions: schedule.sortedSessions,
+              sessions: normalizedUpdateSessions,
             })
+      if (
+        !payoutFieldsChanged &&
+        nextLecturerId &&
+        nextStatus !== 'cancelled' &&
+        existing.payoutSplitsJson !== '[]' &&
+        nextSplitsJson === '[]'
+      ) {
+        nextFee = resolveCourseLecturerFeeInTx(tx, {
+          companyPriceCents: nextPrice,
+          totalDays: schedule.totalDays,
+          lecturerPayoutMode: nextPayoutMode,
+          lecturerPayoutValue: nextPayoutValue,
+          seniorLecturerPayoutValue: nextSeniorPayoutValue,
+          companyId: nextCompanyId,
+          lecturerId: nextLecturerId,
+        })
+      }
       const nextApplicantsJson =
-        existing.status === 'published' && (nextStatus === 'assigned' || nextStatus === 'cancelled')
+        existing.status === 'published' && nextStatus !== 'published'
           ? rejectPendingApplicantsJson(
               existing.applicantsJson,
               nextStatus === 'assigned' ? nextLecturerId : null,
@@ -577,10 +608,11 @@ export function updateCourse(
         isMgmt && input.clientBillingStatus !== undefined
           ? input.clientBillingStatus
           : existing.clientBillingStatus
-      const nextBilling =
-        nextStatus === 'cancelled' && nextCancellationBilling !== 'billable'
-          ? 'unbilled'
-          : rawNextBilling
+      const isBillableStatus =
+        nextStatus === 'assigned' ||
+        nextStatus === 'completed' ||
+        (nextStatus === 'cancelled' && nextCancellationBilling === 'billable')
+      const nextBilling = isBillableStatus ? rawNextBilling : 'unbilled'
       const firstStartDateChanged = schedule.firstStartDate !== existing.firstStartDate
       const nextFreeCancel =
         input.freeCancellationUntil !== undefined
@@ -656,14 +688,25 @@ export function updateCourse(
         .get()
       if (!updated) throw new DaoError(500, 'COURSE_UPDATE_FAILED', 'Failed to update course')
 
-      if (input.sessions) replaceSessionsInTx(tx, courseId, schedule.sortedSessions, true)
-      if (nextStatus === 'cancelled' || !nextLecturerId) {
+      if (input.sessions) {
+        replaceSessionsInTx(tx, courseId, normalizedUpdateSessions, true)
+      } else if (nextStatus === 'cancelled' || !nextLecturerId) {
         tx.update(courseSessions)
           .set({ lecturerId: null })
           .where(eq(courseSessions.courseId, courseId))
           .run()
+      } else if (lecturerChanged && nextLecturerId) {
+        tx.update(courseSessions)
+          .set({ lecturerId: null })
+          .where(
+            and(
+              eq(courseSessions.courseId, courseId),
+              eq(courseSessions.lecturerId, nextLecturerId),
+            ),
+          )
+          .run()
       }
-      const afterSessions = input.sessions ? schedule.sortedSessions : beforeSessions
+      const afterSessions = input.sessions ? normalizedUpdateSessions : beforeSessions
       const publicDiffs = computeCoursePublicDiff(existing, beforeSessions, updated, afterSessions)
 
       insertAuditLogInTx(tx, {
@@ -683,7 +726,7 @@ export function updateCourse(
         company,
         previousCompany,
         companyChanged,
-        sortedSessions: schedule.sortedSessions,
+        sortedSessions: normalizedUpdateSessions,
         publicDiffs,
         nowIso,
       })
@@ -694,6 +737,7 @@ export function updateCourse(
           nextStatus === 'cancelled' ||
           nextStatus === 'completed' ||
           nextStatus === 'draft',
+        shouldPurgeRemoveLecturerRequests: lecturerChanged,
         shouldPurgeReminders:
           nextStatus === 'cancelled' ||
           nextStatus === 'completed' ||
@@ -704,7 +748,11 @@ export function updateCourse(
     },
     { behavior: 'immediate' },
   )
-  if (result.shouldPurgePendingRequests) purgeChangeRequestsForScope({ courseId }, db)
+  if (result.shouldPurgePendingRequests) {
+    purgeChangeRequestsForScope({ courseId }, db)
+  } else if (result.shouldPurgeRemoveLecturerRequests) {
+    purgeChangeRequestsForScope({ courseId, requestTypes: ['remove_lecturer'] }, db)
+  }
   if (result.shouldPurgeReminders) purgeAccessRemindersForCourses([courseId], db)
   return result.dto
 }

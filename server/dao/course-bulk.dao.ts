@@ -1,4 +1,4 @@
-import { asc, eq, inArray } from 'drizzle-orm'
+import { and, asc, eq, inArray } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import { companies, courses, courseSessions, users } from '../db/schema'
@@ -14,6 +14,7 @@ import {
   insertAuditLogInTx,
 } from './audit.dao'
 import type { SessionActor } from './audit.dao'
+import { rejectPendingApplicantsJson } from './cascade-cleanup.dao'
 import { listCourses } from './course-queries.dao'
 import {
   notifyAvailableLecturersInTx,
@@ -150,6 +151,14 @@ export function publishDraftCoursesBulk(
             status: nextStatus,
             lecturerFeeCents: nextFee,
             payoutSplitsJson: nextSplitsJson,
+            ...(isAssigned && course.lecturerId
+              ? {
+                  applicantsJson: rejectPendingApplicantsJson(
+                    course.applicantsJson,
+                    course.lecturerId,
+                  ),
+                }
+              : {}),
             termsConfirmedAt: isAssigned ? nowIso : null,
             updatedAt: nowIso,
           })
@@ -157,6 +166,17 @@ export function publishDraftCoursesBulk(
           .returning()
           .get()
         if (!updated) throw new DaoError(500, 'COURSE_UPDATE_FAILED', 'Failed to publish course')
+        if (isAssigned && course.lecturerId) {
+          tx.update(courseSessions)
+            .set({ lecturerId: null })
+            .where(
+              and(
+                eq(courseSessions.courseId, course.id),
+                eq(courseSessions.lecturerId, course.lecturerId),
+              ),
+            )
+            .run()
+        }
 
         if (isAssigned && course.lecturerId) {
           const lec = lecturerMap.get(course.lecturerId)

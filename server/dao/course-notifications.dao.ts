@@ -97,7 +97,7 @@ export function notifyAvailableLecturersInTx(
       .all()
     for (const b of blackouts) {
       if (conflictingLecturers.has(b.userId)) continue
-      if (sessions.some((cand) => sessionsOverlap(b, cand))) {
+      if (sessions.some((cand) => sessionsOverlap({ ...b, continuous: true }, cand))) {
         conflictingLecturers.add(b.userId)
       }
     }
@@ -252,6 +252,35 @@ export function reopenAssignedCourseInTx(
   nowIso: string,
   excludedLecturerId?: string,
 ): void {
+  const removedSubIds = [
+    ...new Set(
+      tx
+        .select({ lecturerId: courseSessions.lecturerId })
+        .from(courseSessions)
+        .where(eq(courseSessions.courseId, course.id))
+        .all()
+        .map((s) => s.lecturerId)
+        .filter((id): id is string =>
+          Boolean(id && id !== course.lecturerId && id !== excludedLecturerId),
+        ),
+    ),
+  ]
+  if (removedSubIds.length > 0) {
+    const subs = tx
+      .select({ email: users.email, isActive: users.isActive })
+      .from(users)
+      .where(inArray(users.id, removedSubIds))
+      .all()
+    enqueueEmailsInTx(
+      tx,
+      subs.filter((s) => s.isActive).map((s) => s.email),
+      `[Luminovia] Vertretung aufgehoben: ${course.title} (${course.courseCode})`,
+      `Der Kurs "${course.title}" (${course.courseCode}) wurde wieder zur Neuvergabe geöffnet; Ihre Einzeltermin-Vertretung wurde entsprechend aufgehoben.`,
+      undefined,
+      nowIso,
+      { category: 'course', link: '/courses' },
+    )
+  }
   tx.update(courseSessions)
     .set({ lecturerId: null })
     .where(eq(courseSessions.courseId, course.id))
@@ -263,6 +292,9 @@ export function reopenAssignedCourseInTx(
       lecturerId: null,
       lecturerFeeCents: 0,
       payoutSplitsJson: '[]',
+      clientBillingStatus: 'unbilled',
+      clientInvoicedAt: null,
+      clientPaidAt: null,
       termsConfirmedAt: null,
       reminderSentAt: null,
       startNotificationSentAt: null,

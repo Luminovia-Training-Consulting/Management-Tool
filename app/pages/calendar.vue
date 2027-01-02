@@ -480,6 +480,11 @@ async function confirmDeletePersonalEvent() {
       v-model:open="detailOpen"
       :course="selectedCourse"
       @updated="handleCourseUpdated"
+      @cloned="
+        (c) => {
+          courses = [c, ...courses]
+        }
+      "
       @deleted="handleCourseDeleted"
       @edit="handleEdit"
       @request-change="handleRequestChangeFromDetail"

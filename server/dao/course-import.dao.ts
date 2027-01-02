@@ -411,7 +411,7 @@ export function executeCourseImport(
           !ignoreFileLecturers &&
           !hasExplicitLecturerOverride
         ) {
-          let inactiveEmailMatched = false
+          let emailMatchedAnyUser = false
           if (item.lecturerEmail) {
             const byEmail = sp
               .select({
@@ -424,19 +424,18 @@ export function executeCourseImport(
               .where(eq(users.email, item.lecturerEmail.trim().toLowerCase()))
               .get()
             if (byEmail) {
-              if (byEmail.isActive) {
-                if (isLecturerRole(byEmail.role) || byEmail.isLecturer) lecturerId = byEmail.id
-              } else {
-                inactiveEmailMatched = true
+              emailMatchedAnyUser = true
+              if (byEmail.isActive && (isLecturerRole(byEmail.role) || byEmail.isLecturer)) {
+                lecturerId = byEmail.id
               }
             }
           }
-          if (!lecturerId && !inactiveEmailMatched && item.lecturerName) {
+          if (!lecturerId && !emailMatchedAnyUser && item.lecturerName) {
             lecturerId = findUniqueLecturerByNameInTx(sp, item.lecturerName)?.id ?? null
           }
           if (
             !lecturerId &&
-            !inactiveEmailMatched &&
+            !emailMatchedAnyUser &&
             autoCreateLecturers &&
             (item.lecturerEmail || item.lecturerName)
           ) {
@@ -447,9 +446,17 @@ export function executeCourseImport(
           }
         }
 
+        if (
+          targetMode === 'draft' &&
+          lecturerId &&
+          !hasExplicitLecturerOverride &&
+          isLecturerBlockedInTx(sp, companyRes.id, lecturerId)
+        ) {
+          lecturerId = null
+        }
         if (targetMode === 'assigned' && !lecturerId) {
           if (
-            (ignoreFileLecturers || item.lecturerEmail || item.lecturerName) &&
+            (ignoreFileLecturers || item.lecturerId || item.lecturerEmail || item.lecturerName) &&
             item.overrideTargetMode !== 'assigned' &&
             !hasExplicitLecturerOverride
           ) {
@@ -469,11 +476,16 @@ export function executeCourseImport(
         if (
           targetMode === 'assigned' &&
           lecturerId &&
-          (item.lecturerEmail || item.lecturerName) &&
+          (item.lecturerId || item.lecturerEmail || item.lecturerName) &&
           !hasExplicitLecturerOverride
         ) {
+          const primarySessions = normalizedSessions.filter(
+            (s) => !s.lecturerId || s.lecturerId === lecturerId,
+          )
           const blocked = isLecturerBlockedInTx(sp, companyRes.id, lecturerId)
-          const overlap = hasLecturerOverlapInTx(sp, lecturerId, schedule.sortedSessions).overlap
+          const overlap =
+            primarySessions.length > 0 &&
+            hasLecturerOverlapInTx(sp, lecturerId, primarySessions).overlap
           if (blocked || overlap) {
             targetMode = 'draft'
             lecturerId = null
@@ -485,6 +497,17 @@ export function executeCourseImport(
               : { code: 'CALENDAR_OVERLAP', msg: 'Als Entwurf importiert (Terminüberschneidung)' }
           }
         }
+        const effectiveSessions = normalizedSessions.map((s) => {
+          if (!s.lecturerId) return s
+          if (targetMode === 'published' || !lecturerId || s.lecturerId === lecturerId) {
+            return { ...s, lecturerId: null }
+          }
+          if (targetMode === 'assigned') {
+            const subOverlap = hasLecturerOverlapInTx(sp, s.lecturerId, [s]).overlap
+            if (subOverlap) return { ...s, lecturerId: null }
+          }
+          return s
+        })
 
         const course = createCourseInTx(sp, actor, {
           courseCode: item.courseCode,
@@ -512,7 +535,7 @@ export function executeCourseImport(
           lecturerPayoutValue: isMgmt ? (item.lecturerPayoutValue ?? null) : null,
           seniorLecturerPayoutValue: isMgmt ? (item.seniorLecturerPayoutValue ?? null) : null,
           internalNotes: isMgmt ? (item.internalNotes ?? '') : '',
-          sessions: normalizedSessions,
+          sessions: effectiveSessions,
           saveAsTemplate: false,
         })
         return {

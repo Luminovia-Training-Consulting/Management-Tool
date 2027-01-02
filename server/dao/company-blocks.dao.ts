@@ -20,7 +20,7 @@ import {
   assertNoShortNoticeCompanyRemovalInTx,
   cleanupBlockedLecturerForCompanyInTx,
 } from './cascade-cleanup.dao'
-import { purgeChangeRequestsForScope } from './change-requests.dao'
+import { purgeChangeRequestsForCompanyBlock } from './change-requests.dao'
 
 export interface CompanyBlockDto {
   id: string
@@ -242,15 +242,8 @@ export function blockLecturerForCompany(
     { behavior: 'immediate' },
   )
 
+  purgeChangeRequestsForCompanyBlock(companyId, input.lecturerId, result.reopenedCourseIds, db)
   if (result.reopenedCourseIds.length > 0) {
-    purgeChangeRequestsForScope(
-      {
-        companyId,
-        courseIds: result.reopenedCourseIds,
-        requestTypes: ['remove_lecturer', 'block_lecturer'],
-      },
-      db,
-    )
     purgeAccessRemindersForCourses(result.reopenedCourseIds, db)
   }
   return result.response

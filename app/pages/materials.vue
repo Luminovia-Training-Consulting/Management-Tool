@@ -30,6 +30,7 @@ interface CourseOptionRow {
   courseCode: string
   title: string
   companyName: string
+  status?: string
   templateId?: string | null
 }
 
@@ -156,6 +157,12 @@ function removeFilterChip(key: string) {
   if (key === 'category') selectedCategoryFilter.value = '__all__'
 }
 
+const uploadableCourses = computed(() =>
+  !isManagement.value && isLecturer.value
+    ? courses.value.filter((c) => c.status === 'assigned' || c.status === 'completed')
+    : courses.value,
+)
+
 const uploadCourseItems = computed(() => [
   ...(isManagement.value
     ? [
@@ -168,7 +175,10 @@ const uploadCourseItems = computed(() => [
         },
       ]
     : []),
-  ...courses.value.map((c) => ({ label: `${c.courseCode} · ${c.title}`, value: `course:${c.id}` })),
+  ...uploadableCourses.value.map((c) => ({
+    label: `${c.courseCode} · ${c.title}`,
+    value: `course:${c.id}`,
+  })),
   ...templates.value.map((tpl) => ({
     label: `${locale.value === 'en' ? 'Template' : 'Vorlage'} · ${tpl.title}`,
     value: `tpl:${tpl.id}`,
@@ -230,7 +240,7 @@ async function loadMaterials() {
     courses.value = Array.isArray(coursesRes) ? coursesRes : []
     templates.value = Array.isArray(templatesRes) ? templatesRes : []
     if (!uploadTarget.value) {
-      if (courses.value[0]) uploadTarget.value = `course:${courses.value[0].id}`
+      if (uploadableCourses.value[0]) uploadTarget.value = `course:${uploadableCourses.value[0].id}`
       else if (templates.value[0]) uploadTarget.value = `tpl:${templates.value[0].id}`
       else if (isManagement.value) uploadTarget.value = '__general__'
     }

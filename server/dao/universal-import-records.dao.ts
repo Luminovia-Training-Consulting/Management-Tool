@@ -131,7 +131,7 @@ export function importInvoiceItemsInTx(
     const lecturerId = isLecturerRole(actor.role)
       ? actor.id
       : (resolveLecturerIdInTx(tx, item.lecturerId, item.lecturerEmail, false) ??
-        (actor.isLecturer ? actor.id : null))
+        (!item.lecturerId && !item.lecturerEmail?.trim() && actor.isLecturer ? actor.id : null))
     if (!lecturerId) {
       throw new DaoError(
         400,
@@ -305,9 +305,11 @@ export function importRatingItemsInTx(
         `Rating item #${i + 1}: matching lecturer not found`,
       )
     }
-    const isAdminCompanyAuthored =
-      actor.role === 'admin' && Boolean(item.authorUserId && item.authorUserId !== actor.id)
-    if (lecturerId === actor.id && !isAdminCompanyAuthored) {
+    const effectiveAuthorId =
+      actor.role === 'company'
+        ? actor.id
+        : (existingIdOrNull(tx, users, item.authorUserId) ?? actor.id)
+    if (lecturerId === effectiveAuthorId) {
       throw new DaoError(403, 'FORBIDDEN', `Rating item #${i + 1}: self-rating is not allowed`)
     }
     const resolvedCourseId = resolveCourseIdByIdOrCodeInTx(tx, item.courseId, item.courseCode)
@@ -315,7 +317,14 @@ export function importRatingItemsInTx(
       actor.role === 'company' ? actor.companyId : existingIdOrNull(tx, companies, item.companyId)
     if (resolvedCourseId) {
       const cRow = tx
-        .select({ companyId: courses.companyId, status: courses.status })
+        .select({
+          id: courses.id,
+          companyId: courses.companyId,
+          status: courses.status,
+          archivedAt: courses.archivedAt,
+          lecturerId: courses.lecturerId,
+          payoutSplitsJson: courses.payoutSplitsJson,
+        })
         .from(courses)
         .where(eq(courses.id, resolvedCourseId))
         .get()
@@ -327,6 +336,13 @@ export function importRatingItemsInTx(
             `Rating item #${i + 1}: cannot rate another company's course`,
           )
         }
+        if (actor.role === 'company' && cRow.archivedAt) {
+          throw new DaoError(
+            409,
+            'COURSE_ARCHIVED',
+            `Rating item #${i + 1}: cannot rate an archived course`,
+          )
+        }
         if (cRow.status !== 'assigned' && cRow.status !== 'completed') {
           throw new DaoError(
             409,
@@ -334,7 +350,14 @@ export function importRatingItemsInTx(
             `Rating item #${i + 1}: course must be assigned or completed`,
           )
         }
-        resolvedCompanyId = resolvedCompanyId ?? cRow.companyId
+        if (!isLecturerAssignedOrSplitOnCourseInTx(tx, cRow, lecturerId)) {
+          throw new DaoError(
+            409,
+            'LECTURER_COURSE_MISMATCH',
+            `Rating item #${i + 1}: specified lecturer is not assigned or split on this course`,
+          )
+        }
+        resolvedCompanyId = cRow.companyId
       }
       const duplicate = tx
         .select({ id: ratings.id })
@@ -345,7 +368,7 @@ export function importRatingItemsInTx(
             eq(ratings.lecturerId, lecturerId),
             resolvedCompanyId
               ? eq(ratings.companyId, resolvedCompanyId)
-              : eq(ratings.authorUserId, actor.id),
+              : eq(ratings.authorUserId, effectiveAuthorId),
           ),
         )
         .get()
@@ -357,10 +380,7 @@ export function importRatingItemsInTx(
         lecturerId,
         companyId: resolvedCompanyId,
         courseId: resolvedCourseId,
-        authorUserId:
-          actor.role === 'company'
-            ? actor.id
-            : (existingIdOrNull(tx, users, item.authorUserId) ?? actor.id),
+        authorUserId: effectiveAuthorId,
         authorName: actor.role === 'company' ? actor.name : item.authorName?.trim() || actor.name,
         stars: item.stars,
         comment: item.comment.trim(),
@@ -400,10 +420,17 @@ export function importTicketItemsInTx(
         )
       : false
     const ticketId = item.id ?? randomUUID()
-    const assignedToUserId =
-      isMgmt && typeof item.assignedToUserId === 'string'
-        ? existingIdOrNull(tx, users, item.assignedToUserId)
-        : null
+    let assignedToUserId: string | null = null
+    if (isMgmt && typeof item.assignedToUserId === 'string') {
+      const assignee = tx
+        .select({ id: users.id, role: users.role, isActive: users.isActive })
+        .from(users)
+        .where(eq(users.id, item.assignedToUserId))
+        .get()
+      if (assignee && assignee.isActive && isManagementRole(assignee.role)) {
+        assignedToUserId = assignee.id
+      }
+    }
     tx.insert(supportTickets)
       .values({
         id: ticketId,

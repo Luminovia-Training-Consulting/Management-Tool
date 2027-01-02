@@ -169,12 +169,9 @@ export function canActorViewFile(
   // Company role: NEVER invoices, NEVER material of other companies, NEVER unaffiliated/blocked/inactive lecturer CVs
   if (row.category === 'invoice') return false
   if (row.category === 'cv' || row.category === 'qualification') {
-    if (ownerIsActive === false) return false
+    if (!actor.companyId || ownerIsActive === false) return false
     if (!(isLecturerRole(ownerRole) || Boolean(ownerIsLecturer))) return false
-    if (companyAffiliatedLecturerIds && !companyAffiliatedLecturerIds.has(row.ownerUserId)) {
-      return false
-    }
-    return true
+    return Boolean(companyAffiliatedLecturerIds?.has(row.ownerUserId))
   }
   if (row.category === 'material') {
     if (!actor.companyId) return false
@@ -237,8 +234,12 @@ export function resolveLinkedRefsInTx(
       throw new DaoError(403, 'FORBIDDEN', 'Cannot attach file to another company course')
     }
     if (isLecturerRole(actor.role)) {
-      if (courseRef.status === 'draft') {
-        throw new DaoError(403, 'FORBIDDEN', 'Cannot attach file to a draft course')
+      if (courseRef.status !== 'assigned' && courseRef.status !== 'completed') {
+        throw new DaoError(
+          403,
+          'FORBIDDEN',
+          'Lecturers can only attach files to assigned or completed courses',
+        )
       }
       const blockedCompanyIds = getBlockedCompanyIdsForLecturer(tx, actor.id)
       if (blockedCompanyIds.includes(courseRef.companyId)) {

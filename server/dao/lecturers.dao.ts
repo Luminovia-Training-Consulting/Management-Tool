@@ -31,7 +31,7 @@ import {
 import type { SessionActor } from './audit.dao'
 import { rejectLecturerPendingApplicationsInTx } from './cascade-cleanup.dao'
 import type { CompanyBlockDto } from './companies.dao'
-import { loadCompanyAffiliatedLecturerIds } from './file-access.dao'
+import { canActorDeleteFile, loadCompanyAffiliatedLecturerIds } from './file-access.dao'
 
 export interface LecturerListItemDto {
   id: string
@@ -412,10 +412,8 @@ export function getLecturerDetail(
       sizeBytes: f.sizeBytes,
       courseId: f.courseId,
       canDelete:
-        actor.role === 'admin' ||
-        (!linkedInvoiceFileIds.has(f.id) &&
-          (f.ownerUserId === actor.id ||
-            (actor.role === 'manager' && !isManagementRole(user.role)))),
+        canActorDeleteFile(actor, f, user.role) &&
+        (actor.role === 'admin' || !linkedInvoiceFileIds.has(f.id)),
       createdAt: f.createdAt,
     })),
   }

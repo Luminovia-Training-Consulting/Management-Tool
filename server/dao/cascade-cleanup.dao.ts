@@ -227,8 +227,25 @@ export function cleanupBlockedLecturerForCompanyInTx(
           course.lecturerId,
           sessionsByCourse.get(course.id) ?? [],
         )
+        const nextFee =
+          nextSplits.length === 0
+            ? resolveCourseLecturerFeeInTx(tx, {
+                companyPriceCents: course.companyPriceCents,
+                totalDays: course.totalDays,
+                lecturerPayoutMode: course.lecturerPayoutMode,
+                lecturerPayoutValue: course.lecturerPayoutValue,
+                seniorLecturerPayoutValue: course.seniorLecturerPayoutValue,
+                companyId: course.companyId,
+                company,
+                lecturerId: course.lecturerId,
+              })
+            : course.lecturerFeeCents
         tx.update(courses)
-          .set({ payoutSplitsJson: JSON.stringify(nextSplits), updatedAt: nowIso })
+          .set({
+            payoutSplitsJson: JSON.stringify(nextSplits),
+            lecturerFeeCents: nextFee,
+            updatedAt: nowIso,
+          })
           .where(eq(courses.id, course.id))
           .run()
       }

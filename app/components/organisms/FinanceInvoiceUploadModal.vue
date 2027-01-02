@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { SUPPORTED_CURRENCIES, euroToCentsSchema, type CurrencyCode } from '#shared/schemas/common'
-import { centsToEuroInput } from '#shared/utils/money'
+import { centsToEuroInput, resolveExpectedLecturerCourseFeeCents } from '#shared/utils/money'
 import type { CourseItem } from '~/components/organisms/CourseCardGrid.vue'
 import type { InvoiceItem } from '~/components/organisms/InvoiceTableSlideover.vue'
 import { formatApiError } from '~/utils/error'
@@ -84,7 +84,10 @@ const eligibleCourses = computed(() =>
   props.courses.filter((c) => {
     if (c.status !== 'assigned' && c.status !== 'completed') return false
     if (props.isPersonalLecturerView && user.value?.id) {
-      return Boolean(c.myPayoutSplit) || isLecturerOnCourse(c, user.value.id)
+      return (
+        isLecturerOnCourse(c, user.value.id) &&
+        (resolveExpectedLecturerCourseFeeCents(c, user.value.id) ?? 0) > 0
+      )
     }
     if (props.isPlatformManagementView && invoiceLecturerId.value !== SENTINEL_NONE) {
       return isLecturerOnCourse(c, invoiceLecturerId.value)
@@ -121,11 +124,10 @@ watch(invoiceLecturerId, (lecId) => {
     invoiceCourseId.value = SENTINEL_NONE
     return
   }
-  const splitAmount =
+  const feeCents =
     lecId !== SENTINEL_NONE
-      ? (matched.payoutSplits ?? []).find((s) => s.lecturerId === lecId)?.amountCents
-      : undefined
-  const feeCents = splitAmount ?? matched.lecturerFeeCents
+      ? resolveExpectedLecturerCourseFeeCents(matched, lecId)
+      : (matched.lecturerFeeCents ?? null)
   if (
     typeof feeCents === 'number' &&
     (!invoiceAmountEuro.value.trim() || invoiceAmountEuro.value === lastAutoAmount.value)
@@ -150,10 +152,10 @@ watch(invoiceCourseId, (courseId) => {
     : props.isPlatformManagementView
       ? matched.lecturerId
       : user.value?.id
-  const splitFee = targetLecId
-    ? (matched.payoutSplits ?? []).find((s) => s.lecturerId === targetLecId)?.amountCents
-    : undefined
-  const feeCents = splitFee ?? matched.myPayoutSplit?.amountCents ?? matched.lecturerFeeCents
+  const feeCents =
+    targetLecId && targetLecId !== SENTINEL_NONE
+      ? resolveExpectedLecturerCourseFeeCents(matched, targetLecId)
+      : (matched.lecturerFeeCents ?? null)
   if (
     typeof feeCents === 'number' &&
     (!invoiceAmountEuro.value.trim() || invoiceAmountEuro.value === lastAutoAmount.value)

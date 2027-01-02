@@ -162,6 +162,7 @@ export function listCourses(
       .from(calendarEvents)
       .where(and(eq(calendarEvents.userId, actor.id), eq(calendarEvents.kind, 'blackout')))
       .all()
+      .map((b) => ({ ...b, continuous: true }))
   }
 
   const todayBerlin = formatBerlinDate()
@@ -207,7 +208,9 @@ export function listCourses(
           c.courseCode.toLowerCase().includes(searchLower) ||
           c.description.toLowerCase().includes(searchLower) ||
           c.className.toLowerCase().includes(searchLower) ||
-          c.labelsJson.toLowerCase().includes(searchLower) ||
+          safeJsonParse<string[]>(c.labelsJson, []).some((l) =>
+            l.toLowerCase().includes(searchLower),
+          ) ||
           (c.company?.name.toLowerCase().includes(searchLower) ?? false) ||
           (c.lecturer?.name.toLowerCase().includes(searchLower) ?? false) ||
           subHit

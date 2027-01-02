@@ -60,9 +60,7 @@ export default defineEventHandler(async (event) => {
     }
 
     const profile = getUserProfile(actor)
-    if ((await getUserSession(event)).user) {
-      await refreshCurrentActorSession(event, profile.user)
-    }
+    await refreshCurrentActorSession(event, profile.user)
 
     const files = listFiles(actor, { ownerUserId: actor.id }).filter((f) => f.category !== 'avatar')
     return { ...profile, files }

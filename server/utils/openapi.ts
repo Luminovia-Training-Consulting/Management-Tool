@@ -11,7 +11,7 @@ export function buildOpenApiSpec(): JsonObj {
     openapi: '3.1.0',
     info: {
       title: 'Luminovia CMS API',
-      version: '2027.7.0',
+      version: '2027.8.0',
       description:
         'Role-aware REST API for Luminovia Training & Consulting covering courses, instant/apply claims, skill matching, session substitution & split payouts, two-sided finance (AR + AP) with EUR/USD/AUD/CHF multi-currency rates, monthly accounting ZIP+CSV exports, personal & blackout .ics calendars, materials, support, bilingual wiki, settings, and luminovia.v1 import/export. All state-changing browser requests enforce same-origin CSRF protection and sensitive endpoints apply IP/account rate limiting. All monetary values are integer cents; calendar dates use YYYY-MM-DD in Europe/Berlin; timestamps use UTC ISO-8601.',
     },

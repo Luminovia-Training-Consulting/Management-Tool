@@ -186,8 +186,14 @@ export function resolveOrCreateImportCompanyInTx(
         isActive: true,
         defaultHasCredentials: opts.defaultHasCredentials ?? false,
         defaultLecturerPayoutMode: opts.defaultLecturerPayoutMode ?? 'auto',
-        defaultLecturerPayoutValue: opts.defaultLecturerPayoutValue ?? null,
-        defaultSeniorPayoutValue: opts.defaultSeniorPayoutValue ?? null,
+        defaultLecturerPayoutValue:
+          opts.defaultLecturerPayoutMode === 'percent' && opts.defaultLecturerPayoutValue != null
+            ? Math.min(10000, opts.defaultLecturerPayoutValue)
+            : (opts.defaultLecturerPayoutValue ?? null),
+        defaultSeniorPayoutValue:
+          opts.defaultLecturerPayoutMode === 'percent' && opts.defaultSeniorPayoutValue != null
+            ? Math.min(10000, opts.defaultSeniorPayoutValue)
+            : (opts.defaultSeniorPayoutValue ?? null),
         createdAt: nowIso,
         updatedAt: nowIso,
       })
@@ -290,7 +296,10 @@ export function enrichCoursesWithCompanionEntities(
         Number.isInteger(cMatch.defaultLecturerPayoutValue) &&
         cMatch.defaultLecturerPayoutValue >= 0
       ) {
-        item.companyDefaultPayoutValue = cMatch.defaultLecturerPayoutValue
+        item.companyDefaultPayoutValue =
+          item.companyDefaultPayoutMode === 'percent'
+            ? Math.min(10000, cMatch.defaultLecturerPayoutValue)
+            : cMatch.defaultLecturerPayoutValue
       }
       if (
         item.companyDefaultSeniorPayoutValue === undefined &&
@@ -298,7 +307,10 @@ export function enrichCoursesWithCompanionEntities(
         Number.isInteger(cMatch.defaultSeniorPayoutValue) &&
         cMatch.defaultSeniorPayoutValue >= 0
       ) {
-        item.companyDefaultSeniorPayoutValue = cMatch.defaultSeniorPayoutValue
+        item.companyDefaultSeniorPayoutValue =
+          item.companyDefaultPayoutMode === 'percent'
+            ? Math.min(10000, cMatch.defaultSeniorPayoutValue)
+            : cMatch.defaultSeniorPayoutValue
       }
     }
 
@@ -332,7 +344,10 @@ export function enrichCoursesWithCompanionEntities(
         Number.isInteger(lMatch.payoutValue) &&
         lMatch.payoutValue >= 0
       ) {
-        item.lecturerProfilePayoutValue = lMatch.payoutValue
+        item.lecturerProfilePayoutValue =
+          item.lecturerProfilePayoutMode === 'percent'
+            ? Math.min(10000, lMatch.payoutValue)
+            : lMatch.payoutValue
       }
       if (!item.lecturerSkills && Array.isArray(lMatch.skills)) {
         item.lecturerSkills = lMatch.skills

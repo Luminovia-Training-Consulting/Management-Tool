@@ -16,9 +16,42 @@ export interface ChangelogRelease {
   highlights: ChangelogItem[]
 }
 
-export const LATEST_CHANGELOG_VERSION = 'v2027.7.0'
+export const LATEST_CHANGELOG_VERSION = 'v2027.8.0'
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
+  {
+    version: 'v2027.8.0',
+    date: '2027-01-02',
+    titleDe:
+      'Wave-I Tiefenaudit v2027.8.0: RBAC-, Kaskaden-, Import- & Mehrtages-Sperrzeit-Härtung',
+    titleEn: 'Wave-I Deep Audit v2027.8.0: RBAC, Cascade, Import & Multi-Day Blackout Hardening',
+    summaryDe:
+      'Sicherheits- und Präzisions-Release aus der Wave-I-Prüfung (7 Audit-Subagenten): Fail-Closed-Dateirechte, transaktionssichere Datei-Relokation, präzise Änderungsantrag-Bereinigung bei Sperren/Löschungen, durchgehende Mehrtages-Blackouts, Manager-Rechnungsgrenzen, Import-Session-Revocation sowie korrigierte Split-Honorar-UX.',
+    summaryEn:
+      'Security and precision release from Wave-I audit (7 auditors): fail-closed file access, full rollback on file relocation failures, precision change-request purges on blocks/deletes, continuous multi-day blackouts, manager invoice boundaries, import session revocation, and accurate split-fee UX.',
+    highlights: [
+      {
+        category: 'security',
+        de: 'Dateien & RBAC gehärtet: Fail-Closed-Prüfung für verwaiste Unternehmenskonten bei Lebensläufen/Qualifikationen, Dozenten-Materialupload nur auf zugewiesenen/abgeschlossenen Kursen, Manager-Sperre für Admin-/Peer-Manager-Rechnungen sowie vollständiges 6-Spalten-Rollback ohne Geister-Mails/Audits bei fehlgeschlagener Datei-Verschiebung.',
+        en: 'Files & RBAC hardened: fail-closed CV/qualification reads for unlinked company accounts, lecturer material uploads restricted to assigned/completed courses, manager lock on admin/peer-manager invoices, and full 6-column rollback with zero ghost emails/audits on failed file relocation.',
+      },
+      {
+        category: 'bugfix',
+        de: 'Kaskaden & Change-Requests präzisiert: Löschen eines Dozenten setzt auch archivierte/vergangene zugewiesene Kurse sauber zurück (ohne archivierte Markierung zu verlieren), ohne offene Firmen-Storno-/Änderungsanträge mitzulöschen; Sperren bereinigen Change-Requests exakt pro Dozent und Unternehmen.',
+        en: 'Cascades & change requests refined: deleting a lecturer cleanly resets archived/past assigned courses (preserving archivedAt) without deleting unrelated company cancel/update requests; blocks purge change requests precisely per lecturer and company.',
+      },
+      {
+        category: 'bugfix',
+        de: 'Kurs-Engine & Import: Mehrtages-Abwesenheiten blockieren nun durchgehend (auch Nachmittagstermine), Vertretungs-Rücksetzung validiert den Hauptdozenten, Label-Suche prüft geparste Labels, Deaktivierung im Firmen-Import erhöht sessionVersion/rotiert icsToken/widerruft Invite-Tokens, und Dual-Role-Admins behalten ihre fixed/0-€-Standardregel.',
+        en: 'Course engine & import: multi-day blackouts now block continuously (including afternoon sessions), clearing substitutes validates the primary lecturer, label search parses JSON labels, company deactivation import bumps sessionVersion/rotates icsToken/revokes invite tokens, and dual-role admins keep fixed/0 EUR defaults.',
+      },
+      {
+        category: 'ui',
+        de: '5-Rollen-UI & Vorschau: Inline-Vorschau für .md/.csv als text/plain (Chromium-Iframe-kompatibel), gemeinsamer Split-/Vertretungs-Honorar-Resolver (keine falschen „Rechnung erstellen“-Buttons bei 0 €/Vollvertretung), Notizen-Sichtbarkeit für Dual-Role-Manager sowie Cache-/Listener-Refresh nach Kurs-Klonen.',
+        en: '5-role UI & preview: inline .md/.csv served as text/plain (Chromium iframe compatible), shared split/substitution fee resolver (no bogus Create Invoice CTAs for 0 EUR/fully substituted courses), invoice notes visibility for dual-role managers, and clone search-cache/list refresh.',
+      },
+    ],
+  },
   {
     version: 'v2027.7.0',
     date: '2027-01-02',

@@ -349,3 +349,26 @@ export function isCrossCurrencyAmountMismatch(
   const expEur = convertMoneyCents(expectedCents, expectedCurrency, 'EUR', rates)
   return Math.abs(invEur - expEur) > Math.max(100, Math.round(expEur * 0.01))
 }
+
+export function resolveExpectedLecturerCourseFeeCents(
+  course: {
+    lecturerId?: string | null
+    lecturerFeeCents?: number | null
+    myPayoutSplit?: { lecturerId: string; amountCents: number } | null
+    payoutSplits?: ReadonlyArray<{ lecturerId: string; amountCents: number }> | null
+  },
+  lecturerId?: string | null,
+): number | null {
+  if (!lecturerId) return course.lecturerFeeCents ?? null
+  if (course.myPayoutSplit && course.myPayoutSplit.lecturerId === lecturerId) {
+    return course.myPayoutSplit.amountCents
+  }
+  if (course.payoutSplits && course.payoutSplits.length > 0) {
+    const match = course.payoutSplits.find((s) => s.lecturerId === lecturerId)
+    return match ? match.amountCents : 0
+  }
+  if (course.lecturerId === lecturerId) {
+    return course.lecturerFeeCents ?? null
+  }
+  return 0
+}

@@ -23,6 +23,7 @@ import {
   requireManagement,
 } from './audit.dao'
 import type { DbOrTx, SessionActor } from './audit.dao'
+import { rejectPendingApplicantsJson } from './cascade-cleanup.dao'
 import { purgeChangeRequestsForScope } from './change-requests.dao'
 import {
   generateCourseCodeInTx,
@@ -278,7 +279,7 @@ export function archiveCourse(
                 lecturerId: null,
                 lecturerFeeCents: 0,
                 payoutSplitsJson: '[]',
-                applicantsJson: '[]',
+                applicantsJson: rejectPendingApplicantsJson(existing.applicantsJson, null),
                 termsConfirmedAt: null,
                 reminderSentAt: null,
                 startNotificationSentAt: null,

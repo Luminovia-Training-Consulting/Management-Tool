@@ -34,7 +34,10 @@ import {
   assertNoShortNoticeCompanyRemovalInTx,
   rejectPendingApplicantsJson,
 } from './cascade-cleanup.dao'
-import { purgeChangeRequestsForScope } from './change-requests.dao'
+import {
+  purgeChangeRequestsForCompanyBlock,
+  purgeChangeRequestsForScope,
+} from './change-requests.dao'
 import { insertCompanyBlockAndCleanupInTx } from './company-blocks.dao'
 import {
   hasLecturerOverlapInTx,
@@ -399,6 +402,16 @@ export function resolveCourseApplicant(
       const applicants = parseApplicants(course.applicantsJson)
       const entry = applicants.find((a) => a.lecturerId === input.lecturerId)
       if (!entry) throw new DaoError(404, 'APPLICATION_NOT_FOUND', 'Application not found')
+      if (course.status !== 'published' || course.lecturerId !== null || course.archivedAt) {
+        throw new DaoError(409, 'COURSE_UNAVAILABLE', 'Course is no longer open for assignment')
+      }
+      if (entry.status !== 'pending') {
+        throw new DaoError(
+          409,
+          'APPLICATION_ALREADY_RESOLVED',
+          'Application has already been resolved',
+        )
+      }
 
       const targetUser = tx
         .select({
@@ -451,10 +464,6 @@ export function resolveCourseApplicant(
           nowIso,
         })
         return loadCourseDtoInTx(tx, actor, course.id, updated)
-      }
-
-      if (course.status !== 'published' || course.lecturerId !== null || course.archivedAt) {
-        throw new DaoError(409, 'COURSE_UNAVAILABLE', 'Course is no longer open for assignment')
       }
       const sessions = tx
         .select()
@@ -550,22 +559,26 @@ export function assignSessionSubstitute(
         .map((s) => s.lecturerId)
         .filter((id): id is string => Boolean(id))
 
-      if (input.substituteLecturerId) {
+      const nextSubId =
+        input.substituteLecturerId === course.lecturerId ? null : input.substituteLecturerId
+      const checkLecturerId = nextSubId ?? course.lecturerId
+      if (checkLecturerId) {
         validateAssignedLecturerInTx(tx, {
           companyId: course.companyId,
-          lecturerId: input.substituteLecturerId,
-          checkBlock: true,
+          lecturerId: checkLecturerId,
+          checkBlock: course.status !== 'completed' || Boolean(nextSubId),
           checkOverlap: course.status !== 'completed',
           sessions: targetSessions,
           excludeCourseId: course.id,
           excludeSessionIds: input.sessionIds,
-          notFoundMessage: 'Substitute lecturer not found',
-          blockMessage: 'Substitute lecturer is blocked by this company',
+          notFoundMessage: nextSubId
+            ? 'Substitute lecturer not found'
+            : 'Primary lecturer not found or inactive',
+          blockMessage: nextSubId
+            ? 'Substitute lecturer is blocked by this company'
+            : 'Primary lecturer is blocked by this company',
         })
       }
-
-      const nextSubId =
-        input.substituteLecturerId === course.lecturerId ? null : input.substituteLecturerId
       tx.update(courseSessions)
         .set({ lecturerId: nextSubId })
         .where(
@@ -778,7 +791,7 @@ export function rejectLecturerFromCourse(
     throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot reject other lecturers')
   }
 
-  const dto = db.transaction(
+  const result = db.transaction(
     (tx) => {
       const course = tx.select().from(courses).where(eq(courses.id, courseId)).get()
       if (!course) throw new DaoError(404, 'COURSE_NOT_FOUND', 'Course not found')
@@ -823,6 +836,7 @@ export function rejectLecturerFromCourse(
       const nowIso = nowUtcIso()
       const reason = input.reason.trim()
       let newlyBlocked = false
+      let blockReopenedIds: string[] = []
       if (input.blockLecturer) {
         const todayBerlin = formatBerlinDate()
         if (
@@ -853,6 +867,7 @@ export function rejectLecturerFromCourse(
           excludeCourseId: course.id,
         })
         newlyBlocked = !blockRes.alreadyBlocked
+        blockReopenedIds = blockRes.reopenedCourses.map((c) => c.id)
       }
       reopenAssignedCourseInTx(tx, course, company, nowIso, rejectedLecturerId)
       const mgmtRecipients = getActiveManagementEmailsInTx(tx)
@@ -889,11 +904,26 @@ export function rejectLecturerFromCourse(
         nowIso,
       })
 
-      return loadCourseDtoInTx(tx, actor, course.id)
+      return {
+        dto: loadCourseDtoInTx(tx, actor, course.id),
+        companyId: course.companyId,
+        rejectedLecturerId,
+        blockReopenedIds,
+      }
     },
     { behavior: 'immediate' },
   )
-  purgeAccessRemindersForCourses([courseId], db)
-  purgeChangeRequestsForScope({ courseId, requestTypes: ['remove_lecturer'] }, db)
-  return dto
+  const allReopenedIds = [courseId, ...result.blockReopenedIds]
+  purgeAccessRemindersForCourses(allReopenedIds, db)
+  if (input.blockLecturer) {
+    purgeChangeRequestsForCompanyBlock(
+      result.companyId,
+      result.rejectedLecturerId,
+      allReopenedIds,
+      db,
+    )
+  } else {
+    purgeChangeRequestsForScope({ courseId, requestTypes: ['remove_lecturer'] }, db)
+  }
+  return result.dto
 }

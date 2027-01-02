@@ -5,6 +5,7 @@ import {
   formatBerlinDate,
   formatDateBadge as sharedFormatDateBadge,
 } from '#shared/utils/dates'
+import { resolveExpectedLecturerCourseFeeCents } from '#shared/utils/money'
 import type { CourseItem } from '~/components/organisms/CourseCardGrid.vue'
 
 interface FinanceSummary {
@@ -205,7 +206,10 @@ const workflowTasks = computed<WorkflowTask[]>(() => {
 
   if (isLecturer.value) {
     const completedUninvoiced = courses.value.filter(
-      (c) => c.status === 'completed' && !invoicedCourseIds.value.has(c.id),
+      (c) =>
+        c.status === 'completed' &&
+        !invoicedCourseIds.value.has(c.id) &&
+        (resolveExpectedLecturerCourseFeeCents(c, user.value?.id) ?? 0) > 0,
     )
     if (completedUninvoiced.length > 0) {
       tasks.push({
@@ -786,6 +790,7 @@ function handleEditFromDetail() {
       v-model:open="detailOpen"
       :course="selectedCourse"
       @updated="handleCourseUpdated"
+      @cloned="loadDashboard"
       @deleted="loadDashboard"
       @edit="handleEditFromDetail"
       @request-change="

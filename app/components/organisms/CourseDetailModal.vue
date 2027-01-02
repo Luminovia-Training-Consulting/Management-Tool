@@ -11,6 +11,7 @@ import {
 } from '#shared/utils/dates'
 import {
   formatPayoutRule,
+  resolveExpectedLecturerCourseFeeCents,
   resolvePlatformSharePercent as sharedResolvePlatformSharePercent,
 } from '#shared/utils/money'
 import type { CourseItem } from '~/components/organisms/CourseCardGrid.vue'
@@ -135,9 +136,8 @@ const canMarkCompleted = computed(
     (isOwnAssignedCourseForLecturer.value || canManageCourse.value),
 )
 const canCreateCourseInvoice = computed(() => {
-  if (!isOwnLecturerCourseWithMaterials.value || !props.course) return false
-  const mySplit = props.course.payoutSplits?.find((s) => s.lecturerId === user.value?.id)
-  return (mySplit?.amountCents ?? props.course.lecturerFeeCents ?? 1) > 0
+  if (!isOwnLecturerCourseWithMaterials.value || !props.course || !user.value?.id) return false
+  return (resolveExpectedLecturerCourseFeeCents(props.course, user.value.id) ?? 0) > 0
 })
 const canRateCourseLecturer = computed(
   () =>

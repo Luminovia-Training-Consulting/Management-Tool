@@ -449,6 +449,17 @@ export function createFileRecord(
           'Managers cannot upload files on behalf of admins or peer managers',
         )
       }
+      if (
+        owner.role === 'company' &&
+        input.category !== 'material' &&
+        input.category !== 'avatar'
+      ) {
+        throw new DaoError(
+          400,
+          'INVALID_FILE_CATEGORY',
+          'Company accounts can only own course material or avatar files',
+        )
+      }
 
       const isAvatar = input.category === 'avatar'
       const targetCourseId = isAvatar ? null : (input.courseId ?? null)
@@ -566,8 +577,58 @@ export function updateFileRecord(
   db: AppDatabase = getDb().db,
   filesDir?: string,
 ): FileDto {
-  let previousStoredName = ''
+  let previousState: {
+    label: string
+    category: FileCategory
+    courseId: string | null
+    templateId: string | null
+    companyId: string | null
+    storedName: string
+  } | null = null
   let targetStoredName = ''
+  let needsRelocate = false
+  const recordUpdateEffects = (
+    tx: DbOrTx,
+    meta: {
+      originalName: string
+      courseRef: CourseRef | undefined
+      templateRef: TemplateRef | undefined
+      nextCompanyId: string | null
+      nextCategory: FileCategory
+      nextLabel: string
+      nextCourseId: string | null
+      nextTemplateId: string | null
+      nowIso: string
+    },
+  ) => {
+    if (meta.nextCategory === 'material' && (meta.courseRef || meta.templateRef)) {
+      notifyMaterialChangeInTx(
+        tx,
+        actor,
+        'updated',
+        meta.originalName,
+        meta.courseRef,
+        meta.templateRef,
+        meta.nextCompanyId,
+        meta.nowIso,
+      )
+    }
+    insertAuditLogInTx(tx, {
+      actor,
+      action: 'file.updated',
+      entityType: 'file',
+      entityId: fileId,
+      summary: `Updated metadata for file "${meta.originalName}"`,
+      details: {
+        label: meta.nextLabel,
+        category: meta.nextCategory,
+        courseId: meta.nextCourseId,
+        templateId: meta.nextTemplateId,
+      },
+      nowIso: meta.nowIso,
+    })
+  }
+  let postRelocateMeta: Parameters<typeof recordUpdateEffects>[1] | null = null
   const dto = db.transaction(
     (tx) => {
       const existing = tx.select().from(files).where(eq(files.id, fileId)).get()
@@ -576,6 +637,7 @@ export function updateFileRecord(
         .select({
           name: users.name,
           role: users.role,
+          companyId: users.companyId,
           isLecturer: users.isLecturer,
           avatarFileId: users.avatarFileId,
         })
@@ -603,6 +665,13 @@ export function updateFileRecord(
             403,
             'FORBIDDEN',
             'Companies can only classify files as course material',
+          )
+        }
+        if (owner?.role === 'company' && input.category !== 'material') {
+          throw new DaoError(
+            400,
+            'INVALID_FILE_CATEGORY',
+            'Company accounts can only own course material files',
           )
         }
         if (
@@ -656,7 +725,12 @@ export function updateFileRecord(
         !nextCourseId &&
         !nextTemplateId &&
         (Boolean(existing.courseId) || Boolean(existing.templateId))
-      const baseCompanyId = unlinkedBoth && actor.role !== 'company' ? null : existing.companyId
+      const baseCompanyId =
+        actor.role === 'company'
+          ? actor.companyId
+          : unlinkedBoth || nextCategory !== 'material'
+            ? (owner?.companyId ?? null)
+            : existing.companyId
       const {
         courseRef,
         templateRef,
@@ -669,7 +743,14 @@ export function updateFileRecord(
         checkTemplateRole: input.templateId !== undefined,
       })
 
-      previousStoredName = existing.storedName
+      previousState = {
+        label: existing.label,
+        category: existing.category,
+        courseId: existing.courseId,
+        templateId: existing.templateId,
+        companyId: existing.companyId,
+        storedName: existing.storedName,
+      }
       targetStoredName = buildCanonicalStoredPath({
         ownerUserId: existing.ownerUserId,
         isLecturerOwner: isLecturerRole(owner?.role) || Boolean(owner?.isLecturer),
@@ -677,6 +758,11 @@ export function updateFileRecord(
         category: nextCategory,
         fileName: existing.storedName,
       })
+      needsRelocate = Boolean(
+        previousState.storedName &&
+        targetStoredName &&
+        previousState.storedName !== targetStoredName,
+      )
 
       const nowIso = nowUtcIso()
       const updated = tx
@@ -694,33 +780,19 @@ export function updateFileRecord(
         .get()
       if (!updated) throw new DaoError(500, 'FILE_UPDATE_FAILED', 'Failed to update file metadata')
 
-      if (nextCategory === 'material' && (courseRef || templateRef)) {
-        notifyMaterialChangeInTx(
-          tx,
-          actor,
-          'updated',
-          updated.originalName,
-          courseRef,
-          templateRef,
-          nextCompanyId,
-          nowIso,
-        )
-      }
-
-      insertAuditLogInTx(tx, {
-        actor,
-        action: 'file.updated',
-        entityType: 'file',
-        entityId: fileId,
-        summary: `Updated metadata for file "${updated.originalName}"`,
-        details: {
-          label: updated.label,
-          category: updated.category,
-          courseId: updated.courseId,
-          templateId: updated.templateId,
-        },
+      const meta = {
+        originalName: updated.originalName,
+        courseRef,
+        templateRef,
+        nextCompanyId,
+        nextCategory: updated.category,
+        nextLabel: updated.label,
+        nextCourseId: updated.courseId,
+        nextTemplateId: updated.templateId,
         nowIso,
-      })
+      }
+      if (needsRelocate) postRelocateMeta = meta
+      else recordUpdateEffects(tx, meta)
 
       return mapFileDto(
         actor,
@@ -737,23 +809,32 @@ export function updateFileRecord(
     { behavior: 'immediate' },
   )
 
-  if (previousStoredName && targetStoredName && previousStoredName !== targetStoredName) {
+  const prev = previousState as {
+    label: string
+    category: FileCategory
+    courseId: string | null
+    templateId: string | null
+    companyId: string | null
+    storedName: string
+  } | null
+  if (needsRelocate && prev) {
     const moved = relocateStoredFile(
       filesDir || resolveDefaultFilesDir(),
-      previousStoredName,
+      prev.storedName,
       targetStoredName,
     )
     if (!moved) {
       db.transaction(
         (tx) => {
-          tx.update(files)
-            .set({ storedName: previousStoredName! })
-            .where(eq(files.id, fileId))
-            .run()
+          tx.update(files).set(prev).where(eq(files.id, fileId)).run()
         },
         { behavior: 'immediate' },
       )
       throw new DaoError(500, 'FILE_RELOCATE_FAILED', 'Failed to relocate file on disk')
+    }
+    if (postRelocateMeta) {
+      const meta = postRelocateMeta
+      db.transaction((tx) => recordUpdateEffects(tx, meta), { behavior: 'immediate' })
     }
   }
   return dto

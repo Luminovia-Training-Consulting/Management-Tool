@@ -93,6 +93,7 @@ export function consumeInviteToken(token: string): InviteTokenEntry | null {
 export function restoreInviteToken(entry: InviteTokenEntry): void {
   if (entry.expiresAt <= Date.now()) return
   const store = getStore()
+  pruneExpired(store)
   for (const existing of store.values()) {
     if (existing.userId === entry.userId) return
   }

@@ -9,6 +9,7 @@ import {
   currencyCodeSchema,
   isoDateSchema,
   isoTimestampSchema,
+  isManagementRole,
   isValidPercentBps,
   optionalHttpUrlSchema,
   payoutModeSchema,
@@ -178,7 +179,13 @@ export const importCourseItemSchema = z
   })
   .refine(
     (v) =>
-      isValidPercentBps(v.lecturerPayoutMode, v.lecturerPayoutValue, v.seniorLecturerPayoutValue),
+      isValidPercentBps(v.lecturerPayoutMode, v.lecturerPayoutValue, v.seniorLecturerPayoutValue) &&
+      isValidPercentBps(
+        v.companyDefaultPayoutMode ?? 'auto',
+        v.companyDefaultPayoutValue,
+        v.companyDefaultSeniorPayoutValue,
+      ) &&
+      isValidPercentBps(v.lecturerProfilePayoutMode ?? 'fixed', v.lecturerProfilePayoutValue),
     'Percentage payout values cannot exceed 100% (10000 bps)',
   )
 export type ImportCourseItem = z.infer<typeof importCourseItemSchema>
@@ -400,10 +407,14 @@ export const importLecturerItemSchema = z
     phone: z.string().trim().max(80).default(''),
     city: z.string().trim().max(120).default(''),
     website: optionalHttpUrlSchema(300).default(''),
-    payoutMode: payoutModeSchema.default('percent'),
+    payoutMode: payoutModeSchema.optional(),
     payoutValue: z.number().int().min(0).max(100_000_000).optional(),
   })
   .refine(
-    (v) => isValidPercentBps(v.payoutMode, v.payoutValue),
+    (v) =>
+      isValidPercentBps(
+        v.payoutMode ?? (isManagementRole(v.role) ? 'fixed' : 'percent'),
+        v.payoutValue,
+      ),
     'Percentage payout value cannot exceed 100% (10000 bps)',
   )

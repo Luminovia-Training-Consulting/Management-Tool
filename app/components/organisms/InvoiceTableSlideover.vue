@@ -1,6 +1,11 @@
 <script setup lang="ts">
-import { SUPPORTED_CURRENCIES, euroToCentsSchema, resolveStatusTone } from '#shared/schemas/common'
-import type { CurrencyCode } from '#shared/schemas/common'
+import {
+  isManagementRole,
+  SUPPORTED_CURRENCIES,
+  euroToCentsSchema,
+  resolveStatusTone,
+} from '#shared/schemas/common'
+import type { CurrencyCode, UserRole } from '#shared/schemas/common'
 import { computeInvoiceUrgency } from '#shared/schemas/finance'
 import type { InvoiceStatus, InvoiceUrgency } from '#shared/schemas/finance'
 import { formatShortIsoDate } from '#shared/utils/dates'
@@ -16,6 +21,7 @@ export interface InvoiceItem {
   lecturerId: string
   lecturerName: string
   lecturerEmail: string
+  lecturerRole?: UserRole
   lecturerAvatarFileId?: string | null
   courseId: string | null
   courseCode: string | null
@@ -157,7 +163,9 @@ const currencyItems = computed(() => SUPPORTED_CURRENCIES.map((c) => ({ label: c
 
 function canMutateInvoice(inv: InvoiceItem | null | undefined): boolean {
   if (!inv || !showManagementControls.value) return false
-  return isAdmin.value || inv.lecturerId !== user.value?.id
+  if (isAdmin.value) return true
+  if (inv.lecturerId === user.value?.id) return false
+  return !inv.lecturerRole || !isManagementRole(inv.lecturerRole)
 }
 
 const statusItems = computed(() => [
@@ -688,7 +696,7 @@ const statusTone = resolveStatusTone
           </div>
 
           <div
-            v-if="!showManagementControls && selected.notes"
+            v-if="!canMutateInvoice(selected) && selected.notes"
             class="lum-subtile rounded-2xl p-3.5 text-xs"
           >
             <div class="mb-1 font-semibold text-[var(--lum-muted)]">{{ t('common.notes') }}</div>

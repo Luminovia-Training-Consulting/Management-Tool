@@ -21,6 +21,7 @@ import {
 import { wikiArticleSchema } from '../../shared/schemas/support'
 import { nowUtcIso } from '../../shared/utils/dates'
 import { defaultPayoutForRole } from '../../shared/utils/money'
+import { revokeInviteTokensForUsers } from '../utils/invite-tokens'
 import { DaoError, generateIcsToken, insertAuditLogInTx } from './audit.dao'
 import type { DbOrTx, SessionActor } from './audit.dao'
 import {
@@ -144,7 +145,12 @@ function importWikiItemsInTx(tx: DbOrTx, rawItems: unknown[], nowIso: string): n
   return count
 }
 
-function importCompanyItemsInTx(tx: DbOrTx, rawItems: unknown[], nowIso: string): number {
+function importCompanyItemsInTx(
+  tx: DbOrTx,
+  rawItems: unknown[],
+  nowIso: string,
+  revokedUserIds: string[],
+): number {
   const existingCompanies = tx
     .select({
       id: companies.id,
@@ -197,6 +203,24 @@ function importCompanyItemsInTx(tx: DbOrTx, rawItems: unknown[], nowIso: string)
     }
     if (existing) {
       tx.update(companies).set(payload).where(eq(companies.id, existing.id)).run()
+      if (existing.isActive && !payload.isActive) {
+        const linkedUsers = tx
+          .select({ id: users.id, sessionVersion: users.sessionVersion })
+          .from(users)
+          .where(eq(users.companyId, existing.id))
+          .all()
+        for (const u of linkedUsers) {
+          tx.update(users)
+            .set({
+              sessionVersion: u.sessionVersion + 1,
+              icsToken: generateIcsToken(),
+              updatedAt: nowIso,
+            })
+            .where(eq(users.id, u.id))
+            .run()
+          revokedUserIds.push(u.id)
+        }
+      }
       companyByCode.set(code, {
         ...existing,
         labelTone: nextTone,
@@ -235,6 +259,7 @@ function importLecturerItemsInTx(
   rawItems: unknown[],
   fallbackPasswordHash: string,
   nowIso: string,
+  revokedUserIds: string[],
   skipForbiddenManagement = false,
 ): number {
   let count = 0
@@ -248,9 +273,10 @@ function importLecturerItemsInTx(
     const email = input.email.trim().toLowerCase()
     const targetRole = input.role ?? 'lecturer'
     const roleDefault = defaultPayoutForRole(targetRole)
+    const resolvedPayoutMode = input.payoutMode ?? roleDefault.mode
     const rawPayoutValue = input.payoutValue ?? roleDefault.value
     const payoutValue =
-      input.payoutMode === 'percent' ? Math.min(10000, rawPayoutValue) : rawPayoutValue
+      resolvedPayoutMode === 'percent' ? Math.min(10000, rawPayoutValue) : rawPayoutValue
     const existing = tx.select().from(users).where(eq(users.email, email)).get()
 
     let lecturerId: string
@@ -281,11 +307,16 @@ function importLecturerItemsInTx(
           name: input.name.trim(),
           ...(isLecturerRole(existing.role) ? { isActive: nextIsActive } : {}),
           ...(input.canBookCourses !== undefined ? { canBookCourses: input.canBookCourses } : {}),
-          ...(shouldBumpSession ? { sessionVersion: existing.sessionVersion + 1 } : {}),
+          ...(shouldBumpSession
+            ? { sessionVersion: existing.sessionVersion + 1, icsToken: generateIcsToken() }
+            : {}),
           updatedAt: nowIso,
         })
         .where(eq(users.id, existing.id))
         .run()
+      if (existing.isActive && !nextIsActive) {
+        revokedUserIds.push(existing.id)
+      }
       if (!nextIsActive || !nextCanBook) {
         rejectLecturerPendingApplicationsInTx(tx, existing.id, nowIso)
       }
@@ -329,7 +360,7 @@ function importLecturerItemsInTx(
       phone: input.phone,
       city: input.city,
       website: input.website,
-      payoutMode: input.payoutMode,
+      payoutMode: resolvedPayoutMode,
       payoutValue,
       updatedAt: nowIso,
     }
@@ -375,13 +406,25 @@ function importTemplateItemsInTx(tx: DbOrTx, actor: SessionActor, rawItems: unkn
     if (!companyId) {
       throw new DaoError(400, 'COMPANY_REQUIRED', `Template item #${i + 1} requires a company`)
     }
+    const sanitizedDefaultSessions = input.defaultSessions.map((s) => {
+      if (!isMgmt || !s.lecturerId) return { ...s, lecturerId: null }
+      const validSub = resolveLecturerIdInTx(tx, s.lecturerId, null, true)
+      if (!validSub || isLecturerBlockedInTx(tx, companyId, validSub)) {
+        return { ...s, lecturerId: null }
+      }
+      return { ...s, lecturerId: validSub }
+    })
     createTemplateInTx(tx, actor, {
       ...input,
       companyId,
       className: input.className ?? '',
       labels: input.labels ?? [],
+      defaultSessions: sanitizedDefaultSessions,
       lecturerPayoutOverrideMode: isMgmt ? input.lecturerPayoutOverrideMode : 'auto',
       lecturerPayoutOverrideValue: isMgmt ? (input.lecturerPayoutOverrideValue ?? null) : null,
+      seniorLecturerPayoutOverrideValue: isMgmt
+        ? (input.seniorLecturerPayoutOverrideValue ?? null)
+        : null,
       internalNotes: isMgmt ? input.internalNotes : '',
     })
     count += 1
@@ -438,21 +481,17 @@ function importCourseItemsInTx(
     }
     if (status === 'published' || status === 'cancelled') {
       lecturerId = null
-    } else if (status === 'assigned' || status === 'completed') {
-      if (!lecturerId) {
-        status = 'draft'
-      } else if (
-        status === 'assigned' &&
-        hasLecturerOverlapInTx(tx, lecturerId, computeCourseSchedule(item.sessions).sortedSessions)
-          .overlap
-      ) {
-        status = 'draft'
-        lecturerId = null
-      }
     }
-
-    const sanitizedSessions = item.sessions.map((s) => {
-      if (!isMgmt || !s.lecturerId || status === 'published' || status === 'cancelled') {
+    const isArchivedImport = isMgmt && Boolean(item.archivedAt)
+    const rawSchedule = computeCourseSchedule(item.sessions)
+    const sanitizedSessions = rawSchedule.sortedSessions.map((s) => {
+      if (
+        !isMgmt ||
+        !s.lecturerId ||
+        status === 'published' ||
+        status === 'cancelled' ||
+        (lecturerId && s.lecturerId === lecturerId)
+      ) {
         return { ...s, lecturerId: null }
       }
       const validSub = resolveLecturerIdInTx(tx, s.lecturerId, null, true)
@@ -460,6 +499,34 @@ function importCourseItemsInTx(
         return { ...s, lecturerId: null }
       }
       return { ...s, lecturerId: validSub }
+    })
+
+    if (status === 'assigned' || status === 'completed') {
+      if (!lecturerId) {
+        status = 'draft'
+      } else if (status === 'assigned' && !isArchivedImport) {
+        const primarySessions = sanitizedSessions.filter(
+          (s) => !s.lecturerId || s.lecturerId === lecturerId,
+        )
+        if (
+          primarySessions.length > 0 &&
+          hasLecturerOverlapInTx(tx, lecturerId, primarySessions).overlap
+        ) {
+          status = 'draft'
+          lecturerId = null
+        }
+      }
+    }
+
+    const finalSessions = sanitizedSessions.map((s) => {
+      if (!s.lecturerId) return s
+      if (!lecturerId || s.lecturerId === lecturerId) return { ...s, lecturerId: null }
+      if (status === 'assigned' && !isArchivedImport) {
+        if (hasLecturerOverlapInTx(tx, s.lecturerId, [s]).overlap) {
+          return { ...s, lecturerId: null }
+        }
+      }
+      return s
     })
 
     const rawCode = item.courseCode?.trim() || undefined
@@ -492,7 +559,7 @@ function importCourseItemsInTx(
       lecturerPayoutValue: isMgmt ? (item.lecturerPayoutValue ?? null) : null,
       seniorLecturerPayoutValue: isMgmt ? (item.seniorLecturerPayoutValue ?? null) : null,
       internalNotes: isMgmt ? item.internalNotes : '',
-      sessions: sanitizedSessions,
+      sessions: finalSessions,
       saveAsTemplate: false,
     })
     if (
@@ -502,13 +569,20 @@ function importCourseItemsInTx(
         item.completedAt !== undefined ||
         item.archivedAt !== undefined)
     ) {
+      const canInvoiced =
+        created.clientBillingStatus === 'invoiced' || created.clientBillingStatus === 'paid'
+      const canPaid = created.clientBillingStatus === 'paid'
       tx.update(courses)
         .set({
-          ...(item.clientInvoicedAt !== undefined
+          ...(item.clientInvoicedAt !== undefined && canInvoiced
             ? { clientInvoicedAt: item.clientInvoicedAt }
             : {}),
-          ...(item.clientPaidAt !== undefined ? { clientPaidAt: item.clientPaidAt } : {}),
-          ...(item.completedAt !== undefined ? { completedAt: item.completedAt } : {}),
+          ...(item.clientPaidAt !== undefined && canPaid
+            ? { clientPaidAt: item.clientPaidAt }
+            : {}),
+          ...(item.completedAt !== undefined && status === 'completed'
+            ? { completedAt: item.completedAt }
+            : {}),
           ...(item.archivedAt !== undefined ? { archivedAt: item.archivedAt } : {}),
           updatedAt: nowIso,
         })
@@ -561,8 +635,9 @@ export function importEntityEnvelope(
   const fallbackPasswordHash = needsLecturerHash
     ? Bun.password.hashSync(randomBytes(24).toString('base64url'), { algorithm: 'argon2id' })
     : ''
+  const revokedUserIds: string[] = []
 
-  return db.transaction(
+  const result = db.transaction(
     (tx) => {
       const details: Record<string, number> = {}
       const getItems = (key: string) => extractEntityItems(envelope.items, envelope.data, key)
@@ -574,7 +649,12 @@ export function importEntityEnvelope(
           break
         case 'companies':
           if (!isMgmt) throw new DaoError(403, 'FORBIDDEN', 'Only management can import companies')
-          details.companies = importCompanyItemsInTx(tx, getItems('companies'), nowIso)
+          details.companies = importCompanyItemsInTx(
+            tx,
+            getItems('companies'),
+            nowIso,
+            revokedUserIds,
+          )
           break
         case 'lecturers':
           if (!isMgmt) throw new DaoError(403, 'FORBIDDEN', 'Only management can import lecturers')
@@ -584,6 +664,7 @@ export function importEntityEnvelope(
             getItems('lecturers'),
             fallbackPasswordHash,
             nowIso,
+            revokedUserIds,
           )
           break
         case 'templates':
@@ -624,7 +705,7 @@ export function importEntityEnvelope(
           }
           const d = envelope.data
           if (isMgmt && Array.isArray(d.companies))
-            details.companies = importCompanyItemsInTx(tx, d.companies, nowIso)
+            details.companies = importCompanyItemsInTx(tx, d.companies, nowIso, revokedUserIds)
           if (isMgmt && Array.isArray(d.lecturers))
             details.lecturers = importLecturerItemsInTx(
               tx,
@@ -632,6 +713,7 @@ export function importEntityEnvelope(
               d.lecturers,
               fallbackPasswordHash,
               nowIso,
+              revokedUserIds,
               actor.role !== 'admin',
             )
           if (isMgmt && Array.isArray(d.wiki))
@@ -675,4 +757,6 @@ export function importEntityEnvelope(
     },
     { behavior: 'immediate' },
   )
+  if (revokedUserIds.length > 0) revokeInviteTokensForUsers(revokedUserIds)
+  return result
 }
