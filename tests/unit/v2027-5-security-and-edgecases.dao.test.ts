@@ -168,7 +168,6 @@ describe('v2027.5.0 security & edge-case regressions', () => {
       db,
     )
 
-    const beforeJobs = listJobs(admin, undefined, db).length
     const job = db.transaction(
       (tx) =>
         enqueueEmailInTx(tx, {
@@ -181,7 +180,7 @@ describe('v2027.5.0 security & edge-case regressions', () => {
       { behavior: 'immediate' },
     )
     expect(job).toBeNull()
-    expect(listJobs(admin, undefined, db).length).toBe(beforeJobs)
+    expect(listJobs(100, db).length).toBe(0)
 
     const notifs = listNotifications(
       {
