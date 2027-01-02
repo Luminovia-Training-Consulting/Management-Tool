@@ -285,11 +285,7 @@ async function deleteJob(job: JobRow) {
           :aria-label="t('logs.tabAudit')"
           class="grid grid-cols-1 gap-3.5 @4xl:grid-cols-2"
         >
-          <div
-            v-for="idx in 4"
-            :key="idx"
-            class="tone-slate surface-bento space-y-3 rounded-3xl p-4 sm:p-5"
-          >
+          <div v-for="idx in 4" :key="idx" class="lum-card space-y-3 rounded-3xl p-4 sm:p-5">
             <div class="shimmer-bar h-6 w-2/3 rounded-full" />
             <div class="shimmer-bar h-4 w-full rounded-full" />
             <div class="shimmer-bar h-9 w-full rounded-2xl" />

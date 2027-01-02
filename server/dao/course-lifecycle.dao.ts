@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, asc, eq, gte, inArray, isNotNull, isNull, lte, or } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNotNull, isNull } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import { companies, courses, courseSessions, courseTemplates, files, users } from '../db/schema'
@@ -8,20 +8,14 @@ import { isLecturerRole, isManagementRole } from '../../shared/schemas/common'
 import type { CourseStatus } from '../../shared/schemas/common'
 import type { ArchiveCourseInput, CompleteCourseInput } from '../../shared/schemas/courses'
 import {
-  addBerlinDays,
-  daysBetweenBerlinDates,
   formatBerlinDate,
   isWithinFreeCancellationWindow,
   nowUtcIso,
+  resolveFreeCancellationUntil,
 } from '../../shared/utils/dates'
-import {
-  purgeAccessRemindersForCourses,
-  readAccessRemindersMap,
-  writeAccessRemindersMap,
-} from '../utils/audit-file'
+import { purgeAccessRemindersForCourses } from '../utils/audit-file'
 import {
   DaoError,
-  enqueueEmailInTx,
   enqueueEmailsInTx,
   getActiveManagementEmailsInTx,
   insertAuditLogInTx,
@@ -30,6 +24,8 @@ import type { DbOrTx, SessionActor } from './audit.dao'
 import { purgeChangeRequestsForScope } from './change-requests.dao'
 import { generateCourseCodeInTx, loadCourseDtoInTx } from './course-rules.dao'
 import type { CourseDto } from './course-rules.dao'
+
+export { enqueueDueAccessReminders, enqueueDueCourseReminders } from './course-reminders.dao'
 
 export function notifyCompanyAndAdminsInTx(
   tx: DbOrTx,
@@ -71,7 +67,7 @@ export function completeCourse(
   const isDbArg = Boolean(inputOrDb && typeof inputOrDb === 'object' && 'transaction' in inputOrDb)
   const input = isDbArg ? undefined : (inputOrDb as CompleteCourseInput | undefined)
   const db = isDbArg ? (inputOrDb as AppDatabase) : (maybeDb ?? getDb().db)
-  return db.transaction(
+  const dto = db.transaction(
     (tx) => {
       const existing = tx.select().from(courses).where(eq(courses.id, courseId)).get()
       if (!existing) throw new DaoError(404, 'COURSE_NOT_FOUND', 'Course not found')
@@ -119,22 +115,38 @@ export function completeCourse(
         `Der Kurs "${existing.title}" (${existing.courseCode}) wurde von ${actor.name} (${actor.email}) als abgeschlossen markiert.\nZeitraum: ${existing.firstStartDate} bis ${existing.lastEndDate} (${existing.totalDays} Tage).${noteLine}`,
         nowIso,
       )
-      if (existing.lecturerId && actor.id !== existing.lecturerId) {
-        const lec = tx
+      const subIds = [
+        ...new Set(
+          tx
+            .select({ lecturerId: courseSessions.lecturerId })
+            .from(courseSessions)
+            .where(eq(courseSessions.courseId, existing.id))
+            .all()
+            .map((s) => s.lecturerId)
+            .filter((id): id is string => Boolean(id && id !== actor.id)),
+        ),
+      ]
+      const notifyLecIds = [
+        ...new Set([
+          ...(existing.lecturerId && existing.lecturerId !== actor.id ? [existing.lecturerId] : []),
+          ...subIds,
+        ]),
+      ]
+      if (notifyLecIds.length > 0) {
+        const lecs = tx
           .select({ email: users.email, isActive: users.isActive })
           .from(users)
-          .where(eq(users.id, existing.lecturerId))
-          .get()
-        if (lec?.isActive) {
-          enqueueEmailInTx(tx, {
-            to: lec.email,
-            subject: `[Luminovia] Kurs abgeschlossen: ${existing.title} (${existing.courseCode})`,
-            text: `Der Kurs "${existing.title}" (${existing.courseCode}) wurde von ${actor.name} als abgeschlossen markiert.${noteLine}`,
-            nowIso,
-            category: 'course',
-            link: '/courses',
-          })
-        }
+          .where(inArray(users.id, notifyLecIds))
+          .all()
+        enqueueEmailsInTx(
+          tx,
+          lecs.filter((l) => l.isActive).map((l) => l.email),
+          `[Luminovia] Kurs abgeschlossen: ${existing.title} (${existing.courseCode})`,
+          `Der Kurs "${existing.title}" (${existing.courseCode}) wurde von ${actor.name} als abgeschlossen markiert.${noteLine}`,
+          undefined,
+          nowIso,
+          { category: 'course', link: '/courses' },
+        )
       }
       insertAuditLogInTx(tx, {
         actor,
@@ -154,6 +166,9 @@ export function completeCourse(
     },
     { behavior: 'immediate' },
   )
+  purgeChangeRequestsForScope({ courseId }, db)
+  purgeAccessRemindersForCourses([courseId], db)
+  return dto
 }
 
 export function archiveCourse(
@@ -165,7 +180,7 @@ export function archiveCourse(
   if (!isManagementRole(actor.role)) {
     throw new DaoError(403, 'FORBIDDEN', 'Only management can archive or cancel courses')
   }
-  return db.transaction(
+  const result = db.transaction(
     (tx) => {
       const existing = tx.select().from(courses).where(eq(courses.id, courseId)).get()
       if (!existing) throw new DaoError(404, 'COURSE_NOT_FOUND', 'Course not found')
@@ -193,18 +208,42 @@ export function archiveCourse(
         nextArchivedAt = null
       }
 
+      const cancellingNow = nextStatus === 'cancelled' && existing.status !== 'cancelled'
+      const prevSubIds = cancellingNow
+        ? tx
+            .select({ lecturerId: courseSessions.lecturerId })
+            .from(courseSessions)
+            .where(eq(courseSessions.courseId, existing.id))
+            .all()
+            .map((s) => s.lecturerId)
+            .filter((id): id is string => Boolean(id))
+        : []
+      const prevAffectedLecIds = cancellingNow
+        ? [...new Set([...(existing.lecturerId ? [existing.lecturerId] : []), ...prevSubIds])]
+        : []
+
       const updated = tx
         .update(courses)
         .set({
           status: nextStatus,
           cancellationBilling: nextCancellationBilling,
           archivedAt: nextArchivedAt,
-          ...(nextStatus === 'cancelled' && existing.status !== 'cancelled'
+          ...(cancellingNow
             ? {
                 lecturerId: null,
                 lecturerFeeCents: 0,
                 payoutSplitsJson: '[]',
+                applicantsJson: '[]',
                 termsConfirmedAt: null,
+                reminderSentAt: null,
+                startNotificationSentAt: null,
+              }
+            : {}),
+          ...(input.stornoMode === 'no_fee'
+            ? {
+                clientBillingStatus: 'unbilled',
+                clientInvoicedAt: null,
+                clientPaidAt: null,
               }
             : {}),
           updatedAt: nowIso,
@@ -213,7 +252,7 @@ export function archiveCourse(
         .returning()
         .get()
 
-      if (nextStatus === 'cancelled' && existing.status !== 'cancelled') {
+      if (cancellingNow) {
         tx.update(courseSessions)
           .set({ lecturerId: null })
           .where(eq(courseSessions.courseId, existing.id))
@@ -224,13 +263,30 @@ export function archiveCourse(
           existing.freeCancellationUntil,
           todayBerlin,
         )
+        const cancelMsg = `Der Kurs "${existing.title}" (${existing.courseCode}) wurde von ${actor.name} als storniert (${billLabel}) markiert.${input.reason ? `\nGrund: ${input.reason}` : ''}\nStornofrist eingehalten: ${withinWindow ? 'Ja' : 'Nein'}.`
         notifyCompanyAndAdminsInTx(
           tx,
           existing.companyId,
           `[Luminovia] Kurs storniert (${billLabel}): ${existing.title} (${existing.courseCode})`,
-          `Der Kurs "${existing.title}" (${existing.courseCode}) wurde von ${actor.name} als storniert (${billLabel}) markiert.${input.reason ? `\nGrund: ${input.reason}` : ''}\nStornofrist eingehalten: ${withinWindow ? 'Ja' : 'Nein'}.`,
+          cancelMsg,
           nowIso,
         )
+        if (prevAffectedLecIds.length > 0) {
+          const lecs = tx
+            .select({ email: users.email, isActive: users.isActive })
+            .from(users)
+            .where(inArray(users.id, prevAffectedLecIds))
+            .all()
+          enqueueEmailsInTx(
+            tx,
+            lecs.filter((l) => l.isActive).map((l) => l.email),
+            `[Luminovia] Kurs storniert: ${existing.title} (${existing.courseCode})`,
+            cancelMsg,
+            undefined,
+            nowIso,
+            { category: 'course', link: '/courses' },
+          )
+        }
       }
 
       insertAuditLogInTx(tx, {
@@ -257,10 +313,18 @@ export function archiveCourse(
         nowIso,
       })
 
-      return loadCourseDtoInTx(tx, actor, existing.id, updated)
+      return {
+        dto: loadCourseDtoInTx(tx, actor, existing.id, updated),
+        shouldPurge: cancellingNow || Boolean(input.archived),
+      }
     },
     { behavior: 'immediate' },
   )
+  if (result.shouldPurge) {
+    purgeChangeRequestsForScope({ courseId: courseId }, db)
+    purgeAccessRemindersForCourses([courseId], db)
+  }
+  return result.dto
 }
 
 export function cloneCourse(
@@ -319,7 +383,12 @@ export function cloneCourse(
           clientBillingStatus: 'unbilled',
           clientInvoicedAt: null,
           clientPaidAt: null,
-          freeCancellationUntil: source.freeCancellationUntil,
+          freeCancellationUntil: resolveFreeCancellationUntil(
+            source.firstStartDate,
+            source.freeCancellationUntil && source.freeCancellationUntil <= source.firstStartDate
+              ? source.freeCancellationUntil
+              : null,
+          ),
           cancellationBilling: 'none',
           deliveryNote: '',
           completedAt: null,
@@ -624,267 +693,4 @@ export function deleteCoursesBulk(
     ids: result.ids,
     storedFileNames: result.storedFileNames,
   }
-}
-
-export function enqueueDueCourseReminders(
-  nowIso = nowUtcIso(),
-  db: AppDatabase = getDb().db,
-): { enqueued: number; courseIds: string[] } {
-  const todayBerlin = formatBerlinDate(new Date(nowIso))
-  const windowEndBerlin = addBerlinDays(todayBerlin, 7)
-
-  return db.transaction(
-    (tx) => {
-      const candidates = tx
-        .select()
-        .from(courses)
-        .where(
-          and(
-            eq(courses.status, 'assigned'),
-            isNull(courses.archivedAt),
-            isNotNull(courses.lecturerId),
-            gte(courses.firstStartDate, todayBerlin),
-            lte(courses.firstStartDate, windowEndBerlin),
-            or(
-              isNull(courses.reminderSentAt),
-              and(eq(courses.firstStartDate, todayBerlin), isNull(courses.startNotificationSentAt)),
-            ),
-          ),
-        )
-        .all()
-      if (candidates.length === 0) return { enqueued: 0, courseIds: [] }
-
-      const lecturerIds = [
-        ...new Set(candidates.map((c) => c.lecturerId).filter((id): id is string => Boolean(id))),
-      ]
-      const lecturersById = new Map(
-        tx
-          .select({ id: users.id, email: users.email, name: users.name, isActive: users.isActive })
-          .from(users)
-          .where(inArray(users.id, lecturerIds))
-          .all()
-          .map((u) => [u.id, u]),
-      )
-
-      const enqueuedCourseIds: string[] = []
-      for (const course of candidates) {
-        const daysUntil = daysBetweenBerlinDates(todayBerlin, course.firstStartDate)
-        if (daysUntil < 0 || daysUntil > 7 || !course.lecturerId) continue
-        const lecturer = lecturersById.get(course.lecturerId)
-        if (!lecturer || !lecturer.isActive) continue
-
-        const accessInfo =
-          course.accessType === 'meeting_link'
-            ? `Meeting-Link: ${course.meetingLink ?? 'Noch nicht hinterlegt'}`
-            : course.credentialsProvided
-              ? 'Zugangsdaten werden durch das Unternehmen bereitgestellt.'
-              : 'Zugangsdaten sind noch offen — bitte rechtzeitig prüfen.'
-
-        if (daysUntil >= 1 && daysUntil <= 7 && !course.reminderSentAt) {
-          enqueueEmailInTx(tx, {
-            to: lecturer.email,
-            subject: `[Luminovia] Erinnerung: Kurs startet in ${daysUntil} Tag(en) – ${course.title} (${course.courseCode})`,
-            text: `Hallo ${lecturer.name},\n\ndies ist Ihre Erinnerung für den bevorstehenden Kurs:\n\nKurs: ${course.title} (${course.courseCode})\nZeitraum: ${course.firstStartDate} bis ${course.lastEndDate} (${course.totalDays} Tage)\nZugang: ${accessInfo}\n\nBitte prüfen Sie, ob alle Kursunterlagen und Materialien vorbereitet sind. Fertige Skripte und Unterlagen können Sie direkt auf der Plattform unter /materials oder in der Kursansicht hochladen.\n\nVielen Dank und viel Erfolg!`,
-            nowIso,
-            category: 'course',
-            link: '/materials',
-          })
-          tx.update(courses)
-            .set({ reminderSentAt: nowIso, updatedAt: nowIso })
-            .where(eq(courses.id, course.id))
-            .run()
-          insertAuditLogInTx(tx, {
-            actor: { id: null, email: 'scheduler@luminovia.system', role: 'system' },
-            action: 'course.reminder_enqueued',
-            entityType: 'course',
-            entityId: course.id,
-            summary: `Queued 7-day reminder for ${course.courseCode} to ${lecturer.email}`,
-            details: { daysUntil, recipient: lecturer.email },
-            nowIso,
-          })
-          enqueuedCourseIds.push(course.id)
-        } else if (daysUntil === 0 && !course.startNotificationSentAt) {
-          enqueueEmailInTx(tx, {
-            to: lecturer.email,
-            subject: `[Luminovia] Kursstart heute: ${course.title} (${course.courseCode})`,
-            text: `Hallo ${lecturer.name},\n\nIhr Kurs startet heute:\n\nKurs: ${course.title} (${course.courseCode})\nZeitraum: ${course.firstStartDate} bis ${course.lastEndDate} (${course.totalDays} Tage)\nZugang: ${accessInfo}\n\nViel Erfolg bei der Durchführung!`,
-            nowIso,
-            category: 'course',
-            link: '/courses',
-          })
-          tx.update(courses)
-            .set({
-              reminderSentAt: course.reminderSentAt ?? nowIso,
-              startNotificationSentAt: nowIso,
-              updatedAt: nowIso,
-            })
-            .where(eq(courses.id, course.id))
-            .run()
-          insertAuditLogInTx(tx, {
-            actor: { id: null, email: 'scheduler@luminovia.system', role: 'system' },
-            action: 'course.start_notification_enqueued',
-            entityType: 'course',
-            entityId: course.id,
-            summary: `Queued start-day email for ${course.courseCode} to ${lecturer.email}`,
-            details: {
-              lecturerId: course.lecturerId,
-              firstStartDate: course.firstStartDate,
-              recipient: lecturer.email,
-            },
-            nowIso,
-          })
-          enqueuedCourseIds.push(course.id)
-        }
-      }
-      return { enqueued: enqueuedCourseIds.length, courseIds: enqueuedCourseIds }
-    },
-    { behavior: 'immediate' },
-  )
-}
-
-export function enqueueDueAccessReminders(
-  nowIso = nowUtcIso(),
-  db: AppDatabase = getDb().db,
-): { enqueued: number; courseIds: string[] } {
-  const todayBerlin = formatBerlinDate(new Date(nowIso))
-  const windowEndBerlin = addBerlinDays(todayBerlin, 3)
-  const ramMap = readAccessRemindersMap(db)
-  let mapDirty = false
-
-  for (const [courseId, record] of ramMap.entries()) {
-    if (record.firstStartDate < todayBerlin) {
-      ramMap.delete(courseId)
-      mapDirty = true
-    }
-  }
-
-  const windowCourses = db
-    .select({
-      id: courses.id,
-      courseCode: courses.courseCode,
-      title: courses.title,
-      companyId: courses.companyId,
-      lecturerId: courses.lecturerId,
-      accessType: courses.accessType,
-      credentialsProvided: courses.credentialsProvided,
-      meetingLink: courses.meetingLink,
-      firstStartDate: courses.firstStartDate,
-      lastEndDate: courses.lastEndDate,
-    })
-    .from(courses)
-    .where(
-      and(
-        eq(courses.status, 'assigned'),
-        isNull(courses.archivedAt),
-        gte(courses.firstStartDate, todayBerlin),
-        lte(courses.firstStartDate, windowEndBerlin),
-      ),
-    )
-    .all()
-
-  const windowIds = new Set(windowCourses.map((c) => c.id))
-  const missingByCourseId = new Map<string, (typeof windowCourses)[number]>()
-  for (const c of windowCourses) {
-    const missing =
-      (c.accessType === 'company_credentials' && !c.credentialsProvided) ||
-      (c.accessType === 'meeting_link' && !c.meetingLink?.trim())
-    if (missing) {
-      missingByCourseId.set(c.id, c)
-    } else if (ramMap.delete(c.id)) {
-      mapDirty = true
-    }
-  }
-
-  for (const [courseId, record] of ramMap.entries()) {
-    if (record.firstStartDate <= windowEndBerlin && !windowIds.has(courseId)) {
-      ramMap.delete(courseId)
-      mapDirty = true
-    }
-  }
-
-  const due = [...missingByCourseId.values()].filter(
-    (c) => ramMap.get(c.id)?.firstStartDate !== c.firstStartDate,
-  )
-  if (due.length === 0) {
-    if (mapDirty) writeAccessRemindersMap(db, ramMap)
-    return { enqueued: 0, courseIds: [] }
-  }
-
-  const enqueuedCourseIds = db.transaction(
-    (tx) => {
-      const compIds = [...new Set(due.map((c) => c.companyId))]
-      const compMap = new Map(
-        tx
-          .select({ id: companies.id, name: companies.name, contactEmail: companies.contactEmail })
-          .from(companies)
-          .where(inArray(companies.id, compIds))
-          .all()
-          .map((c) => [c.id, c]),
-      )
-      const lecIds = [
-        ...new Set(due.map((c) => c.lecturerId).filter((id): id is string => Boolean(id))),
-      ]
-      const lecMap = new Map(
-        lecIds.length > 0
-          ? tx
-              .select({ id: users.id, name: users.name, email: users.email })
-              .from(users)
-              .where(inArray(users.id, lecIds))
-              .all()
-              .map((u) => [u.id, u])
-          : [],
-      )
-      const managementEmails = getActiveManagementEmailsInTx(tx)
-      const ids: string[] = []
-
-      for (const c of due) {
-        const company = compMap.get(c.companyId)
-        const lecturer = c.lecturerId ? lecMap.get(c.lecturerId) : undefined
-        const daysUntil = daysBetweenBerlinDates(todayBerlin, c.firstStartDate)
-        const missingLabel =
-          c.accessType === 'meeting_link'
-            ? 'Meeting-Link fehlt noch'
-            : 'Unternehmens-Zugangsdaten fehlen noch'
-        const recipients = company?.contactEmail
-          ? [company.contactEmail, ...managementEmails]
-          : managementEmails
-        if (recipients.length > 0) {
-          enqueueEmailsInTx(
-            tx,
-            recipients,
-            `[Luminovia] Zugangsdaten fehlen (Start in ${daysUntil} Tag(en)): ${c.title} (${c.courseCode})`,
-            `Für den bevorstehenden Kurs "${c.title}" (${c.courseCode}) fehlen noch Zugangsdaten:\n\nStatus: ${missingLabel}\nUnternehmen: ${company?.name ?? c.companyId}\nDozent: ${lecturer?.name ?? 'Zugewiesen'}\nZeitraum: ${c.firstStartDate} bis ${c.lastEndDate}\n\nBitte hinterlegen Sie den Meeting-Link bzw. bestätigen Sie die Übermittlung der Unternehmens-Zugangsdaten direkt in der Kursansicht.`,
-            undefined,
-            nowIso,
-            { category: 'course', link: '/courses' },
-          )
-        }
-        insertAuditLogInTx(tx, {
-          actor: { id: null, email: 'scheduler@luminovia.system', role: 'system' },
-          action: 'course.access_reminder_enqueued',
-          entityType: 'course',
-          entityId: c.id,
-          summary: `Queued T-${daysUntil} missing-access reminder for ${c.courseCode} (${missingLabel})`,
-          details: { daysUntil, accessType: c.accessType, firstStartDate: c.firstStartDate },
-          nowIso,
-        })
-        ids.push(c.id)
-      }
-      return ids
-    },
-    { behavior: 'immediate' },
-  )
-
-  for (const id of enqueuedCourseIds) {
-    const c = missingByCourseId.get(id)!
-    ramMap.set(id, {
-      courseId: id,
-      firstStartDate: c.firstStartDate,
-      accessType: c.accessType,
-      sentAt: nowIso,
-    })
-    mapDirty = true
-  }
-  if (mapDirty) writeAccessRemindersMap(db, ramMap)
-  return { enqueued: enqueuedCourseIds.length, courseIds: enqueuedCourseIds }
 }

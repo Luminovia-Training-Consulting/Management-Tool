@@ -1,6 +1,6 @@
 import nodemailer from 'nodemailer'
 import type { Transporter } from 'nodemailer'
-import { DaoError } from '../dao/audit.dao'
+import { DaoError, escapeHtml } from '../dao/audit.dao'
 
 export interface EffectiveSmtpConfig {
   host: string
@@ -32,9 +32,26 @@ export function createSmtpTransport(
   })
 }
 
-export function sanitizeSmtpError(error: unknown, cfg?: Pick<EffectiveSmtpConfig, 'pass'>): string {
-  const rawMessage = error instanceof Error ? error.message : String(error)
-  return cfg?.pass ? rawMessage.replaceAll(cfg.pass, '***').slice(0, 300) : rawMessage.slice(0, 300)
+export function sanitizeSmtpError(
+  error: unknown,
+  cfg?: Pick<EffectiveSmtpConfig, 'pass'> & Partial<Pick<EffectiveSmtpConfig, 'user'>>,
+): string {
+  let msg = error instanceof Error ? error.message : String(error)
+  if (cfg?.pass) {
+    const secrets = new Set<string>([
+      cfg.pass,
+      encodeURIComponent(cfg.pass),
+      Buffer.from(cfg.pass, 'utf8').toString('base64'),
+    ])
+    if (cfg.user) {
+      secrets.add(Buffer.from(`\0${cfg.user}\0${cfg.pass}`, 'utf8').toString('base64'))
+      secrets.add(Buffer.from(`${cfg.user}\0${cfg.user}\0${cfg.pass}`, 'utf8').toString('base64'))
+    }
+    for (const secret of secrets) {
+      if (secret) msg = msg.replaceAll(secret, '***')
+    }
+  }
+  return msg.slice(0, 300)
 }
 
 function diagnoseSmtpError(error: unknown, cfg: EffectiveSmtpConfig): string {
@@ -96,8 +113,9 @@ export async function verifyAndSendTestEmail(
   cfg: EffectiveSmtpConfig,
   toEmail: string,
 ): Promise<{ messageId?: string }> {
-  const transport = createSmtpTransport(cfg)
+  let transport: Transporter | null = null
   try {
+    transport = createSmtpTransport(cfg)
     await transport.verify()
     const sentAt = new Date().toISOString()
     const info = await transport.sendMail({
@@ -122,9 +140,9 @@ export async function verifyAndSendTestEmail(
           <h2 style="margin: 0 0 12px; color: #0758ff;">Luminovia CMS – SMTP-Test erfolgreich</h2>
           <p>Diese Testnachricht bestätigt, dass Ihre SMTP-Einstellungen korrekt konfiguriert sind.</p>
           <p style="font-size: 13px; color: #52525b;">
-            <strong>Server:</strong> ${cfg.host}:${cfg.port}<br>
+            <strong>Server:</strong> ${escapeHtml(cfg.host)}:${cfg.port}<br>
             <strong>SSL/TLS:</strong> ${cfg.secure ? 'aktiv (465)' : 'STARTTLS / inaktiv (587)'}<br>
-            <strong>Zeitstempel (UTC):</strong> ${sentAt}
+            <strong>Zeitstempel (UTC):</strong> ${escapeHtml(sentAt)}
           </p>
           <hr style="border: none; border-top: 1px solid #e4e4e7; margin: 16px 0;">
           <p style="font-size: 13px; color: #71717a;">
@@ -137,6 +155,6 @@ export async function verifyAndSendTestEmail(
   } catch (error) {
     throw new DaoError(502, 'SMTP_SEND_FAILED', diagnoseSmtpError(error, cfg))
   } finally {
-    transport.close()
+    transport?.close()
   }
 }

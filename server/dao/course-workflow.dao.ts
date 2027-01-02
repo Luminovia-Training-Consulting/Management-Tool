@@ -1,16 +1,7 @@
-import { randomUUID } from 'node:crypto'
 import { and, asc, desc, eq, inArray, isNull } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
-import {
-  companies,
-  companyLecturerBlocks,
-  courses,
-  courseSessions,
-  files,
-  lecturerProfiles,
-  users,
-} from '../db/schema'
+import { companies, courses, courseSessions, files, lecturerProfiles, users } from '../db/schema'
 import type { CourseRow, CourseSessionRow } from '../db/schema'
 import { isLecturerRole, isManagementRole } from '../../shared/schemas/common'
 import type {
@@ -40,9 +31,9 @@ import {
 import type { DbOrTx, SessionActor } from './audit.dao'
 import {
   assertNoShortNoticeCompanyRemovalInTx,
-  cleanupBlockedLecturerForCompanyInTx,
   rejectPendingApplicantsJson,
 } from './cascade-cleanup.dao'
+import { insertCompanyBlockAndCleanupInTx } from './company-blocks.dao'
 import {
   hasLecturerOverlapInTx,
   isLecturerBlockedInTx,
@@ -848,27 +839,19 @@ export function rejectLecturerFromCourse(
             },
           )
         }
-        tx.insert(companyLecturerBlocks)
-          .values({
-            id: randomUUID(),
+        const { newlyBlocked: didBlock } = (() => {
+          const res = insertCompanyBlockAndCleanupInTx(tx, {
+            company,
             companyId: course.companyId,
             lecturerId: rejectedLecturerId,
             reason,
             createdByUserId: actor.id,
-            createdAt: nowIso,
+            nowIso,
+            todayBerlin,
           })
-          .onConflictDoNothing()
-          .run()
-        newlyBlocked = true
-        cleanupBlockedLecturerForCompanyInTx(
-          tx,
-          company,
-          course.companyId,
-          rejectedLecturerId,
-          todayBerlin,
-          nowIso,
-          course.id,
-        )
+          return { newlyBlocked: !res.alreadyBlocked }
+        })()
+        newlyBlocked = didBlock
       }
       reopenAssignedCourseInTx(tx, course, company, nowIso, rejectedLecturerId)
       const mgmtRecipients = getActiveManagementEmailsInTx(tx)

@@ -22,6 +22,7 @@ export interface CourseRef {
   templateId: string | null
   lecturerId: string | null
   status: string
+  archivedAt?: string | null
 }
 
 export interface TemplateRef {
@@ -38,6 +39,7 @@ export const COURSE_REF_COLUMNS = {
   templateId: courses.templateId,
   lecturerId: courses.lecturerId,
   status: courses.status,
+  archivedAt: courses.archivedAt,
 }
 
 export function loadLecturerFileContext(
@@ -64,10 +66,61 @@ export function loadLecturerFileContext(
   const sourceCourses = preloadedCourses ?? db.select(COURSE_REF_COLUMNS).from(courses).all()
   const takenCourses = sourceCourses.filter(
     (c) =>
+      !c.archivedAt &&
       (c.status === 'assigned' || c.status === 'completed') &&
       (c.lecturerId === userId || subCourseIds.has(c.id)),
   )
   return { blockedCompanyIds, takenCourses }
+}
+
+export function loadCompanyAffiliatedLecturerIds(db: AppDatabase, companyId: string): Set<string> {
+  const blocked = new Set(
+    db
+      .select({ lecturerId: companyLecturerBlocks.lecturerId })
+      .from(companyLecturerBlocks)
+      .where(eq(companyLecturerBlocks.companyId, companyId))
+      .all()
+      .map((b) => b.lecturerId),
+  )
+  const companyCourses = db
+    .select({
+      id: courses.id,
+      lecturerId: courses.lecturerId,
+      applicantsJson: courses.applicantsJson,
+    })
+    .from(courses)
+    .where(and(eq(courses.companyId, companyId), isNull(courses.archivedAt)))
+    .all()
+  const affiliated = new Set<string>()
+  const courseIds: string[] = []
+  for (const c of companyCourses) {
+    courseIds.push(c.id)
+    if (c.lecturerId && !blocked.has(c.lecturerId)) affiliated.add(c.lecturerId)
+    if (c.applicantsJson && c.applicantsJson !== '[]') {
+      try {
+        const apps = JSON.parse(c.applicantsJson) as Array<{ lecturerId?: string; status?: string }>
+        if (Array.isArray(apps)) {
+          for (const a of apps) {
+            if (a?.lecturerId && a.status === 'pending' && !blocked.has(a.lecturerId)) {
+              affiliated.add(a.lecturerId)
+            }
+          }
+        }
+      } catch {
+        // ignore malformed json
+      }
+    }
+  }
+  if (courseIds.length > 0) {
+    for (const s of db
+      .select({ lecturerId: courseSessions.lecturerId })
+      .from(courseSessions)
+      .where(inArray(courseSessions.courseId, courseIds))
+      .all()) {
+      if (s.lecturerId && !blocked.has(s.lecturerId)) affiliated.add(s.lecturerId)
+    }
+  }
+  return affiliated
 }
 
 export function areCoursesEquivalent(
@@ -75,16 +128,19 @@ export function areCoursesEquivalent(
   b: Pick<CourseRef, 'id' | 'companyId' | 'templateId' | 'title'>,
 ): boolean {
   if (a.id === b.id) return true
-  if (a.templateId !== null && a.templateId === b.templateId) return true
+  if (a.templateId !== null && b.templateId !== null) return a.templateId === b.templateId
   return (
     a.companyId === b.companyId && a.title.trim().toLowerCase() === b.title.trim().toLowerCase()
   )
 }
 
-export function canActorDeleteFile(actor: SessionActor, row: FileRow): boolean {
+export function canActorDeleteFile(actor: SessionActor, row: FileRow, ownerRole?: string): boolean {
   if (actor.role === 'admin') return true
   if (row.ownerUserId === actor.id) return true
-  if (actor.role === 'manager' && row.category === 'material') return true
+  if (actor.role === 'manager') {
+    if (row.category === 'material') return true
+    if (ownerRole && ownerRole !== 'admin') return true
+  }
   return false
 }
 
@@ -97,6 +153,7 @@ export function canActorViewFile(
   fileTemplate: TemplateRef | undefined,
   lecturerContext?: { blockedCompanyIds: Set<string>; takenCourses: CourseRef[] },
   ownerIsActive = true,
+  companyAffiliatedLecturerIds?: Set<string>,
 ): boolean {
   if (isManagementRole(actor.role)) return true
   if (row.category === 'avatar') return true
@@ -105,6 +162,7 @@ export function canActorViewFile(
     if (row.ownerUserId === actor.id) return true
     if (row.category === 'material' && lecturerContext) {
       if (row.courseId && fileCourse) {
+        if (fileCourse.archivedAt) return false
         if (lecturerContext.blockedCompanyIds.has(fileCourse.companyId)) return false
         return lecturerContext.takenCourses.some((mine) => areCoursesEquivalent(mine, fileCourse))
       }
@@ -116,14 +174,22 @@ export function canActorViewFile(
     return false
   }
 
-  // Company role: NEVER invoices, NEVER material of other companies, NEVER inactive lecturer CVs
+  // Company role: NEVER invoices, NEVER material of other companies, NEVER unaffiliated/blocked/inactive lecturer CVs
   if (row.category === 'invoice') return false
   if (row.category === 'cv' || row.category === 'qualification') {
-    return ownerIsActive !== false && (isLecturerRole(ownerRole) || Boolean(ownerIsLecturer))
+    if (ownerIsActive === false) return false
+    if (!(isLecturerRole(ownerRole) || Boolean(ownerIsLecturer))) return false
+    if (companyAffiliatedLecturerIds && !companyAffiliatedLecturerIds.has(row.ownerUserId)) {
+      return false
+    }
+    return true
   }
   if (row.category === 'material') {
     if (!actor.companyId) return false
-    if (row.courseId) return fileCourse?.companyId === actor.companyId
+    if (row.courseId) {
+      if (!fileCourse || fileCourse.archivedAt) return false
+      return fileCourse.companyId === actor.companyId
+    }
     if (row.templateId) return fileTemplate?.companyId === actor.companyId
     return row.companyId === actor.companyId
   }

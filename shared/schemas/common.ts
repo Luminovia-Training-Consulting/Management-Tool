@@ -84,8 +84,8 @@ export const euroToCentsSchema = z.union([z.number(), z.string()]).transform((ra
       return z.NEVER
     }
     const cents = Math.round(raw * 100)
-    if (!Number.isSafeInteger(cents)) {
-      ctx.addIssue({ code: 'custom', message: 'Amount exceeds safe integer range' })
+    if (!Number.isSafeInteger(cents) || cents > 500_000_000) {
+      ctx.addIssue({ code: 'custom', message: 'Amount exceeds allowed range (max 5,000,000.00)' })
       return z.NEVER
     }
     return cents
@@ -118,8 +118,8 @@ export const euroToCentsSchema = z.union([z.number(), z.string()]).transform((ra
 
   const [eurosPart, decimalsPart = ''] = normalized.split('.')
   const cents = Number(eurosPart) * 100 + Number(decimalsPart.padEnd(2, '0'))
-  if (!Number.isSafeInteger(cents) || cents < 0) {
-    ctx.addIssue({ code: 'custom', message: 'Amount exceeds safe integer range' })
+  if (!Number.isSafeInteger(cents) || cents < 0 || cents > 500_000_000) {
+    ctx.addIssue({ code: 'custom', message: 'Amount exceeds allowed range (max 5,000,000.00)' })
     return z.NEVER
   }
 
@@ -149,6 +149,39 @@ export const timeHhMmSchema = z
   .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Time must be formatted as HH:mm')
 
 const utcTimestampSchema = z.iso.datetime()
+
+export const isoTimestampSchema = z
+  .string()
+  .trim()
+  .max(64)
+  .refine((v) => Number.isFinite(Date.parse(v)), 'Timestamp must be a valid ISO-8601 date/time')
+  .transform((v) => new Date(v).toISOString())
+
+/**
+ * Accepts only http:// or https:// URLs and rejects javascript:, data:, vbscript:, etc.
+ */
+export function sanitizeHttpUrl(raw?: string | null): string | null {
+  if (!raw) return null
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
+    return parsed.href
+  } catch {
+    return null
+  }
+}
+
+export function optionalHttpUrlSchema(maxLength = 500) {
+  return z
+    .string()
+    .trim()
+    .max(maxLength)
+    .refine((val) => !val || sanitizeHttpUrl(val) !== null, {
+      message: 'URL must start with http:// or https://',
+    })
+}
 
 export const healthResponseSchema = z.object({
   ok: z.boolean(),

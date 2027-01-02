@@ -9,7 +9,7 @@ import { getDb, getDbSchemaSyncAdapter } from '../db/client'
 import type { AppDatabase, DatabaseHealth } from '../db/client'
 import * as schema from '../db/schema'
 import { files, users, wikiArticles } from '../db/schema'
-import { getRegisteredDbPath } from '../utils/audit-file'
+import { getAuditStore, getRegisteredDbPath } from '../utils/audit-file'
 import {
   buildCanonicalStoredPath,
   ensureCanonicalDataDirectories,
@@ -199,21 +199,75 @@ export function syncStorageDirectoryLayout(
 
 export function ensureDefaultWikiArticlesInTx(tx: DbOrTx, nowIso = nowUtcIso()): number {
   const existingRows = tx
-    .select({ id: wikiArticles.id, slug: wikiArticles.slug })
+    .select({
+      id: wikiArticles.id,
+      slug: wikiArticles.slug,
+      category: wikiArticles.category,
+      tone: wikiArticles.tone,
+      titleDe: wikiArticles.titleDe,
+      titleEn: wikiArticles.titleEn,
+      summaryDe: wikiArticles.summaryDe,
+      summaryEn: wikiArticles.summaryEn,
+      bodyDe: wikiArticles.bodyDe,
+      bodyEn: wikiArticles.bodyEn,
+      sortOrder: wikiArticles.sortOrder,
+      updatedAt: wikiArticles.updatedAt,
+    })
     .from(wikiArticles)
     .all()
-  const existingSlugs = new Set(existingRows.map((r) => r.slug))
+  const existingBySlug = new Map(existingRows.map((r) => [r.slug, r]))
   const existingIds = new Set(existingRows.map((r) => r.id))
-  const toInsert = DEFAULT_WIKI_ARTICLES.filter((article) => !existingSlugs.has(article.slug)).map(
+  const toInsert = DEFAULT_WIKI_ARTICLES.filter((article) => !existingBySlug.has(article.slug)).map(
     (article) => {
       const id = existingIds.has(article.id) ? randomUUID() : article.id
       existingIds.add(id)
       return { ...article, id, updatedAt: nowIso }
     },
   )
-  if (toInsert.length === 0) return 0
-  tx.insert(wikiArticles).values(toInsert).run()
-  return toInsert.length
+  if (toInsert.length > 0) {
+    tx.insert(wikiArticles).values(toInsert).run()
+  }
+  let editedWikiIds: Set<string> | null = null
+  let synced = 0
+  for (const article of DEFAULT_WIKI_ARTICLES) {
+    const existing = existingBySlug.get(article.slug)
+    if (!existing) continue
+    const changed =
+      existing.category !== article.category ||
+      existing.tone !== article.tone ||
+      existing.titleDe !== article.titleDe ||
+      existing.titleEn !== article.titleEn ||
+      existing.summaryDe !== article.summaryDe ||
+      existing.summaryEn !== article.summaryEn ||
+      existing.bodyDe !== article.bodyDe ||
+      existing.bodyEn !== article.bodyEn ||
+      existing.sortOrder !== article.sortOrder
+    if (!changed) continue
+    editedWikiIds ??= new Set(
+      getAuditStore(tx)
+        .readEntries()
+        .filter((entry) => entry.action === 'wiki.updated' && entry.entityType === 'wiki_article')
+        .map((entry) => entry.entityId),
+    )
+    if (editedWikiIds.has(existing.id)) continue
+    tx.update(wikiArticles)
+      .set({
+        category: article.category,
+        tone: article.tone,
+        titleDe: article.titleDe,
+        titleEn: article.titleEn,
+        summaryDe: article.summaryDe,
+        summaryEn: article.summaryEn,
+        bodyDe: article.bodyDe,
+        bodyEn: article.bodyEn,
+        sortOrder: article.sortOrder,
+        updatedAt: nowIso,
+      })
+      .where(eq(wikiArticles.id, existing.id))
+      .run()
+    synced += 1
+  }
+  return toInsert.length + synced
 }
 
 export function ensureDefaultWikiArticles(db: AppDatabase = getDb().db): { inserted: number } {

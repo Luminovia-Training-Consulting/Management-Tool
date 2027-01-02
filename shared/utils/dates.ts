@@ -29,7 +29,7 @@ export function nowUtcIso(): string {
   return new Date().toISOString()
 }
 
-function parseYmdUtc(ymd: string): Date {
+export function parseYmdUtc(ymd: string): Date {
   const [y, m, d] = ymd.split('-').map(Number)
   const date = new Date(0)
   date.setUTCFullYear(y || 1970, (m || 1) - 1, d || 1)
@@ -59,6 +59,15 @@ export function addBerlinDays(ymd: string, days: number): string {
   const date = new Date(0)
   date.setUTCFullYear(y || 1970, (m || 1) - 1, (d || 1) + days)
   return date.toISOString().slice(0, 10)
+}
+
+/**
+ * Returns the Monday (ISO week start) YYYY-MM-DD for a given calendar date.
+ */
+export function startOfIsoWeek(ymd: string): string {
+  const day = parseYmdUtc(ymd).getUTCDay()
+  const diff = day === 0 ? -6 : 1 - day
+  return addBerlinDays(ymd, diff)
 }
 
 /**

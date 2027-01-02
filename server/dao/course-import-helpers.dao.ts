@@ -57,6 +57,10 @@ export function resolveOrCreateImportCompanyInTx(
     contactEmail?: string | null
     phone?: string | null
     address?: string | null
+    defaultHasCredentials?: boolean
+    defaultLecturerPayoutMode?: 'auto' | 'percent' | 'fixed' | 'daily'
+    defaultLecturerPayoutValue?: number | null
+    defaultSeniorPayoutValue?: number | null
     autoCreate?: boolean
   },
 ): { id: string; name: string; code: string; contactEmail: string; created: boolean } | null {
@@ -180,7 +184,10 @@ export function resolveOrCreateImportCompanyInTx(
         description: '',
         logoFileId: null,
         isActive: true,
-        defaultHasCredentials: false,
+        defaultHasCredentials: opts.defaultHasCredentials ?? false,
+        defaultLecturerPayoutMode: opts.defaultLecturerPayoutMode ?? 'auto',
+        defaultLecturerPayoutValue: opts.defaultLecturerPayoutValue ?? null,
+        defaultSeniorPayoutValue: opts.defaultSeniorPayoutValue ?? null,
         createdAt: nowIso,
         updatedAt: nowIso,
       })
@@ -261,6 +268,38 @@ export function enrichCoursesWithCompanionEntities(
       item.companyContactEmail ??= readEmail(cMatch, ['contactEmail', 'contact_email', 'email'])
       item.companyPhone ??= readStr(cMatch, ['phone'])?.slice(0, 80)
       item.companyAddress ??= readStr(cMatch, ['address'])?.slice(0, 300)
+      if (
+        item.companyDefaultHasCredentials === undefined &&
+        typeof cMatch.defaultHasCredentials === 'boolean'
+      ) {
+        item.companyDefaultHasCredentials = cMatch.defaultHasCredentials
+      }
+      const cPayoutMode = readStr(cMatch, ['defaultLecturerPayoutMode'])
+      if (
+        item.companyDefaultPayoutMode === undefined &&
+        (cPayoutMode === 'auto' ||
+          cPayoutMode === 'percent' ||
+          cPayoutMode === 'fixed' ||
+          cPayoutMode === 'daily')
+      ) {
+        item.companyDefaultPayoutMode = cPayoutMode
+      }
+      if (
+        item.companyDefaultPayoutValue === undefined &&
+        typeof cMatch.defaultLecturerPayoutValue === 'number' &&
+        Number.isInteger(cMatch.defaultLecturerPayoutValue) &&
+        cMatch.defaultLecturerPayoutValue >= 0
+      ) {
+        item.companyDefaultPayoutValue = cMatch.defaultLecturerPayoutValue
+      }
+      if (
+        item.companyDefaultSeniorPayoutValue === undefined &&
+        typeof cMatch.defaultSeniorPayoutValue === 'number' &&
+        Number.isInteger(cMatch.defaultSeniorPayoutValue) &&
+        cMatch.defaultSeniorPayoutValue >= 0
+      ) {
+        item.companyDefaultSeniorPayoutValue = cMatch.defaultSeniorPayoutValue
+      }
     }
 
     const lMatch = lecturerList.find(
@@ -280,6 +319,21 @@ export function enrichCoursesWithCompanionEntities(
       }
       item.lecturerPhone ??= readStr(lMatch, ['phone'])?.slice(0, 80)
       item.lecturerBio ??= readStr(lMatch, ['bio'])?.slice(0, 4000)
+      const lPayoutMode = readStr(lMatch, ['payoutMode'])
+      if (
+        item.lecturerProfilePayoutMode === undefined &&
+        (lPayoutMode === 'percent' || lPayoutMode === 'fixed' || lPayoutMode === 'daily')
+      ) {
+        item.lecturerProfilePayoutMode = lPayoutMode
+      }
+      if (
+        item.lecturerProfilePayoutValue === undefined &&
+        typeof lMatch.payoutValue === 'number' &&
+        Number.isInteger(lMatch.payoutValue) &&
+        lMatch.payoutValue >= 0
+      ) {
+        item.lecturerProfilePayoutValue = lMatch.payoutValue
+      }
       if (!item.lecturerSkills && Array.isArray(lMatch.skills)) {
         item.lecturerSkills = lMatch.skills
           .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
@@ -315,6 +369,8 @@ export function createPlaceholderLecturerInTx(
     lecturerBio?: string | null
     lecturerPhone?: string | null
     lecturerSkills?: string[] | null
+    lecturerProfilePayoutMode?: 'percent' | 'fixed' | 'daily'
+    lecturerProfilePayoutValue?: number
   },
   passwordHash: string,
   nowIso: string,
@@ -365,6 +421,9 @@ export function createPlaceholderLecturerInTx(
     .run()
 
   const def = defaultPayoutForRole(role)
+  const payoutMode = item.lecturerProfilePayoutMode ?? def.mode
+  const rawPayoutValue = item.lecturerProfilePayoutValue ?? def.value
+  const payoutValue = payoutMode === 'percent' ? Math.min(10000, rawPayoutValue) : rawPayoutValue
   tx.insert(lecturerProfiles)
     .values({
       userId,
@@ -375,8 +434,8 @@ export function createPlaceholderLecturerInTx(
       phone: item.lecturerPhone?.trim().slice(0, 80) || '',
       city: '',
       website: '',
-      payoutMode: def.mode,
-      payoutValue: def.value,
+      payoutMode,
+      payoutValue,
       createdAt: nowIso,
       updatedAt: nowIso,
     })

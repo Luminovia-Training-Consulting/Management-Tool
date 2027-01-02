@@ -1,0 +1,152 @@
+/* ==========================================================================
+   LUMINOVIA 2027 EXECUTIVE DESIGN TOKENS
+   Refined Pastel-Tinted Surfaces · Soft Radial Sheen · Deep Obsidian-Navy Rail
+   ========================================================================== */
+:root {
+  color-scheme: light dark;
+  --lum-canvas: #f3f5f9;
+  --lum-surface: #ffffff;
+  --lum-surface-glass: rgba(255, 255, 255, 0.92);
+  --lum-surface-muted: #eef2f7;
+  --lum-elevated: #ffffff;
+  --lum-hairline: #d5ddea;
+  --lum-glass-highlight: rgba(255, 255, 255, 0.88);
+  --lum-wash: 1.5%;
+  --lum-wash-strong: 7.5%;
+
+  --lum-fg: #14233b;
+  --lum-muted: #4a5870;
+  --lum-primary: #1749b5;
+  --lum-primary-fg: #ffffff;
+  --lum-accent: #dfe9ff;
+  --lum-success: #047857;
+  --lum-warning: #b45309;
+  --lum-danger: #be185d;
+
+  --lum-brand: #0758ff;
+  --lum-brand-deep: #0648d8;
+  --lum-brand-glow: rgba(7, 88, 255, 0.28);
+  --lum-sidebar-from: #0b1222;
+  --lum-sidebar-mid: #0f172a;
+  --lum-sidebar-to: #0b1324;
+
+  /* 8 Editorial Tones: crisp ink (--tone-*) + balanced accent (--tone-*-vivid) */
+  --tone-blue: #1447e6;
+  --tone-blue-vivid: #2563eb;
+  --tone-sky: #026aa2;
+  --tone-sky-vivid: #0ea5e9;
+  --tone-mint: #047857;
+  --tone-mint-vivid: #10b981;
+  --tone-yellow: #853b04;
+  --tone-yellow-vivid: #f59e0b;
+  --tone-peach: #9a3412;
+  --tone-peach-vivid: #f97316;
+  --tone-lilac: #6d28d9;
+  --tone-lilac-vivid: #8b5cf6;
+  --tone-pink: #be185d;
+  --tone-pink-vivid: #ec4899;
+  --tone-slate: #3f516c;
+  --tone-slate-vivid: #64748b;
+
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+
+  --scrollbar-thumb: #64748b;
+  --scrollbar-track: transparent;
+  --scroll-shadow: rgba(20, 35, 59, 0.12);
+
+  --font-display:
+    'Space Grotesk', 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --ui-bg: var(--lum-surface);
+  --ui-bg-muted: var(--lum-surface-muted);
+  --ui-bg-elevated: var(--lum-elevated);
+  --ui-border: var(--lum-hairline);
+  --ui-text: var(--lum-fg);
+  --ui-text-muted: var(--lum-muted);
+}
+
+html:not(.dark) {
+  color-scheme: light;
+}
+
+.dark {
+  color-scheme: dark;
+  --lum-canvas: #161b26;
+  --lum-surface: #212838;
+  --lum-surface-glass: rgba(33, 40, 56, 0.92);
+  --lum-surface-muted: #262e40;
+  --lum-elevated: #2c3548;
+  --lum-hairline: #3a4660;
+  --lum-glass-highlight: rgba(255, 255, 255, 0.06);
+  --lum-wash: 2.5%;
+  --lum-wash-strong: 11%;
+
+  --lum-fg: #f1f4fb;
+  --lum-muted: #b6c3d8;
+  --lum-primary: #a8c6ff;
+  --lum-primary-fg: #122341;
+  --lum-accent: #30446d;
+  --lum-brand-glow: rgba(88, 140, 255, 0.36);
+  --lum-success: #6ee7b7;
+  --lum-warning: #fcd34d;
+  --lum-danger: #fb7185;
+
+  --tone-blue: #93c5fd;
+  --tone-blue-vivid: #3b82f6;
+  --tone-sky: #7dd3fc;
+  --tone-sky-vivid: #0ea5e9;
+  --tone-mint: #6ee7b7;
+  --tone-mint-vivid: #10b981;
+  --tone-yellow: #fcd34d;
+  --tone-yellow-vivid: #f59e0b;
+  --tone-peach: #fdba74;
+  --tone-peach-vivid: #f97316;
+  --tone-lilac: #d8b4fe;
+  --tone-lilac-vivid: #8b5cf6;
+  --tone-pink: #f9a8d4;
+  --tone-pink-vivid: #ec4899;
+  --tone-slate: #cbd5e1;
+  --tone-slate-vivid: #64748b;
+
+  --scrollbar-thumb: #7f95bc;
+  --scrollbar-track: transparent;
+  --scroll-shadow: rgba(0, 0, 0, 0.45);
+}
+
+/* 8 Editorial Tone Scopes */
+.tone-blue {
+  --tone: var(--tone-blue);
+  --tone-vivid: var(--tone-blue-vivid);
+}
+.tone-sky {
+  --tone: var(--tone-sky);
+  --tone-vivid: var(--tone-sky-vivid);
+}
+.tone-mint {
+  --tone: var(--tone-mint);
+  --tone-vivid: var(--tone-mint-vivid);
+}
+.tone-yellow {
+  --tone: var(--tone-yellow);
+  --tone-vivid: var(--tone-yellow-vivid);
+}
+.tone-peach {
+  --tone: var(--tone-peach);
+  --tone-vivid: var(--tone-peach-vivid);
+}
+.tone-lilac {
+  --tone: var(--tone-lilac);
+  --tone-vivid: var(--tone-lilac-vivid);
+}
+.tone-pink {
+  --tone: var(--tone-pink);
+  --tone-vivid: var(--tone-pink-vivid);
+}
+.tone-slate {
+  --tone: var(--tone-slate);
+  --tone-vivid: var(--tone-slate-vivid);
+  --lum-wash: 1.2%;
+  --lum-wash-strong: 4%;
+}

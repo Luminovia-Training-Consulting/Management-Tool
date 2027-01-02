@@ -8,6 +8,7 @@ import {
   DaoError,
   enqueueEmailInTx,
   escapeHtml,
+  generateIcsToken,
   insertAuditLogInTx,
   requireManagement,
 } from './audit.dao'
@@ -182,8 +183,14 @@ export function changeOwnPassword(
         throw new DaoError(403, 'COMPANY_INACTIVE', 'Zugehöriges Unternehmen ist deaktiviert.')
       const nowIso = nowUtcIso()
       const nextVersion = existing.sessionVersion + 1
+      const nextIcsToken = generateIcsToken()
       tx.update(users)
-        .set({ passwordHash: newPasswordHash, sessionVersion: nextVersion, updatedAt: nowIso })
+        .set({
+          passwordHash: newPasswordHash,
+          sessionVersion: nextVersion,
+          icsToken: nextIcsToken,
+          updatedAt: nowIso,
+        })
         .where(eq(users.id, actor.id))
         .run()
       insertAuditLogInTx(tx, {
@@ -192,7 +199,7 @@ export function changeOwnPassword(
         entityType: 'user',
         entityId: actor.id,
         summary: `Passwort für ${existing.email} geändert`,
-        details: { sessionVersion: nextVersion },
+        details: { sessionVersion: nextVersion, icsTokenRotated: true },
         nowIso,
       })
       return { sessionVersion: nextVersion }

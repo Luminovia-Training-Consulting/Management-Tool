@@ -265,7 +265,7 @@ onBeforeUnmount(() => {
     />
     <span
       v-if="unreadCount > 0"
-      class="font-mono-num pointer-events-none absolute -top-1.5 -right-1.5 grid min-w-5 place-items-center rounded-full bg-[var(--lum-primary)] px-1 py-0.5 text-xs leading-none font-bold text-white shadow-sm"
+      class="font-mono-num pointer-events-none absolute -top-1.5 -right-1.5 grid min-w-5 place-items-center rounded-full bg-[var(--lum-primary)] px-1 py-0.5 text-xs leading-none font-bold text-[var(--lum-primary-fg)] shadow-sm"
       aria-live="polite"
     >
       {{ badgeLabel }}
@@ -284,7 +284,7 @@ onBeforeUnmount(() => {
           ? 'All caught up'
           : 'Alles gelesen'
     "
-    :ui="{ content: 'sm:max-w-md' }"
+    :ui="{ overlay: 'z-[75]', content: 'lum-glass-popover z-[75] sm:max-w-md' }"
   >
     <template #body>
       <div class="space-y-4">
@@ -296,7 +296,7 @@ onBeforeUnmount(() => {
               class="cursor-pointer rounded-full px-3 py-1 text-xs font-semibold transition-colors"
               :class="
                 tab === 'all'
-                  ? 'bg-[var(--lum-primary)] text-white'
+                  ? 'bg-[var(--lum-primary)] text-[var(--lum-primary-fg)]'
                   : 'text-[var(--lum-muted)] hover:text-[var(--lum-fg)]'
               "
               @click="tab = 'all'"
@@ -308,7 +308,7 @@ onBeforeUnmount(() => {
               class="cursor-pointer rounded-full px-3 py-1 text-xs font-semibold transition-colors"
               :class="
                 tab === 'unread'
-                  ? 'bg-[var(--lum-primary)] text-white'
+                  ? 'bg-[var(--lum-primary)] text-[var(--lum-primary-fg)]'
                   : 'text-[var(--lum-muted)] hover:text-[var(--lum-fg)]'
               "
               @click="tab = 'unread'"

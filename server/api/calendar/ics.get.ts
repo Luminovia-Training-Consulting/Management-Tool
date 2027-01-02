@@ -70,7 +70,7 @@ export default defineEventHandler(async (event) => {
         const location = course.companyName
 
         const totalDays = Math.min(countInclusiveDays(session.startDate, session.endDate), 90)
-        if (totalDays <= 1) {
+        if (totalDays <= 1 || endTime <= startTime) {
           calendar.createEvent({
             id: `${course.id}-${session.id}`,
             start: `${session.startDate}T${startTime}:00`,
@@ -103,7 +103,7 @@ export default defineEventHandler(async (event) => {
       const startTime = ev.startTime || '09:00'
       const endTime = ev.endTime || '10:00'
       const totalDays = Math.min(countInclusiveDays(ev.startDate, ev.endDate), 90)
-      if (totalDays <= 1) {
+      if (totalDays <= 1 || endTime <= startTime) {
         calendar.createEvent({
           id: `calendar-event-${ev.id}`,
           start: `${ev.startDate}T${startTime}:00`,

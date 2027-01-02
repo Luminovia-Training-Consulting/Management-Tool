@@ -129,6 +129,7 @@ describe('AGENTS.md Invariant #2: strict DAO boundary', () => {
     }
     checkMaxLines('server')
     checkMaxLines('app')
+    checkMaxLines('scripts')
   })
 
   test('dockerignore, app hygiene, and zero seedInitialDatabase in server/', () => {

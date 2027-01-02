@@ -16,9 +16,51 @@ export interface ChangelogRelease {
   highlights: ChangelogItem[]
 }
 
-export const LATEST_CHANGELOG_VERSION = 'v2027.4.0'
+export const LATEST_CHANGELOG_VERSION = 'v2027.5.0'
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
+  {
+    version: 'v2027.5.0',
+    date: '2027-01-02',
+    titleDe: '50-Agenten-Tiefenaudit: CSRF, Multilayer-UX, 2027-Farbkalibrierung & DRY-Bereinigung',
+    titleEn: '50-Agent Deep Audit: CSRF, Multilayer UX, 2027 Palette Calibration & DRY Cleanup',
+    summaryDe:
+      'Umfassende Härtung aus 50 Audit-Subagenten: CSRF-Origin-Schutz, sichere Rate-Limit- & SMTP-Fehlerbereinigung, konsistente EUR-Normalisierung, mehrstufige Info-Ausklappleisten, GFM-Tabellen im Wiki, gehärtete PWA/CLI-Prozesse und dezente 2027-Farbbalance.',
+    summaryEn:
+      'Comprehensive hardening from 50 audit subagents: CSRF origin guard, hardened rate-limit & SMTP error scrubbing, consistent EUR normalization, progressive-disclosure info strips, safe GFM Wiki tables, hardened PWA/CLI flows, and balanced 2027 colors.',
+    highlights: [
+      {
+        category: 'security',
+        de: 'Neues CSRF-Middleware (01.csrf.ts), rechte-zu-linke X-Forwarded-For-Auswertung, URL-encodiertes/Base64-SMTP-Secret-Scrubbing, .example-Schutz beim Import und sicheres Wiki-Markdown mit URL-Prüfung.',
+        en: 'New CSRF origin middleware (01.csrf.ts), right-to-left X-Forwarded-For rate-limit IP parsing, URL-encoded/Base64 SMTP secret scrubbing, .example import suppression, and sanitized Wiki Markdown with URL checks.',
+      },
+      {
+        category: 'security',
+        de: 'Non-Admin-Import kann keine admin/manager-Konten erzeugen; CLI lehnt lokale RAM-Invite-Links ab und erzwingt --url sowie Origin-Header.',
+        en: 'Non-admin imports cannot provision admin/manager accounts; CLI rejects local RAM invite links and requires --url with Origin header.',
+      },
+      {
+        category: 'ui',
+        de: 'Abgestimmte 2027-Farbpalette in tokens.css: ruhige neutrale Karten für Tabellen, Formulare, Import, Profil & Protokolle, weicher Schimmer nur auf Hero-Bannern und KPI-Tiles sowie 100 % opake Popovers/Modals.',
+        en: 'Balanced 2027 palette in tokens.css: calm neutral cards for tables, forms, imports, profile & logs, soft sheen reserved for hero banners and KPI tiles, and 100% opaque popovers/modals.',
+      },
+      {
+        category: 'ui',
+        de: 'Selbsterklärende mehrstufige UX mit InfoDisclosureStrip auf Kernseiten, Passwort-Einblendung auf /activate, GFM-Tabellen im Wiki, Outcome-Filter im Import-Report und temporärem Schließen des PWA-Update-Banners.',
+        en: 'Self-explanatory multilayer UX with InfoDisclosureStrip on core pages, password reveal toggles on /activate, GFM tables in Wiki, import report outcome filters, and dismissible PWA update banner.',
+      },
+      {
+        category: 'bugfix',
+        de: 'Rechnungsabweichungen über Währungen hinweg (FX-Rates), Schutz vor doppelten Rechnungsnummern beim Wiederöffnen, Sperre für nicht abrechenbare Storno-Kurse, courseCode-Verknüpfung beim Bundle-Import sowie BOM-fester JSON-/Hot-Folder-Import.',
+        en: 'Cross-currency invoice mismatch detection (FX rates), case-insensitive duplicate invoice guard on reopen, non-billable cancelled billing lock, courseCode bundle relinking, and BOM-safe JSON/hot-folder imports.',
+      },
+      {
+        category: 'feature',
+        de: 'Erweiterte CLI (senior_lecturer, --is-lecturer, --can-book, Boolean-Flags, BOM-safe Import) sowie modulare Auslagerung von Wiki-Renderer und Dozenten-Grid (alle Dateien <= 960 Zeilen).',
+        en: 'Enhanced CLI (senior_lecturer, --is-lecturer, --can-book, boolean flags, BOM-safe import) and modular extraction of Wiki renderer and directory lecturer grid (all files <= 960 lines).',
+      },
+    ],
+  },
   {
     version: 'v2027.4.0',
     date: '2027-01-02',

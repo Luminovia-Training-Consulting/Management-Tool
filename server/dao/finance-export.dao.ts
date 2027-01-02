@@ -1,11 +1,12 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { and, desc, gte, inArray, lte } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import { companies, courses, files, invoices, users } from '../db/schema'
+import { nowUtcIso } from '../../shared/utils/dates'
 import { createZipArchive } from '../../shared/utils/zip'
-import { resolveFilesDir, resolveSafeStoredFilePath } from '../utils/file-storage'
-import { requireManagement } from './audit.dao'
+import { resolveFilesDir, resolveVerifiedExistingFilePath } from '../utils/file-storage'
+import { insertAuditLogInTx, requireManagement } from './audit.dao'
 import type { SessionActor } from './audit.dao'
 import { resolveExpectedAmount } from './finance-analytics.dao'
 
@@ -30,7 +31,7 @@ function buildCsv(headers: readonly string[], rows: ReadonlyArray<ReadonlyArray<
 }
 
 function sanitizeZipFilename(name: string): string {
-  return name.replaceAll(/[^a-zA-Z0-9._-]+/g, '_').replace(/^_+/, '') || 'invoice.pdf'
+  return name.replaceAll(/[^a-zA-Z0-9._-]+/g, '_').replace(/^[._]+/, '') || 'invoice.pdf'
 }
 
 export interface MonthlyAccountingExportResult {
@@ -54,7 +55,7 @@ export function exportMonthlyAccountingPackage(
 ): MonthlyAccountingExportResult {
   requireManagement(actor)
 
-  const monthFilter = month && /^\d{4}-\d{2}$/.test(month) ? month : undefined
+  const monthFilter = month && /^\d{4}-(?:0[1-9]|1[0-2])$/.test(month) ? month : undefined
   const invWhere = monthFilter
     ? and(
         gte(invoices.createdAt, `${monthFilter}-01T00:00:00.000Z`),
@@ -168,7 +169,10 @@ export function exportMonthlyAccountingPackage(
   const marginCsvRows = courseRows.map((c) => {
     const comp = companyMap.get(c.companyId)
     const lec = c.lecturerId ? userMap.get(c.lecturerId) : undefined
-    const marginCents = c.companyPriceCents - c.lecturerFeeCents
+    const nonBillableCancelled = c.status === 'cancelled' && c.cancellationBilling !== 'billable'
+    const priceCents = nonBillableCancelled ? 0 : c.companyPriceCents
+    const feeCents = nonBillableCancelled ? 0 : c.lecturerFeeCents
+    const marginCents = priceCents - feeCents
     return [
       c.courseCode,
       c.title,
@@ -181,8 +185,8 @@ export function exportMonthlyAccountingPackage(
       c.lastEndDate,
       c.totalDays,
       c.currency,
-      (c.companyPriceCents / 100).toFixed(2),
-      (c.lecturerFeeCents / 100).toFixed(2),
+      (priceCents / 100).toFixed(2),
+      (feeCents / 100).toFixed(2),
       (marginCents / 100).toFixed(2),
       c.clientInvoicedAt ?? '',
       c.clientPaidAt ?? '',
@@ -250,9 +254,9 @@ export function exportMonthlyAccountingPackage(
     if (!inv.fileId) continue
     const fileMeta = fileMap.get(inv.fileId)
     if (!fileMeta) continue
+    const verified = resolveVerifiedExistingFilePath(filesDir, fileMeta.storedName)
+    if (!verified) continue
     try {
-      const absPath = resolveSafeStoredFilePath(filesDir, fileMeta.storedName)
-      if (!existsSync(absPath)) continue
       const base = `invoices/${sanitizeZipFilename(inv.invoiceNumber)}_${sanitizeZipFilename(fileMeta.originalName)}`
       let targetName = base
       let counter = 2
@@ -261,14 +265,35 @@ export function exportMonthlyAccountingPackage(
         counter += 1
       }
       usedNames.add(targetName.toLowerCase())
-      entries.push({ name: targetName, data: new Uint8Array(readFileSync(absPath)) })
+      entries.push({ name: targetName, data: new Uint8Array(readFileSync(verified.fullPath)) })
       attachedFilesCount += 1
     } catch {
-      // Skip invalid/traversal paths silently in archive export
+      // Skip unreadable files gracefully in archive export
     }
   }
 
   const label = monthFilter ?? 'all'
+  const nowIso = nowUtcIso()
+  db.transaction(
+    (tx) => {
+      insertAuditLogInTx(tx, {
+        actor,
+        action: 'finance.accounting_exported',
+        entityType: 'export',
+        entityId: label,
+        summary: `Exported monthly accounting ZIP (${label}: ${invRows.length} invoices, ${courseRows.length} courses, ${attachedFilesCount} files)`,
+        details: {
+          month: monthFilter ?? null,
+          invoiceCount: invRows.length,
+          courseCount: courseRows.length,
+          attachedFilesCount,
+        },
+        nowIso,
+      })
+    },
+    { behavior: 'immediate' },
+  )
+
   return {
     filename: `luminovia-accounting-${label}.zip`,
     data: createZipArchive(entries),

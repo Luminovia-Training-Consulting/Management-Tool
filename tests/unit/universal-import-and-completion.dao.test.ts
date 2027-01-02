@@ -751,13 +751,13 @@ describe('universal luminovia.v1 export/import roundtrip', () => {
     expect(downgraded?.status).toBe('draft')
     expect(downgraded?.lecturerId).toBeNull()
 
-    // 5. Tickets (exported envelope + enriched messages payload with missing authorUserId nullified)
+    // 5. Tickets (exported envelope now includes messages with missing authorUserId nullified)
     const ticketsEnv = exportEntityData(worldA.admin, 'tickets', worldA.db)
     const ticketImport1 = importEntityEnvelope(worldB.admin, ticketsEnv, worldB.db)
     expect(ticketImport1.details.tickets).toBe(1)
-    expect(listTickets(worldB.admin, worldB.db)[0]?.subject).toBe(
-      'Meeting room credentials question',
-    )
+    const importedFirstTicket = listTickets(worldB.admin, worldB.db)[0]
+    expect(importedFirstTicket?.subject).toBe('Meeting room credentials question')
+    expect(getTicketById(worldB.admin, importedFirstTicket!.id, worldB.db).messages).toHaveLength(3)
 
     const ticketWithRepliesEnv = {
       schemaVersion: 'luminovia.v1',
@@ -767,7 +767,10 @@ describe('universal luminovia.v1 export/import roundtrip', () => {
           ...worldA.ticket,
           id: 'ticket-with-replies-1',
           ticketCode: 'SUP-2027-0099',
-          messages: worldA.ticket.messages,
+          messages: worldA.ticket.messages?.map((m, idx) => ({
+            ...m,
+            id: `ticket-with-replies-msg-${idx + 1}`,
+          })),
         },
       ],
     }
@@ -930,15 +933,18 @@ describe('universal luminovia.v1 export/import roundtrip', () => {
     expect(result.details.logs).toBe(exportedLogs)
     expect(result.importedCount).toBe(2 + 2 + 1 + 1 + 3 + 1 + 1 + 1 + exportedLogs)
 
-    // Cross-DB optional FKs for non-imported records (courses/files/admin user) are nullified
+    // Cross-DB invoice re-links to the imported course via courseCode fallback; non-imported file/admin FKs are nullified
+    const importedCourseByCode = listCourses(worldB.admin, undefined, worldB.db).find(
+      (c) => c.courseCode === 'KRS-2027-0103',
+    )
     const importedInv = listInvoices(worldB.admin, worldB.db)[0]
-    expect(importedInv?.courseId).toBeNull()
+    expect(importedInv?.courseId).toBe(importedCourseByCode?.id ?? null)
     expect(importedInv?.fileId).toBeNull()
     expect(importedInv?.paidByUserId).toBeNull()
 
     const importedRating = listRatings(worldB.admin, undefined, worldB.db)[0]
     expect(importedRating?.companyId).toBe(worldA.companyA.id)
-    expect(importedRating?.courseId).toBeNull()
+    expect(importedRating?.courseId).toBe(importedCourseByCode?.id ?? null)
 
     // Re-import skips duplicate invoices/ratings/tickets/logs
     const reimport = importEntityEnvelope(worldB.admin, bundleEnv, worldB.db)

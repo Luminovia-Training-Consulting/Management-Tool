@@ -16,12 +16,12 @@ export default defineAppConfig({
     },
     modal: {
       slots: {
-        content: 'rounded-3xl shadow-2xl',
+        content: 'lum-overlay-surface rounded-3xl shadow-2xl',
       },
     },
     slideover: {
       slots: {
-        content: 'shadow-2xl',
+        content: 'lum-overlay-surface shadow-2xl',
       },
     },
     input: {

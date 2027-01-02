@@ -35,6 +35,7 @@ const resolvedDescription = computed(
     v-model:open="open"
     :title="title"
     :description="danger ? undefined : resolvedDescription"
+    :ui="{ overlay: 'z-[90]', content: 'lum-glass-popover z-[90] rounded-3xl' }"
   >
     <template v-if="(danger && resolvedDescription) || $slots.default" #body>
       <div class="space-y-3">

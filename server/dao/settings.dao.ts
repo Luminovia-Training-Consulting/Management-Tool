@@ -189,9 +189,11 @@ export function updateSystemSettings(
         : { ...DEFAULTS }
 
       const nextHost = input.smtpHost !== undefined ? input.smtpHost.trim() : existing.smtpHost
+      const hostChanged =
+        input.smtpHost !== undefined && nextHost.toLowerCase() !== existing.smtpHost.toLowerCase()
       let nextPass = existing.smtpPass
       if (typeof input.smtpPass === 'string' && input.smtpPass.length > 0) nextPass = input.smtpPass
-      else if (input.clearSmtpPass || (input.smtpHost !== undefined && !nextHost)) nextPass = ''
+      else if (input.clearSmtpPass || !nextHost || hostChanged) nextPass = ''
 
       const next = normalize({
         smtpHost: input.smtpHost ?? existing.smtpHost,
@@ -287,7 +289,9 @@ export function resetPlatformDataset(
       'Bitte geben Sie exakt "RESET LUMINOVIA" zur Bestätigung ein.',
     )
   }
-  const protectedEmail = (process.env.DEFAULT_ADMIN_EMAIL || 'info@luminovia.org').toLowerCase()
+  const protectedEmail = (process.env.DEFAULT_ADMIN_EMAIL || 'info@luminovia.org')
+    .trim()
+    .toLowerCase()
 
   const result = db.transaction(
     (tx) => {
@@ -324,6 +328,35 @@ export function resetPlatformDataset(
         .set({ companyId: null, avatarFileId: null, updatedAt: nowIso })
         .where(or(eq(s.users.id, actor.id), eq(s.users.email, protectedEmail)))
         .run()
+      const survivingAdmins = tx
+        .select({
+          id: s.users.id,
+          bio: s.users.bio,
+          isLecturer: s.users.isLecturer,
+        })
+        .from(s.users)
+        .where(or(eq(s.users.id, actor.id), eq(s.users.email, protectedEmail)))
+        .all()
+      for (const adminUser of survivingAdmins) {
+        if (!adminUser.isLecturer) continue
+        tx.insert(s.lecturerProfiles)
+          .values({
+            userId: adminUser.id,
+            headline: '',
+            bio: adminUser.bio,
+            qualificationsText: '',
+            skillsJson: '[]',
+            phone: '',
+            city: '',
+            website: '',
+            payoutMode: 'fixed',
+            payoutValue: 0,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          })
+          .onConflictDoNothing()
+          .run()
+      }
       tx.delete(s.wikiArticles).run()
       if (input.keepWiki) ensureDefaultWikiArticlesInTx(tx, nowIso)
       if (!input.keepSettings) tx.delete(s.systemSettings).run()

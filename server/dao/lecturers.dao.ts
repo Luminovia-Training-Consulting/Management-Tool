@@ -22,13 +22,16 @@ import { nowUtcIso } from '../../shared/utils/dates'
 import { computeAvgRating, defaultPayoutForRole } from '../../shared/utils/money'
 import {
   DaoError,
+  enqueueEmailInTx,
   insertAuditLogInTx,
   isLecturerUserSql,
   requireManagement,
   safeJsonParse,
 } from './audit.dao'
 import type { SessionActor } from './audit.dao'
+import { rejectLecturerPendingApplicationsInTx } from './cascade-cleanup.dao'
 import type { CompanyBlockDto } from './companies.dao'
+import { loadCompanyAffiliatedLecturerIds } from './file-access.dao'
 
 export interface LecturerListItemDto {
   id: string
@@ -106,12 +109,14 @@ function mapLecturerItem(
     assignedCoursesCount: number
     blockedByCompanyIds: string[]
     blockForCompany?: { reason: string } | undefined
+    stripContactPii?: boolean
   },
 ): LecturerListItemDto {
   const defaults = defaultPayoutForUser(user)
+  const maskPii = Boolean(stats.stripContactPii)
   const base: LecturerListItemDto = {
     id: user.id,
-    email: user.email,
+    email: maskPii ? '' : user.email,
     name: user.name,
     role: user.role,
     isLecturer: isLecturerRole(user.role) || user.isLecturer,
@@ -122,7 +127,7 @@ function mapLecturerItem(
     bio: profile?.bio || user.bio || '',
     qualificationsText: profile?.qualificationsText ?? '',
     skills: safeJsonParse<string[]>(profile?.skillsJson ?? '[]', []),
-    phone: profile?.phone ?? '',
+    phone: maskPii ? '' : (profile?.phone ?? ''),
     city: profile?.city ?? '',
     website: profile?.website ?? '',
     avgRating: stats.avgRating,
@@ -195,11 +200,13 @@ export function listLecturers(
       ? and(
           inArray(courses.lecturerId, lecturerIds),
           inArray(courses.status, ['assigned', 'completed']),
+          isNull(courses.archivedAt),
           eq(courses.companyId, actor.companyId),
         )
       : and(
           inArray(courses.lecturerId, lecturerIds),
           inArray(courses.status, ['assigned', 'completed']),
+          isNull(courses.archivedAt),
         )
   for (const c of db
     .select({ lecturerId: courses.lecturerId, cnt: count() })
@@ -226,6 +233,11 @@ export function listLecturers(
     }
   }
 
+  const companyAffiliatedIds =
+    actor.role === 'company' && actor.companyId
+      ? loadCompanyAffiliatedLecturerIds(db, actor.companyId)
+      : null
+
   return lecturerRows.map((user) => {
     const starsList = ratingsByLecturer.get(user.id) ?? []
     return mapLecturerItem(actor, user, profileMap.get(user.id), {
@@ -234,6 +246,7 @@ export function listLecturers(
       assignedCoursesCount: assignedCounts.get(user.id) ?? 0,
       blockedByCompanyIds: blockedCompanyIdsByLecturer.get(user.id) ?? [],
       blockForCompany: companyBlockByLecturer.get(user.id),
+      stripContactPii: companyAffiliatedIds ? !companyAffiliatedIds.has(user.id) : false,
     })
   })
 }
@@ -296,6 +309,10 @@ export function getLecturerDetail(
     actor.role === 'company' && actor.companyId
       ? blockRows.find((b) => b.companyId === actor.companyId)
       : undefined
+  const companyAffiliated =
+    actor.role === 'company' && actor.companyId
+      ? loadCompanyAffiliatedLecturerIds(db, actor.companyId).has(lecturerId)
+      : true
 
   const item = mapLecturerItem(actor, user, profile, {
     avgRating: computeAvgRating(allStars),
@@ -303,22 +320,25 @@ export function getLecturerDetail(
     assignedCoursesCount: Number(courseCount),
     blockedByCompanyIds: blockRows.map((b) => b.companyId),
     blockForCompany: companyBlock ? { reason: companyBlock.reason } : undefined,
+    stripContactPii: actor.role === 'company' && !companyAffiliated,
   })
 
-  // Exclude avatars from document lists; companies only see cv & qualification.
+  // Exclude avatars from document lists; companies only see cv & qualification for affiliated unblocked lecturers.
   const fileQueryRows =
     actor.role === 'company'
-      ? db
-          .select()
-          .from(files)
-          .where(
-            and(
-              eq(files.ownerUserId, lecturerId),
-              inArray(files.category, ['cv', 'qualification']),
-            ),
-          )
-          .orderBy(desc(files.createdAt))
-          .all()
+      ? !companyAffiliated
+        ? []
+        : db
+            .select()
+            .from(files)
+            .where(
+              and(
+                eq(files.ownerUserId, lecturerId),
+                inArray(files.category, ['cv', 'qualification']),
+              ),
+            )
+            .orderBy(desc(files.createdAt))
+            .all()
       : db
           .select()
           .from(files)
@@ -398,7 +418,7 @@ export function getLecturerDetail(
       canDelete:
         actor.role === 'admin' ||
         (!linkedInvoiceFileIds.has(f.id) &&
-          (f.ownerUserId === actor.id || (actor.role === 'manager' && f.category === 'material'))),
+          (f.ownerUserId === actor.id || (actor.role === 'manager' && user.role !== 'admin'))),
       createdAt: f.createdAt,
     })),
   }
@@ -499,18 +519,34 @@ export function updateLecturerProfile(
         (actor.role === 'admin' || (actor.role === 'manager' && user.id !== actor.id)) &&
         input.canBookCourses !== undefined
       const nextCanBook = canUpdateBooking ? input.canBookCourses : user.canBookCourses
-      const bumpSession = canUpdateBooking && nextCanBook !== user.canBookCourses
+      const bookingChanged = canUpdateBooking && nextCanBook !== user.canBookCourses
 
       tx.update(users)
         .set({
           name: input.name && input.name.trim() ? input.name.trim() : user.name,
           bio: nextBio.trim().slice(0, 1000),
           ...(canUpdateBooking ? { canBookCourses: nextCanBook } : {}),
-          ...(bumpSession ? { sessionVersion: user.sessionVersion + 1 } : {}),
+          ...(bookingChanged ? { sessionVersion: user.sessionVersion + 1 } : {}),
           updatedAt: nowIso,
         })
         .where(eq(users.id, lecturerId))
         .run()
+
+      if (bookingChanged) {
+        if (!nextCanBook) rejectLecturerPendingApplicationsInTx(tx, lecturerId, nowIso)
+        enqueueEmailInTx(tx, {
+          to: user.email,
+          subject: nextCanBook
+            ? '[Luminovia] Kursbuchung freigeschaltet'
+            : '[Luminovia] Kursbuchung pausiert',
+          text: nextCanBook
+            ? 'Ihr Dozentenkonto wurde für die direkte Kursbuchung im Job Board freigeschaltet.'
+            : 'Die direkte Kursbuchung für Ihr Dozentenkonto wurde pausiert.',
+          nowIso,
+          category: 'system',
+          link: '/board',
+        })
+      }
 
       if (existingProfile) {
         tx.update(lecturerProfiles)
@@ -604,6 +640,19 @@ export function updateLecturerPayout(
           })
           .where(eq(users.id, lecturerId))
           .run()
+        if (!input.canBookCourses) rejectLecturerPendingApplicationsInTx(tx, lecturerId, nowIso)
+        enqueueEmailInTx(tx, {
+          to: user.email,
+          subject: input.canBookCourses
+            ? '[Luminovia] Kursbuchung freigeschaltet'
+            : '[Luminovia] Kursbuchung pausiert',
+          text: input.canBookCourses
+            ? 'Ihr Dozentenkonto wurde für die direkte Kursbuchung im Job Board freigeschaltet.'
+            : 'Die direkte Kursbuchung für Ihr Dozentenkonto wurde pausiert.',
+          nowIso,
+          category: 'system',
+          link: '/board',
+        })
       }
 
       const existing = tx

@@ -39,7 +39,7 @@ const isIframeSafe = computed(() => {
       file?.label || file?.originalName || (locale === 'en' ? 'File preview' : 'Dateivorschau')
     "
     :description="file?.label ? file.originalName : undefined"
-    :ui="{ content: 'max-w-4xl' }"
+    :ui="{ overlay: 'z-[80]', content: 'lum-glass-popover z-[80] max-w-4xl rounded-3xl' }"
   >
     <template #body>
       <div v-if="file" class="space-y-4">
@@ -50,12 +50,15 @@ const isIframeSafe = computed(() => {
             v-if="isImage"
             :src="inlineUrl"
             :alt="file.originalName"
+            referrerpolicy="no-referrer"
             class="max-h-[64vh] w-auto rounded-xl object-contain"
           />
           <iframe
             v-else-if="isIframeSafe"
             :src="inlineUrl"
             :title="file.originalName"
+            :sandbox="file.mimeType === 'application/pdf' ? undefined : ''"
+            referrerpolicy="no-referrer"
             class="h-[64vh] w-full rounded-xl bg-white"
           />
           <div v-else class="space-y-2 py-12 text-center">

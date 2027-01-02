@@ -315,7 +315,7 @@ jobs:
           LOGIN_RESP=""
           for attempt in $(seq 1 10); do
             : > "$LOGIN_HEADERS"
-            if LOGIN_RESP="$(curl -fsS --max-time 15 -D "$LOGIN_HEADERS" -X POST -H 'Content-Type: application/json' --data-binary "$LOGIN_PAYLOAD" https://cms.luminovia.org/api/auth/login 2>/dev/null)"; then
+            if LOGIN_RESP="$(curl -fsS --max-time 15 -D "$LOGIN_HEADERS" -X POST -H 'Content-Type: application/json' -H 'Origin: https://cms.luminovia.org' --data-binary "$LOGIN_PAYLOAD" https://cms.luminovia.org/api/auth/login 2>/dev/null)"; then
               if printf '%s' "$LOGIN_RESP" | jq -e --arg email "$DEFAULT_ADMIN_EMAIL" '.user.role == "admin" and .user.email == ($email | ascii_downcase)' >/dev/null; then
                 echo "Default admin login verified successfully (attempt ${attempt})."
                 break

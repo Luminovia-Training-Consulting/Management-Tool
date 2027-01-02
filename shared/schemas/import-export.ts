@@ -5,8 +5,11 @@ import {
   claimModeSchema,
   clientBillingStatusSchema,
   coursePayoutModeSchema,
+  courseStatusSchema,
   currencyCodeSchema,
   isoDateSchema,
+  isoTimestampSchema,
+  optionalHttpUrlSchema,
   payoutModeSchema,
 } from './common'
 import { courseSessionSchema } from './courses'
@@ -50,7 +53,7 @@ export const universalEntityImportSchema = z.object({
   schemaVersion: z.literal(IMPORT_EXPORT_SCHEMA_VERSION).optional(),
   entity: universalImportEntitySchema,
   exportedAt: z.string().optional(),
-  items: z.array(z.unknown()).optional(),
+  items: z.array(z.unknown()).max(5000).optional(),
   data: z.unknown().optional(),
 })
 
@@ -58,11 +61,21 @@ export const IMPORT_TARGET_MODES = ['draft', 'published', 'assigned', 'template'
 export type ImportTargetMode = (typeof IMPORT_TARGET_MODES)[number]
 const importTargetModeSchema = z.enum(IMPORT_TARGET_MODES)
 
+const optNullableEmail = z
+  .union([z.string().trim().email().max(254), z.literal('')])
+  .nullable()
+  .optional()
+  .transform((v) => (v && v.trim() ? v.trim() : undefined))
+
+const optNullTimestamp = isoTimestampSchema.nullable().optional()
+
 export const importCourseItemSchema = z
   .object({
+    id: z.string().trim().min(1).max(120).optional(),
     clientKey: z.string().trim().min(1).max(120).optional(),
     sourceFile: z.string().trim().max(260).optional(),
     courseCode: z.string().trim().max(40).optional(),
+    status: courseStatusSchema.optional(),
     title: z.string().trim().min(2).max(200),
     description: z.string().trim().min(1).max(8000),
     className: z.string().trim().max(120).default(''),
@@ -84,13 +97,7 @@ export const importCourseItemSchema = z
       .optional()
       .transform((v) => v ?? undefined),
     companyId: z.string().trim().min(1).nullable().optional(),
-    lecturerEmail: z
-      .string()
-      .trim()
-      .email()
-      .nullable()
-      .optional()
-      .transform((v) => v ?? undefined),
+    lecturerEmail: optNullableEmail,
     lecturerName: z
       .string()
       .trim()
@@ -106,14 +113,7 @@ export const importCourseItemSchema = z
       .nullable()
       .optional()
       .transform((v) => v ?? undefined),
-    companyContactEmail: z
-      .string()
-      .trim()
-      .email()
-      .max(200)
-      .nullable()
-      .optional()
-      .transform((v) => v ?? undefined),
+    companyContactEmail: optNullableEmail,
     companyPhone: z
       .string()
       .trim()
@@ -128,6 +128,10 @@ export const importCourseItemSchema = z
       .nullable()
       .optional()
       .transform((v) => v ?? undefined),
+    companyDefaultHasCredentials: z.boolean().optional(),
+    companyDefaultPayoutMode: coursePayoutModeSchema.optional(),
+    companyDefaultPayoutValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
+    companyDefaultSeniorPayoutValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
     lecturerRole: z
       .enum(['lecturer', 'senior_lecturer'])
       .nullable()
@@ -147,23 +151,28 @@ export const importCourseItemSchema = z
       .nullable()
       .optional()
       .transform((v) => v ?? undefined),
-    lecturerSkills: z.array(z.string().trim().min(1).max(80)).max(30).optional(),
+    lecturerSkills: z.array(z.string().trim().min(1).max(80)).max(40).optional(),
+    lecturerProfilePayoutMode: payoutModeSchema.optional(),
+    lecturerProfilePayoutValue: z.number().int().min(0).max(100_000_000).optional(),
     requiresExam: z.boolean().default(false),
     requiresCertification: z.boolean().default(false),
     accessType: accessTypeSchema.default('company_credentials'),
     credentialsProvided: z.boolean().default(false),
-    meetingLink: z.string().trim().max(500).nullable().optional(),
+    meetingLink: optionalHttpUrlSchema(500).nullable().optional(),
     companyPriceCents: z.number().int().min(0).max(500_000_000).default(0),
     lecturerPayoutMode: coursePayoutModeSchema.default('auto'),
     lecturerPayoutValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
     seniorLecturerPayoutValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
     clientBillingStatus: clientBillingStatusSchema.optional(),
+    clientInvoicedAt: optNullTimestamp,
+    clientPaidAt: optNullTimestamp,
     freeCancellationUntil: isoDateSchema.nullable().optional(),
     cancellationBilling: cancellationBillingModeSchema.optional(),
     deliveryNote: z.string().trim().max(2000).optional(),
-    archivedAt: z.string().nullable().optional(),
+    completedAt: optNullTimestamp,
+    archivedAt: optNullTimestamp,
     internalNotes: z.string().trim().max(4000).default(''),
-    sessions: z.array(courseSessionSchema).min(1),
+    sessions: z.array(courseSessionSchema).min(1).max(366),
     targetMode: importTargetModeSchema.optional(),
   })
   .refine(
@@ -237,8 +246,8 @@ export const importEnvelopeSchema = z.object({
   schemaVersion: z.literal(IMPORT_EXPORT_SCHEMA_VERSION).optional(),
   entity: z.string().optional(),
   exportedAt: z.string().optional(),
-  items: z.array(importCourseItemSchema).optional(),
-  courses: z.array(importCourseItemSchema).optional(),
+  items: z.array(importCourseItemSchema).max(5000).optional(),
+  courses: z.array(importCourseItemSchema).max(5000).optional(),
 })
 
 const executeImportItemSchema = importCourseItemSchema.extend({
@@ -292,8 +301,8 @@ export const SAMPLE_COURSE_IMPORT_JSON = {
 }
 
 const optId = z.string().trim().min(1).max(120).optional()
-const optNullId = z.string().trim().min(1).nullable().optional()
-const optEmail = z.union([z.string().trim().email(), z.literal('')]).optional()
+const optNullId = z.string().trim().min(1).max(120).nullable().optional()
+const optEmail = z.union([z.string().trim().email().max(254), z.literal('')]).optional()
 
 export const importInvoiceItemSchema = z.object({
   id: optId,
@@ -301,16 +310,19 @@ export const importInvoiceItemSchema = z.object({
   lecturerId: optNullId,
   lecturerEmail: optEmail,
   courseId: optNullId,
+  courseCode: z.string().trim().max(40).nullable().optional(),
   fileId: optNullId,
   currency: currencyCodeSchema.default('EUR'),
   amountCents: z.number().int().min(1).max(500_000_000),
   status: invoiceStatusSchema.default('open'),
   dueDate: isoDateSchema.nullable().optional(),
   notes: z.string().trim().max(1000).default(''),
-  paidAt: z.string().nullable().optional(),
+  checkedAt: optNullTimestamp,
+  checkedByUserId: optNullId,
+  paidAt: optNullTimestamp,
   paidByUserId: optNullId,
-  createdAt: z.string().optional(),
-  updatedAt: z.string().optional(),
+  createdAt: isoTimestampSchema.optional(),
+  updatedAt: isoTimestampSchema.optional(),
 })
 
 export const importRatingItemSchema = z.object({
@@ -319,23 +331,25 @@ export const importRatingItemSchema = z.object({
   lecturerEmail: optEmail,
   companyId: optNullId,
   courseId: optNullId,
+  courseCode: z.string().trim().max(40).nullable().optional(),
   authorUserId: optNullId,
   authorName: z.string().trim().max(160).optional(),
   stars: z.number().int().min(1).max(5),
   comment: z.string().trim().min(1).max(2000),
-  createdAt: z.string().optional(),
+  createdAt: isoTimestampSchema.optional(),
 })
 
 export const importTicketItemSchema = z.object({
   id: optId,
   ticketCode: z.string().trim().max(40).optional(),
   authorUserId: z.string().trim().min(1).optional(),
+  assignedToUserId: optNullId,
   subject: z.string().trim().min(2).max(200),
   category: z.enum(TICKET_CATEGORIES).default('course'),
   priority: z.enum(TICKET_PRIORITIES).default('normal'),
   status: z.enum(TICKET_STATUSES).default('open'),
-  createdAt: z.string().optional(),
-  updatedAt: z.string().optional(),
+  createdAt: isoTimestampSchema.optional(),
+  updatedAt: isoTimestampSchema.optional(),
   messages: z
     .array(
       z.object({
@@ -344,15 +358,22 @@ export const importTicketItemSchema = z.object({
         authorName: z.string().trim().max(160).optional(),
         authorRole: z.string().trim().max(40).optional(),
         body: z.string().trim().min(1).max(5000),
-        createdAt: z.string().optional(),
+        createdAt: isoTimestampSchema.optional(),
       }),
     )
+    .max(500)
     .optional(),
 })
 
 export const importLogItemSchema = z.object({
   id: optId,
-  actorUserId: z.string().trim().nullable().optional(),
+  actorUserId: z
+    .string()
+    .trim()
+    .max(120)
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : null)),
   actorEmail: z.string().trim().min(1).max(200).default('imported@luminovia.system'),
   actorRole: z.string().trim().min(1).max(40).default('system'),
   action: z.string().trim().min(1).max(120),
@@ -360,25 +381,25 @@ export const importLogItemSchema = z.object({
   entityId: z.string().trim().min(1).max(200),
   summary: z.string().trim().min(1).max(1000),
   details: z.record(z.string(), z.unknown()).optional(),
-  detailsJson: z.string().optional(),
-  createdAt: z.string().optional(),
+  detailsJson: z.string().max(32_768).optional(),
+  createdAt: isoTimestampSchema.optional(),
 })
 
 export const importLecturerItemSchema = z
   .object({
     id: optId,
-    email: z.string().trim().email().max(200),
+    email: z.string().trim().email().max(254),
     name: z.string().trim().min(2).max(160),
-    role: z.enum(['lecturer', 'senior_lecturer']).default('lecturer'),
+    role: z.enum(['lecturer', 'senior_lecturer', 'admin', 'manager']).default('lecturer'),
     isActive: z.boolean().default(true),
     canBookCourses: z.boolean().optional(),
     headline: z.string().trim().max(240).default(''),
     bio: z.string().trim().max(4000).default(''),
     qualificationsText: z.string().trim().max(4000).default(''),
-    skills: z.array(z.string().trim().min(1).max(80)).default([]),
+    skills: z.array(z.string().trim().min(1).max(80)).max(40).default([]),
     phone: z.string().trim().max(80).default(''),
     city: z.string().trim().max(120).default(''),
-    website: z.string().trim().max(300).default(''),
+    website: optionalHttpUrlSchema(300).default(''),
     payoutMode: payoutModeSchema.default('percent'),
     payoutValue: z.number().int().min(0).max(100_000_000).optional(),
   })

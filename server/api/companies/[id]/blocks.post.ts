@@ -13,7 +13,9 @@ export default defineEventHandler(async (event) => {
     const id = requireRouteParam(event, 'id')
     const rawBody = await readBody(event).catch(() => undefined)
     const input = parseWithSchema(blockLecturerSchema, rawBody)
-    return blockLecturerForCompany(actor, id, input)
+    const created = blockLecturerForCompany(actor, id, input)
+    setResponseStatus(event, 201)
+    return created
   } catch (error) {
     handleApiError(error)
   }

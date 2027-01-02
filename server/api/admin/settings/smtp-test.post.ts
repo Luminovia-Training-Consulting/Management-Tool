@@ -2,7 +2,7 @@ import { smtpTestSchema } from '../../../../shared/schemas/settings'
 import { DaoError } from '../../../dao/audit.dao'
 import { getEffectiveSmtpConfig, recordSmtpTestAudit } from '../../../dao/settings.dao'
 import { handleApiError, parseWithSchema, requireAdminActor } from '../../../utils/api'
-import { verifyAndSendTestEmail } from '../../../utils/mailer'
+import { sanitizeSmtpError, verifyAndSendTestEmail } from '../../../utils/mailer'
 
 export default defineEventHandler(async (event) => {
   try {
@@ -32,7 +32,7 @@ export default defineEventHandler(async (event) => {
         message: `Test-E-Mail erfolgreich an ${input.to} gesendet.`,
       }
     } catch (smtpError) {
-      const detail = smtpError instanceof Error ? smtpError.message : String(smtpError)
+      const detail = sanitizeSmtpError(smtpError, cfg)
       try {
         recordSmtpTestAudit(actor, input.to, false, detail)
       } catch {

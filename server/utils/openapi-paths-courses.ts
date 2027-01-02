@@ -249,7 +249,13 @@ export function buildCourseAndSchedulePaths(): JsonObj {
     '/api/calendar/events': {
       get: op('Calendar', 'List personal and blackout calendar events for current user', {
         operationId: 'listCalendarEvents',
-        params: [q('from', DATE), q('to', DATE), q('fromDate', DATE), q('toDate', DATE)],
+        params: [
+          q('from', DATE),
+          q('to', DATE),
+          q('fromDate', DATE),
+          q('toDate', DATE),
+          q('kind', E(CALENDAR_EVENT_KINDS)),
+        ],
         ok: ok200('Calendar events', arrOf('CalendarEventDto')),
         errs: [400, 401],
       }),

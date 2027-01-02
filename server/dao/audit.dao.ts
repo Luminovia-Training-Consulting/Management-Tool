@@ -121,7 +121,43 @@ export function isSqliteUniqueError(error: unknown): boolean {
   )
 }
 
+const SENSITIVE_AUDIT_KEY_RE =
+  /(?:password|passwd|smtp[-_]?pass|secret|token|api[-_]?key|authorization|cookie)/i
+const SENSITIVE_URL_PARAM_RE = /([?&](?:token|pwd|passcode|password|api_key|secret)=)[^&#\s"'<>]+/gi
+
+export function redactSensitiveAuditData(value: unknown, depth = 0): unknown {
+  if (depth > 8) return '[TRUNCATED]'
+  if (typeof value === 'string') {
+    return value.replace(SENSITIVE_URL_PARAM_RE, '$1[REDACTED]')
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => redactSensitiveAuditData(item, depth + 1))
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (SENSITIVE_AUDIT_KEY_RE.test(k)) {
+        out[k] = '[REDACTED]'
+      } else {
+        out[k] = redactSensitiveAuditData(v, depth + 1)
+      }
+    }
+    return out
+  }
+  return value
+}
+
+export function sanitizeEmailSubject(raw: string): string {
+  return raw.replace(/[\r\n]+/g, ' ').trim()
+}
+
+export function isDeliverableEmailAddress(email: string): boolean {
+  const lower = email.trim().toLowerCase()
+  return Boolean(lower) && !lower.endsWith('.example')
+}
+
 export function insertAuditLogInTx(tx: DbOrTx, input: AuditLogInput): AuditLogRecord {
+  const safeDetails = redactSensitiveAuditData(input.details ?? {})
   const row: AuditLogRecord = {
     id: randomUUID(),
     actorUserId: input.actor.id,
@@ -131,7 +167,7 @@ export function insertAuditLogInTx(tx: DbOrTx, input: AuditLogInput): AuditLogRe
     entityType: input.entityType,
     entityId: input.entityId,
     summary: input.summary,
-    detailsJson: JSON.stringify(input.details ?? {}),
+    detailsJson: JSON.stringify(safeDetails),
     createdAt: input.nowIso ?? nowUtcIso(),
   }
   getAuditStore(tx).recordEntry(row)
@@ -186,7 +222,7 @@ function inferNotificationMeta(
     return {
       category: explicitCategory ?? 'support',
       title,
-      link: explicitLink ?? '/support',
+      link: explicitLink ?? '/support?tab=tickets',
     }
   }
   if (/Kurs|Dozent|Erinnerung|Sperre/i.test(subject)) {
@@ -220,22 +256,15 @@ function mirrorEmailsToNotificationsInTx(
   ]
   if (emails.length === 0) return
 
-  const directUsers = tx
-    .select({ id: users.id, email: users.email, role: users.role })
+  const directUserRows = tx
+    .select({ id: users.id, email: users.email, role: users.role, isActive: users.isActive })
     .from(users)
-    .where(and(inArray(users.email, emails), eq(users.isActive, true)))
+    .where(inArray(users.email, emails))
     .all()
+  const directUsers = directUserRows.filter((u) => u.isActive)
 
-  const nonCompanyUserEmails = new Set(
-    tx
-      .select({ email: users.email, role: users.role })
-      .from(users)
-      .where(inArray(users.email, emails))
-      .all()
-      .filter((u) => u.role !== 'company')
-      .map((u) => u.email.trim().toLowerCase()),
-  )
-  const companyCandidateEmails = emails.filter((e) => !nonCompanyUserEmails.has(e))
+  const directUserEmailSet = new Set(directUserRows.map((u) => u.email.trim().toLowerCase()))
+  const companyCandidateEmails = emails.filter((e) => !directUserEmailSet.has(e))
 
   const matchingCompanies =
     companyCandidateEmails.length > 0
@@ -296,47 +325,69 @@ function mirrorEmailsToNotificationsInTx(
 
 export function enqueueEmailInTx(tx: DbOrTx, input: EmailOutboxInput): JobRow | null {
   const email = input.to.trim()
+  const lowerEmail = email.toLowerCase()
+  const subject = sanitizeEmailSubject(input.subject)
   const nowIso = input.nowIso ?? nowUtcIso()
-  if (!input.allowInactiveRecipient && email) {
+  if (!input.allowInactiveRecipient && lowerEmail) {
     const recipient = tx
-      .select({ isActive: users.isActive })
+      .select({ isActive: users.isActive, role: users.role, companyId: users.companyId })
       .from(users)
-      .where(eq(users.email, email.toLowerCase()))
+      .where(eq(users.email, lowerEmail))
       .get()
     if (recipient && !recipient.isActive) return null
+    if (recipient?.role === 'company' && recipient.companyId) {
+      const comp = tx
+        .select({ isActive: companies.isActive })
+        .from(companies)
+        .where(eq(companies.id, recipient.companyId))
+        .get()
+      if (comp && !comp.isActive) return null
+    } else if (!recipient) {
+      const matchingCompanies = tx
+        .select({ isActive: companies.isActive })
+        .from(companies)
+        .where(eq(companies.contactEmail, lowerEmail))
+        .all()
+      if (matchingCompanies.length > 0 && matchingCompanies.every((c) => !c.isActive)) return null
+    }
   }
-  const row = tx
-    .insert(jobs)
-    .values({
-      id: randomUUID(),
-      type: 'email:send',
-      payloadJson: JSON.stringify({
-        to: email,
-        subject: input.subject,
-        text: input.text,
-        html: input.html,
-        ...(input.attachments && input.attachments.length > 0
-          ? { attachments: input.attachments }
-          : {}),
-      }),
-      status: 'pending',
-      attempts: 0,
-      maxAttempts: 5,
-      runAfter: input.runAfterIso ?? nowIso,
-      lockedUntil: null,
-      lastError: null,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    })
-    .returning()
-    .get()
 
-  if (!row) {
-    throw new DaoError(500, 'JOB_INSERT_FAILED', 'Failed to enqueue email job')
+  let row: JobRow | null = null
+  if (isDeliverableEmailAddress(lowerEmail)) {
+    const inserted = tx
+      .insert(jobs)
+      .values({
+        id: randomUUID(),
+        type: 'email:send',
+        payloadJson: JSON.stringify({
+          to: email,
+          subject,
+          text: input.text,
+          html: input.html,
+          ...(input.attachments && input.attachments.length > 0
+            ? { attachments: input.attachments }
+            : {}),
+        }),
+        status: 'pending',
+        attempts: 0,
+        maxAttempts: 5,
+        runAfter: input.runAfterIso ?? nowIso,
+        lockedUntil: null,
+        lastError: null,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      })
+      .returning()
+      .get()
+
+    if (!inserted) {
+      throw new DaoError(500, 'JOB_INSERT_FAILED', 'Failed to enqueue email job')
+    }
+    row = inserted
   }
 
   if (!input.skipInApp) {
-    mirrorEmailsToNotificationsInTx(tx, [email], input, nowIso)
+    mirrorEmailsToNotificationsInTx(tx, [email], { ...input, subject }, nowIso)
   }
 
   return row
@@ -357,6 +408,7 @@ export function enqueueEmailsInTx(
     allowInactiveRecipient?: boolean
   },
 ): number {
+  const safeSubject = sanitizeEmailSubject(subject)
   const seen = new Set<string>()
   const uniqueEmails: string[] = []
   for (const raw of recipients) {
@@ -372,15 +424,61 @@ export function enqueueEmailsInTx(
   let activeRecipients = uniqueEmails
   if (!options?.allowInactiveRecipient) {
     const lowerSet = uniqueEmails.map((e) => e.toLowerCase())
+    const matchedUsers = tx
+      .select({
+        email: users.email,
+        isActive: users.isActive,
+        role: users.role,
+        companyId: users.companyId,
+      })
+      .from(users)
+      .where(inArray(users.email, lowerSet))
+      .all()
     const inactiveSet = new Set(
-      tx
-        .select({ email: users.email, isActive: users.isActive })
-        .from(users)
-        .where(inArray(users.email, lowerSet))
-        .all()
-        .filter((u) => !u.isActive)
-        .map((u) => u.email.toLowerCase()),
+      matchedUsers.filter((u) => !u.isActive).map((u) => u.email.toLowerCase()),
     )
+    const userCompanyIds = [
+      ...new Set(
+        matchedUsers
+          .filter((u) => u.role === 'company' && u.companyId)
+          .map((u) => u.companyId as string),
+      ),
+    ]
+    const inactiveCompanyIds =
+      userCompanyIds.length > 0
+        ? new Set(
+            tx
+              .select({ id: companies.id, isActive: companies.isActive })
+              .from(companies)
+              .where(inArray(companies.id, userCompanyIds))
+              .all()
+              .filter((c) => !c.isActive)
+              .map((c) => c.id),
+          )
+        : new Set<string>()
+    for (const u of matchedUsers) {
+      if (u.role === 'company' && u.companyId && inactiveCompanyIds.has(u.companyId)) {
+        inactiveSet.add(u.email.toLowerCase())
+      }
+    }
+    const matchedUserEmails = new Set(matchedUsers.map((u) => u.email.toLowerCase()))
+    const nonUserEmails = lowerSet.filter((e) => !matchedUserEmails.has(e))
+    if (nonUserEmails.length > 0) {
+      const compByEmail = new Map<string, boolean[]>()
+      for (const comp of tx
+        .select({ contactEmail: companies.contactEmail, isActive: companies.isActive })
+        .from(companies)
+        .where(inArray(companies.contactEmail, nonUserEmails))
+        .all()) {
+        const key = comp.contactEmail.toLowerCase()
+        const list = compByEmail.get(key) ?? []
+        list.push(comp.isActive)
+        compByEmail.set(key, list)
+      }
+      for (const [emailKey, flags] of compByEmail.entries()) {
+        if (flags.length > 0 && flags.every((f) => !f)) inactiveSet.add(emailKey)
+      }
+    }
     if (inactiveSet.size > 0) {
       activeRecipients = uniqueEmails.filter((e) => !inactiveSet.has(e.toLowerCase()))
     }
@@ -390,36 +488,39 @@ export function enqueueEmailsInTx(
   const ts = nowIso ?? nowUtcIso()
   const attachments =
     options?.attachments && options.attachments.length > 0 ? options.attachments : undefined
-  const jobRows = activeRecipients.map((email) => ({
-    id: randomUUID(),
-    type: 'email:send',
-    payloadJson: JSON.stringify({
-      to: email,
-      subject,
-      text,
-      html,
-      ...(attachments ? { attachments } : {}),
-    }),
-    status: 'pending' as const,
-    attempts: 0,
-    maxAttempts: 5,
-    runAfter: ts,
-    lockedUntil: null,
-    lastError: null,
-    createdAt: ts,
-    updatedAt: ts,
-  }))
-  tx.insert(jobs).values(jobRows).run()
+  const deliverableRecipients = activeRecipients.filter(isDeliverableEmailAddress)
+  if (deliverableRecipients.length > 0) {
+    const jobRows = deliverableRecipients.map((email) => ({
+      id: randomUUID(),
+      type: 'email:send',
+      payloadJson: JSON.stringify({
+        to: email,
+        subject: safeSubject,
+        text,
+        html,
+        ...(attachments ? { attachments } : {}),
+      }),
+      status: 'pending' as const,
+      attempts: 0,
+      maxAttempts: 5,
+      runAfter: ts,
+      lockedUntil: null,
+      lastError: null,
+      createdAt: ts,
+      updatedAt: ts,
+    }))
+    tx.insert(jobs).values(jobRows).run()
+  }
 
   if (!options?.skipInApp) {
     mirrorEmailsToNotificationsInTx(
       tx,
       activeRecipients,
-      { subject, text, category: options?.category, link: options?.link },
+      { subject: safeSubject, text, category: options?.category, link: options?.link },
       ts,
     )
   }
-  return activeRecipients.length
+  return deliverableRecipients.length
 }
 
 export function getActiveManagementEmailsInTx(tx: DbOrTx): string[] {
@@ -435,7 +536,15 @@ export function importAuditLogRecords(
   records: AuditLogRecord[],
   dbOrTx: DbOrTx = getDb().db,
 ): number {
-  return getAuditStore(dbOrTx).upsertEntries(records)
+  const sanitized = records.map((record) => {
+    const parsed = safeJsonParse<unknown>(record.detailsJson, null)
+    const detailsJson =
+      parsed !== null
+        ? JSON.stringify(redactSensitiveAuditData(parsed))
+        : String(redactSensitiveAuditData(record.detailsJson))
+    return { ...record, detailsJson }
+  })
+  return getAuditStore(dbOrTx).upsertEntries(sanitized)
 }
 
 export const isLecturerUserSql = () =>

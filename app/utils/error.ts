@@ -259,6 +259,54 @@ const CODE_MESSAGES: Record<string, { de: string; en: string }> = {
     de: 'Dozentenprofil wurde nicht gefunden.',
     en: 'Lecturer profile was not found.',
   },
+  RATE_LIMITED: {
+    de: 'Zu viele Anfragen in kurzer Zeit. Bitte warte einen Moment und versuche es erneut.',
+    en: 'Too many requests. Please wait a moment and try again.',
+  },
+  CSRF_BLOCKED: {
+    de: 'Sicherheitsprüfung fehlgeschlagen: Anfrage stammt nicht von dieser Domain.',
+    en: 'Security check failed: request origin does not match this host.',
+  },
+  NON_BILLABLE_COURSE: {
+    de: 'Nicht abrechenbare stornierte Kurse können nicht in Rechnung gestellt oder als bezahlt markiert werden.',
+    en: 'Non-billable cancelled courses cannot be marked as invoiced or paid.',
+  },
+  JOB_ALREADY_COMPLETED: {
+    de: 'Dieser Versand-Job wurde bereits erfolgreich abgeschlossen.',
+    en: 'This outbox job has already been completed.',
+  },
+  DUPLICATE_INVOICE_NUMBER: {
+    de: 'Für diesen Dozenten existiert bereits eine aktive Rechnung mit dieser Rechnungsnummer.',
+    en: 'An active invoice with this invoice number already exists for this lecturer.',
+  },
+  EMAIL_ROLE_CONFLICT: {
+    de: 'Diese E-Mail-Adresse gehört bereits zu einem Konto mit anderer Rolle.',
+    en: 'This email address already belongs to an account with a different role.',
+  },
+  NO_CHANGES: {
+    de: 'Es wurden keine Änderungen zum Speichern oder Beantragen erkannt.',
+    en: 'No actual changes were detected to save or request.',
+  },
+  LECTURER_MISMATCH: {
+    de: 'Der ausgewählte Dozent ist diesem Kurs nicht zugewiesen.',
+    en: 'The selected lecturer is not assigned to this course.',
+  },
+  INVALID_COURSE_STATUS: {
+    de: 'Diese Aktion ist im aktuellen Kursstatus nicht zulässig.',
+    en: 'This action is not allowed in the current course status.',
+  },
+  SELF_APPROVAL_FORBIDDEN: {
+    de: 'Eigene Rechnungen können nicht selbst freigegeben oder als bezahlt markiert werden.',
+    en: 'You cannot approve or mark your own invoice as paid.',
+  },
+  SELF_EDIT_FORBIDDEN: {
+    de: 'Betrag, Währung oder verknüpfter Kurs einer eigenen Rechnung können nicht selbst geändert werden.',
+    en: 'You cannot modify amount, currency, or linked course on your own invoice.',
+  },
+  WIKI_NOT_FOUND: {
+    de: 'Der gesuchte Wiki-Artikel wurde nicht gefunden.',
+    en: 'The requested wiki article was not found.',
+  },
 }
 
 const FIELD_LABELS: Record<string, { de: string; en: string }> = {
@@ -276,6 +324,14 @@ const FIELD_LABELS: Record<string, { de: string; en: string }> = {
   to: { de: 'Empfänger-E-Mail', en: 'Recipient email' },
   invoiceNumber: { de: 'Rechnungsnummer', en: 'Invoice number' },
   amountCents: { de: 'Betrag', en: 'Amount' },
+  dueDate: { de: 'Fälligkeitsdatum', en: 'Due date' },
+  courseId: { de: 'Kurs', en: 'Course' },
+  companyId: { de: 'Unternehmen', en: 'Company' },
+  lecturerId: { de: 'Dozent', en: 'Lecturer' },
+  sessions: { de: 'Termine', en: 'Sessions' },
+  freeCancellationUntil: { de: 'Kostenfrei stornierbar bis', en: 'Free cancellation until' },
+  meetingLink: { de: 'Meeting-Link', en: 'Meeting link' },
+  website: { de: 'Website', en: 'Website' },
   stars: { de: 'Sterne', en: 'Stars' },
   comment: { de: 'Kommentar', en: 'Comment' },
   confirmation: { de: 'Bestätigung', en: 'Confirmation' },

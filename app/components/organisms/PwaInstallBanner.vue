@@ -34,6 +34,11 @@ const bannerSubtitle = computed(() => {
     : 'Im Chrome-Menü (⋮) „App installieren“ oder „Zum Startbildschirm“ wählen.'
 })
 
+const updateDismissed = ref(false)
+watch(liveVersion, () => {
+  updateDismissed.value = false
+})
+
 const installCtaLabel = computed(() => {
   if (canInstall.value) {
     return locale.value === 'en' ? 'Install' : 'Installieren'
@@ -52,11 +57,11 @@ const installCtaLabel = computed(() => {
     leave-to-class="-translate-y-2 opacity-0"
   >
     <aside
-      v-if="updateAvailable"
+      v-if="updateAvailable && !updateDismissed"
       data-testid="pwa-update-banner"
       role="status"
       aria-live="polite"
-      class="lum-glass-popover fixed top-18 right-3 left-3 z-50 flex items-center gap-3 rounded-2xl border border-emerald-500/35 p-3 sm:static sm:mx-5 sm:mt-2.5 sm:w-auto sm:px-4 sm:py-2.5 lg:mx-3"
+      class="lum-glass-popover fixed top-18 right-3 left-3 z-[65] flex items-center gap-3 rounded-2xl border border-emerald-500/35 p-3 sm:static sm:mx-5 sm:mt-2.5 sm:w-auto sm:px-4 sm:py-2.5 lg:mx-3"
     >
       <ToneAvatarOrb icon="i-lucide-refresh-cw" tone="mint" size="sm" class="shrink-0" />
 
@@ -77,17 +82,28 @@ const installCtaLabel = computed(() => {
         </p>
       </div>
 
-      <UButton
-        data-testid="pwa-apply-update-btn"
-        size="xs"
-        color="success"
-        class="shrink-0 rounded-full px-3 font-semibold"
-        icon="i-lucide-refresh-cw"
-        :loading="applyingUpdate"
-        @click="applyUpdate()"
-      >
-        {{ locale === 'en' ? 'Update now' : 'Jetzt aktualisieren' }}
-      </UButton>
+      <div class="flex shrink-0 items-center gap-1">
+        <UButton
+          data-testid="pwa-apply-update-btn"
+          size="xs"
+          color="success"
+          class="shrink-0 rounded-full px-3 font-semibold"
+          icon="i-lucide-refresh-cw"
+          :loading="applyingUpdate"
+          @click="applyUpdate()"
+        >
+          {{ locale === 'en' ? 'Update now' : 'Jetzt aktualisieren' }}
+        </UButton>
+        <UButton
+          color="neutral"
+          variant="ghost"
+          size="xs"
+          icon="i-lucide-x"
+          class="rounded-full"
+          :aria-label="locale === 'en' ? 'Dismiss update banner' : 'Hinweis ausblenden'"
+          @click="updateDismissed = true"
+        />
+      </div>
     </aside>
   </Transition>
 

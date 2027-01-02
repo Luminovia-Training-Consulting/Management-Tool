@@ -40,7 +40,7 @@ const currencyOf = (c: CourseItem) => resolveCurrencyCode(c.currency)
 </script>
 
 <template>
-  <div class="surface-bento overflow-hidden rounded-3xl">
+  <div class="lum-card overflow-hidden rounded-3xl">
     <div
       class="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--lum-hairline)] px-5 py-4"
     >

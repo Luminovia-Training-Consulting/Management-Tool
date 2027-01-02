@@ -1,9 +1,37 @@
 import { z } from 'zod'
+import { daysBetweenBerlinDates, formatBerlinDate } from '../utils/dates'
 import { currencyCodeSchema, isoDateSchema } from './common'
 
 export const INVOICE_STATUSES = ['open', 'checked', 'paid', 'rejected'] as const
 export type InvoiceStatus = (typeof INVOICE_STATUSES)[number]
 export const invoiceStatusSchema = z.enum(INVOICE_STATUSES)
+
+export type InvoiceUrgency =
+  | 'paid'
+  | 'rejected'
+  | 'overdue'
+  | 'immediate'
+  | 'very_important'
+  | 'due_soon'
+  | 'important'
+  | 'normal'
+
+export function computeInvoiceUrgency(
+  status: InvoiceStatus,
+  dueDate: string | null | undefined,
+  todayBerlin: string = formatBerlinDate(),
+): InvoiceUrgency {
+  if (status === 'paid') return 'paid'
+  if (status === 'rejected') return 'rejected'
+  if (!dueDate) return 'normal'
+  const days = daysBetweenBerlinDates(todayBerlin, dueDate)
+  if (days < 0) return 'overdue'
+  if (days <= 1) return 'immediate'
+  if (days <= 3) return 'very_important'
+  if (days <= 7) return 'due_soon'
+  if (days <= 14) return 'important'
+  return 'normal'
+}
 
 export const createInvoiceSchema = z.object({
   invoiceNumber: z.string().trim().min(1).max(80),

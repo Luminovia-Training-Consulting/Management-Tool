@@ -367,9 +367,9 @@ const steps = computed(() => [
           style="border-radius: 1rem"
           :class="
             step === s.num
-              ? 'tone-blue surface-bento text-[var(--lum-fg)] shadow-xs'
+              ? 'lum-card border-[var(--lum-primary)]/45 text-[var(--lum-fg)] shadow-xs'
               : step > s.num
-                ? 'tone-mint surface-bento text-[var(--lum-fg)]'
+                ? 'lum-card border-emerald-500/35 text-[var(--lum-fg)]'
                 : 'border border-[var(--lum-hairline)] bg-[var(--lum-surface-muted)]/60 text-[var(--lum-muted)]'
           "
           @click="s.num < step ? (step = s.num) : undefined"
@@ -505,7 +505,7 @@ const steps = computed(() => [
     <!-- Step 2: Global Defaults + Parsed Candidate Rows Preview -->
     <div v-show="step === 2" class="space-y-4">
       <div
-        class="tone-sky surface-bento flex flex-wrap items-center gap-3 rounded-2xl px-4 py-3 text-xs text-[var(--lum-muted)]"
+        class="lum-card flex flex-wrap items-center gap-3 rounded-2xl px-4 py-3 text-xs text-[var(--lum-muted)]"
         style="border-radius: 1rem"
       >
         <ToneAvatarOrb icon="i-lucide-file-text" tone="sky" size="sm" />
@@ -661,7 +661,7 @@ const steps = computed(() => [
         tabindex="0"
         role="region"
         :aria-label="t('importExport.step3')"
-        class="lum-table-region tone-sky surface-bento overflow-x-auto rounded-3xl p-3 sm:p-4"
+        class="lum-table-region lum-card overflow-x-auto rounded-3xl p-3 sm:p-4"
       >
         <table class="w-full min-w-[780px] border-separate border-spacing-y-2.5 text-left text-xs">
           <thead>
@@ -807,7 +807,7 @@ const steps = computed(() => [
         />
       </div>
 
-      <div class="tone-blue surface-bento rounded-3xl p-5 text-xs text-[var(--lum-muted)]">
+      <div class="lum-card rounded-3xl p-5 text-xs text-[var(--lum-muted)]">
         <div
           class="font-display mb-3 flex items-center gap-2 text-sm font-bold text-[var(--lum-fg)]"
         >

@@ -667,6 +667,46 @@ async function handleDeleteLabel(id: string) {
       </template>
     </PageHeroBanner>
 
+    <InfoDisclosureStrip
+      icon="i-lucide-workflow"
+      :title="
+        locale === 'en'
+          ? 'Course lifecycle, deadlines & change requests'
+          : 'Kurs-Lebenszyklus, Fristen & Änderungsanträge'
+      "
+      :summary="
+        locale === 'en'
+          ? 'Draft → Published → Assigned → Completed, T-7/T-14 rules & post-publish lock'
+          : 'Entwurf → Veröffentlicht → Vergeben → Abgeschlossen, T-7/T-14-Fristen & Edit-Lock'
+      "
+      :items="[
+        {
+          icon: 'i-lucide-lock',
+          label: locale === 'en' ? 'Post-Publish Lock (T-7)' : 'Bearbeitungssperre (T-7)',
+          text:
+            locale === 'en'
+              ? 'Published or assigned courses cannot be edited directly by companies — changes become audited change requests.'
+              : 'Nach Veröffentlichung werden Unternehmensänderungen als Änderungsantrag protokolliert und vom Management geprüft.',
+        },
+        {
+          icon: 'i-lucide-clock-alert',
+          label: locale === 'en' ? 'Cancellation Rules (T-14)' : 'Absage- & Stornofristen (T-14)',
+          text:
+            locale === 'en'
+              ? 'Lecturers may withdraw up to 14 days prior; free client cancellation dates stay auditable per course.'
+              : 'Dozenten können bis 14 Tage vor Start absagen; kostenfreie Kundenstorno-Fristen werden je Kurs nachvollziehbar gespeichert.',
+        },
+        {
+          icon: 'i-lucide-users-round',
+          label: locale === 'en' ? 'Substitutions & Payout Splits' : 'Vertretung & Honorar-Splits',
+          text:
+            locale === 'en'
+              ? 'Reassign individual sessions to a substitute lecturer and split payouts cleanly without corrupting invoices.'
+              : 'Einzelne Kurstage lassen sich an Vertretungen übergeben; Honorare werden automatisch anteilig aufgeteilt.',
+        },
+      ]"
+    />
+
     <ChangeRequestsPanel
       v-if="isManagement || isCompany"
       ref="changeRequestsRef"

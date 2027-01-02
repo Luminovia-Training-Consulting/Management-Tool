@@ -46,6 +46,60 @@ function readPartText(
   return text ? text : undefined
 }
 
+function hasBytesAt(data: Uint8Array, offset: number, sig: readonly number[]): boolean {
+  if (data.byteLength < offset + sig.length) return false
+  for (let i = 0; i < sig.length; i += 1) {
+    if (data[offset + i] !== sig[i]) return false
+  }
+  return true
+}
+
+function verifyFileSignature(ext: string, data: Uint8Array): string | null {
+  switch (ext) {
+    case '.pdf':
+      return hasBytesAt(data, 0, [0x25, 0x50, 0x44, 0x46, 0x2d]) // %PDF-
+        ? null
+        : 'File content does not match PDF signature (%PDF-)'
+    case '.png':
+      return hasBytesAt(data, 0, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+        ? null
+        : 'File content does not match PNG signature'
+    case '.jpg':
+    case '.jpeg':
+      return hasBytesAt(data, 0, [0xff, 0xd8, 0xff])
+        ? null
+        : 'File content does not match JPEG signature'
+    case '.webp':
+      return hasBytesAt(data, 0, [0x52, 0x49, 0x46, 0x46]) &&
+        hasBytesAt(data, 8, [0x57, 0x45, 0x42, 0x50])
+        ? null
+        : 'File content does not match WebP signature'
+    case '.zip':
+    case '.docx':
+    case '.xlsx':
+    case '.pptx':
+      return hasBytesAt(data, 0, [0x50, 0x4b, 0x03, 0x04]) ||
+        (ext === '.zip' && hasBytesAt(data, 0, [0x50, 0x4b, 0x05, 0x06]))
+        ? null
+        : `File content does not match ${ext} archive signature`
+    case '.doc':
+      return hasBytesAt(data, 0, [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])
+        ? null
+        : 'File content does not match DOC signature'
+    case '.txt':
+    case '.md':
+    case '.csv': {
+      const sample = data.subarray(0, Math.min(data.byteLength, 4096))
+      for (const byte of sample) {
+        if (byte === 0x00) return 'Binary content is not allowed in text files'
+      }
+      return null
+    }
+    default:
+      return null
+  }
+}
+
 export default defineEventHandler(async (event) => {
   const filesDir = getSafeFilesDir()
   let writtenStoredName: string | null = null
@@ -58,6 +112,15 @@ export default defineEventHandler(async (event) => {
       throw createError({ statusCode: 400, statusMessage: 'Expected multipart form-data upload' })
     }
 
+    const totalBytes = parts.reduce((sum, p) => sum + p.data.byteLength, 0)
+    if (totalBytes > MAX_UPLOAD_BYTES + 2 * 1024 * 1024) {
+      throw createError({
+        statusCode: 413,
+        statusMessage: 'Payload exceeds maximum allowed size of 25 MB',
+        data: { code: 'PAYLOAD_TOO_LARGE' },
+      })
+    }
+
     const filePart = parts.find((p) => p.name === 'file' && Boolean(p.filename))
     if (!filePart || !filePart.filename) {
       throw createError({ statusCode: 400, statusMessage: 'Missing file part' })
@@ -67,8 +130,9 @@ export default defineEventHandler(async (event) => {
     }
     if (filePart.data.byteLength > MAX_UPLOAD_BYTES) {
       throw createError({
-        statusCode: 400,
+        statusCode: 413,
         statusMessage: 'File exceeds maximum allowed size of 25 MB',
+        data: { code: 'PAYLOAD_TOO_LARGE' },
       })
     }
 
@@ -100,6 +164,15 @@ export default defineEventHandler(async (event) => {
       })
     }
 
+    const sigError = verifyFileSignature(safeExt, filePart.data)
+    if (sigError) {
+      throw createError({
+        statusCode: 400,
+        statusMessage: sigError,
+        data: { code: 'INVALID_FILE_SIGNATURE' },
+      })
+    }
+
     const resolvedMime = allowedMimes[0] ?? 'application/octet-stream'
     if (category === 'avatar') {
       if (!AVATAR_MIMES.has(resolvedMime)) {
@@ -110,8 +183,9 @@ export default defineEventHandler(async (event) => {
       }
       if (filePart.data.byteLength > MAX_AVATAR_BYTES) {
         throw createError({
-          statusCode: 400,
+          statusCode: 413,
           statusMessage: 'Avatar exceeds maximum allowed size of 5 MB',
+          data: { code: 'PAYLOAD_TOO_LARGE' },
         })
       }
     }

@@ -97,7 +97,11 @@ export function createDbClient(dbPath: string): DbClient {
       try {
         const res = innerOrig((nestedTx) => {
           wrapTxForAudit(nestedTx)
-          return innerFn(nestedTx)
+          const res = innerFn(nestedTx)
+          if (res instanceof Promise) {
+            throw new Error('Async callback is forbidden inside synchronous SQLite transaction')
+          }
+          return res
         }, innerConfig)
         auditStore.commitTx()
         return res
@@ -116,7 +120,11 @@ export function createDbClient(dbPath: string): DbClient {
       const result = origTransaction(
         (tx) => {
           wrapTxForAudit(tx)
-          return fn(tx)
+          const res = fn(tx)
+          if (res instanceof Promise) {
+            throw new Error('Async callback is forbidden inside synchronous SQLite transaction')
+          }
+          return res
         },
         config ?? { behavior: 'immediate' },
       )

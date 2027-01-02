@@ -180,6 +180,46 @@ const exportCards = computed(() => {
       </template>
     </PageHeroBanner>
 
+    <InfoDisclosureStrip
+      icon="i-lucide-package-check"
+      :title="
+        locale === 'en'
+          ? 'luminovia.v1 ZIP/JSON import & auto-provisioning'
+          : 'luminovia.v1 ZIP-/JSON-Import & Auto-Provisioning'
+      "
+      :summary="
+        locale === 'en'
+          ? 'Multi-file ZIP archives, companion company/lecturer creation & detailed JSON report'
+          : 'Mehrdateien-ZIPs, automatische Kontoanlage, Duplikatschutz & detaillierter JSON-Bericht'
+      "
+      :items="[
+        {
+          icon: 'i-lucide-folder-archive',
+          label: locale === 'en' ? 'ZIP & Single JSON' : 'ZIP & Einzel-JSON',
+          text:
+            locale === 'en'
+              ? 'Upload single .json envelopes or nested .zip archives containing courses, companies, and lecturers.'
+              : 'Importiere einzelne .json-Dateien oder verschachtelte .zip-Archive inkl. Begleitdaten (Unternehmen & Dozenten).',
+        },
+        {
+          icon: 'i-lucide-user-plus',
+          label: locale === 'en' ? 'Auto-Account Provisioning' : 'Automatische Konto-Erstellung',
+          text:
+            locale === 'en'
+              ? 'Missing companies and lecturer accounts can be created automatically with matching payout rules.'
+              : 'Fehlende Unternehmen und Dozenten-Accounts lassen sich inkl. passender Honorarregeln direkt mitanlegen.',
+        },
+        {
+          icon: 'i-lucide-file-json-2',
+          label: locale === 'en' ? 'Report & Hot-Folder' : 'Bericht & Hot-Folder',
+          text:
+            locale === 'en'
+              ? 'Every run returns a downloadable JSON report (imported / skipped / adjusted / failed). Drop JSONs in /data/imports/ for auto-import.'
+              : 'Jeder Lauf liefert einen JSON-Bericht (Importiert / Übersprungen / Angepasst / Fehlgeschlagen). /data/imports/ verarbeitet JSONs automatisch.',
+        },
+      ]"
+    />
+
     <div
       class="inline-flex flex-wrap items-center gap-1 rounded-full border border-[var(--lum-hairline)] bg-[var(--lum-surface)] p-1.5 shadow-xs"
     >

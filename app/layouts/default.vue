@@ -2,7 +2,7 @@
 import AppGlassTopbar from '~/components/organisms/AppGlassTopbar.vue'
 import AppNavySidebar from '~/components/organisms/AppNavySidebar.vue'
 import ChangelogModal from '~/components/organisms/ChangelogModal.vue'
-import PwaInstallBanner from '~/components/molecules/PwaInstallBanner.vue'
+import PwaInstallBanner from '~/components/organisms/PwaInstallBanner.vue'
 
 const VISIBILITY_REFRESH_THRESHOLD_MS = 15 * 60 * 1000
 const INTERVAL_REFRESH_MS = 30 * 60 * 1000

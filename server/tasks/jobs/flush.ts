@@ -1,7 +1,7 @@
-import { existsSync } from 'node:fs'
 import { pruneOldAuditLogs } from '../../dao/audit.dao'
 import type { EmailAttachmentRef } from '../../dao/audit.dao'
 import { processAutoImportDirectory } from '../../dao/auto-import.dao'
+import { purgeStaleResolvedChangeRequests } from '../../dao/change-requests.dao'
 import { enqueueDueAccessReminders, enqueueDueCourseReminders } from '../../dao/courses.dao'
 import { getEmailAttachmentFilesByIds } from '../../dao/files.dao'
 import {
@@ -13,7 +13,7 @@ import {
 import { getEffectiveSmtpConfig } from '../../dao/settings.dao'
 import { getDb, getDbSchemaSyncAdapter } from '../../db/client'
 import { safeFilename } from '../../utils/api'
-import { resolveFilesDir, resolveSafeStoredFilePath } from '../../utils/file-storage'
+import { resolveFilesDir, resolveVerifiedExistingFilePath } from '../../utils/file-storage'
 import { createSmtpTransport, sanitizeSmtpError } from '../../utils/mailer'
 
 interface EmailJobPayload {
@@ -25,6 +25,7 @@ interface EmailJobPayload {
 }
 
 const LOCK_DURATION_MS = 180_000
+const LOCK_SAFETY_BUFFER_MS = 15_000
 const BASE_RETRY_MS = 30_000
 const PRUNE_INTERVAL_MS = 10 * 60_000
 
@@ -33,11 +34,16 @@ let lastPruneAtMs = 0
 
 function resolveSafeAttachmentPath(filesDir: string, storedName: string): string | null {
   try {
-    const target = resolveSafeStoredFilePath(filesDir, storedName)
-    return existsSync(target) ? target : null
+    return resolveVerifiedExistingFilePath(filesDir, storedName)?.fullPath ?? null
   } catch {
     return null
   }
+}
+
+function isMissingAttachmentError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false
+  const code = 'code' in error ? String((error as { code?: unknown }).code ?? '') : ''
+  return code === 'ENOENT' || code === 'EACCES'
 }
 
 function resolveEmailAttachments(
@@ -70,26 +76,52 @@ async function runFlushOnce(): Promise<{ result: Record<string, unknown> }> {
   const nowMs = now.getTime()
   const nowIso = now.toISOString()
 
-  const reminders = enqueueDueCourseReminders(nowIso, db)
-  const accessReminders = enqueueDueAccessReminders(nowIso, db)
+  let remindersEnqueued = 0
+  try {
+    remindersEnqueued = enqueueDueCourseReminders(nowIso, db).enqueued
+  } catch (error) {
+    console.error('[jobs:flush] enqueueDueCourseReminders failed:', error)
+  }
+
+  let accessRemindersEnqueued = 0
+  try {
+    accessRemindersEnqueued = enqueueDueAccessReminders(nowIso, db).enqueued
+  } catch (error) {
+    console.error('[jobs:flush] enqueueDueAccessReminders failed:', error)
+  }
+
   let prunedAuditLogs = 0
   if (nowMs - lastPruneAtMs >= PRUNE_INTERVAL_MS) {
-    pruneOldJobsAndNotifications(db, nowIso)
-    prunedAuditLogs = pruneOldAuditLogs(nowIso, 30, db)
-    getDbSchemaSyncAdapter(db)?.optimizeDatabase()
-    lastPruneAtMs = nowMs
+    try {
+      pruneOldJobsAndNotifications(db, nowIso)
+      prunedAuditLogs = pruneOldAuditLogs(nowIso, 30, db)
+      if (typeof purgeStaleResolvedChangeRequests === 'function') {
+        purgeStaleResolvedChangeRequests(nowIso, 30, db)
+      }
+      getDbSchemaSyncAdapter(db)?.optimizeDatabase()
+      lastPruneAtMs = nowMs
+    } catch (error) {
+      console.error('[jobs:flush] pruning phase failed:', error)
+    }
   }
-  const autoImport = processAutoImportDirectory(nowIso, 30, db)
 
-  const lockUntilIso = new Date(nowMs + LOCK_DURATION_MS).toISOString()
+  let autoImported = 0
+  try {
+    autoImported = processAutoImportDirectory(nowIso, 30, db).processed
+  } catch (error) {
+    console.error('[jobs:flush] processAutoImportDirectory failed:', error)
+  }
+
+  const lockExpiryMs = nowMs + LOCK_DURATION_MS
+  const lockUntilIso = new Date(lockExpiryMs).toISOString()
   const dueJobs = claimDueJobs(db, { nowIso, lockUntilIso, limit: 25 })
   if (dueJobs.length === 0) {
     return {
       result: {
-        remindersEnqueued: reminders.enqueued,
-        accessRemindersEnqueued: accessReminders.enqueued,
+        remindersEnqueued,
+        accessRemindersEnqueued,
         prunedAuditLogs,
-        autoImported: autoImport.processed,
+        autoImported,
         claimed: 0,
         completed: 0,
         failed: 0,
@@ -127,7 +159,9 @@ async function runFlushOnce(): Promise<{ result: Record<string, unknown> }> {
 
   try {
     for (const job of dueJobs) {
-      const doneAtIso = new Date().toISOString()
+      if (Date.now() >= lockExpiryMs - LOCK_SAFETY_BUFFER_MS) {
+        break
+      }
       try {
         if (job.type === 'email:send') {
           const payload =
@@ -142,19 +176,37 @@ async function runFlushOnce(): Promise<{ result: Record<string, unknown> }> {
               `[outbox-dev] email:send -> ${payload.to} | ${payload.subject}${attachments.length > 0 ? ` (${attachments.length} attachment(s))` : ''}`,
             )
           } else {
-            await mailer.transport.sendMail({
-              from: mailer.from,
-              to: payload.to,
-              subject: payload.subject,
-              text: payload.text,
-              html: payload.html,
-              ...(attachments.length > 0 ? { attachments } : {}),
-            })
+            try {
+              await mailer.transport.sendMail({
+                from: mailer.from,
+                to: payload.to,
+                subject: payload.subject,
+                text: payload.text,
+                html: payload.html,
+                ...(attachments.length > 0 ? { attachments } : {}),
+              })
+            } catch (sendError) {
+              if (attachments.length > 0 && isMissingAttachmentError(sendError)) {
+                console.warn(
+                  `[jobs:flush] Retrying job ${job.id} without missing attachment(s):`,
+                  sanitizeSmtpError(sendError, smtpConfig ?? undefined),
+                )
+                await mailer.transport.sendMail({
+                  from: mailer.from,
+                  to: payload.to,
+                  subject: payload.subject,
+                  text: payload.text,
+                  html: payload.html,
+                })
+              } else {
+                throw sendError
+              }
+            }
           }
         } else {
           throw new Error(`Unsupported job type: ${job.type}`)
         }
-        markJobCompleted(db, job.id, doneAtIso)
+        markJobCompleted(db, job.id, new Date().toISOString())
         completed += 1
       } catch (error) {
         const message = sanitizeSmtpError(error, smtpConfig ?? undefined)
@@ -164,7 +216,7 @@ async function runFlushOnce(): Promise<{ result: Record<string, unknown> }> {
           job.id,
           message,
           new Date(Date.now() + backoffMs).toISOString(),
-          doneAtIso,
+          new Date().toISOString(),
         )
         failed += 1
       }
@@ -175,10 +227,10 @@ async function runFlushOnce(): Promise<{ result: Record<string, unknown> }> {
 
   return {
     result: {
-      remindersEnqueued: reminders.enqueued,
-      accessRemindersEnqueued: accessReminders.enqueued,
+      remindersEnqueued,
+      accessRemindersEnqueued,
       prunedAuditLogs,
-      autoImported: autoImport.processed,
+      autoImported,
       claimed: dueJobs.length,
       completed,
       failed,

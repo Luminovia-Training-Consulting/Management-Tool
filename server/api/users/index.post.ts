@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { createUserSchema } from '../../../shared/schemas/auth'
 import { getDefaultOnboardingPassword } from '../../dao/settings.dao'
 import { enqueueInviteEmail } from '../../dao/user-onboarding.dao'
-import { createUser } from '../../dao/users.dao'
+import { createUser, isCompanyIdActive } from '../../dao/users.dao'
 import {
   handleApiError,
   parseWithSchema,
@@ -31,7 +31,10 @@ export default defineEventHandler(async (event) => {
 
     let inviteUrl: string | undefined
     let inviteExpiresAt: string | undefined
-    if (input.sendInvite || !hasExplicitPassword) {
+    if (
+      (input.sendInvite || !hasExplicitPassword) &&
+      (created.role !== 'company' || isCompanyIdActive(created.companyId))
+    ) {
       const entry = issueInviteToken(created.id, created.email, created.name)
       const baseUrl = resolvePublicAppBaseUrl()
       inviteUrl = `${baseUrl}/activate?token=${entry.token}`

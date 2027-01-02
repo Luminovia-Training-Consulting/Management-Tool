@@ -6,6 +6,7 @@ import {
   renameSync,
   statSync,
   unlinkSync,
+  utimesSync,
 } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { and, eq } from 'drizzle-orm'
@@ -43,10 +44,13 @@ function normalizeAutoImportPayload(raw: unknown): unknown {
   }
   if (!isPlainObject(raw)) return raw
   if (typeof raw.entity === 'string' && raw.entity.trim().length > 0) {
-    return {
-      schemaVersion: typeof raw.schemaVersion === 'string' ? raw.schemaVersion : 'luminovia.v1',
-      ...raw,
+    const schemaVersion = typeof raw.schemaVersion === 'string' ? raw.schemaVersion : 'luminovia.v1'
+    if (raw.entity.trim().toLowerCase() === 'course') {
+      return Array.isArray(raw.items) || raw.data !== undefined
+        ? { schemaVersion, ...raw, entity: 'courses' }
+        : { schemaVersion, entity: 'courses', items: [raw] }
     }
+    return { schemaVersion, ...raw }
   }
   if (Array.isArray(raw.courses)) {
     return { schemaVersion: 'luminovia.v1', entity: 'courses', items: raw.courses }
@@ -91,11 +95,26 @@ function moveProcessedFile(
   processedDir: string,
   safeTs: string,
   failed: boolean,
+  nowMs: number,
 ): string {
   const fileName = basename(sourcePath).replace(/[^a-zA-Z0-9._-]/g, '_')
-  const targetName = failed ? `${safeTs}-${fileName}.failed` : `${safeTs}-${fileName}`
-  const targetPath = join(processedDir, targetName)
+  const suffix = failed ? '.failed' : ''
+  const baseName = `${safeTs}-${fileName}`
+  let targetName = `${baseName}${suffix}`
+  let targetPath = join(processedDir, targetName)
+  let seq = 2
+  while (existsSync(targetPath)) {
+    targetName = `${safeTs}-${seq}-${fileName}${suffix}`
+    targetPath = join(processedDir, targetName)
+    seq += 1
+  }
   renameSync(sourcePath, targetPath)
+  try {
+    const touchDate = new Date(Number.isFinite(nowMs) ? nowMs : Date.now())
+    utimesSync(targetPath, touchDate, touchDate)
+  } catch {
+    // Ignore utimes failures on read-only/restricted filesystems
+  }
   return targetName
 }
 
@@ -168,11 +187,11 @@ export function processAutoImportDirectory(
       if (sizeBytes > 20 * 1024 * 1024) {
         throw new Error('Auto-import file exceeds 20 MB limit')
       }
-      const text = readFileSync(sourcePath, 'utf8')
+      const text = readFileSync(sourcePath, 'utf8').replace(/^\uFEFF/, '')
       const parsed = JSON.parse(text) as unknown
       const normalized = normalizeAutoImportPayload(parsed)
       const result = importEntityEnvelope(adminActor, normalized, db)
-      const archiveName = moveProcessedFile(sourcePath, processedDir, safeTs, false)
+      const archiveName = moveProcessedFile(sourcePath, processedDir, safeTs, false, nowMs)
       insertAuditLogInTx(db, {
         actor: adminActor,
         action: 'auto_import.processed',
@@ -191,7 +210,7 @@ export function processAutoImportDirectory(
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       try {
-        const archiveName = moveProcessedFile(sourcePath, processedDir, safeTs, true)
+        const archiveName = moveProcessedFile(sourcePath, processedDir, safeTs, true, nowMs)
         insertAuditLogInTx(db, {
           actor: adminActor,
           action: 'auto_import.failed',

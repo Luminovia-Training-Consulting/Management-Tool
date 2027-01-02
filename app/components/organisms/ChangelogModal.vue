@@ -147,7 +147,7 @@ const filteredReleases = computed(() =>
               class="cursor-pointer rounded-full px-2.5 py-1 text-xs font-semibold transition-colors"
               :class="
                 activeCategory === tab.id
-                  ? 'bg-[var(--lum-primary)] text-white'
+                  ? 'bg-[var(--lum-primary)] text-[var(--lum-primary-fg)]'
                   : 'bg-[var(--lum-surface-muted)] text-[var(--lum-muted)] hover:text-[var(--lum-fg)]'
               "
               @click="activeCategory = tab.id"

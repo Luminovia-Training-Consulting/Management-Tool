@@ -28,7 +28,7 @@ Jeder Export und universelle Entitäts-Import verwendet den standardisierten `lu
 
 ### Datenschutz beim Export
 
-Alle JSON- und ZIP-Exporte durchlaufen exakt dieselbe serverseitige **4-Rollen-Datenschutzmatrix** aus [AGENTS.md](../AGENTS.md) wie die REST-API:
+Alle JSON- und ZIP-Exporte durchlaufen exakt dieselbe serverseitige **5-Rollen-Datenschutzmatrix** aus [AGENTS.md](../AGENTS.md) wie die REST-API:
 
 - `admin` & `manager`: vollständige Felder inkl. `companyPriceCents`, `lecturerFeeCents`, `marginCents`, `platformSharePercent`, `internalNotes`.
 - `company`: eigene Datensätze mit `companyPriceCents`; ohne `lecturerFeeCents`, `marginCents`, `platformSharePercent`, `internalNotes`.
@@ -75,7 +75,7 @@ Alle JSON- und ZIP-Exporte durchlaufen exakt dieselbe serverseitige **4-Rollen-D
 
 1. **Themen-Labels (`ensureLabelsExistInTx`):** Alle in `labels` übergebenen Tags werden getrimmt, case-insensitiv dedupliziert und automatisch mit konsistentem Farbton in `course_labels` angelegt.
 2. **Partnerunternehmen & Konten (`course-import.dao.ts`):** Companion-Dateien (`companies`, `lecturers`, `bundle`) in Multi-JSON-ZIPs reichern Kurse vorab an (`enrichCoursesWithCompanionEntities`). Beim Management-Import können fehlende Unternehmen, Unternehmens-Logins (`role: 'company'`) sowie Dozenten-/`senior_lecturer`-Accounts (`autoCreateCompanies`, `autoCreateCompanyAccounts`, `autoCreateLecturers`) atomar angelegt oder per `ignoreFileLecturers: true` übersprungen werden.
-3. **Savepoint-Fehlerisolation & `import_report`:** Mit `continueOnError: true` läuft jeder Datensatz im eigenen Drizzle-Savepoint (`tx.transaction((sp) => ...)`). Duplikate lassen sich über `skipDuplicates: true` überspringen. Jeder Durchlauf liefert ein herunterladbares `luminovia.v1`-Objekt (`entity: "import_report"`) mit `summary` (`imported`, `skipped`, `failed`, `createdCompanies`, `createdAccounts`) und Einzelgründen je Kurs inkl. Schema-Parse-Fehlern.
+3. **Savepoint-Fehlerisolation, `courseCode`-Verknüpfung & `import_report`:** Mit `continueOnError: true` läuft jeder Datensatz im eigenen Drizzle-Savepoint (`tx.transaction((sp) => ...)`). Duplikate lassen sich über `skipDuplicates: true` überspringen; UTF-8-BOM wird vor dem Parsen automatisch entfernt (`parse.post.ts`, `entity.post.ts`, `auto-import.dao.ts`, `scripts/cms.ts`). Im Bundle-Import verknüpfen Rechnungen und Bewertungen Kurse zusätzlich per `courseCode`-Fallback; Nicht-Admins können keine `admin`/`manager`-Konten erzeugen. Jeder Durchlauf liefert ein herunterladbares `luminovia.v1`-Objekt (`entity: "import_report"`) mit `summary` (`imported`, `skipped`, `failed`, `createdCompanies`, `createdAccounts`) und Einzelgründen je Kurs inkl. Schema-Parse-Fehlern.
 
 ### Session-Objekt (`courseSessionSchema`)
 
@@ -204,7 +204,7 @@ Export für `management` und `company` (für `company` auf das eigene Unternehme
 
 ### 3.4 `lecturers` (Export & Roundtrip-Import)
 
-Export (`GET /api/export/lecturers`) für `management` und `company` (`lecturer` → `403 FORBIDDEN`). Für `company` werden `payoutMode`, `payoutValue` und `blockedByCompanyIds` strikt entfernt. **Roundtrip-Import (`POST /api/import/entity` sowie `bundle`) für `management`** (ohne `passwordHash` im Export; neu angelegte Dozenten-Konten erhalten ein sicheres Argon2id-Startpasswort):
+Export (`GET /api/export/lecturers`) ausschließlich für `management` (`company`/`lecturer`/`senior_lecturer` → `403 FORBIDDEN`). **Roundtrip-Import (`POST /api/import/entity` sowie `bundle`) für `management`** (ohne `passwordHash` im Export; neu angelegte Dozenten-Konten erhalten ein sicheres Argon2id-Startpasswort):
 
 ```json
 {
@@ -367,7 +367,7 @@ Akzeptiert entweder **`multipart/form-data`** (`file` als `.json`, max. **20 MB*
 | `ratings`   | `items`   | `management`, `company` (`lecturer` → `403 FORBIDDEN`) — importiert Dozentenbewertungen (1–5 Sterne)                                                                                                 |
 | `tickets`   | `items`   | Alle Rollen (`admin`, `manager`, `company`, `lecturer`) — importiert Support-Tickets inkl. `assignedToUserId` & Nachrichten                                                                          |
 | `wiki`      | `items`   | `management` (`company`/`lecturer` → `403 FORBIDDEN`) — Upsert zweisprachiger Wiki-Artikel per `slug` (`wikiArticleSchema`)                                                                          |
-| `logs`      | `data`    | `management` (`company`/`lecturer` → `403 FORBIDDEN`) — akzeptiert `items[]`, `data[]` oder `data.auditLogs[]` (append-only)                                                                         |
+| `logs`      | `data`    | **`admin`** (`manager`/`company`/`lecturer` → `403 FORBIDDEN`) — akzeptiert `items[]`, `data[]` oder `data.auditLogs[]` (append-only)                                                                |
 | `bundle`    | `data`    | Alle Rollen — importiert jede in `data` enthaltene Entität, für die der Aufrufer berechtigt ist (`companies`, `lecturers`, `wiki`, `templates`, `courses`, `invoices`, `ratings`, `tickets`, `logs`) |
 
 ---

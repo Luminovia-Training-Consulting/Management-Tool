@@ -12,6 +12,7 @@ import {
 import {
   assertMaxContentLength,
   handleApiError,
+  readBoundedRawBody,
   requireActor,
   safeFilename,
   toHttpStatusMessage,
@@ -265,13 +266,13 @@ export default defineEventHandler(async (event) => {
       }
     } else {
       assertMaxContentLength(event, MAX_IMPORT_BYTES)
-      const rawBuf = await readRawBody(event, false).catch(() => undefined)
-      if (rawBuf && rawBuf.byteLength > MAX_IMPORT_BYTES) {
-        badRequest('Import payload exceeds maximum allowed size of 20 MB')
-      }
+      const rawBuf = await readBoundedRawBody(event, MAX_IMPORT_BYTES)
       let body: unknown
       try {
-        body = rawBuf ? JSON.parse(rawBuf.toString('utf8').replace(/^\uFEFF/, '')) : undefined
+        body =
+          rawBuf.byteLength > 0
+            ? JSON.parse(rawBuf.toString('utf8').replace(/^\uFEFF/, ''))
+            : undefined
       } catch {
         badRequest('Invalid JSON request body')
       }

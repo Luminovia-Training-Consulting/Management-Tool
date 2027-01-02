@@ -5,6 +5,7 @@ import { findUserForLogin } from '../../dao/users.dao'
 import {
   assertRateLimit,
   buildSessionUserPayload,
+  clearRateLimit,
   handleApiError,
   parseWithSchema,
   recordRateLimitFailure,
@@ -39,6 +40,7 @@ export default defineEventHandler(async (event) => {
     // Hash password outside SQLite transaction (AGENTS.md invariant #3).
     const newPasswordHash = await Bun.password.hash(input.newPassword, { algorithm: 'argon2id' })
     const { sessionVersion } = changeOwnPassword(actor, newPasswordHash)
+    clearRateLimit(rateKey)
 
     const currentSession = await getUserSession(event)
     const rememberMe = currentSession.rememberMe !== false
@@ -56,6 +58,7 @@ export default defineEventHandler(async (event) => {
       },
       sessionConfigFor(rememberMe),
     )
+    delete (event.context as { _verifiedSessionUser?: unknown })._verifiedSessionUser
 
     return { ok: true, sessionVersion }
   } catch (error) {

@@ -1,122 +1,6 @@
 @import 'tailwindcss';
 @import '@nuxt/ui';
-
-/* ==========================================================================
-   LUMINOVIA 2027 PASTEL-TINTED DESIGN TOKENS
-   Full Pastel Tonal Surfaces · Luminous Radial Sheen · Deep Obsidian-Navy Rail
-   ========================================================================== */
-:root {
-  color-scheme: light dark;
-  --lum-canvas: #f3f5f9;
-  --lum-surface: #ffffff;
-  --lum-surface-glass: rgba(255, 255, 255, 0.92);
-  --lum-surface-muted: #eef2f7;
-  --lum-elevated: #ffffff;
-  --lum-hairline: #d5ddea;
-  --lum-glass-highlight: rgba(255, 255, 255, 0.88);
-  --lum-wash: 1.6%;
-  --lum-wash-strong: 19%;
-
-  --lum-fg: #14233b;
-  --lum-muted: #4a5870;
-  --lum-primary: #1749b5;
-  --lum-primary-fg: #ffffff;
-  --lum-accent: #dfe9ff;
-  --lum-success: #047857;
-  --lum-warning: #b45309;
-  --lum-danger: #be185d;
-
-  --lum-brand: #0758ff;
-  --lum-brand-deep: #0648d8;
-  --lum-brand-glow: rgba(7, 88, 255, 0.35);
-  --lum-sidebar-from: #0b1222;
-  --lum-sidebar-mid: #0f172a;
-  --lum-sidebar-to: #0b1324;
-
-  /* 8 Editorial Tones: crisp ink (--tone-*) + high-chroma surface/border/glow (--tone-*-vivid) */
-  --tone-blue: #1447e6;
-  --tone-blue-vivid: #2563eb;
-  --tone-sky: #026aa2;
-  --tone-sky-vivid: #0ea5e9;
-  --tone-mint: #047857;
-  --tone-mint-vivid: #10b981;
-  --tone-yellow: #853b04;
-  --tone-yellow-vivid: #f59e0b;
-  --tone-peach: #9a3412;
-  --tone-peach-vivid: #f97316;
-  --tone-lilac: #6d28d9;
-  --tone-lilac-vivid: #8b5cf6;
-  --tone-pink: #be185d;
-  --tone-pink-vivid: #ec4899;
-  --tone-slate: #3f516c;
-  --tone-slate-vivid: #64748b;
-
-  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
-
-  --scrollbar-thumb: #64748b;
-  --scrollbar-track: transparent;
-  --scroll-shadow: rgba(20, 35, 59, 0.12);
-
-  --font-display:
-    'Space Grotesk', 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, sans-serif;
-  --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
-
-  --ui-bg: var(--lum-surface);
-  --ui-bg-muted: var(--lum-surface-muted);
-  --ui-bg-elevated: var(--lum-elevated);
-  --ui-border: var(--lum-hairline);
-  --ui-text: var(--lum-fg);
-  --ui-text-muted: var(--lum-muted);
-}
-
-html:not(.dark) {
-  color-scheme: light;
-}
-
-.dark {
-  color-scheme: dark;
-  --lum-canvas: #161b26;
-  --lum-surface: #212838;
-  --lum-surface-glass: rgba(33, 40, 56, 0.92);
-  --lum-surface-muted: #262e40;
-  --lum-elevated: #2c3548;
-  --lum-hairline: #3a4660;
-  --lum-glass-highlight: rgba(255, 255, 255, 0.06);
-  --lum-wash: 2.8%;
-  --lum-wash-strong: 25%;
-
-  --lum-fg: #f1f4fb;
-  --lum-muted: #b6c3d8;
-  --lum-primary: #a8c6ff;
-  --lum-primary-fg: #122341;
-  --lum-accent: #30446d;
-  --lum-brand-glow: rgba(88, 140, 255, 0.45);
-  --lum-success: #6ee7b7;
-  --lum-warning: #fcd34d;
-  --lum-danger: #f9a8d4;
-
-  --tone-blue: #93c5fd;
-  --tone-blue-vivid: #3b82f6;
-  --tone-sky: #7dd3fc;
-  --tone-sky-vivid: #0ea5e9;
-  --tone-mint: #6ee7b7;
-  --tone-mint-vivid: #10b981;
-  --tone-yellow: #fcd34d;
-  --tone-yellow-vivid: #f59e0b;
-  --tone-peach: #fdba74;
-  --tone-peach-vivid: #f97316;
-  --tone-lilac: #d8b4fe;
-  --tone-lilac-vivid: #8b5cf6;
-  --tone-pink: #f9a8d4;
-  --tone-pink-vivid: #ec4899;
-  --tone-slate: #cbd5e1;
-  --tone-slate-vivid: #64748b;
-
-  --scrollbar-thumb: #7f95bc;
-  --scrollbar-track: transparent;
-  --scroll-shadow: rgba(0, 0, 0, 0.45);
-}
+@import './tokens.css';
 
 html {
   scroll-padding-top: 5rem;
@@ -162,42 +46,6 @@ h3,
 .font-mono-num {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-}
-
-/* 8 Editorial Tone Scopes */
-.tone-blue {
-  --tone: var(--tone-blue);
-  --tone-vivid: var(--tone-blue-vivid);
-}
-.tone-sky {
-  --tone: var(--tone-sky);
-  --tone-vivid: var(--tone-sky-vivid);
-}
-.tone-mint {
-  --tone: var(--tone-mint);
-  --tone-vivid: var(--tone-mint-vivid);
-}
-.tone-yellow {
-  --tone: var(--tone-yellow);
-  --tone-vivid: var(--tone-yellow-vivid);
-}
-.tone-peach {
-  --tone: var(--tone-peach);
-  --tone-vivid: var(--tone-peach-vivid);
-}
-.tone-lilac {
-  --tone: var(--tone-lilac);
-  --tone-vivid: var(--tone-lilac-vivid);
-}
-.tone-pink {
-  --tone: var(--tone-pink);
-  --tone-vivid: var(--tone-pink-vivid);
-}
-.tone-slate {
-  --tone: var(--tone-slate);
-  --tone-vivid: var(--tone-slate-vivid);
-  --lum-wash: 1.4%;
-  --lum-wash-strong: 10%;
 }
 
 /* ==========================================================================
@@ -318,13 +166,19 @@ h3,
   }
 }
 
-.dark .lum-glass-popover {
-  background-color: #212838 !important;
+.dark .lum-glass-popover,
+.dark .lum-overlay-surface {
+  background-color: #2c3548 !important;
   opacity: 1 !important;
   border: 1px solid rgba(255, 255, 255, 0.14) !important;
   box-shadow:
     0 24px 56px -14px rgba(0, 0, 0, 0.65),
     0 0 0 1px rgba(255, 255, 255, 0.06) !important;
+}
+
+.lum-overlay-surface {
+  background-color: #ffffff !important;
+  opacity: 1 !important;
 }
 
 .lum-glass-pill {
@@ -379,7 +233,7 @@ h3,
     0 10px 26px -6px var(--lum-brand-glow);
 }
 
-/* Semantic Surface Recipes: neutral .lum-card vs full pastel-tinted 2027 tonal tiles */
+/* Semantic Surface Recipes: neutral .lum-card vs refined soft-sheen 2027 tonal tiles */
 .lum-card {
   background-color: var(--lum-surface);
   background-image: none;
@@ -405,22 +259,22 @@ h3,
   background-image:
     radial-gradient(
       120% 140% at 8% 0%,
-      color-mix(in oklab, var(--tone-vivid, var(--tone, var(--lum-primary))) 24%, transparent),
+      color-mix(in oklab, var(--tone-vivid, var(--tone, var(--lum-primary))) 16%, transparent),
       transparent 64%
     ),
     radial-gradient(
       95% 95% at 96% 100%,
-      color-mix(in oklab, var(--tone-vivid, var(--tone, var(--lum-primary))) 14%, transparent),
+      color-mix(in oklab, var(--tone-vivid, var(--tone, var(--lum-primary))) 9%, transparent),
       transparent 64%
     );
   border: 1px solid
-    color-mix(in oklab, var(--tone-vivid, var(--tone, var(--lum-primary))) 48%, var(--lum-hairline));
+    color-mix(in oklab, var(--tone-vivid, var(--tone, var(--lum-primary))) 30%, var(--lum-hairline));
   border-radius: 1.25rem;
   box-shadow:
     0 2px 6px -1px
       color-mix(
         in oklab,
-        var(--tone-vivid, var(--tone, var(--lum-primary))) 10%,
+        var(--tone-vivid, var(--tone, var(--lum-primary))) 8%,
         rgba(20, 35, 59, 0.06)
       ),
     0 1px 2px rgba(20, 35, 59, 0.04),
@@ -441,7 +295,7 @@ h3,
   );
   background-image: linear-gradient(
     180deg,
-    color-mix(in oklab, var(--tone-vivid, var(--tone, var(--lum-primary))) 4.5%, transparent) 0%,
+    color-mix(in oklab, var(--tone-vivid, var(--tone, var(--lum-primary))) 4%, transparent) 0%,
     transparent 55%
   );
   border: 1px solid
@@ -470,28 +324,28 @@ h3,
 .surface-hero {
   background-color: color-mix(
     in oklab,
-    var(--tone-vivid, var(--tone, var(--lum-primary))) 15%,
+    var(--tone-vivid, var(--tone, var(--lum-primary))) 9%,
     var(--lum-surface)
   );
   background-image:
     radial-gradient(
       110% 135% at 8% 0%,
-      color-mix(in oklab, var(--tone-vivid, var(--tone, var(--lum-primary))) 28%, transparent),
+      color-mix(in oklab, var(--tone-vivid, var(--tone, var(--lum-primary))) 19%, transparent),
       transparent 66%
     ),
     radial-gradient(
       80% 110% at 96% 100%,
-      color-mix(in oklab, var(--tone-vivid, var(--tone, var(--lum-primary))) 20%, transparent),
+      color-mix(in oklab, var(--tone-vivid, var(--tone, var(--lum-primary))) 12%, transparent),
       transparent 64%
     );
   border: 1px solid
-    color-mix(in oklab, var(--tone-vivid, var(--tone, var(--lum-primary))) 46%, var(--lum-hairline));
+    color-mix(in oklab, var(--tone-vivid, var(--tone, var(--lum-primary))) 30%, var(--lum-hairline));
   border-radius: 1.5rem;
   box-shadow:
     0 4px 14px -4px
       color-mix(
         in oklab,
-        var(--tone-vivid, var(--tone, var(--lum-primary))) 14%,
+        var(--tone-vivid, var(--tone, var(--lum-primary))) 10%,
         rgba(20, 35, 59, 0.08)
       ),
     0 1px 2px rgba(20, 35, 59, 0.04),
@@ -503,7 +357,7 @@ h3,
 .dark .surface-hero {
   background-color: color-mix(
     in oklab,
-    var(--tone-vivid, var(--tone, var(--lum-primary))) 20%,
+    var(--tone-vivid, var(--tone, var(--lum-primary))) 13%,
     var(--lum-surface)
   );
   box-shadow:
@@ -772,10 +626,125 @@ h3,
   .lum-glass-topbar,
   .lum-glass-panel,
   .lum-glass-popover,
+  .lum-overlay-surface,
   .lum-glass-pill,
-  .lum-glass-nav-active {
+  .lum-glass-nav-active,
+  .lum-disclosure {
     border: 1px solid CanvasText;
   }
+}
+
+/* Native Progressive-Disclosure Strip (multilayer self-explanatory UX) */
+.lum-disclosure {
+  interpolate-size: allow-keywords;
+}
+
+.lum-disclosure > summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.lum-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.lum-disclosure .lum-disclosure-chevron {
+  transition: transform 180ms var(--ease-spring);
+}
+
+.lum-disclosure[open] .lum-disclosure-chevron {
+  transform: rotate(180deg);
+}
+
+@supports selector(::details-content) {
+  .lum-disclosure::details-content {
+    overflow: hidden;
+    block-size: 0;
+    opacity: 0;
+    transition:
+      block-size 220ms var(--ease-spring),
+      opacity 180ms ease,
+      content-visibility 220ms allow-discrete;
+  }
+
+  .lum-disclosure[open]::details-content {
+    block-size: auto;
+    opacity: 1;
+  }
+}
+
+.wiki-prose .wiki-heading {
+  font-family: var(--font-display);
+  font-weight: 700;
+  color: var(--lum-fg);
+  padding-top: 0.5rem;
+}
+.wiki-prose .wiki-h3 {
+  font-size: 1rem;
+}
+.wiki-prose .wiki-h4 {
+  font-size: 0.875rem;
+}
+.wiki-prose .wiki-list {
+  padding-left: 1.25rem;
+  display: grid;
+  gap: 0.375rem;
+  font-size: 0.875rem;
+  color: var(--lum-fg);
+}
+.wiki-prose .wiki-ul {
+  list-style: disc;
+}
+.wiki-prose .wiki-ol {
+  list-style: decimal;
+}
+.wiki-prose .wiki-quote {
+  border-left: 3px solid var(--lum-primary);
+  background: var(--lum-surface-muted);
+  border-radius: 0.75rem;
+  padding: 0.625rem 0.875rem;
+  font-size: 0.8125rem;
+}
+.wiki-prose .wiki-inline-code {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  background: var(--lum-surface-muted);
+  color: var(--lum-primary);
+  border-radius: 0.375rem;
+  padding: 0.125rem 0.375rem;
+}
+.wiki-prose .wiki-code-block {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  background: var(--lum-surface-muted);
+  border: 1px solid var(--lum-hairline);
+  border-radius: 0.75rem;
+  padding: 0.75rem 1rem;
+  overflow-x: auto;
+}
+.wiki-prose .wiki-table-wrap {
+  border: 1px solid var(--lum-hairline);
+  border-radius: 0.875rem;
+  overflow-x: auto;
+}
+.wiki-prose .wiki-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8125rem;
+}
+.wiki-prose .wiki-table th,
+.wiki-prose .wiki-table td {
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--lum-hairline);
+  text-align: left;
+}
+.wiki-prose .wiki-table th {
+  background: var(--lum-surface-muted);
+  font-weight: 600;
+  color: var(--lum-fg);
+}
+.wiki-prose .wiki-table tr:last-child td {
+  border-bottom: none;
 }
 
 .lum-table-region {
@@ -837,6 +806,11 @@ h3,
   .anim-page,
   .shimmer-bar::after {
     animation: none;
+  }
+
+  .lum-disclosure::details-content,
+  .lum-disclosure .lum-disclosure-chevron {
+    transition: none;
   }
 
   .btn-brand-gradient:hover:not(:disabled),

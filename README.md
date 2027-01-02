@@ -5,7 +5,7 @@
 Zentrale Full-Stack-Plattform auf einem einzelnen VPS zur Steuerung von Weiterbildungskursen, Dozenten, Partnerunternehmen, Abrechnungen, Dokumenten und Support – entwickelt für **Luminovia Training & Consulting**.
 
 - **Sprache / Locale:** Deutsch & Englisch (`DE`/`EN`) mit `Europe/Berlin`-Zeitzone
-- **Design:** Balanced Tonal Shimmer 2027 Verwaltungs-CMS (`Luminovia CMS`, solide `#ffffff` / `#111827`-Flächen mit feinem Eck-Schimmer, Executive `#1d4ed8`-Akzent, farblich akzentuierte Obsidian-Navy-Sidebar & 6-stellige Commit-Version im Footer) standardmäßig in **System (`System`/`Light`/`Dark`)**
+- **Design:** Balanced 2027 Verwaltungs-CMS (`Luminovia CMS`, Tokens in `app/assets/css/tokens.css`, neutrale `.lum-card`-Flächen für Tabellen/Formulare/Logs/Import, sanfter Schimmer nur auf Hero-Bannern & KPI-Tiles, 100 % opake Popovers/Modals, Executive `#1749b5` / `#0758ff`-Akzent, Obsidian-Navy-Sidebar & 6-stellige Commit-Version im Footer) standardmäßig in **System (`System`/`Light`/`Dark`)**
 - **Architektur:** Siehe [AGENTS.md](./AGENTS.md) und [`docs/`](./docs/architecture.md)
 
 ---
@@ -52,13 +52,13 @@ Zentrale Full-Stack-Plattform auf einem einzelnen VPS zur Steuerung von Weiterbi
 
 > **Hinweis:** Nur für autorisierte Entwicklungs-, Test- und Demo-Umgebungen. In Produktion müssen sämtliche Passwörter sofort ersetzt bzw. Demo-Accounts deaktiviert werden.
 
-| Rolle                       | E-Mail                     | Passwort         | Kontext                                                      |
-| --------------------------- | -------------------------- | ---------------- | ------------------------------------------------------------ |
-| **Management (`admin`)**    | `admin@luminovia.de`       | `Luminovia2027!` | Vollzugriff inkl. Margen, Audit-Logs & Import/Export         |
-| **Dozent (`lecturer`)**     | `dozent@luminovia.de`      | `Luminovia2027!` | Dozentin (Profil, Stellenbörse, Kalender, Rechnungen)        |
-| **Dozent (`lecturer`)**     | `marcus@luminovia.de`      | `Luminovia2027!` | Weiterer Dozent für Überschneidungs- & Sperrlisten-Szenarien |
-| **Unternehmen (`company`)** | `unternehmen@luminovia.de` | `Luminovia2027!` | Musterunternehmen GmbH (mandantengetrennte Sicht)            |
-| **Unternehmen (`company`)** | `nordlicht@luminovia.de`   | `Luminovia2027!` | Zweites Partnerunternehmen (mandantengetrennte Sicht)        |
+| Rolle                       | E-Mail                   | Passwort         | Kontext                                                      |
+| --------------------------- | ------------------------ | ---------------- | ------------------------------------------------------------ |
+| **Management (`admin`)**    | `admin@luminovia.de`     | `Luminovia2027!` | Vollzugriff inkl. Margen, Audit-Logs & Import/Export         |
+| **Dozent (`lecturer`)**     | `dozent@luminovia.de`    | `Luminovia2027!` | Dozentin (Profil, Stellenbörse, Kalender, Rechnungen)        |
+| **Dozent (`lecturer`)**     | `marcus@luminovia.de`    | `Luminovia2027!` | Weiterer Dozent für Überschneidungs- & Sperrlisten-Szenarien |
+| **Unternehmen (`company`)** | `cbw@luminovia.de`       | `Luminovia2027!` | CBW Hamburg GmbH (mandantengetrennte Sicht)                  |
+| **Unternehmen (`company`)** | `nordlicht@luminovia.de` | `Luminovia2027!` | Zweites Partnerunternehmen (mandantengetrennte Sicht)        |
 
 ---
 
@@ -140,7 +140,7 @@ docker compose up -d --build
 
 ## Dokumentation
 
-- [AGENTS.md](./AGENTS.md) — Verbindliche Architektur-Invarianten & 4-Rollen-Datenschutzmatrix
+- [AGENTS.md](./AGENTS.md) — Verbindliche Architektur-Invarianten & 5-Rollen-Datenschutzmatrix
 - [docs/api.md](./docs/api.md) — Vollständige REST-API-Referenz (108 Endpunkte inkl. `/api/health` & `/api/openapi.json`)
 - [docs/architecture.md](./docs/architecture.md) — Systemarchitektur, Scheduler & ER-Diagramm (18 Tabellen)
 - [docs/workflows.md](./docs/workflows.md) — End-to-End-Prozesse, Fristen (14/7 Tage), Änderungsanträge, Onboarding & Vergütung

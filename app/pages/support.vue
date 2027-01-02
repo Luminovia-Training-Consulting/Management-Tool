@@ -7,6 +7,7 @@ import type {
   WikiCategory,
 } from '#shared/schemas/support'
 import { formatApiError } from '~/utils/error'
+import { renderWikiMarkdown } from '~/utils/wiki-markdown'
 
 interface WikiArticle {
   id: string
@@ -40,18 +41,6 @@ interface TicketRow {
   createdAt: string
   updatedAt: string
 }
-
-type InlineSpan =
-  | { kind: 'text'; text: string }
-  | { kind: 'bold'; text: string }
-  | { kind: 'code'; text: string }
-
-type WikiBlock =
-  | { kind: 'heading'; level: 2 | 3; spans: InlineSpan[] }
-  | { kind: 'ul'; items: InlineSpan[][] }
-  | { kind: 'ol'; items: InlineSpan[][] }
-  | { kind: 'callout'; spans: InlineSpan[] }
-  | { kind: 'paragraph'; spans: InlineSpan[] }
 
 const route = useRoute()
 const { locale, t, tr } = useLocale()
@@ -130,77 +119,12 @@ const priorityItems = computed(() => [
   { label: tr('Hoch', 'High'), value: 'high' },
 ])
 
-const spanTag = (k: InlineSpan['kind']) =>
-  k === 'bold' ? 'strong' : k === 'code' ? 'code' : 'span'
-const spanCls = (k: InlineSpan['kind']) =>
-  k === 'code'
-    ? 'font-mono-num rounded-md bg-[var(--lum-surface-muted)] px-1.5 py-0.5 text-xs text-[var(--lum-primary)]'
-    : k === 'bold'
-      ? 'font-semibold'
-      : ''
-
-function parseInlineSpans(raw: string): InlineSpan[] {
-  const parts = raw
-    .split(/(\*\*[^*]+\*\*|`[^`]+`)/g)
-    .filter(Boolean)
-    .map((tok): InlineSpan =>
-      tok.startsWith('**')
-        ? { kind: 'bold', text: tok.slice(2, -2) }
-        : tok.startsWith('`')
-          ? { kind: 'code', text: tok.slice(1, -1) }
-          : { kind: 'text', text: tok },
-    )
-  return parts.length > 0 ? parts : [{ kind: 'text', text: raw }]
-}
-
-function parseWikiBody(body: string): WikiBlock[] {
-  const blocks: WikiBlock[] = []
-  let ul: InlineSpan[][] = []
-  let ol: InlineSpan[][] = []
-  const flush = () => {
-    if (ul.length) blocks.push({ kind: 'ul', items: ul })
-    if (ol.length) blocks.push({ kind: 'ol', items: ol })
-    ul = []
-    ol = []
-  }
-  for (const rawLine of body.replace(/\r\n/g, '\n').split('\n')) {
-    const line = rawLine.trim()
-    if (!line) {
-      flush()
-    } else if (line.startsWith('### ')) {
-      flush()
-      blocks.push({ kind: 'heading', level: 3, spans: parseInlineSpans(line.slice(4).trim()) })
-    } else if (line.startsWith('## ') || line.startsWith('# ')) {
-      flush()
-      blocks.push({
-        kind: 'heading',
-        level: 2,
-        spans: parseInlineSpans(line.replace(/^#{1,2}\s+/, '').trim()),
-      })
-    } else if (/^[-•*]\s+/.test(line)) {
-      if (ol.length) flush()
-      ul.push(parseInlineSpans(line.replace(/^[-•*]\s+/, '').trim()))
-    } else if (/^\d+[.)]\s+/.test(line)) {
-      if (ul.length) flush()
-      ol.push(parseInlineSpans(line.replace(/^\d+[.)]\s+/, '').trim()))
-    } else if (line.startsWith('> ')) {
-      flush()
-      blocks.push({ kind: 'callout', spans: parseInlineSpans(line.slice(2).trim()) })
-    } else {
-      flush()
-      blocks.push({ kind: 'paragraph', spans: parseInlineSpans(line) })
-    }
-  }
-  flush()
-  return blocks
-}
-
-const selectedArticleBlocks = computed<WikiBlock[]>(() =>
+const selectedArticleHtml = computed(() =>
   selectedArticle.value
-    ? parseWikiBody(
+    ? renderWikiMarkdown(
         locale.value === 'en' ? selectedArticle.value.bodyEn : selectedArticle.value.bodyDe,
       )
-    : [],
+    : '',
 )
 
 async function loadWiki() {
@@ -748,52 +672,8 @@ async function submitTicket() {
             }}</span>
           </div>
 
-          <template v-for="(block, bIdx) in selectedArticleBlocks" :key="bIdx">
-            <component
-              :is="block.kind"
-              v-if="block.kind === 'ul' || block.kind === 'ol'"
-              role="list"
-              class="space-y-1.5 pl-5 text-sm text-[var(--lum-fg)]"
-              :class="block.kind === 'ul' ? 'list-disc' : 'list-decimal'"
-            >
-              <li v-for="(item, iIdx) in block.items" :key="iIdx">
-                <component
-                  :is="spanTag(sp.kind)"
-                  v-for="(sp, sIdx) in item"
-                  :key="sIdx"
-                  :class="spanCls(sp.kind)"
-                  >{{ sp.text }}</component
-                >
-              </li>
-            </component>
-            <component
-              :is="
-                block.kind === 'heading'
-                  ? block.level === 2
-                    ? 'h3'
-                    : 'h4'
-                  : block.kind === 'callout'
-                    ? 'div'
-                    : 'p'
-              "
-              v-else
-              :class="
-                block.kind === 'heading'
-                  ? `font-display pt-2 font-bold text-[var(--lum-fg)] ${block.level === 2 ? 'text-base' : 'text-sm'}`
-                  : block.kind === 'callout'
-                    ? 'lum-subtile rounded-2xl border-l-4 border-l-[var(--lum-primary)] px-4 py-3 text-xs leading-relaxed'
-                    : ''
-              "
-            >
-              <component
-                :is="spanTag(sp.kind)"
-                v-for="(sp, sIdx) in block.spans"
-                :key="sIdx"
-                :class="spanCls(sp.kind)"
-                >{{ sp.text }}</component
-              >
-            </component>
-          </template>
+          <!-- eslint-disable-next-line vue/no-v-html -- renderWikiMarkdown escapes all text and sanitizes URLs -->
+          <div class="wiki-prose space-y-3" v-html="selectedArticleHtml" />
         </div>
       </template>
       <template #footer>

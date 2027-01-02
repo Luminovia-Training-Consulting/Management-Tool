@@ -5,20 +5,29 @@
 	}
 
 	header {
+		-Server
 		X-Content-Type-Options nosniff
 		X-Frame-Options DENY
 		Referrer-Policy strict-origin-when-cross-origin
+		Cross-Origin-Opener-Policy same-origin
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://api.frankfurter.dev; worker-src 'self'; manifest-src 'self'; object-src 'self' blob:; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
 	}
 
 	@immutable path /_nuxt/*
 	header @immutable Cache-Control "public, max-age=31536000, immutable"
+
+	@sw path /sw.js
+	header @sw Cache-Control "no-cache, no-store, must-revalidate"
 
 	@html_routes {
 		not path /_nuxt/* /api/* /favicon.svg /pwa-*.png /apple-touch-icon.png /manifest.webmanifest /sw.js
 	}
 	header @html_routes Cache-Control "no-cache, no-store, must-revalidate"
 
-	reverse_proxy app:3000
+	reverse_proxy app:3000 {
+		header_up X-Real-IP {remote_host}
+		header_up X-Forwarded-For {remote_host}
+	}
 }

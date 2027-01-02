@@ -122,7 +122,9 @@ export function listCoursesForIcs(
   user: SessionActor,
   db: AppDatabase = getDb().db,
 ): IcsCourseDto[] {
-  const substituteCourseIds = isLecturerRole(user.role)
+  const isLec = isLecturerRole(user.role)
+  const actsAsLec = isLec || Boolean(user.isLecturer)
+  const substituteCourseIds = actsAsLec
     ? db
         .select({ courseId: courseSessions.courseId })
         .from(courseSessions)
@@ -133,7 +135,7 @@ export function listCoursesForIcs(
 
   const whereClause = isManagementRole(user.role)
     ? inArray(courses.status, ['published', 'assigned', 'completed'])
-    : isLecturerRole(user.role)
+    : isLec
       ? and(
           inArray(courses.status, ['assigned', 'completed']),
           substituteCourseIds.length > 0
@@ -170,7 +172,7 @@ export function listCoursesForIcs(
       companyName: c.company?.name ?? 'Luminovia',
       accessType: c.accessType,
       meetingLink: c.meetingLink,
-      sessions: isLecturerRole(user.role)
+      sessions: isLec
         ? c.sessions.filter((s) => (s.lecturerId ?? c.lecturerId) === user.id)
         : c.sessions,
     }))

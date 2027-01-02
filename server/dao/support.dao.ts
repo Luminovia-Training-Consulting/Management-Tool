@@ -66,7 +66,10 @@ export interface SupportTicketDto {
   messages?: SupportMessageDto[]
 }
 
-function generateTicketCodeInTx(tx: DbOrTx, year = Number(formatBerlinDate().slice(0, 4))): string {
+export function generateTicketCodeInTx(
+  tx: DbOrTx,
+  year = Number(formatBerlinDate().slice(0, 4)),
+): string {
   const prefix = `SUP-${year}-`
   const codes = tx
     .select({ ticketCode: supportTickets.ticketCode })
@@ -155,7 +158,11 @@ function loadTicketDtoInTx(
   )
 }
 
-export function listTickets(actor: SessionActor, db: AppDatabase = getDb().db): SupportTicketDto[] {
+export function listTickets(
+  actor: SessionActor,
+  db: AppDatabase = getDb().db,
+  includeMessages = false,
+): SupportTicketDto[] {
   const rows = db.query.supportTickets
     .findMany({
       where: isManagementRole(actor.role) ? undefined : eq(supportTickets.authorUserId, actor.id),
@@ -163,18 +170,31 @@ export function listTickets(actor: SessionActor, db: AppDatabase = getDb().db): 
       with: {
         author: { columns: { name: true, email: true, role: true, avatarFileId: true } },
         assignedTo: { columns: { name: true, avatarFileId: true } },
-        messages: { columns: { id: true } },
+        messages: includeMessages
+          ? { orderBy: [asc(supportMessages.createdAt)] }
+          : { columns: { id: true } },
       },
     })
     .sync()
+
+  const avatarMap = includeMessages
+    ? getUserAvatarMap(
+        db,
+        rows.flatMap((r) => [
+          r.authorUserId,
+          r.assignedToUserId,
+          ...(r.messages as SupportMessageRow[]).map((m) => m.authorUserId),
+        ]),
+      )
+    : undefined
 
   return rows.map((row) =>
     mapTicketDto(
       row,
       row.author ?? undefined,
       row.messages.length,
-      undefined,
-      undefined,
+      includeMessages ? (row.messages as SupportMessageRow[]) : undefined,
+      avatarMap,
       row.assignedTo ?? null,
     ),
   )
@@ -241,7 +261,7 @@ export function createTicket(
         `Von: ${actor.name} (${actor.email}, ${actor.role})\nKategorie: ${created.category}\nPriorität: ${created.priority}\n\n${input.body.trim()}`,
         undefined,
         nowIso,
-        { category: 'support', link: '/support' },
+        { category: 'support', link: '/support?tab=tickets' },
       )
 
       insertAuditLogInTx(tx, {
@@ -309,7 +329,7 @@ export function replyToTicket(
           text: `Neue Antwort von ${actor.name}:\n\n${input.body.trim()}`,
           nowIso,
           category: 'support',
-          link: '/support',
+          link: '/support?tab=tickets',
         })
       } else {
         enqueueEmailsInTx(
@@ -319,7 +339,7 @@ export function replyToTicket(
           `Von: ${actor.name} (${actor.email})\n\n${input.body.trim()}`,
           undefined,
           nowIso,
-          { category: 'support', link: '/support' },
+          { category: 'support', link: '/support?tab=tickets' },
         )
       }
 
@@ -416,30 +436,34 @@ export function updateTicketStatus(
         .returning()
         .get()
 
-      if (input.status !== undefined) {
+      if (input.status !== undefined && nextStatus !== ticket.status) {
         const author = tx
           .select({ email: users.email })
           .from(users)
           .where(eq(users.id, ticket.authorUserId))
           .get()
         if (isMgmt && author) {
-          enqueueEmailInTx(tx, {
-            to: author.email,
-            subject: `[Luminovia Support] Ticket ${ticket.ticketCode} Status: ${nextStatus}`,
-            text: `Der Status Ihres Tickets "${nextSubject}" (${ticket.ticketCode}) wurde auf "${nextStatus}" geändert.`,
-            nowIso,
-            category: 'support',
-            link: '/support',
-          })
+          if (author.email.trim().toLowerCase() !== actor.email.trim().toLowerCase()) {
+            enqueueEmailInTx(tx, {
+              to: author.email,
+              subject: `[Luminovia Support] Ticket ${ticket.ticketCode} Status: ${nextStatus}`,
+              text: `Der Status Ihres Tickets "${nextSubject}" (${ticket.ticketCode}) wurde auf "${nextStatus}" geändert.`,
+              nowIso,
+              category: 'support',
+              link: '/support?tab=tickets',
+            })
+          }
         } else {
           enqueueEmailsInTx(
             tx,
-            getActiveManagementEmailsInTx(tx),
+            getActiveManagementEmailsInTx(tx).filter(
+              (e) => e.trim().toLowerCase() !== actor.email.trim().toLowerCase(),
+            ),
             `[Luminovia Support] Ticket ${ticket.ticketCode} Status: ${nextStatus}`,
             `${actor.name} hat den Status von Ticket ${ticket.ticketCode} auf "${nextStatus}" geändert.`,
             undefined,
             nowIso,
-            { category: 'support', link: '/support' },
+            { category: 'support', link: '/support?tab=tickets' },
           )
         }
       }
@@ -453,7 +477,7 @@ export function updateTicketStatus(
           text: `Hallo ${assigneeUser.name},\n\ndas Support-Ticket ${ticket.ticketCode} ("${nextSubject}") wurde Ihnen von ${actor.name} zugewiesen.\nPriorität: ${nextPriority}\nStatus: ${nextStatus}`,
           nowIso,
           category: 'support',
-          link: '/support',
+          link: '/support?tab=tickets',
         })
       }
 
@@ -581,7 +605,7 @@ export function deleteTicket(
           text: `Ihr Support-Ticket "${existing.subject}" (${existing.ticketCode}) wurde durch das Management geschlossen und entfernt.`,
           nowIso,
           category: 'support',
-          link: '/support',
+          link: '/support?tab=tickets',
         })
       }
 

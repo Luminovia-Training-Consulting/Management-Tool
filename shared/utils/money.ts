@@ -35,7 +35,8 @@ export function computeLecturerFeeCents(params: ComputeLecturerFeeParams): numbe
   }
 
   if (params.mode === 'daily') {
-    return safeValue * safeDays
+    const product = safeValue * safeDays
+    return Number.isSafeInteger(product) ? product : Number.MAX_SAFE_INTEGER
   }
 
   return safeValue
@@ -201,4 +202,20 @@ export function resolvePlatformSharePercent(course: {
     return Math.round((course.marginCents / course.companyPriceCents) * 1000) / 10
   }
   return null
+}
+
+/**
+ * Checks whether an invoice amount in `invoiceCurrency` deviates from `expectedCents` in
+ * `expectedCurrency` by more than 1 EUR or 1% of the EUR-equivalent expected fee.
+ */
+export function isCrossCurrencyAmountMismatch(
+  amountCents: number,
+  invoiceCurrency: CurrencyCode,
+  expectedCents: number,
+  expectedCurrency: CurrencyCode,
+  rates: ExchangeRatesMap = DEFAULT_EUR_RATES,
+): boolean {
+  const invEur = convertMoneyCents(amountCents, invoiceCurrency, 'EUR', rates)
+  const expEur = convertMoneyCents(expectedCents, expectedCurrency, 'EUR', rates)
+  return Math.abs(invEur - expEur) > Math.max(100, Math.round(expEur * 0.01))
 }

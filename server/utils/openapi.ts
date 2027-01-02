@@ -10,10 +10,10 @@ export function buildOpenApiSpec(): JsonObj {
   return {
     openapi: '3.1.0',
     info: {
-      title: 'Luminovia Management Tool API',
-      version: '2.0.0',
+      title: 'Luminovia CMS API',
+      version: '2.5.0',
       description:
-        'Role-aware REST API for Luminovia Training & Consulting covering courses, instant/apply claims, skill matching, session substitution & split payouts, two-sided finance (AR + AP) with EUR/USD/AUD/CHF multi-currency rates, monthly accounting ZIP+CSV exports, personal & blackout .ics calendars, materials, support, bilingual wiki, settings, and luminovia.v1 import/export. All monetary values are integer cents; calendar dates use YYYY-MM-DD in Europe/Berlin; timestamps use UTC ISO-8601.',
+        'Role-aware REST API for Luminovia Training & Consulting covering courses, instant/apply claims, skill matching, session substitution & split payouts, two-sided finance (AR + AP) with EUR/USD/AUD/CHF multi-currency rates, monthly accounting ZIP+CSV exports, personal & blackout .ics calendars, materials, support, bilingual wiki, settings, and luminovia.v1 import/export. All state-changing browser requests enforce same-origin CSRF protection and sensitive endpoints apply IP/account rate limiting. All monetary values are integer cents; calendar dates use YYYY-MM-DD in Europe/Berlin; timestamps use UTC ISO-8601.',
     },
     servers: [{ url: '/', description: 'Current Luminovia server origin' }],
     tags: oa.OPENAPI_TAGS,
@@ -27,7 +27,7 @@ export function buildOpenApiSpec(): JsonObj {
             obj({
               ok: B,
               version: S,
-              database: obj({ journalMode: S, foreignKeys: I, sqliteVersion: S }),
+              database: obj({ journalMode: S, foreignKeys: I }),
               timezone: { type: 'string', const: 'Europe/Berlin' },
               timestamp: DT,
             }),

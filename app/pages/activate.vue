@@ -32,6 +32,8 @@ const invite = ref<InvitePreview | null>(null)
 const name = ref('')
 const password = ref('')
 const confirmPassword = ref('')
+const showPassword = ref(false)
+const showConfirmPassword = ref(false)
 const submitting = ref(false)
 const formError = ref<string | null>(null)
 
@@ -204,7 +206,7 @@ async function submitActivation() {
                 id="new-password"
                 v-model="password"
                 name="new-password"
-                type="password"
+                :type="showPassword ? 'text' : 'password'"
                 size="lg"
                 icon="i-lucide-lock"
                 autocomplete="new-password"
@@ -213,7 +215,29 @@ async function submitActivation() {
                 placeholder="••••••••"
                 required
                 class="w-full"
-              />
+              >
+                <template #trailing>
+                  <UButton
+                    type="button"
+                    color="neutral"
+                    variant="link"
+                    size="sm"
+                    :icon="showPassword ? 'i-lucide-eye-off' : 'i-lucide-eye'"
+                    :aria-label="
+                      showPassword
+                        ? locale === 'en'
+                          ? 'Hide password'
+                          : 'Passwort verbergen'
+                        : locale === 'en'
+                          ? 'Show password'
+                          : 'Passwort anzeigen'
+                    "
+                    :aria-pressed="showPassword"
+                    data-testid="activate-toggle-password"
+                    @click="showPassword = !showPassword"
+                  />
+                </template>
+              </UInput>
             </UFormField>
 
             <UFormField :label="t('accountPrefs.confirmPassword')" name="confirm-password" required>
@@ -221,7 +245,7 @@ async function submitActivation() {
                 id="confirm-password"
                 v-model="confirmPassword"
                 name="confirm-password"
-                type="password"
+                :type="showConfirmPassword ? 'text' : 'password'"
                 size="lg"
                 icon="i-lucide-shield-check"
                 autocomplete="new-password"
@@ -230,7 +254,29 @@ async function submitActivation() {
                 placeholder="••••••••"
                 required
                 class="w-full"
-              />
+              >
+                <template #trailing>
+                  <UButton
+                    type="button"
+                    color="neutral"
+                    variant="link"
+                    size="sm"
+                    :icon="showConfirmPassword ? 'i-lucide-eye-off' : 'i-lucide-eye'"
+                    :aria-label="
+                      showConfirmPassword
+                        ? locale === 'en'
+                          ? 'Hide password'
+                          : 'Passwort verbergen'
+                        : locale === 'en'
+                          ? 'Show password'
+                          : 'Passwort anzeigen'
+                    "
+                    :aria-pressed="showConfirmPassword"
+                    data-testid="activate-toggle-confirm-password"
+                    @click="showConfirmPassword = !showConfirmPassword"
+                  />
+                </template>
+              </UInput>
             </UFormField>
 
             <UButton

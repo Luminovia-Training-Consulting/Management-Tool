@@ -1,4 +1,4 @@
-import { createReadStream, existsSync, lstatSync } from 'node:fs'
+import { createReadStream } from 'node:fs'
 import { sendStream } from 'h3'
 import { getFileRecordById } from '../../dao/files.dao'
 import {
@@ -9,7 +9,17 @@ import {
   safeFilename,
   toHttpStatusMessage,
 } from '../../utils/api'
-import { resolveSafeStoredFilePath } from '../../utils/file-storage'
+import { resolveVerifiedExistingFilePath } from '../../utils/file-storage'
+
+const INLINE_SAFE_MIMES = new Set([
+  'application/pdf',
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'text/plain',
+  'text/markdown',
+  'text/csv',
+])
 
 export default defineEventHandler(async (event) => {
   try {
@@ -17,35 +27,17 @@ export default defineEventHandler(async (event) => {
     const id = requireRouteParam(event, 'id')
     const record = getFileRecordById(actor, id)
     const filesDir = getSafeFilesDir()
-    let fullPath: string
-    try {
-      fullPath = resolveSafeStoredFilePath(filesDir, record.storedName)
-    } catch {
-      throw createError({ statusCode: 403, statusMessage: 'Invalid file path' })
-    }
 
-    if (!existsSync(fullPath)) {
+    const verified = resolveVerifiedExistingFilePath(filesDir, record.storedName)
+    if (!verified) {
       throw createError({
         statusCode: 404,
         statusMessage: 'File content not found on disk',
       })
     }
-    const stat = lstatSync(fullPath)
-    if (!stat.isFile()) {
-      throw createError({ statusCode: 403, statusMessage: 'Invalid file entry' })
-    }
 
     const query = getQuery(event)
     const wantInline = query.inline === '1' || query.inline === 'true'
-    const INLINE_SAFE_MIMES = new Set([
-      'application/pdf',
-      'image/png',
-      'image/jpeg',
-      'image/webp',
-      'text/plain',
-      'text/markdown',
-      'text/csv',
-    ])
     const mimeType = record.mimeType || 'application/octet-stream'
     const disposition = wantInline && INLINE_SAFE_MIMES.has(mimeType) ? 'inline' : 'attachment'
 
@@ -54,25 +46,82 @@ export default defineEventHandler(async (event) => {
       /['()*]/g,
       (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
     )
-    const asciiFallback = toHttpStatusMessage(downloadName, 'file').replaceAll('"', '_')
-    const size = stat.size
-    setResponseHeader(event, 'Content-Type', mimeType)
-    setResponseHeader(event, 'Content-Length', size)
+    const asciiFallback = toHttpStatusMessage(downloadName, 'file').replaceAll(/[\\"]/g, '_')
+    const size = verified.size
+    const contentType = mimeType.startsWith('text/') ? `${mimeType}; charset=utf-8` : mimeType
+
+    setResponseHeader(event, 'Content-Type', contentType)
+    setResponseHeader(event, 'Accept-Ranges', 'bytes')
     setResponseHeader(event, 'X-Content-Type-Options', 'nosniff')
+    setResponseHeader(event, 'X-Frame-Options', 'SAMEORIGIN')
+    setResponseHeader(event, 'Cross-Origin-Resource-Policy', 'same-origin')
+    setResponseHeader(event, 'Vary', 'Cookie')
     setResponseHeader(event, 'Cache-Control', 'private, no-cache, no-store, must-revalidate')
-    if (disposition === 'inline' && mimeType !== 'application/pdf') {
-      setResponseHeader(
-        event,
-        'Content-Security-Policy',
-        "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox",
-      )
+
+    if (disposition === 'inline') {
+      if (mimeType === 'application/pdf') {
+        setResponseHeader(
+          event,
+          'Content-Security-Policy',
+          "default-src 'none'; object-src 'self' blob:; img-src 'self' data: blob:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'",
+        )
+      } else {
+        setResponseHeader(
+          event,
+          'Content-Security-Policy',
+          "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox",
+        )
+      }
+    } else {
+      setResponseHeader(event, 'Content-Security-Policy', "default-src 'none'; sandbox")
     }
+
     setResponseHeader(
       event,
       'Content-Disposition',
       `${disposition}; filename="${asciiFallback}"; filename*=UTF-8''${encodedName}`,
     )
-    return sendStream(event, createReadStream(fullPath))
+
+    const rangeHeader = getRequestHeader(event, 'range')
+    if (rangeHeader && size > 0 && !rangeHeader.includes(',')) {
+      const m = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim())
+      if (m) {
+        const startStr = m[1] ?? ''
+        const endStr = m[2] ?? ''
+        let start = startStr ? Number(startStr) : 0
+        let end = endStr ? Number(endStr) : size - 1
+        if (!startStr && endStr) {
+          const suffix = Number(endStr)
+          start = Math.max(0, size - suffix)
+          end = size - 1
+        }
+        if (
+          !Number.isInteger(start) ||
+          !Number.isInteger(end) ||
+          start < 0 ||
+          start >= size ||
+          end < start
+        ) {
+          setResponseStatus(event, 416)
+          setResponseHeader(event, 'Content-Range', `bytes */${size}`)
+          return null
+        }
+        end = Math.min(end, size - 1)
+        setResponseStatus(event, 206)
+        setResponseHeader(event, 'Content-Range', `bytes ${start}-${end}/${size}`)
+        setResponseHeader(event, 'Content-Length', end - start + 1)
+        const rangeStream = createReadStream(verified.fullPath, { start, end })
+        event.node?.res?.once('close', () => rangeStream.destroy())
+        rangeStream.once('error', () => rangeStream.destroy())
+        return sendStream(event, rangeStream)
+      }
+    }
+
+    setResponseHeader(event, 'Content-Length', size)
+    const stream = createReadStream(verified.fullPath)
+    event.node?.res?.once('close', () => stream.destroy())
+    stream.once('error', () => stream.destroy())
+    return sendStream(event, stream)
   } catch (error) {
     handleApiError(error)
   }

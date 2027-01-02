@@ -494,10 +494,7 @@ const fileActions = (file: UserFile) => [
         </div>
 
         <!-- Management Profile Form -->
-        <div
-          v-if="isManagement && !hasLecturerRole"
-          class="tone-blue surface-bento space-y-4 rounded-3xl p-6"
-        >
+        <div v-if="isManagement && !hasLecturerRole" class="lum-card space-y-4 rounded-3xl p-6">
           <h2 class="font-display text-lg font-bold text-[var(--lum-fg)]">
             {{ tr('Management-Profil', 'Management Profile') }}
           </h2>
@@ -510,7 +507,7 @@ const fileActions = (file: UserFile) => [
         </div>
 
         <!-- Lecturer Profile Form -->
-        <div v-if="hasLecturerRole" class="tone-mint surface-bento space-y-4 rounded-3xl p-6">
+        <div v-if="hasLecturerRole" class="lum-card space-y-4 rounded-3xl p-6">
           <h2 class="font-display text-lg font-bold text-[var(--lum-fg)]">
             {{ t('directory.tabLecturers') }}
           </h2>
@@ -560,10 +557,7 @@ const fileActions = (file: UserFile) => [
         </div>
 
         <!-- Company Profile Form -->
-        <div
-          v-if="isCompany && profileData.company"
-          class="tone-lilac surface-bento space-y-4 rounded-3xl p-6"
-        >
+        <div v-if="isCompany && profileData.company" class="lum-card space-y-4 rounded-3xl p-6">
           <div class="flex items-center justify-between gap-2">
             <h2 class="font-display text-lg font-bold text-[var(--lum-fg)]">
               {{ profileData.company.name }}
@@ -611,7 +605,7 @@ const fileActions = (file: UserFile) => [
         </div>
 
         <!-- Document Uploads -->
-        <div class="tone-sky surface-bento space-y-4 rounded-3xl p-6">
+        <div class="lum-card space-y-4 rounded-3xl p-6">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <h2 class="font-display text-lg font-bold text-[var(--lum-fg)]">
               {{ isCompany ? t('profile.catMaterial') : t('directory.filesHeading') }}

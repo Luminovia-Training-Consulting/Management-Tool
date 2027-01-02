@@ -137,6 +137,7 @@ export async function requireActor(event: H3Event): Promise<SessionActor> {
       statusCode: 401,
       statusMessage: 'Authentication required',
       message: 'Authentication required',
+      data: { code: 'UNAUTHORIZED' },
     })
   }
   const session = (await getUserSession(event).catch(() => ({}))) as SessionStateLike
@@ -147,7 +148,25 @@ export async function requireActor(event: H3Event): Promise<SessionActor> {
       statusCode: 401,
       statusMessage: 'Authentication required',
       message: 'Authentication required',
+      data: { code: 'UNAUTHORIZED' },
     })
+  }
+
+  // Enforce hard 12h expiry on non-persistent (rememberMe === false) sessions
+  if (session.rememberMe === false && session.loggedInAt) {
+    const loggedInMs = Date.parse(String(session.loggedInAt))
+    if (
+      Number.isFinite(loggedInMs) &&
+      Date.now() - loggedInMs >= SHORT_SESSION_MAX_AGE_SECONDS * 1000
+    ) {
+      await clearUserSession(event).catch(() => {})
+      throw createError({
+        statusCode: 401,
+        statusMessage: 'Session expired',
+        message: 'Session expired',
+        data: { code: 'UNAUTHORIZED' },
+      })
+    }
   }
 
   const ctx = event.context as { _verifiedSessionUser?: VerifiedSessionUser }
@@ -163,6 +182,7 @@ export async function requireActor(event: H3Event): Promise<SessionActor> {
       statusCode: 401,
       statusMessage: 'Authentication required',
       message: 'Authentication required',
+      data: { code: 'UNAUTHORIZED' },
     })
   }
   ctx._verifiedSessionUser = verified
@@ -188,6 +208,7 @@ export async function requireManagementActor(event: H3Event): Promise<SessionAct
       statusCode: 403,
       statusMessage: message,
       message,
+      data: { code: 'FORBIDDEN' },
     })
   }
   return actor
@@ -201,13 +222,33 @@ export async function requireAdminActor(event: H3Event): Promise<SessionActor> {
       statusCode: 403,
       statusMessage: message,
       message,
+      data: { code: 'FORBIDDEN' },
     })
   }
   return actor
 }
 
+function redactDiagText(raw: string): string {
+  return raw
+    .replace(/([?&](?:token|pwd|passcode|secret|key|auth)=)[^&\s"']+/gi, '$1[REDACTED]')
+    .replace(/(password|smtpPass|secret|authorization|cookie)\s*[:=]\s*[^\s,;]+/gi, '$1=[REDACTED]')
+    .slice(0, 300)
+}
+
 export function handleApiError(error: unknown): never {
   if (error instanceof DaoError) {
+    if (error.statusCode >= 500) {
+      console.error(
+        JSON.stringify({
+          level: 'error',
+          tag: 'dao-error',
+          statusCode: error.statusCode,
+          code: error.code,
+          message: redactDiagText(error.message),
+          ts: new Date().toISOString(),
+        }),
+      )
+    }
     throw createError({
       statusCode: error.statusCode,
       statusMessage: toHttpStatusMessage(error.message),
@@ -226,6 +267,23 @@ export function handleApiError(error: unknown): never {
       statusCode: number
       statusMessage?: string
       message?: string
+      data?: unknown
+    }
+    if (h3Err.statusCode >= 500) {
+      console.error(
+        JSON.stringify({
+          level: 'error',
+          tag: 'http-error',
+          statusCode: h3Err.statusCode,
+          message: redactDiagText(String(h3Err.message || h3Err.statusMessage || '')),
+          ts: new Date().toISOString(),
+        }),
+      )
+      throw createError({
+        statusCode: h3Err.statusCode,
+        statusMessage: 'Internal server error',
+        message: 'Internal server error',
+      })
     }
     if (!h3Err.message && h3Err.statusMessage) {
       h3Err.message = h3Err.statusMessage
@@ -236,7 +294,16 @@ export function handleApiError(error: unknown): never {
     throw error
   }
 
-  console.error('[api-error]', error)
+  const rawMsg = error instanceof Error ? error.message : String(error)
+  console.error(
+    JSON.stringify({
+      level: 'error',
+      tag: 'api-error',
+      statusCode: 500,
+      message: redactDiagText(rawMsg),
+      ts: new Date().toISOString(),
+    }),
+  )
   throw createError({
     statusCode: 500,
     statusMessage: 'Internal server error',
@@ -285,18 +352,21 @@ export function getSafeFilesDir(): string {
   return getStorageSafeFilesDir()
 }
 
+const WINDOWS_RESERVED_STEM_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i
+
 export function safeFilename(raw: string): string {
   const withoutPaths = (raw.replaceAll('\\', '/').split('/').pop() ?? '').toWellFormed()
   let withoutControls = ''
   for (const ch of withoutPaths) {
     const cp = ch.codePointAt(0) ?? 0
     const isControl = cp <= 0x1f || (cp >= 0x7f && cp <= 0x9f)
+    const isZeroWidth = cp === 0x200b || cp === 0x200c || cp === 0x200d || cp === 0xfeff
     const isBidi =
       cp === 0x200e ||
       cp === 0x200f ||
       (cp >= 0x202a && cp <= 0x202e) ||
       (cp >= 0x2066 && cp <= 0x2069)
-    if (!isControl && !isBidi) withoutControls += ch
+    if (!isControl && !isZeroWidth && !isBidi) withoutControls += ch
   }
   const cleaned = withoutControls
     .replace(/["';<>|:*?]/g, '')
@@ -308,58 +378,177 @@ export function safeFilename(raw: string): string {
   const dotIdx = cleaned.lastIndexOf('.')
   const hasExt = dotIdx > 0 && cleaned.length - dotIdx <= 15
   const ext = hasExt ? Array.from(cleaned.slice(dotIdx)).slice(0, 15).join('') : ''
-  const stem = Array.from(hasExt ? cleaned.slice(0, dotIdx) : cleaned)
+  let stem = Array.from(hasExt ? cleaned.slice(0, dotIdx) : cleaned)
     .slice(0, 180 - ext.length)
     .join('')
     .replace(/\.+$/, '')
-  return `${stem || 'file'}${ext}`
+  if (!stem || WINDOWS_RESERVED_STEM_RE.test(stem)) {
+    stem = stem ? `_${stem}` : 'file'
+  }
+  return `${stem}${ext}`
 }
 
+const MAX_RATE_BUCKETS = 10_000
 const rateBuckets = new Map<string, number[]>()
 
+function isPrivateOrLoopbackIp(ip: string): boolean {
+  const clean = ip.replace(/^::ffff:/i, '').trim()
+  return (
+    clean === '127.0.0.1' ||
+    clean === '::1' ||
+    clean === 'localhost' ||
+    clean.startsWith('10.') ||
+    clean.startsWith('192.168.') ||
+    /^172\.(?:1[6-9]|2\d|3[01])\./.test(clean)
+  )
+}
+
 export function getRateLimitClientIp(event: H3Event): string {
-  const fwd = getRequestHeader(event, 'x-forwarded-for')?.split(',')[0]?.trim()
-  return fwd || event.node?.req?.socket?.remoteAddress || 'unknown'
+  const socketIp = event.node?.req?.socket?.remoteAddress?.trim() || ''
+  if (!socketIp || isPrivateOrLoopbackIp(socketIp)) {
+    const realIp = getRequestHeader(event, 'x-real-ip')?.trim()
+    if (realIp) return realIp
+    const fwdHeader = getRequestHeader(event, 'x-forwarded-for')
+    if (fwdHeader) {
+      const hops = fwdHeader
+        .split(',')
+        .map((h) => h.trim())
+        .filter(Boolean)
+      let selected: string | undefined
+      for (let i = hops.length - 1; i >= 0; i--) {
+        if (!isPrivateOrLoopbackIp(hops[i]!)) {
+          selected = hops[i]
+          break
+        }
+      }
+      if (selected ?? hops[0]) return (selected ?? hops[0])!
+    }
+  }
+  return socketIp || 'unknown'
 }
 
 export function assertRateLimit(key: string, maxFailures = 15, windowMs = 10 * 60 * 1000): void {
   const now = Date.now()
-  const list = (rateBuckets.get(key) ?? []).filter((ts) => now - ts < windowMs)
+  const raw = rateBuckets.get(key)
+  if (!raw) return
+  const list = raw.filter((ts) => now - ts < windowMs)
   if (list.length === 0) {
     rateBuckets.delete(key)
     return
   }
+  // Touch LRU insertion order
+  rateBuckets.delete(key)
   rateBuckets.set(key, list)
   if (list.length >= maxFailures) {
     throw createError({
       statusCode: 429,
       statusMessage: 'Too many requests',
       message: 'Zu viele Versuche. Bitte warten Sie einen Moment.',
+      data: { code: 'RATE_LIMITED' },
     })
   }
 }
 
 export function recordRateLimitFailure(key: string, windowMs = 10 * 60 * 1000): void {
   const now = Date.now()
-  if (rateBuckets.size > 5000) {
-    for (const [k, v] of rateBuckets) {
-      if (v.every((ts) => now - ts >= windowMs)) rateBuckets.delete(k)
-    }
+  if (rateBuckets.size >= MAX_RATE_BUCKETS) {
+    const oldest = rateBuckets.keys().next().value
+    if (oldest !== undefined) rateBuckets.delete(oldest)
   }
-  const list = (rateBuckets.get(key) ?? []).filter((ts) => now - ts < windowMs)
+  const existing = rateBuckets.get(key)
+  const list = existing ? existing.filter((ts) => now - ts < windowMs) : []
   list.push(now)
+  if (existing) rateBuckets.delete(key)
   rateBuckets.set(key, list)
+}
+
+export function clearRateLimit(key: string): void {
+  rateBuckets.delete(key)
+}
+
+const H3_RAW_BODY_SYMBOL = Symbol.for('h3RawBody')
+
+function toBufferSafe(raw: unknown): Buffer {
+  if (!raw) return Buffer.alloc(0)
+  if (Buffer.isBuffer(raw)) return raw
+  if (raw instanceof ArrayBuffer) return Buffer.from(raw)
+  if (ArrayBuffer.isView(raw)) return Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength)
+  return Buffer.from(String(raw), 'utf8')
+}
+
+function throwPayloadTooLarge(maxBytes: number): never {
+  throw createError({
+    statusCode: 413,
+    statusMessage: 'Payload Too Large',
+    message: `Request exceeds maximum allowed size (${Math.max(1, Math.round(maxBytes / (1024 * 1024)))} MB)`,
+    data: { code: 'PAYLOAD_TOO_LARGE' },
+  })
 }
 
 export function assertMaxContentLength(event: H3Event, maxBytes: number): void {
   const rawLen = Number(getRequestHeader(event, 'content-length') ?? '')
   if (Number.isFinite(rawLen) && rawLen > maxBytes) {
-    throw createError({
-      statusCode: 413,
-      statusMessage: 'Payload Too Large',
-      message: `Request exceeds maximum allowed size (${Math.round(maxBytes / (1024 * 1024))} MB)`,
-    })
+    throwPayloadTooLarge(maxBytes)
   }
+}
+
+/**
+ * Reads the request stream with an incremental byte ceiling (defends against chunked / spoofed Content-Length).
+ */
+export async function readBoundedRawBody(event: H3Event, maxBytes: number): Promise<Buffer> {
+  assertMaxContentLength(event, maxBytes)
+  const webBody = (event as unknown as { web?: { request?: Request } }).web?.request?.body
+  if (webBody && typeof webBody.getReader === 'function' && !webBody.locked) {
+    const reader = webBody.getReader()
+    const chunks: Buffer[] = []
+    let total = 0
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      const buf = toBufferSafe(value)
+      total += buf.byteLength
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {})
+        throwPayloadTooLarge(maxBytes)
+      }
+      chunks.push(buf)
+    }
+    return Buffer.concat(chunks, total)
+  }
+
+  const req = event.node?.req as unknown as
+    | (Record<PropertyKey, unknown> & NodeJS.ReadableStream & { destroy?: () => void })
+    | undefined
+  const isPrebufferedOrUnenv =
+    !req ||
+    typeof req[Symbol.asyncIterator] !== 'function' ||
+    '__unenv__' in req ||
+    H3_RAW_BODY_SYMBOL in req ||
+    'rawBody' in req ||
+    'body' in req ||
+    '_requestBody' in (event as unknown as Record<string, unknown>)
+
+  if (isPrebufferedOrUnenv) {
+    const raw = await readRawBody(event, false)
+    const buf = toBufferSafe(raw)
+    if (buf.byteLength > maxBytes) {
+      throwPayloadTooLarge(maxBytes)
+    }
+    return buf
+  }
+
+  const chunks: Buffer[] = []
+  let total = 0
+  for await (const chunk of req) {
+    const buf = toBufferSafe(chunk)
+    total += buf.byteLength
+    if (total > maxBytes) {
+      req.destroy?.()
+      throwPayloadTooLarge(maxBytes)
+    }
+    chunks.push(buf)
+  }
+  return Buffer.concat(chunks, total)
 }
 
 export function resolvePublicAppBaseUrl(): string {

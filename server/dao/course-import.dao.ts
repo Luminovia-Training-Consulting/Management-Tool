@@ -97,12 +97,10 @@ export function previewCourseImportResolution(
     if (lLabel || item.lecturerId) {
       const lowerEmail = item.lecturerEmail?.trim().toLowerCase()
       const lowerName = item.lecturerName?.trim().toLowerCase()
-      const matched = allLecturers.find(
-        (l) =>
-          (item.lecturerId && l.id === item.lecturerId) ||
-          (lowerEmail && l.email.toLowerCase() === lowerEmail) ||
-          (lowerName && l.name.toLowerCase() === lowerName),
-      )
+      const matched =
+        (item.lecturerId ? allLecturers.find((l) => l.id === item.lecturerId) : undefined) ??
+        (lowerEmail ? allLecturers.find((l) => l.email.toLowerCase() === lowerEmail) : undefined) ??
+        (lowerName ? allLecturers.find((l) => l.name.toLowerCase() === lowerName) : undefined)
       const key = matched ? `id:${matched.id}` : `new:${lowerEmail || lowerName}`
       const existing = lecMap.get(key)
       if (existing) {
@@ -210,6 +208,10 @@ export function executeCourseImport(
           contactEmail: item.companyContactEmail ?? null,
           phone: item.companyPhone ?? null,
           address: item.companyAddress ?? null,
+          defaultHasCredentials: item.companyDefaultHasCredentials,
+          defaultLecturerPayoutMode: item.companyDefaultPayoutMode,
+          defaultLecturerPayoutValue: item.companyDefaultPayoutValue,
+          defaultSeniorPayoutValue: item.companyDefaultSeniorPayoutValue,
           autoCreate: autoCreateCompanies,
         })
         if (!companyRes) {
@@ -361,6 +363,17 @@ export function executeCourseImport(
                 : (item.lecturerId ?? null)
         let autoCreatedLecturerAccount = false
         let downgradeReason: { code: string; msg: string } | null = null
+
+        if (isMgmt && lecturerId && !hasExplicitLecturerOverride) {
+          const validLec = sp
+            .select({ id: users.id })
+            .from(users)
+            .where(and(eq(users.id, lecturerId), eq(users.isActive, true), isLecturerUserSql()))
+            .get()
+          if (!validLec) {
+            lecturerId = null
+          }
+        }
 
         if (isMgmt && !lecturerId && !ignoreFileLecturers && !hasExplicitLecturerOverride) {
           if (item.lecturerEmail) {

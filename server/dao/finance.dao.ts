@@ -4,15 +4,19 @@ import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import { companies, courses, courseSessions, files, invoices, users } from '../db/schema'
 import type { InvoiceRow } from '../db/schema'
+import { computeInvoiceUrgency } from '../../shared/schemas/finance'
 import type {
   CreateInvoiceInput,
   InvoiceStatus,
+  InvoiceUrgency,
   UpdateInvoiceInput,
   UpdateInvoiceStatusInput,
 } from '../../shared/schemas/finance'
 import { isLecturerRole, isManagementRole } from '../../shared/schemas/common'
 import type { ClientBillingStatus, CurrencyCode } from '../../shared/schemas/common'
-import { daysBetweenBerlinDates, formatBerlinDate, nowUtcIso } from '../../shared/utils/dates'
+import { formatBerlinDate, nowUtcIso } from '../../shared/utils/dates'
+import { isCrossCurrencyAmountMismatch } from '../../shared/utils/money'
+import { getCachedExchangeRates } from '../utils/fx-rates'
 import {
   DaoError,
   enqueueEmailInTx,
@@ -26,6 +30,8 @@ import {
 } from './audit.dao'
 import type { DbOrTx, SessionActor } from './audit.dao'
 
+export type { InvoiceUrgency }
+export { computeInvoiceUrgency }
 export type {
   AdminFinanceSummaryDto,
   CompanyFinanceSummaryDto,
@@ -38,16 +44,6 @@ import { getFinanceSummary, resolveExpectedAmount } from './finance-analytics.da
 export { getFinanceSummary, resolveExpectedAmount }
 export type { MonthlyAccountingExportResult } from './finance-export.dao'
 export { exportMonthlyAccountingPackage } from './finance-export.dao'
-
-export type InvoiceUrgency =
-  | 'paid'
-  | 'rejected'
-  | 'overdue'
-  | 'immediate'
-  | 'very_important'
-  | 'due_soon'
-  | 'important'
-  | 'normal'
 
 export interface InvoiceDto {
   id: string
@@ -79,23 +75,6 @@ export interface InvoiceDto {
   updatedAt: string
 }
 
-export function computeInvoiceUrgency(
-  status: InvoiceStatus,
-  dueDate: string | null,
-  todayBerlin: string = formatBerlinDate(),
-): InvoiceUrgency {
-  if (status === 'paid') return 'paid'
-  if (status === 'rejected') return 'rejected'
-  if (!dueDate) return 'normal'
-  const days = daysBetweenBerlinDates(todayBerlin, dueDate)
-  if (days < 0) return 'overdue'
-  if (days <= 1) return 'immediate'
-  if (days <= 3) return 'very_important'
-  if (days <= 7) return 'due_soon'
-  if (days <= 14) return 'important'
-  return 'normal'
-}
-
 function buildInvoiceDto(
   row: InvoiceRow,
   lecturer: { name: string; email: string; avatarFileId: string | null } | null | undefined,
@@ -117,9 +96,22 @@ function buildInvoiceDto(
   const dueDate = row.dueDate ?? null
   const expectedAmountCents = resolveExpectedAmount(course, row.lecturerId)
   const sameCurrency = !course || course.currency === row.currency
-  const deltaCents =
-    expectedAmountCents !== null && sameCurrency ? row.amountCents - expectedAmountCents : null
-  const amountMismatch = deltaCents !== null && deltaCents !== 0
+  let deltaCents: number | null = null
+  let amountMismatch = false
+  if (expectedAmountCents !== null) {
+    if (sameCurrency) {
+      deltaCents = row.amountCents - expectedAmountCents
+      amountMismatch = deltaCents !== 0
+    } else if (course) {
+      amountMismatch = isCrossCurrencyAmountMismatch(
+        row.amountCents,
+        row.currency,
+        expectedAmountCents,
+        course.currency,
+        getCachedExchangeRates(),
+      )
+    }
+  }
   return {
     id: row.id,
     invoiceNumber: row.invoiceNumber,
@@ -494,6 +486,31 @@ export function updateInvoiceStatus(
           )
           .get()
         if (duplicate) throw new DaoError(409, 'COURSE_ALREADY_INVOICED', ALREADY_INVOICED_MSG)
+      } else if (
+        !existing.courseId &&
+        existing.status === 'rejected' &&
+        input.status !== 'rejected'
+      ) {
+        const normalizedNumber = existing.invoiceNumber.trim().toLowerCase()
+        const dupNumber = tx
+          .select({ id: invoices.id, invoiceNumber: invoices.invoiceNumber })
+          .from(invoices)
+          .where(
+            and(
+              eq(invoices.lecturerId, existing.lecturerId),
+              ne(invoices.id, invoiceId),
+              ne(invoices.status, 'rejected'),
+            ),
+          )
+          .all()
+          .some((row) => row.invoiceNumber.trim().toLowerCase() === normalizedNumber)
+        if (dupNumber) {
+          throw new DaoError(
+            409,
+            'DUPLICATE_INVOICE_NUMBER',
+            'An active invoice with this invoice number already exists for this lecturer',
+          )
+        }
       }
 
       const nowIso = nowUtcIso()
@@ -642,19 +659,27 @@ export function updateInvoiceByAdmin(
 
       const nextNumber =
         input.invoiceNumber !== undefined ? input.invoiceNumber.trim() : existing.invoiceNumber
-      if (!nextCourseId && nextStatus !== 'rejected' && nextNumber !== existing.invoiceNumber) {
+      const reopeningFromRejected = existing.status === 'rejected' && nextStatus !== 'rejected'
+      if (
+        !nextCourseId &&
+        nextStatus !== 'rejected' &&
+        (reopeningFromRejected ||
+          courseChanged ||
+          nextNumber.toLowerCase() !== existing.invoiceNumber.trim().toLowerCase())
+      ) {
+        const normalizedNext = nextNumber.toLowerCase()
         const dupNumber = tx
-          .select({ id: invoices.id })
+          .select({ id: invoices.id, invoiceNumber: invoices.invoiceNumber })
           .from(invoices)
           .where(
             and(
               eq(invoices.lecturerId, existing.lecturerId),
-              eq(invoices.invoiceNumber, nextNumber),
               ne(invoices.id, invoiceId),
               ne(invoices.status, 'rejected'),
             ),
           )
-          .get()
+          .all()
+          .some((row) => row.invoiceNumber.trim().toLowerCase() === normalizedNext)
         if (dupNumber) {
           throw new DaoError(
             409,
@@ -822,6 +847,17 @@ export function updateCourseBillingStatus(
     (tx) => {
       const existing = tx.select().from(courses).where(eq(courses.id, courseId)).get()
       if (!existing) throw new DaoError(404, 'COURSE_NOT_FOUND', 'Course not found')
+      if (
+        existing.status === 'cancelled' &&
+        existing.cancellationBilling !== 'billable' &&
+        status !== 'unbilled'
+      ) {
+        throw new DaoError(
+          409,
+          'NON_BILLABLE_COURSE',
+          'Nicht abrechenbare stornierte Kurse können nicht als in Rechnung gestellt oder bezahlt markiert werden',
+        )
+      }
       const nowIso = nowUtcIso()
       const clientInvoicedAt = status === 'unbilled' ? null : (existing.clientInvoicedAt ?? nowIso)
       const clientPaidAt = status === 'paid' ? (existing.clientPaidAt ?? nowIso) : null

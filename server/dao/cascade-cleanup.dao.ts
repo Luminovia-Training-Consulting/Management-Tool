@@ -1,4 +1,4 @@
-import { and, eq, gte, inArray, like, ne, or } from 'drizzle-orm'
+import { and, eq, gte, inArray, isNull, like, ne, or } from 'drizzle-orm'
 import { courses, courseSessions, courseTemplates, supportTickets } from '../db/schema'
 import type { CompanyRow } from '../db/schema'
 import {
@@ -150,6 +150,7 @@ export function assertNoShortNoticeCompanyRemovalInTx(
       and(
         eq(courses.companyId, companyId),
         eq(courses.status, 'assigned'),
+        isNull(courses.archivedAt),
         gte(courses.lastEndDate, todayBerlin),
       ),
     )
@@ -198,6 +199,7 @@ export function cleanupBlockedLecturerForCompanyInTx(
       and(
         eq(courses.companyId, companyId),
         eq(courses.status, 'assigned'),
+        isNull(courses.archivedAt),
         gte(courses.lastEndDate, todayBerlin),
       ),
     )
@@ -272,31 +274,64 @@ export function stripLecturerFromCourseJsonInTx(
   lecturerId: string,
   nowIso: string,
 ): { updatedCourses: number } {
+  const affectedSessionCourses = tx
+    .selectDistinct({ courseId: courseSessions.courseId })
+    .from(courseSessions)
+    .where(eq(courseSessions.lecturerId, lecturerId))
+    .all()
+    .map((r) => r.courseId)
+
   tx.update(courseSessions)
     .set({ lecturerId: null })
     .where(eq(courseSessions.lecturerId, lecturerId))
     .run()
 
   const pattern = `%${lecturerId}%`
-  const candidates = tx
+  const jsonCandidates = tx
     .select({
       id: courses.id,
       lecturerId: courses.lecturerId,
+      lecturerFeeCents: courses.lecturerFeeCents,
       payoutSplitsJson: courses.payoutSplitsJson,
       applicantsJson: courses.applicantsJson,
     })
     .from(courses)
-    .where(or(like(courses.payoutSplitsJson, pattern), like(courses.applicantsJson, pattern)))
+    .where(
+      affectedSessionCourses.length > 0
+        ? or(
+            like(courses.payoutSplitsJson, pattern),
+            like(courses.applicantsJson, pattern),
+            inArray(courses.id, affectedSessionCourses),
+          )
+        : or(like(courses.payoutSplitsJson, pattern), like(courses.applicantsJson, pattern)),
+    )
     .all()
 
+  const affectedSet = new Set(affectedSessionCourses)
   let updatedCourses = 0
-  for (const row of candidates) {
+  for (const row of jsonCandidates) {
     const parsedSplits = safeJsonParse<SplitEntry[]>(row.payoutSplitsJson, [])
     let nextSplits = Array.isArray(parsedSplits)
       ? parsedSplits.filter((entry) => entry?.lecturerId !== lecturerId)
       : []
-    const splitsChanged = Array.isArray(parsedSplits) && nextSplits.length !== parsedSplits.length
-    if (
+    let splitsChanged = Array.isArray(parsedSplits) && nextSplits.length !== parsedSplits.length
+    if (affectedSet.has(row.id) && row.lecturerId) {
+      const remainingSessions = tx
+        .select({
+          startDate: courseSessions.startDate,
+          endDate: courseSessions.endDate,
+          lecturerId: courseSessions.lecturerId,
+        })
+        .from(courseSessions)
+        .where(eq(courseSessions.courseId, row.id))
+        .all()
+      nextSplits = prorateSplitsBySessionDays(
+        row.lecturerFeeCents,
+        row.lecturerId,
+        remainingSessions,
+      )
+      splitsChanged = true
+    } else if (
       splitsChanged &&
       nextSplits.length === 1 &&
       nextSplits[0]?.lecturerId &&

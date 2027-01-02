@@ -9,6 +9,7 @@ import {
   smtpTestSchema,
   updateSystemSettingsSchema,
 } from '../shared/schemas/settings'
+import { normalizeCommitHash } from '../shared/utils/version'
 import type { SessionActor } from '../server/dao/audit.dao'
 import { listCompanies } from '../server/dao/companies.dao'
 import { listCourses } from '../server/dao/courses.dao'
@@ -29,14 +30,28 @@ import {
 } from '../server/dao/settings.dao'
 import { listTickets } from '../server/dao/support.dao'
 import { importEntityEnvelope } from '../server/dao/universal-import.dao'
-import { enqueueInviteEmail, getInviteTargetUser } from '../server/dao/user-onboarding.dao'
 import { createUser, findUserForLogin, listUsers } from '../server/dao/users.dao'
 import { clearFilesDirectory, ensureFilesDir } from '../server/utils/file-storage'
-import { clearAllInviteTokens, issueInviteToken } from '../server/utils/invite-tokens'
+import { clearAllInviteTokens } from '../server/utils/invite-tokens'
 import { verifyAndSendTestEmail } from '../server/utils/mailer'
 
 type Flags = Record<string, string | boolean>
 type ApiReq = <T>(path: string, init?: RequestInit) => Promise<T>
+
+const BOOLEAN_FLAGS = new Set([
+  'json',
+  'help',
+  'secure',
+  'send-invite',
+  'drop-wiki',
+  'drop-settings',
+  'is-lecturer',
+  'can-book',
+])
+
+function readJsonFile(filePath: string): unknown {
+  return JSON.parse(readFileSync(resolve(filePath), 'utf8').replace(/^\uFEFF/, ''))
+}
 
 function parseCliArgs(argv: string[]): { positional: string[]; flags: Flags } {
   const positional: string[] = []
@@ -53,6 +68,7 @@ function parseCliArgs(argv: string[]): { positional: string[]; flags: Flags } {
       const raw = t.slice(2),
         eq = raw.indexOf('=')
       if (eq > 0) flags[raw.slice(0, eq)] = raw.slice(eq + 1)
+      else if (BOOLEAN_FLAGS.has(raw)) flags[raw] = true
       else if (argv[i + 1] && !argv[i + 1]!.startsWith('--')) flags[raw] = argv[++i]!
       else flags[raw] = true
     }
@@ -88,6 +104,8 @@ const parseUserCreate = (f: Flags) =>
     password: getStr(f, 'password'),
     companyId: getStr(f, 'company-id') ?? null,
     sendInvite: hasFlag(f, 'send-invite'),
+    ...(f['is-lecturer'] !== undefined ? { isLecturer: hasFlag(f, 'is-lecturer') } : {}),
+    ...(f['can-book'] !== undefined ? { canBookCourses: hasFlag(f, 'can-book') } : {}),
   })
 const parseReset = (f: Flags) =>
   resetDatasetSchema.parse({
@@ -120,8 +138,8 @@ const summarizeStats = (
 function printHelp(): void {
   console.log(
     `Luminovia CLI (bun run cms) | Flags: --json | --url <url> | --auth-email <e> | --auth-password <pw>
-  health | stats | help | users list | users invite --id <id>
-  users create --email <e> --name <n> --role <admin|manager|lecturer|company> [--password <pw>] [--company-id <id>] [--send-invite]
+  health | stats | help | users list | users invite --id <id> (requires --url)
+  users create --email <e> --name <n> --role <admin|manager|lecturer|senior_lecturer|company> [--password <pw>] [--company-id <id>] [--is-lecturer] [--can-book] [--send-invite]
   courses list [--status <draft|published|assigned|completed|cancelled>]
   smtp status | smtp test --to <email> | smtp set --host <h> --port <p> [--user <u>] [--pass <pw>] [--from <f>] [--secure]
   export <entity> [--out path.json] | import <file.json> | dataset reset --confirm "RESET LUMINOVIA" [--drop-wiki] [--drop-settings]`,
@@ -174,6 +192,7 @@ async function createRemoteReq(baseUrl: string, flags: Flags, pos: string[]): Pr
   let cookie = ''
   const req: ApiReq = async <T>(path: string, init: RequestInit = {}): Promise<T> => {
     const headers = new Headers(init.headers)
+    headers.set('origin', origin)
     if (cookie) headers.set('cookie', cookie)
     if (init.body && !headers.has('content-type')) headers.set('content-type', 'application/json')
     const res = await fetch(`${origin}${path}`, { ...init, headers })
@@ -251,37 +270,21 @@ async function runRemote(pos: string[], f: Flags, baseUrl: string): Promise<unkn
   if (cmd === 'import' && sub)
     return req('/api/import/entity', {
       method: 'POST',
-      body: JSON.stringify(JSON.parse(readFileSync(resolve(sub), 'utf8'))),
+      body: JSON.stringify(readJsonFile(sub)),
     })
   if (cmd === 'dataset' && sub === 'reset')
     return req('/api/admin/dataset/reset', { method: 'POST', body: JSON.stringify(parseReset(f)) })
   throw new Error(`Unbekannter Befehl: ${pos.join(' ')}`)
 }
 
-function queueLocalInvite(
-  actor: SessionActor,
-  user: { id: string; email: string; name: string },
-  hasPw: boolean,
-) {
-  const entry = issueInviteToken(user.id, user.email, user.name)
-  const base = (process.env.APP_URL || 'http://localhost:3000').replace(/\/+$/, '')
-  enqueueInviteEmail(actor, user.id, `${base}/activate?token=${entry.token}`, hasPw)
-  return {
-    userId: user.id,
-    email: user.email,
-    inviteQueued: true,
-    note: 'Use --url for live server RAM invite tokens.',
-  }
-}
-
 async function runLocal(pos: string[], f: Flags): Promise<unknown> {
-  const [cmd, sub, arg3] = pos
+  const [cmd, sub] = pos
   await syncSchemaQuiet()
   if (cmd === 'health') {
     const database = getDatabaseHealth()
     return {
       ok: database.journalMode === 'wal' && database.foreignKeys === 1,
-      version: process.env.BUILD_COMMIT?.slice(0, 6) || 'dev000',
+      version: normalizeCommitHash(process.env.BUILD_COMMIT),
       database,
       timezone: 'Europe/Berlin',
       timestamp: new Date().toISOString(),
@@ -300,21 +303,17 @@ async function runLocal(pos: string[], f: Flags): Promise<unknown> {
   if (cmd === 'users' && sub === 'list') return listUsers(actor)
   if (cmd === 'users' && sub === 'create') {
     const input = parseUserCreate(f)
-    const hasPw = Boolean(input.password && input.password.length >= 8)
-    const hash = await Bun.password.hash(
-      hasPw ? input.password! : randomBytes(32).toString('base64url'),
-      { algorithm: 'argon2id' },
+    if (input.sendInvite || !input.password || input.password.length < 8)
+      throw new Error(
+        'Lokal ist --password (mind. 8 Zeichen) ohne --send-invite erforderlich. Für Einladungslinks nutze --url https://cms.luminovia.org.',
+      )
+    const hash = await Bun.password.hash(input.password, { algorithm: 'argon2id' })
+    return createUser(actor, input, hash)
+  }
+  if (cmd === 'users' && sub === 'invite')
+    throw new Error(
+      'Einladungs-Tokens liegen im RAM des laufenden Servers. Bitte --url https://cms.luminovia.org angeben.',
     )
-    const created = createUser(actor, input, hash)
-    return input.sendInvite || !hasPw
-      ? { ...created, ...queueLocalInvite(actor, created, hasPw) }
-      : created
-  }
-  if (cmd === 'users' && sub === 'invite') {
-    const id = getStr(f, 'id') ?? arg3
-    if (!id) throw new Error('Parameter --id fehlt')
-    return queueLocalInvite(actor, getInviteTargetUser(actor, id), false)
-  }
   if (cmd === 'courses' && sub === 'list') {
     const st = getStr(f, 'status')
     return listCourses(actor, st ? { status: courseStatusSchema.parse(st) } : undefined)
@@ -342,8 +341,7 @@ async function runLocal(pos: string[], f: Flags): Promise<unknown> {
     const entity = parseEntity(sub)
     return maybeWriteOut(exportEntityData(actor, entity), entity, f)
   }
-  if (cmd === 'import' && sub)
-    return importEntityEnvelope(actor, JSON.parse(readFileSync(resolve(sub), 'utf8')))
+  if (cmd === 'import' && sub) return importEntityEnvelope(actor, readJsonFile(sub))
   if (cmd === 'dataset' && sub === 'reset') {
     const res = resetPlatformDataset(actor, parseReset(f))
     clearAllInviteTokens()

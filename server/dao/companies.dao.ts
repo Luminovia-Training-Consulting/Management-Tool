@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, asc, count, desc, eq, inArray, notInArray, or } from 'drizzle-orm'
+import { and, asc, count, eq, inArray, notInArray, or } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import {
@@ -15,20 +15,15 @@ import {
   users,
 } from '../db/schema'
 import type { CompanyRow } from '../db/schema'
-import type {
-  BlockLecturerInput,
-  CreateCompanyInput,
-  UpdateCompanyInput,
-} from '../../shared/schemas/auth'
+import type { CreateCompanyInput, UpdateCompanyInput } from '../../shared/schemas/auth'
 import { isLecturerRole, isManagementRole, resolveAutoTone } from '../../shared/schemas/common'
 import type { CoursePayoutMode, LuminoviaTone } from '../../shared/schemas/common'
-import { formatBerlinDate, nowUtcIso } from '../../shared/utils/dates'
+import { nowUtcIso } from '../../shared/utils/dates'
 import {
   DaoError,
   enqueueEmailsInTx,
   getActiveManagementEmailsInTx,
   insertAuditLogInTx,
-  isLecturerUserSql,
   isSqliteUniqueError,
   requireAdmin,
   requireManagement,
@@ -36,12 +31,19 @@ import {
 import type { SessionActor } from './audit.dao'
 import { purgeAccessRemindersForCourses } from '../utils/audit-file'
 import { revokeInviteTokensForUsers } from '../utils/invite-tokens'
-import {
-  assertNoShortNoticeCompanyRemovalInTx,
-  cleanupBlockedLecturerForCompanyInTx,
-  stripLabelsFromCoursesAndTemplatesInTx,
-} from './cascade-cleanup.dao'
+import { stripLabelsFromCoursesAndTemplatesInTx } from './cascade-cleanup.dao'
 import { purgeChangeRequestsForScope } from './change-requests.dao'
+import {
+  getBlockedCompanyIdsForLecturer,
+  getBlockedLecturerIdsForCompany,
+  blockLecturerForCompany,
+  listCompanyBlocks,
+  unblockLecturerForCompany,
+} from './company-blocks.dao'
+import type { CompanyBlockDto } from './company-blocks.dao'
+
+export { blockLecturerForCompany, listCompanyBlocks, unblockLecturerForCompany }
+export type { CompanyBlockDto }
 
 export interface CompanyDto {
   id: string
@@ -64,18 +66,6 @@ export interface CompanyDto {
   defaultSeniorPayoutValue?: number | null
   createdAt: string
   updatedAt: string
-}
-
-export interface CompanyBlockDto {
-  id: string
-  companyId: string
-  companyName: string
-  lecturerId: string
-  lecturerName: string
-  lecturerEmail: string
-  reason: string
-  createdByUserId: string | null
-  createdAt: string
 }
 
 export function mapCompanyDto(
@@ -138,12 +128,7 @@ export function listCompanies(actor: SessionActor, db: AppDatabase = getDb().db)
     if (!actor.companyId) return []
     rows = db.select().from(companies).where(eq(companies.id, actor.companyId)).all()
   } else {
-    const blockedIds = db
-      .select({ companyId: companyLecturerBlocks.companyId })
-      .from(companyLecturerBlocks)
-      .where(eq(companyLecturerBlocks.lecturerId, actor.id))
-      .all()
-      .map((b) => b.companyId)
+    const blockedIds = getBlockedCompanyIdsForLecturer(db, actor.id)
     const whereClause =
       blockedIds.length > 0
         ? and(eq(companies.isActive, true), notInArray(companies.id, blockedIds))
@@ -229,12 +214,7 @@ export function getCompanyById(
 
   const blockedLecturerIds =
     isManagementRole(actor.role) || actor.role === 'company'
-      ? db
-          .select({ lecturerId: companyLecturerBlocks.lecturerId })
-          .from(companyLecturerBlocks)
-          .where(eq(companyLecturerBlocks.companyId, companyId))
-          .all()
-          .map((b) => b.lecturerId)
+      ? getBlockedLecturerIdsForCompany(db, companyId)
       : []
 
   return mapCompanyDto(actor, row, Number(courseCount), blockedLecturerIds, stripContactPii)
@@ -508,7 +488,7 @@ export function updateCompanyStatus(
   db: AppDatabase = getDb().db,
 ): CompanyDto {
   requireManagement(actor)
-  return db.transaction(
+  const { dto, revokedUserIds } = db.transaction(
     (tx) => {
       const existing = tx.select().from(companies).where(eq(companies.id, companyId)).get()
       if (!existing) {
@@ -526,7 +506,7 @@ export function updateCompanyStatus(
         throw new DaoError(500, 'COMPANY_UPDATE_FAILED', 'Failed to update company status')
       }
 
-      let revokedUsers = 0
+      const revokedIds: string[] = []
       if (!isActive) {
         const companyUsers = tx
           .select({ id: users.id, sessionVersion: users.sessionVersion })
@@ -538,10 +518,7 @@ export function updateCompanyStatus(
             .set({ sessionVersion: u.sessionVersion + 1, updatedAt: nowIso })
             .where(eq(users.id, u.id))
             .run()
-          revokedUsers += 1
-        }
-        if (companyUsers.length > 0) {
-          revokeInviteTokensForUsers(companyUsers.map((u) => u.id))
+          revokedIds.push(u.id)
         }
       }
 
@@ -551,7 +528,7 @@ export function updateCompanyStatus(
         entityType: 'company',
         entityId: companyId,
         summary: `${isActive ? 'Unlocked' : 'Locked'} company ${updated.name} (${updated.code})`,
-        details: { isActive, revokedUsers },
+        details: { isActive, revokedUsers: revokedIds.length },
         nowIso,
       })
       enqueueEmailsInTx(
@@ -567,17 +544,19 @@ export function updateCompanyStatus(
       const courseCount =
         tx.select({ count: count() }).from(courses).where(eq(courses.companyId, companyId)).get()
           ?.count ?? 0
-      const blockedIds = tx
-        .select({ lecturerId: companyLecturerBlocks.lecturerId })
-        .from(companyLecturerBlocks)
-        .where(eq(companyLecturerBlocks.companyId, companyId))
-        .all()
-        .map((b) => b.lecturerId)
+      const blockedIds = getBlockedLecturerIdsForCompany(tx, companyId)
 
-      return mapCompanyDto(actor, updated, Number(courseCount), blockedIds)
+      return {
+        dto: mapCompanyDto(actor, updated, Number(courseCount), blockedIds),
+        revokedUserIds: revokedIds,
+      }
     },
     { behavior: 'immediate' },
   )
+  if (revokedUserIds.length > 0) {
+    revokeInviteTokensForUsers(revokedUserIds)
+  }
+  return dto
 }
 
 export function deleteCompanyCascading(
@@ -598,6 +577,7 @@ export function deleteCompanyCascading(
         .where(eq(users.companyId, companyId))
         .all()
         .map((u) => u.id)
+      const companyUserIdSet = new Set(companyUserIds)
       const companyCourseIds = tx
         .select({ id: courses.id })
         .from(courses)
@@ -623,14 +603,32 @@ export function deleteCompanyCascading(
       if (companyTemplateIds.length > 0)
         fileConditions.push(inArray(files.templateId, companyTemplateIds))
       if (companyUserIds.length > 0) fileConditions.push(inArray(files.ownerUserId, companyUserIds))
-      const filesToDelete = tx
-        .select({ id: files.id, storedName: files.storedName })
+      const candidateFiles = tx
+        .select({
+          id: files.id,
+          ownerUserId: files.ownerUserId,
+          category: files.category,
+          storedName: files.storedName,
+        })
         .from(files)
         .where(or(...fileConditions))
         .all()
+      // Preserve lecturers' private documents (cv, qualification, avatar, invoice) while deleting company-owned files & materials.
+      const filesToDelete = candidateFiles.filter(
+        (f) => companyUserIdSet.has(f.ownerUserId) || f.category === 'material',
+      )
+      const filesToUnlinkIds = candidateFiles
+        .filter((f) => !companyUserIdSet.has(f.ownerUserId) && f.category !== 'material')
+        .map((f) => f.id)
       const fileIds = filesToDelete.map((f) => f.id)
       const storedFileNames = [...new Set(filesToDelete.map((f) => f.storedName))]
 
+      if (filesToUnlinkIds.length > 0) {
+        tx.update(files)
+          .set({ companyId: null, courseId: null, templateId: null })
+          .where(inArray(files.id, filesToUnlinkIds))
+          .run()
+      }
       if (fileIds.length > 0) {
         tx.update(users)
           .set({ avatarFileId: null })
@@ -639,16 +637,21 @@ export function deleteCompanyCascading(
         tx.update(invoices).set({ fileId: null }).where(inArray(invoices.fileId, fileIds)).run()
       }
       if (companyCourseIds.length > 0) {
-        tx.delete(invoices).where(inArray(invoices.courseId, companyCourseIds)).run()
+        // Keep lecturer invoices intact for accounting history; unlink courseId only.
+        tx.update(invoices)
+          .set({ courseId: null })
+          .where(inArray(invoices.courseId, companyCourseIds))
+          .run()
         tx.delete(ratings).where(inArray(ratings.courseId, companyCourseIds)).run()
       }
       tx.delete(ratings).where(eq(ratings.companyId, companyId)).run()
       if (fileIds.length > 0) tx.delete(files).where(inArray(files.id, fileIds)).run()
       if (companyUserIds.length > 0) tx.delete(users).where(inArray(users.id, companyUserIds)).run()
-      tx.delete(companies).where(eq(companies.id, companyId)).run()
 
       const nowIso = nowUtcIso()
       const strippedLabels = stripLabelsFromCoursesAndTemplatesInTx(tx, companyLabelNames, nowIso)
+      tx.delete(companies).where(eq(companies.id, companyId)).run()
+
       insertAuditLogInTx(tx, {
         actor,
         action: 'company.deleted',
@@ -660,6 +663,7 @@ export function deleteCompanyCascading(
           deletedCourses: companyCourseIds.length,
           deletedTemplates: companyTemplateIds.length,
           deletedFiles: fileIds.length,
+          preservedLecturerFiles: filesToUnlinkIds.length,
           strippedLabelRefs: strippedLabels.updatedCourses + strippedLabels.updatedTemplates,
         },
         nowIso,
@@ -685,255 +689,4 @@ export function deleteCompanyCascading(
     storedFileNames: result.storedFileNames,
     deletedUserIds: result.companyUserIds,
   }
-}
-
-export function blockLecturerForCompany(
-  actor: SessionActor,
-  companyId: string,
-  input: BlockLecturerInput,
-  db: AppDatabase = getDb().db,
-): { blocked: true; alreadyBlocked: boolean; block: CompanyBlockDto } {
-  if (isLecturerRole(actor.role)) {
-    throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot manage company blocks')
-  }
-  if (actor.role === 'company' && actor.companyId !== companyId) {
-    throw new DaoError(403, 'FORBIDDEN', 'You can only manage blocks for your own company')
-  }
-
-  return db.transaction(
-    (tx) => {
-      const company = tx.select().from(companies).where(eq(companies.id, companyId)).get()
-      if (!company) {
-        throw new DaoError(404, 'COMPANY_NOT_FOUND', 'Company not found')
-      }
-      const lecturer = tx
-        .select()
-        .from(users)
-        .where(and(eq(users.id, input.lecturerId), isLecturerUserSql()))
-        .get()
-      if (!lecturer) {
-        throw new DaoError(404, 'LECTURER_NOT_FOUND', 'Lecturer not found')
-      }
-
-      if (actor.role === 'company') {
-        assertNoShortNoticeCompanyRemovalInTx(tx, companyId, input.lecturerId, formatBerlinDate())
-      }
-
-      const existing = tx
-        .select()
-        .from(companyLecturerBlocks)
-        .where(
-          and(
-            eq(companyLecturerBlocks.companyId, companyId),
-            eq(companyLecturerBlocks.lecturerId, input.lecturerId),
-          ),
-        )
-        .get()
-
-      if (existing) {
-        return {
-          blocked: true as const,
-          alreadyBlocked: true,
-          block: {
-            id: existing.id,
-            companyId: existing.companyId,
-            companyName: company.name,
-            lecturerId: existing.lecturerId,
-            lecturerName: lecturer.name,
-            lecturerEmail: lecturer.email,
-            reason: existing.reason,
-            createdByUserId: existing.createdByUserId,
-            createdAt: existing.createdAt,
-          },
-        }
-      }
-
-      const nowIso = nowUtcIso()
-      const blockId = randomUUID()
-      const reason = input.reason.trim()
-
-      tx.insert(companyLecturerBlocks)
-        .values({
-          id: blockId,
-          companyId,
-          lecturerId: input.lecturerId,
-          reason,
-          createdByUserId: actor.id,
-          createdAt: nowIso,
-        })
-        .onConflictDoNothing()
-        .run()
-
-      const { reopenedCourses: affectedCourses } = cleanupBlockedLecturerForCompanyInTx(
-        tx,
-        company,
-        companyId,
-        input.lecturerId,
-        formatBerlinDate(),
-        nowIso,
-      )
-
-      insertAuditLogInTx(tx, {
-        actor,
-        action: 'company.lecturer_blocked',
-        entityType: 'company_lecturer_block',
-        entityId: blockId,
-        summary: `Blocked lecturer ${lecturer.name} for ${company.name}`,
-        details: {
-          companyId,
-          lecturerId: input.lecturerId,
-          reason,
-          reopenedCourses: affectedCourses.length,
-        },
-        nowIso,
-      })
-
-      const managementEmails = getActiveManagementEmailsInTx(tx)
-      enqueueEmailsInTx(
-        tx,
-        managementEmails,
-        `[Luminovia] Dozent gesperrt: ${lecturer.name} (${company.name})`,
-        `Unternehmen: ${company.name}\nDozent: ${lecturer.name} (${lecturer.email})\nDurchgeführt von: ${actor.name} (${actor.email})\nGrund: ${reason || 'Nicht angegeben'}\n\nDer Dozent sieht ab sofort keine offenen Kurse dieses Unternehmens mehr.`,
-        undefined,
-        nowIso,
-        { category: 'course', link: '/directory' },
-      )
-
-      return {
-        blocked: true as const,
-        alreadyBlocked: false,
-        block: {
-          id: blockId,
-          companyId,
-          companyName: company.name,
-          lecturerId: input.lecturerId,
-          lecturerName: lecturer.name,
-          lecturerEmail: lecturer.email,
-          reason,
-          createdByUserId: actor.id,
-          createdAt: nowIso,
-        },
-      }
-    },
-    { behavior: 'immediate' },
-  )
-}
-
-export function unblockLecturerForCompany(
-  actor: SessionActor,
-  companyId: string,
-  lecturerId: string,
-  db: AppDatabase = getDb().db,
-): { unblocked: boolean } {
-  if (isLecturerRole(actor.role)) {
-    throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot manage company blocks')
-  }
-  if (actor.role === 'company' && actor.companyId !== companyId) {
-    throw new DaoError(403, 'FORBIDDEN', 'You can only manage blocks for your own company')
-  }
-
-  return db.transaction(
-    (tx) => {
-      const deleted = tx
-        .delete(companyLecturerBlocks)
-        .where(
-          and(
-            eq(companyLecturerBlocks.companyId, companyId),
-            eq(companyLecturerBlocks.lecturerId, lecturerId),
-          ),
-        )
-        .returning()
-        .get()
-
-      if (deleted) {
-        const nowIso = nowUtcIso()
-        const comp = tx
-          .select({ name: companies.name, contactEmail: companies.contactEmail })
-          .from(companies)
-          .where(eq(companies.id, companyId))
-          .get()
-        const lec = tx
-          .select({ name: users.name, email: users.email })
-          .from(users)
-          .where(eq(users.id, lecturerId))
-          .get()
-        insertAuditLogInTx(tx, {
-          actor,
-          action: 'company.lecturer_unblocked',
-          entityType: 'company_lecturer_block',
-          entityId: deleted.id,
-          summary: `Unblocked lecturer ${lecturerId} for company ${companyId}`,
-          details: { companyId, lecturerId },
-          nowIso,
-        })
-        enqueueEmailsInTx(
-          tx,
-          [
-            ...getActiveManagementEmailsInTx(tx),
-            ...(comp ? [comp.contactEmail] : []),
-            ...(lec ? [lec.email] : []),
-          ],
-          `[Luminovia] Sperre aufgehoben: ${lec?.name ?? lecturerId}`,
-          `Die Sperre für Dozent ${lec?.name ?? lecturerId} bei ${comp?.name ?? companyId} wurde aufgehoben.`,
-          undefined,
-          nowIso,
-          { category: 'course', link: '/directory' },
-        )
-      }
-
-      return { unblocked: Boolean(deleted) }
-    },
-    { behavior: 'immediate' },
-  )
-}
-
-export function listCompanyBlocks(
-  actor: SessionActor,
-  companyId?: string,
-  db: AppDatabase = getDb().db,
-): CompanyBlockDto[] {
-  if (isLecturerRole(actor.role)) {
-    throw new DaoError(403, 'FORBIDDEN', 'Lecturers cannot list company blocks')
-  }
-  if (actor.role === 'company' && companyId !== undefined && actor.companyId !== companyId) {
-    throw new DaoError(403, 'FORBIDDEN', 'You can only view blocks for your own company')
-  }
-  const targetCompanyId = actor.role === 'company' ? actor.companyId : companyId
-  if (actor.role === 'company' && !targetCompanyId) return []
-
-  const rows = targetCompanyId
-    ? db
-        .select()
-        .from(companyLecturerBlocks)
-        .where(eq(companyLecturerBlocks.companyId, targetCompanyId))
-        .orderBy(desc(companyLecturerBlocks.createdAt))
-        .all()
-    : db.select().from(companyLecturerBlocks).orderBy(desc(companyLecturerBlocks.createdAt)).all()
-
-  const compMap = new Map(
-    db
-      .select({ id: companies.id, name: companies.name })
-      .from(companies)
-      .all()
-      .map((c) => [c.id, c.name]),
-  )
-  const userMap = new Map(
-    db
-      .select({ id: users.id, name: users.name, email: users.email })
-      .from(users)
-      .all()
-      .map((u) => [u.id, u]),
-  )
-
-  return rows.map((b) => ({
-    id: b.id,
-    companyId: b.companyId,
-    companyName: compMap.get(b.companyId) ?? 'Unknown',
-    lecturerId: b.lecturerId,
-    lecturerName: userMap.get(b.lecturerId)?.name ?? 'Unknown',
-    lecturerEmail: userMap.get(b.lecturerId)?.email ?? '',
-    reason: b.reason,
-    createdByUserId: b.createdByUserId,
-    createdAt: b.createdAt,
-  }))
 }

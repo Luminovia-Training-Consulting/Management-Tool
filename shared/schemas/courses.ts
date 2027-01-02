@@ -10,12 +10,15 @@ import {
   currencyCodeSchema,
   isoDateSchema,
   luminoviaToneSchema,
+  optionalHttpUrlSchema,
   timeHhMmSchema,
 } from './common'
 
+const MAX_SESSIONS = 366
+
 export const courseSessionSchema = z
   .object({
-    id: z.string().optional(),
+    id: z.string().trim().min(1).max(120).optional(),
     startDate: isoDateSchema,
     endDate: isoDateSchema,
     startTime: timeHhMmSchema.default('09:00'),
@@ -51,7 +54,7 @@ export const createCourseSchema = z
     requiresCertification: z.boolean().default(false),
     accessType: accessTypeSchema.default('company_credentials'),
     credentialsProvided: z.boolean().default(false),
-    meetingLink: z.string().trim().max(500).nullable().optional(),
+    meetingLink: optionalHttpUrlSchema(500).nullable().optional(),
     companyPriceCents: z.number().int().min(0).max(500_000_000).default(0),
     lecturerPayoutMode: coursePayoutModeSchema.default('auto'),
     lecturerPayoutValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
@@ -61,7 +64,10 @@ export const createCourseSchema = z
     cancellationBilling: cancellationBillingModeSchema.optional(),
     deliveryNote: z.string().trim().max(2000).optional(),
     internalNotes: z.string().trim().max(4000).default(''),
-    sessions: z.array(courseSessionSchema).min(1, 'At least one session date range is required'),
+    sessions: z
+      .array(courseSessionSchema)
+      .min(1, 'At least one session date range is required')
+      .max(MAX_SESSIONS),
     saveAsTemplate: z.boolean().default(false),
   })
   .refine(
@@ -69,6 +75,17 @@ export const createCourseSchema = z
       v.lecturerPayoutMode !== 'percent' ||
       ((v.lecturerPayoutValue ?? 0) <= 10000 && (v.seniorLecturerPayoutValue ?? 0) <= 10000),
     'Percentage payout values cannot exceed 100% (10000 bps)',
+  )
+  .refine(
+    (v) => {
+      if (!v.freeCancellationUntil || v.sessions.length === 0) return true
+      const earliest = v.sessions.map((s) => s.startDate).sort()[0]
+      return !earliest || v.freeCancellationUntil <= earliest
+    },
+    {
+      message: 'Free cancellation deadline cannot be after the course start date',
+      path: ['freeCancellationUntil'],
+    },
   )
 export type CreateCourseInput = z.infer<typeof createCourseSchema>
 
@@ -87,7 +104,7 @@ export const updateCourseSchema = z
     requiresCertification: z.boolean().optional(),
     accessType: accessTypeSchema.optional(),
     credentialsProvided: z.boolean().optional(),
-    meetingLink: z.string().trim().max(500).nullable().optional(),
+    meetingLink: optionalHttpUrlSchema(500).nullable().optional(),
     companyPriceCents: z.number().int().min(0).max(500_000_000).optional(),
     lecturerPayoutMode: coursePayoutModeSchema.optional(),
     lecturerPayoutValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
@@ -97,13 +114,24 @@ export const updateCourseSchema = z
     cancellationBilling: cancellationBillingModeSchema.optional(),
     deliveryNote: z.string().trim().max(2000).optional(),
     internalNotes: z.string().trim().max(4000).optional(),
-    sessions: z.array(courseSessionSchema).min(1).optional(),
+    sessions: z.array(courseSessionSchema).min(1).max(MAX_SESSIONS).optional(),
   })
   .refine(
     (v) =>
       v.lecturerPayoutMode !== 'percent' ||
       ((v.lecturerPayoutValue ?? 0) <= 10000 && (v.seniorLecturerPayoutValue ?? 0) <= 10000),
     'Percentage payout values cannot exceed 100% (10000 bps)',
+  )
+  .refine(
+    (v) => {
+      if (!v.freeCancellationUntil || !v.sessions || v.sessions.length === 0) return true
+      const earliest = v.sessions.map((s) => s.startDate).sort()[0]
+      return !earliest || v.freeCancellationUntil <= earliest
+    },
+    {
+      message: 'Free cancellation deadline cannot be after the course start date',
+      path: ['freeCancellationUntil'],
+    },
   )
 export type UpdateCourseInput = z.infer<typeof updateCourseSchema>
 
@@ -151,10 +179,9 @@ export const payoutSplitItemSchema = z.object({
   days: z.number().int().min(0).max(366).optional(),
   note: z.string().trim().max(300).optional().default(''),
 })
-export type PayoutSplitItem = z.infer<typeof payoutSplitItemSchema>
 
 export const substituteSessionsSchema = z.object({
-  sessionIds: z.array(z.string().trim().min(1)).min(1),
+  sessionIds: z.array(z.string().trim().min(1)).min(1).max(MAX_SESSIONS),
   substituteLecturerId: z.string().trim().min(1).nullable(),
   splits: z.array(payoutSplitItemSchema).max(20).optional(),
 })
@@ -170,7 +197,6 @@ export type ArchiveCourseInput = z.infer<typeof archiveCourseSchema>
 export const updateCourseBillingSchema = z.object({
   clientBillingStatus: clientBillingStatusSchema,
 })
-export type UpdateCourseBillingInput = z.infer<typeof updateCourseBillingSchema>
 
 export const rejectLecturerSchema = z.object({
   reason: z.string().trim().max(500).default(''),
@@ -191,7 +217,7 @@ export const courseTemplateSchema = z
     requiresCertification: z.boolean().default(false),
     accessType: accessTypeSchema.default('company_credentials'),
     credentialsProvided: z.boolean().default(false),
-    meetingLink: z.string().trim().max(500).nullable().optional(),
+    meetingLink: optionalHttpUrlSchema(500).nullable().optional(),
     companyPriceCents: z.number().int().min(0).max(500_000_000).default(0),
     lecturerPayoutOverrideMode: coursePayoutModeSchema.default('auto'),
     lecturerPayoutOverrideValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
@@ -202,7 +228,7 @@ export const courseTemplateSchema = z
       .max(100_000_000)
       .nullable()
       .optional(),
-    defaultSessions: z.array(courseSessionSchema).default([]),
+    defaultSessions: z.array(courseSessionSchema).max(MAX_SESSIONS).default([]),
     internalNotes: z.string().trim().max(4000).default(''),
   })
   .refine(
@@ -227,7 +253,7 @@ export const updateCourseTemplateSchema = z
     requiresCertification: z.boolean().optional(),
     accessType: accessTypeSchema.optional(),
     credentialsProvided: z.boolean().optional(),
-    meetingLink: z.string().trim().max(500).nullable().optional(),
+    meetingLink: optionalHttpUrlSchema(500).nullable().optional(),
     companyPriceCents: z.number().int().min(0).max(500_000_000).optional(),
     lecturerPayoutOverrideMode: coursePayoutModeSchema.optional(),
     lecturerPayoutOverrideValue: z.number().int().min(0).max(100_000_000).nullable().optional(),
@@ -238,7 +264,7 @@ export const updateCourseTemplateSchema = z
       .max(100_000_000)
       .nullable()
       .optional(),
-    defaultSessions: z.array(courseSessionSchema).optional(),
+    defaultSessions: z.array(courseSessionSchema).max(MAX_SESSIONS).optional(),
     internalNotes: z.string().trim().max(4000).optional(),
   })
   .refine(
@@ -256,7 +282,7 @@ export const updateCourseTemplateSchema = z
 export const publishTemplateSchema = z.object({
   status: z.enum(['draft', 'published', 'assigned']).default('published'),
   lecturerId: z.string().trim().min(1).nullable().optional(),
-  sessions: z.array(courseSessionSchema).min(1),
+  sessions: z.array(courseSessionSchema).min(1).max(MAX_SESSIONS),
 })
 export type PublishTemplateInput = z.infer<typeof publishTemplateSchema>
 
@@ -348,9 +374,9 @@ const changeRequestPatchSchema = z.object({
   accessType: accessTypeSchema.optional(),
   requiresExam: z.boolean().optional(),
   requiresCertification: z.boolean().optional(),
-  meetingLink: z.string().trim().max(500).nullable().optional(),
+  meetingLink: optionalHttpUrlSchema(500).nullable().optional(),
   credentialsProvided: z.boolean().optional(),
-  sessions: z.array(courseSessionSchema).min(1).optional(),
+  sessions: z.array(courseSessionSchema).min(1).max(MAX_SESSIONS).optional(),
 })
 type ChangeRequestPatch = z.infer<typeof changeRequestPatchSchema>
 

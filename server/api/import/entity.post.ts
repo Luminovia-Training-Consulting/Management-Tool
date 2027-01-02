@@ -1,18 +1,22 @@
-import { isLecturerRole, isPlainObject } from '../../../shared/schemas/common'
+import { isPlainObject } from '../../../shared/schemas/common'
 import { importEntityEnvelope } from '../../dao/universal-import.dao'
-import { assertMaxContentLength, handleApiError, requireActor, safeFilename } from '../../utils/api'
+import {
+  assertMaxContentLength,
+  handleApiError,
+  readBoundedRawBody,
+  requireActor,
+  safeFilename,
+} from '../../utils/api'
 
 const MAX_IMPORT_BYTES = 20 * 1024 * 1024
+
+function stripBom(text: string): string {
+  return text.replace(/^\uFEFF/, '')
+}
 
 export default defineEventHandler(async (event) => {
   try {
     const actor = await requireActor(event)
-    if (isLecturerRole(actor.role)) {
-      throw createError({
-        statusCode: 403,
-        statusMessage: 'Lecturers cannot import datasets',
-      })
-    }
     const contentType = (getRequestHeader(event, 'content-type') ?? '').toLowerCase()
     let parsed: unknown
 
@@ -48,7 +52,7 @@ export default defineEventHandler(async (event) => {
       }
 
       try {
-        parsed = JSON.parse(filePart.data.toString('utf8')) as unknown
+        parsed = JSON.parse(stripBom(filePart.data.toString('utf8'))) as unknown
       } catch {
         throw createError({
           statusCode: 400,
@@ -57,16 +61,10 @@ export default defineEventHandler(async (event) => {
       }
     } else {
       assertMaxContentLength(event, MAX_IMPORT_BYTES)
-      const rawBuf = await readRawBody(event, false).catch(() => undefined)
-      if (rawBuf && rawBuf.byteLength > MAX_IMPORT_BYTES) {
-        throw createError({
-          statusCode: 413,
-          statusMessage: 'Import payload exceeds maximum allowed size of 20 MB',
-        })
-      }
+      const rawBuf = await readBoundedRawBody(event, MAX_IMPORT_BYTES)
       let body: unknown
       try {
-        body = rawBuf ? JSON.parse(rawBuf.toString('utf8')) : undefined
+        body = rawBuf.byteLength > 0 ? JSON.parse(stripBom(rawBuf.toString('utf8'))) : undefined
       } catch {
         throw createError({
           statusCode: 400,
@@ -84,7 +82,7 @@ export default defineEventHandler(async (event) => {
       if ('json' in body) {
         if (typeof body.json === 'string') {
           try {
-            parsed = JSON.parse(body.json) as unknown
+            parsed = JSON.parse(stripBom(body.json)) as unknown
           } catch {
             throw createError({
               statusCode: 400,

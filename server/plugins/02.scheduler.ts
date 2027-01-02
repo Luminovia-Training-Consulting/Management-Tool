@@ -10,6 +10,7 @@ export default defineNitroPlugin((nitroApp) => {
 
   let isRunning = false
   let shuttingDown = false
+  let shutdownPromise: Promise<void> | null = null
   const timer = setInterval(async () => {
     if (isRunning || shuttingDown) return
     isRunning = true
@@ -26,25 +27,20 @@ export default defineNitroPlugin((nitroApp) => {
     timer.unref()
   }
 
-  const shutdown = async () => {
-    if (shuttingDown) return
+  const shutdown = (): Promise<void> => {
+    if (shutdownPromise) return shutdownPromise
     shuttingDown = true
     clearInterval(timer)
-    await waitForInFlightFlush()
-    try {
-      closeDatabaseCleanly()
-    } catch (error) {
-      console.error('[scheduler] closeDatabaseCleanly failed:', error)
-    }
+    shutdownPromise = (async () => {
+      await waitForInFlightFlush()
+      try {
+        closeDatabaseCleanly()
+      } catch (error) {
+        console.error('[scheduler] closeDatabaseCleanly failed:', error)
+      }
+    })()
+    return shutdownPromise
   }
 
   nitroApp.hooks.hook('close', shutdown)
-
-  const handleSignal = () => {
-    void shutdown().finally(() => {
-      process.exit(0)
-    })
-  }
-  process.once('SIGTERM', handleSignal)
-  process.once('SIGINT', handleSignal)
 })

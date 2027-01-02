@@ -105,6 +105,10 @@ export function isCompanyActive(dbOrTx: DbOrTx, companyId: string | null): boole
   return Boolean(comp?.isActive)
 }
 
+export function isCompanyIdActive(companyId: string | null, db: AppDatabase = getDb().db): boolean {
+  return isCompanyActive(db, companyId)
+}
+
 function requireCompanyForRole(
   tx: DbOrTx,
   role: UserRole,
@@ -719,7 +723,7 @@ export function updateUserStatus(
   if (actor.id === userId && !isActive) {
     throw new DaoError(409, 'CANNOT_DEACTIVATE_SELF', 'You cannot deactivate your own account')
   }
-  return db.transaction(
+  const dto = db.transaction(
     (tx) => {
       const existing = tx.select().from(users).where(eq(users.id, userId)).get()
       if (!existing) throw new DaoError(404, 'USER_NOT_FOUND', 'User not found')
@@ -746,7 +750,6 @@ export function updateUserStatus(
       if (!updated) throw new DaoError(500, 'USER_UPDATE_FAILED', 'Failed to update user status')
 
       if (!isActive) {
-        revokeInviteTokensForUsers([userId])
         rejectLecturerPendingApplicationsInTx(tx, userId, nowIso)
         unassignOpenSupportTicketsForUserInTx(tx, userId, nowIso)
       }
@@ -773,6 +776,8 @@ export function updateUserStatus(
     },
     { behavior: 'immediate' },
   )
+  if (!isActive) revokeInviteTokensForUsers([userId])
+  return dto
 }
 
 export function deleteUserCascading(

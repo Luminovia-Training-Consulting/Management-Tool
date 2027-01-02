@@ -52,9 +52,11 @@ export interface JobCountsDto {
   total: number
 }
 
+const REDACT_URL_TOKEN_RE = /([?&](?:token|pwd|passcode|password|api_key|secret)=)[^&#\s"'<>]+/gi
+
 function redactPayloadTokens(value: unknown): unknown {
   if (typeof value === 'string') {
-    return value.replaceAll(/\/activate\?token=[A-Za-z0-9_-]+/g, '/activate?token=[REDACTED]')
+    return value.replace(REDACT_URL_TOKEN_RE, '$1[REDACTED]')
   }
   if (Array.isArray(value)) return value.map(redactPayloadTokens)
   if (value && typeof value === 'object') {
@@ -123,9 +125,14 @@ export function claimDueJobs(db: AppDatabase, input: ClaimDueJobsInput): JobRow[
     ),
   )
   const staleExhaustedPredicate = and(
-    eq(jobs.status, 'processing'),
-    or(isNull(jobs.lockedUntil), lte(jobs.lockedUntil, input.nowIso)),
     lte(jobs.maxAttempts, jobs.attempts),
+    or(
+      eq(jobs.status, 'pending'),
+      and(
+        eq(jobs.status, 'processing'),
+        or(isNull(jobs.lockedUntil), lte(jobs.lockedUntil, input.nowIso)),
+      ),
+    ),
   )
   // Avoid acquiring a write lock on idle scheduler ticks.
   const hasDue = db.select({ id: jobs.id }).from(jobs).where(duePredicate).limit(1).get()
@@ -192,13 +199,35 @@ export function claimDueJobs(db: AppDatabase, input: ClaimDueJobsInput): JobRow[
 
 export function markJobCompleted(db: AppDatabase, id: string, nowIso: string): JobRow | undefined {
   return db.transaction(
-    (tx) =>
-      tx
+    (tx) => {
+      const existing = tx
+        .select({ type: jobs.type, payloadJson: jobs.payloadJson })
+        .from(jobs)
+        .where(and(eq(jobs.id, id), eq(jobs.status, 'processing')))
+        .get()
+      if (!existing) return undefined
+      const parsed = safeJsonParse<Record<string, unknown>>(existing.payloadJson, {})
+      const scrubbedPayload =
+        existing.type === 'email:send'
+          ? JSON.stringify({
+              to: typeof parsed.to === 'string' ? parsed.to : '',
+              subject: typeof parsed.subject === 'string' ? parsed.subject : '',
+              redacted: true,
+            })
+          : JSON.stringify({ redacted: true })
+      return tx
         .update(jobs)
-        .set({ status: 'completed', lockedUntil: null, lastError: null, updatedAt: nowIso })
+        .set({
+          status: 'completed',
+          lockedUntil: null,
+          lastError: null,
+          payloadJson: scrubbedPayload,
+          updatedAt: nowIso,
+        })
         .where(and(eq(jobs.id, id), eq(jobs.status, 'processing')))
         .returning()
-        .get(),
+        .get()
+    },
     { behavior: 'immediate' },
   )
 }
@@ -277,6 +306,13 @@ export function retryJobByAdmin(
     (tx) => {
       const existing = requireJob(tx, jobId)
       const nowIso = nowUtcIso()
+      if (existing.status === 'completed') {
+        throw new DaoError(
+          409,
+          'JOB_ALREADY_COMPLETED',
+          'Abgeschlossene Aufträge können nicht erneut eingereiht werden.',
+        )
+      }
       if (
         existing.status === 'processing' &&
         existing.lockedUntil &&
@@ -353,6 +389,7 @@ export function pruneOldJobsAndNotifications(
   const nowMs = new Date(nowIso).getTime()
   const jobsCutoffIso = new Date(nowMs - 14 * 86_400_000).toISOString()
   const notificationsCutoffIso = new Date(nowMs - 30 * 86_400_000).toISOString()
+  const unreadCutoffIso = new Date(nowMs - 180 * 86_400_000).toISOString()
 
   return db.transaction(
     (tx) => {
@@ -369,7 +406,13 @@ export function pruneOldJobsAndNotifications(
       const prunedNotifications = tx
         .delete(notifications)
         .where(
-          and(eq(notifications.isRead, true), lt(notifications.createdAt, notificationsCutoffIso)),
+          or(
+            and(
+              eq(notifications.isRead, true),
+              lt(notifications.createdAt, notificationsCutoffIso),
+            ),
+            lt(notifications.createdAt, unreadCutoffIso),
+          ),
         )
         .returning({ id: notifications.id })
         .all().length

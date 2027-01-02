@@ -102,7 +102,11 @@ export function consumeInviteToken(token: string): InviteTokenEntry | null {
 
 export function restoreInviteToken(entry: InviteTokenEntry): void {
   if (entry.expiresAt <= Date.now()) return
-  getStore().set(entry.token, entry)
+  const store = getStore()
+  for (const existing of store.values()) {
+    if (existing.userId === entry.userId) return
+  }
+  store.set(entry.token, entry)
 }
 
 export function revokeInviteTokensForUsers(userIds: readonly string[]): number {

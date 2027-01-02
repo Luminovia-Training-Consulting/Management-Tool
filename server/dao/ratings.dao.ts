@@ -153,11 +153,15 @@ export function createRating(
             companyId: courses.companyId,
             lecturerId: courses.lecturerId,
             status: courses.status,
+            archivedAt: courses.archivedAt,
           })
           .from(courses)
           .where(eq(courses.id, input.courseId))
           .get()
         if (!course) throw new DaoError(404, 'COURSE_NOT_FOUND', 'Course not found')
+        if (course.archivedAt) {
+          throw new DaoError(409, 'COURSE_ARCHIVED', 'Archived courses cannot be rated')
+        }
         if (course.status !== 'assigned' && course.status !== 'completed') {
           throw new DaoError(
             409,
@@ -189,9 +193,7 @@ export function createRating(
             'The selected course is not assigned to this lecturer',
           )
         }
-        if (actor.role === 'company') {
-          resolvedCompanyId = resolvedCompanyId ?? course.companyId
-        }
+        resolvedCompanyId = resolvedCompanyId ?? course.companyId
         const existingRating = tx
           .select({ id: ratings.id })
           .from(ratings)

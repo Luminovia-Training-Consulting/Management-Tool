@@ -25,6 +25,7 @@ export default defineEventHandler(async (event) => {
 
     const hasLecturerFields =
       'headline' in bodyObj ||
+      'bio' in bodyObj ||
       'skills' in bodyObj ||
       'qualificationsText' in bodyObj ||
       'phone' in bodyObj ||

@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto'
-import { and, eq, like, ne, or } from 'drizzle-orm'
+import { and, eq, ne, or } from 'drizzle-orm'
 import { z } from 'zod'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
@@ -36,12 +36,7 @@ import {
 } from '../../shared/schemas/import-export'
 import { wikiArticleSchema } from '../../shared/schemas/support'
 import { nowUtcIso } from '../../shared/utils/dates'
-import {
-  DaoError,
-  importAuditLogRecords,
-  insertAuditLogInTx,
-  nextSequentialCode,
-} from './audit.dao'
+import { DaoError, importAuditLogRecords, insertAuditLogInTx } from './audit.dao'
 import type { DbOrTx, SessionActor } from './audit.dao'
 import {
   computeCourseSchedule,
@@ -50,6 +45,7 @@ import {
 } from './course-rules.dao'
 import { createCourseInTx } from './courses.dao'
 import { resolveOrCreateImportCompanyInTx } from './course-import.dao'
+import { generateTicketCodeInTx } from './support.dao'
 import { createTemplateInTx } from './templates.dao'
 
 interface UniversalImportResult {
@@ -122,15 +118,19 @@ function existingIdOrNull(
   return id && hasId(tx, table, id) ? id : null
 }
 
-function generateImportTicketCodeInTx(tx: DbOrTx, year = 2027): string {
-  const prefix = `SUP-${year}-`
-  const codes = tx
-    .select({ ticketCode: supportTickets.ticketCode })
-    .from(supportTickets)
-    .where(like(supportTickets.ticketCode, `${prefix}%`))
-    .all()
-    .map((r) => r.ticketCode)
-  return nextSequentialCode(codes, prefix)
+function resolveCourseIdByIdOrCodeInTx(
+  tx: DbOrTx,
+  courseId?: string | null,
+  courseCode?: string | null,
+): string | null {
+  const byId = existingIdOrNull(tx, courses, courseId)
+  if (byId) return byId
+  const code = courseCode?.trim()
+  if (!code) return null
+  return (
+    tx.select({ id: courses.id }).from(courses).where(eq(courses.courseCode, code)).get()?.id ??
+    null
+  )
 }
 
 function resolveAdminCompanyIdInTx(
@@ -327,6 +327,13 @@ function importLecturerItemsInTx(
         .where(eq(users.id, existing.id))
         .run()
     } else {
+      if (actor.role !== 'admin' && !isLecturerRole(targetRole)) {
+        throw new DaoError(
+          403,
+          'FORBIDDEN',
+          `Lecturer item #${i + 1}: Only admins may create management accounts`,
+        )
+      }
       lecturerId = pickId(tx, users, input.id?.trim() || null)
       tx.insert(users)
         .values({
@@ -525,7 +532,7 @@ function importInvoiceItemsInTx(
       )
     }
 
-    const resolvedCourseId = existingIdOrNull(tx, courses, item.courseId)
+    const resolvedCourseId = resolveCourseIdByIdOrCodeInTx(tx, item.courseId, item.courseCode)
     const resolvedFileId = existingIdOrNull(tx, files, item.fileId)
     if (resolvedFileId) {
       const fRow = tx
@@ -627,7 +634,7 @@ function importRatingItemsInTx(
     if (lecturerId === actor.id) {
       throw new DaoError(403, 'FORBIDDEN', `Rating item #${i + 1}: self-rating is not allowed`)
     }
-    const resolvedCourseId = existingIdOrNull(tx, courses, item.courseId)
+    const resolvedCourseId = resolveCourseIdByIdOrCodeInTx(tx, item.courseId, item.courseCode)
     let resolvedCompanyId =
       actor.role === 'company' ? actor.companyId : existingIdOrNull(tx, companies, item.companyId)
     if (resolvedCourseId) {
@@ -720,7 +727,7 @@ function importTicketItemsInTx(
     tx.insert(supportTickets)
       .values({
         id: ticketId,
-        ticketCode: rawCode && !codeExists ? rawCode : generateImportTicketCodeInTx(tx),
+        ticketCode: rawCode && !codeExists ? rawCode : generateTicketCodeInTx(tx),
         authorUserId: isMgmt
           ? (existingIdOrNull(tx, users, item.authorUserId) ?? actor.id)
           : actor.id,
@@ -778,6 +785,21 @@ function importLogItemsInTx(tx: DbOrTx, rawItems: unknown[], nowIso: string): nu
   return importAuditLogRecords(records, tx)
 }
 
+function normalizeSingleCourseEnvelope(raw: unknown): unknown {
+  if (!isPlainObject(raw)) return raw
+  if (typeof raw.entity === 'string' && raw.entity.trim().toLowerCase() === 'course') {
+    if (Array.isArray(raw.items) || raw.data !== undefined) {
+      return { ...raw, entity: 'courses' }
+    }
+    return {
+      schemaVersion: typeof raw.schemaVersion === 'string' ? raw.schemaVersion : 'luminovia.v1',
+      entity: 'courses',
+      items: [raw],
+    }
+  }
+  return raw
+}
+
 export function importEntityEnvelope(
   actor: SessionActor,
   rawPayload: unknown,
@@ -785,7 +807,7 @@ export function importEntityEnvelope(
 ): UniversalImportResult {
   const envelope = parseItem(
     universalEntityImportSchema,
-    rawPayload,
+    normalizeSingleCourseEnvelope(rawPayload),
     'INVALID_IMPORT_ENVELOPE',
     'Invalid import envelope',
   )

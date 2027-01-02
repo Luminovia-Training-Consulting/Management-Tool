@@ -640,6 +640,46 @@ const companyPerLecturer = computed<CompanyPerLecturer[]>(() =>
       </template>
     </PageHeroBanner>
 
+    <InfoDisclosureStrip
+      icon="i-lucide-scale"
+      :title="
+        locale === 'en'
+          ? 'Two-sided finance ledger & urgency tiers'
+          : 'Zweiseitige Finanzbuchhaltung & Dringlichkeitsstufen'
+      "
+      :summary="
+        locale === 'en'
+          ? 'Client AR billing vs. lecturer AP invoices, FX mismatch checks & accounting ZIP'
+          : 'Kundenabrechnung (AR) vs. Dozentenhonorare (AP), Abweichungsprüfung & Buchhaltungs-ZIP'
+      "
+      :items="[
+        {
+          icon: 'i-lucide-arrow-left-right',
+          label: locale === 'en' ? 'AR vs. AP Separation' : 'Trennung AR & AP',
+          text:
+            locale === 'en'
+              ? 'Client billing (Unbilled → Invoiced → Paid) is tracked independently from lecturer payout invoices.'
+              : 'Kundenrechnungen (Offen → Fakturiert → Bezahlt) werden getrennt von eingehenden Dozentenrechnungen geführt.',
+        },
+        {
+          icon: 'i-lucide-alert-triangle',
+          label: locale === 'en' ? 'Mismatch & FX Check' : 'Abweichungs- & Währungsprüfung',
+          text:
+            locale === 'en'
+              ? 'Invoices are compared against expected fees (including EUR/USD/AUD/CHF conversion tolerance).'
+              : 'Eingereichte Beträge werden automatisch mit dem vereinbarten Honorar bzw. Split-Anteil abgeglichen (inkl. FX-Toleranz).',
+        },
+        {
+          icon: 'i-lucide-calendar-clock',
+          label: locale === 'en' ? 'Urgency Tiers' : 'Fälligkeits-Dringlichkeit',
+          text:
+            locale === 'en'
+              ? 'Overdue (<0d), Immediate (≤1d), Very important (≤3d), Due soon (≤7d), and Important (≤14d).'
+              : 'Überfällig (<0 T), Sofort (≤1 T), Sehr wichtig (≤3 T), Bald fällig (≤7 T) und Wichtig (≤14 T).',
+        },
+      ]"
+    />
+
     <!-- Dual-Role Segmented Glass Switch -->
     <div
       v-if="isManagement && isDualLecturer"

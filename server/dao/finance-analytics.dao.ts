@@ -1,4 +1,4 @@
-import { and, eq, gte, inArray, isNull, lte, or } from 'drizzle-orm'
+import { and, eq, gte, inArray, lte, or } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
 import { companies, courses, courseSessions, invoices, ratings, users } from '../db/schema'
@@ -10,7 +10,12 @@ import {
   formatBerlinDate,
   STANDARD_WORKING_DAYS_PER_YEAR,
 } from '../../shared/utils/dates'
-import { computeAvgRating, convertMoneyCents } from '../../shared/utils/money'
+import {
+  computeAvgRating,
+  convertMoneyCents,
+  isCrossCurrencyAmountMismatch,
+} from '../../shared/utils/money'
+import { getCachedExchangeRates } from '../utils/fx-rates'
 import { isLecturerUserSql, safeJsonParse } from './audit.dao'
 import type { SessionActor } from './audit.dao'
 
@@ -24,7 +29,7 @@ const QUARTER_MONTHS = [
 const pct1 = (num: number, den: number) => (den > 0 ? Math.round((num / den) * 1000) / 10 : 0)
 const sumBy = <T>(items: T[], fn: (item: T) => number) => items.reduce((acc, it) => acc + fn(it), 0)
 const toEurCents = (cents: number, currency: CurrencyCode): number =>
-  convertMoneyCents(cents, currency, 'EUR')
+  convertMoneyCents(cents, currency, 'EUR', getCachedExchangeRates())
 
 function utilizationPct(taughtDays: number, yearSpan = 1): number {
   const denom = STANDARD_WORKING_DAYS_PER_YEAR * Math.max(1, yearSpan)
@@ -60,12 +65,20 @@ function invoiceMismatchCount(
   courseById: ReadonlyMap<string, CourseRow>,
 ): number {
   let count = 0
+  const rates = getCachedExchangeRates()
   for (const inv of invs) {
     if (inv.status === 'rejected' || !inv.courseId) continue
     const course = courseById.get(inv.courseId)
-    if (!course || inv.currency !== course.currency) continue
+    if (!course) continue
     const expected = resolveExpectedAmount(course, inv.lecturerId)
-    if (expected !== null && inv.amountCents !== expected) count += 1
+    if (expected === null) continue
+    if (inv.currency === course.currency) {
+      if (inv.amountCents !== expected) count += 1
+    } else if (
+      isCrossCurrencyAmountMismatch(inv.amountCents, inv.currency, expected, course.currency, rates)
+    ) {
+      count += 1
+    }
   }
   return count
 }
@@ -427,7 +440,11 @@ function buildAdminSummary(
 
   const totalProfitCents = totalRevenueCents - totalLecturerFeesCents
   const totalBillableDays = sumBy(billable, (c) => c.totalDays)
-  const completedBillable = billable.filter((c) => c.status === 'completed')
+  const completedBillable = billable.filter(
+    (c) =>
+      c.status === 'completed' ||
+      (c.status === 'cancelled' && c.cancellationBilling === 'billable'),
+  )
   const assignedBillable = billable.filter((c) => c.status === 'assigned')
   const realizedRevenueCents = sumBy(completedBillable, (c) =>
     toEurCents(c.companyPriceCents, c.currency),
@@ -492,8 +509,8 @@ function buildAdminSummary(
       .sort((a, b) => a.firstStartDate.localeCompare(b.firstStartDate))
       .slice(0, 8)
       .map(mapOp),
-    unbilledCompletedCourses: billable
-      .filter((c) => c.status === 'completed' && c.clientBillingStatus === 'unbilled')
+    unbilledCompletedCourses: completedBillable
+      .filter((c) => c.clientBillingStatus === 'unbilled')
       .slice(0, 10)
       .map(mapOp),
     perLecturer,
@@ -571,7 +588,7 @@ export function getFinanceSummary(
     const ownCourses = db
       .select()
       .from(courses)
-      .where(whereAll(and(courseOwnerFilter, isNull(courses.archivedAt)), courseYear))
+      .where(whereAll(courseOwnerFilter, courseYear))
       .all()
     const ownCourseIds = ownCourses.map((c) => c.id)
     const sessByCourse = new Map<
@@ -622,7 +639,7 @@ export function getFinanceSummary(
       .all()
       .map((r) => r.stars)
     const billable = ownCourses
-      .filter((c) => (c.status === 'assigned' || c.status === 'completed') && !c.archivedAt)
+      .filter((c) => c.status === 'assigned' || c.status === 'completed')
       .map((c) => ({ course: c, ...actorShareFor(c) }))
       .filter((e) => e.feeCents > 0 || e.days > 0 || e.course.lecturerId === actor.id)
     const taughtDays = sumBy(billable, (e) => e.days)
@@ -719,7 +736,10 @@ export function getFinanceSummary(
       perCurrency: Array.from(perCurrencyMap.values()),
       runningCourses: billable
         .filter(
-          (e) => e.course.firstStartDate <= todayBerlin && e.course.lastEndDate >= todayBerlin,
+          (e) =>
+            !e.course.archivedAt &&
+            e.course.firstStartDate <= todayBerlin &&
+            e.course.lastEndDate >= todayBerlin,
         )
         .slice(0, 6)
         .map(({ course: c, feeCents }) => ({
@@ -727,7 +747,7 @@ export function getFinanceSummary(
           lecturerFeeCents: feeCents,
         })),
       upcomingCourses: billable
-        .filter((e) => e.course.firstStartDate > todayBerlin)
+        .filter((e) => !e.course.archivedAt && e.course.firstStartDate > todayBerlin)
         .sort((a, b) => a.course.firstStartDate.localeCompare(b.course.firstStartDate))
         .slice(0, 6)
         .map(({ course: c, feeCents }) => ({

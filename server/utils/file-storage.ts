@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -48,7 +50,11 @@ export function buildCanonicalStoredPath(opts: {
   fileName: string
 }): string {
   const cat = sanitizeSegment(opts.category.toLowerCase())
-  const baseName = basename(opts.fileName.replaceAll('\\', '/')) || randomUUID()
+  const rawBase = basename(opts.fileName.replaceAll('\\', '/'))
+  const baseName =
+    !rawBase || rawBase === '.' || rawBase === '..'
+      ? randomUUID()
+      : rawBase.replaceAll(/[^a-zA-Z0-9._-]/g, '_') || randomUUID()
   if (opts.isLecturerOwner && LECTURER_FOLDER_CATEGORIES.has(cat)) {
     return `lecturers/${sanitizeSegment(opts.ownerUserId)}/${cat}/${baseName}`
   }
@@ -74,9 +80,36 @@ export function resolveSafeStoredFilePath(filesDir: string, storedName: string):
   return ensurePathInsideDir(filesDir, join(filesDir, normalized))
 }
 
+/**
+ * Resolves an existing file strictly inside filesDir, rejecting leaf and parent-directory symlinks.
+ */
+export function resolveVerifiedExistingFilePath(
+  filesDir: string,
+  storedName: string,
+): { fullPath: string; size: number } | null {
+  try {
+    const fullPath = resolveSafeStoredFilePath(filesDir, storedName)
+    if (!existsSync(fullPath)) return null
+    const lstat = lstatSync(fullPath)
+    if (!lstat.isFile()) return null
+    const realBase = realpathSync(filesDir)
+    const realTarget = realpathSync(fullPath)
+    ensurePathInsideDir(realBase, realTarget)
+    return { fullPath: realTarget, size: lstat.size }
+  } catch {
+    return null
+  }
+}
+
 export function writeStoredFile(filesDir: string, storedName: string, data: Uint8Array): string {
   const fullPath = resolveSafeStoredFilePath(filesDir, storedName)
   mkdirSync(dirname(fullPath), { recursive: true })
+  const realBase = realpathSync(filesDir)
+  const realParent = realpathSync(dirname(fullPath))
+  const prefix = realBase.endsWith(sep) ? realBase : `${realBase}${sep}`
+  if (realParent !== realBase && !realParent.startsWith(prefix)) {
+    throw new Error('Invalid file target directory')
+  }
   const tmpPath = `${fullPath}.${randomUUID()}.tmp`
   try {
     writeFileSync(tmpPath, data)

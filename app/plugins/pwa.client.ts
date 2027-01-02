@@ -64,9 +64,9 @@ export default defineNuxtPlugin(() => {
     isInstalled.value = true
   })
 
-  const { checkForUpdate, handleSwActivatedVersion } = useAppUpdate()
+  const { commitHash, checkForUpdate, handleSwActivatedVersion } = useAppUpdate()
 
-  if ('serviceWorker' in navigator) {
+  if ('serviceWorker' in navigator && commitHash.value !== 'dev000') {
     navigator.serviceWorker.addEventListener('message', (event) => {
       const data = event.data as { type?: string; version?: unknown } | null
       if (data?.type === 'SW_ACTIVATED') {
@@ -86,7 +86,6 @@ export default defineNuxtPlugin(() => {
           if (!installing) return
           installing.addEventListener('statechange', () => {
             if (installing.state === 'installed' && navigator.serviceWorker.controller) {
-              installing.postMessage('SKIP_WAITING')
               void checkForUpdate({ force: true })
             }
           })

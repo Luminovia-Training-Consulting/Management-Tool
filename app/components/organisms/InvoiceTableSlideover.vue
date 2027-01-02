@@ -1,20 +1,12 @@
 <script setup lang="ts">
 import { SUPPORTED_CURRENCIES, euroToCentsSchema } from '#shared/schemas/common'
 import type { CurrencyCode } from '#shared/schemas/common'
-import type { InvoiceStatus } from '#shared/schemas/finance'
-import { daysBetweenBerlinDates, formatBerlinDate } from '#shared/utils/dates'
+import { computeInvoiceUrgency } from '#shared/schemas/finance'
+import type { InvoiceStatus, InvoiceUrgency } from '#shared/schemas/finance'
 import { centsToEuroInput } from '#shared/utils/money'
 import { formatApiError } from '~/utils/error'
 
-export type InvoiceUrgency =
-  | 'paid'
-  | 'overdue'
-  | 'immediate'
-  | 'very_important'
-  | 'due_soon'
-  | 'important'
-  | 'normal'
-  | 'rejected'
+export type { InvoiceUrgency }
 
 export interface InvoiceItem {
   id: string
@@ -110,14 +102,7 @@ function resolveUrgency(inv: InvoiceItem): InvoiceUrgency {
   if (inv.urgency && VALID_URGENCIES.has(inv.urgency as InvoiceUrgency)) {
     return inv.urgency as InvoiceUrgency
   }
-  if (!inv.dueDate) return 'normal'
-  const diff = daysBetweenBerlinDates(formatBerlinDate(), inv.dueDate)
-  if (diff < 0) return 'overdue'
-  if (diff <= 1) return 'immediate'
-  if (diff <= 3) return 'very_important'
-  if (diff <= 7) return 'due_soon'
-  if (diff <= 14) return 'important'
-  return 'normal'
+  return computeInvoiceUrgency(inv.status, inv.dueDate ?? null)
 }
 
 function urgencyMeta(inv: InvoiceItem): {
@@ -394,7 +379,7 @@ function statusTone(status: InvoiceStatus): 'yellow' | 'mint' | 'pink' | 'slate'
 
 <template>
   <div>
-    <div v-if="loading" class="tone-mint surface-bento space-y-2.5 rounded-3xl p-4">
+    <div v-if="loading" class="lum-card space-y-2.5 rounded-3xl p-4">
       <div v-for="n in 4" :key="n" class="shimmer-bar h-12 rounded-2xl" />
     </div>
 
@@ -410,7 +395,7 @@ function statusTone(status: InvoiceStatus): 'yellow' | 'mint' | 'pink' | 'slate'
       tabindex="0"
       role="region"
       :aria-label="t('nav.finance')"
-      class="lum-table-region tone-mint surface-bento rounded-3xl p-3 sm:p-4"
+      class="lum-table-region lum-card rounded-3xl p-3 sm:p-4"
     >
       <table class="w-full min-w-[760px] border-separate border-spacing-y-2.5 text-left text-sm">
         <thead>
@@ -509,7 +494,7 @@ function statusTone(status: InvoiceStatus): 'yellow' | 'mint' | 'pink' | 'slate'
               <div class="flex flex-col items-end gap-0.5">
                 <MoneyText :cents="inv.amountCents" :currency="inv.currency ?? 'EUR'" />
                 <span
-                  v-if="showManagementControls && inv.amountMismatch"
+                  v-if="inv.amountMismatch"
                   class="lum-pill-tone tone-peach rounded-full px-2 py-0.5 text-xs font-semibold whitespace-nowrap"
                 >
                   {{ locale === 'en' ? 'Mismatch' : 'Abweichung' }}
@@ -644,7 +629,7 @@ function statusTone(status: InvoiceStatus): 'yellow' | 'mint' | 'pink' | 'slate'
           </div>
 
           <UAlert
-            v-if="showManagementControls && selected.amountMismatch"
+            v-if="selected.amountMismatch"
             color="warning"
             variant="subtle"
             icon="i-lucide-alert-triangle"

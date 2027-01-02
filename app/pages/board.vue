@@ -243,6 +243,46 @@ function handleEdit() {
       </template>
     </PageHeroBanner>
 
+    <InfoDisclosureStrip
+      icon="i-lucide-sparkles"
+      :title="
+        locale === 'en'
+          ? 'How the Job Board & conflict check work'
+          : 'So funktionieren Stellenbörse & Konfliktprüfung'
+      "
+      :summary="
+        locale === 'en'
+          ? 'Instant claim vs. 1-click application, live overlap detection & payout privacy'
+          : 'Sofort-Übernahme vs. 1-Klick-Bewerbung, Überschneidungsprüfung & Honorarschutz'
+      "
+      :items="[
+        {
+          icon: 'i-lucide-zap',
+          label: locale === 'en' ? 'Instant Claim vs. Apply' : 'Sofort-Übernahme vs. Bewerbung',
+          text:
+            locale === 'en'
+              ? 'Open courses either assign immediately (atomic lock) or collect 1-click applications for management confirmation.'
+              : 'Offene Kurse werden je nach Modus sofort atomar zugewiesen oder über 1-Klick-Bewerbungen vom Management bestätigt.',
+        },
+        {
+          icon: 'i-lucide-calendar-x-2',
+          label: locale === 'en' ? 'Overlap & Blackout Check' : 'Termin- & Sperrzeitprüfung',
+          text:
+            locale === 'en'
+              ? 'Sessions are checked against existing assignments and your personal unavailable dates automatically.'
+              : 'Termine werden automatisch gegen bestehende Kurse und deine persönlichen Sperrzeiten im Kalender geprüft.',
+        },
+        {
+          icon: 'i-lucide-shield-check',
+          label: locale === 'en' ? 'Role-based Visibility' : 'Rollenbasierter Datenschutz',
+          text:
+            locale === 'en'
+              ? 'Lecturers only see their own fee; client pricing and margins remain strictly hidden at the API layer.'
+              : 'Dozenten sehen ausschließlich ihr eigenes Honorar; Kundenpreise und Margen werden bereits serverseitig entfernt.',
+        },
+      ]"
+    />
+
     <div
       v-if="isCompany"
       class="tone-blue surface-tile flex flex-col items-start justify-between gap-4 rounded-3xl p-6 sm:flex-row sm:items-center"

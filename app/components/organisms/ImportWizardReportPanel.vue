@@ -12,27 +12,40 @@ const emit = defineEmits<{
 
 const { locale } = useLocale()
 
+const outcomeFilter = ref<'all' | 'imported' | 'skipped' | 'failed'>('all')
+
+const filteredItems = computed(() =>
+  outcomeFilter.value === 'all'
+    ? props.report.items
+    : props.report.items.filter((item) => item.outcome === outcomeFilter.value),
+)
+
 function downloadReportJson() {
   const datePart = props.report.executedAt.slice(0, 10) || 'report'
   downloadJson(props.report, `luminovia-import-report-${datePart}.json`)
 }
 
-function outcomeTone(outcome: 'imported' | 'skipped' | 'failed'): string {
-  if (outcome === 'imported') return 'tone-mint'
-  if (outcome === 'skipped') return 'tone-yellow'
+function outcomeTone(item: ImportExecutionReportDto['items'][number]): string {
+  if (item.outcome === 'imported') return item.reasonCode ? 'tone-sky' : 'tone-mint'
+  if (item.outcome === 'skipped') return 'tone-yellow'
   return 'tone-pink'
 }
 
-function outcomeLabel(outcome: 'imported' | 'skipped' | 'failed'): string {
-  if (outcome === 'imported') return locale.value === 'en' ? '100% Imported' : '100% Importiert'
-  if (outcome === 'skipped') return locale.value === 'en' ? 'Skipped' : 'Übersprungen'
+function outcomeLabel(item: ImportExecutionReportDto['items'][number]): string {
+  if (item.outcome === 'imported') {
+    if (item.reasonCode) {
+      return locale.value === 'en' ? 'Imported (adjusted)' : 'Angepasst importiert'
+    }
+    return locale.value === 'en' ? '100% Imported' : '100% Importiert'
+  }
+  if (item.outcome === 'skipped') return locale.value === 'en' ? 'Skipped' : 'Übersprungen'
   return locale.value === 'en' ? 'Failed' : 'Fehlgeschlagen'
 }
 </script>
 
 <template>
   <section
-    class="tone-blue surface-bento space-y-4 rounded-3xl p-5"
+    class="lum-card space-y-4 rounded-3xl p-5"
     :aria-label="locale === 'en' ? 'Import execution report' : 'Import-Bericht'"
   >
     <div class="flex flex-wrap items-center justify-between gap-3">
@@ -79,24 +92,45 @@ function outcomeLabel(outcome: 'imported' | 'skipped' | 'failed'): string {
     </div>
 
     <div class="flex flex-wrap items-center gap-2">
-      <span
-        class="tone-mint lum-pill-tone font-mono-num inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold"
+      <button
+        type="button"
+        class="lum-glass-pill font-mono-num inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold"
+        :class="
+          outcomeFilter === 'all'
+            ? 'bg-[var(--lum-primary)] text-[var(--lum-primary-fg)] border-transparent'
+            : 'text-[var(--lum-fg)]'
+        "
+        @click="outcomeFilter = 'all'"
+      >
+        {{ locale === 'en' ? 'All' : 'Alle' }}: {{ report.summary.totalCandidates }}
+      </button>
+      <button
+        type="button"
+        class="tone-mint lum-pill-tone font-mono-num inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold"
+        :class="outcomeFilter === 'imported' ? 'ring-2 ring-[var(--tone-vivid)]/60' : ''"
+        @click="outcomeFilter = 'imported'"
       >
         <UIcon name="i-lucide-check-circle-2" class="size-3.5" aria-hidden="true" />
-        {{ locale === 'en' ? '100% Imported' : '100% Importiert' }}: {{ report.summary.imported }}
-      </span>
-      <span
-        class="tone-yellow lum-pill-tone font-mono-num inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold"
+        {{ locale === 'en' ? 'Imported' : 'Importiert' }}: {{ report.summary.imported }}
+      </button>
+      <button
+        type="button"
+        class="tone-yellow lum-pill-tone font-mono-num inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold"
+        :class="outcomeFilter === 'skipped' ? 'ring-2 ring-[var(--tone-vivid)]/60' : ''"
+        @click="outcomeFilter = 'skipped'"
       >
         <UIcon name="i-lucide-skip-forward" class="size-3.5" aria-hidden="true" />
         {{ locale === 'en' ? 'Skipped' : 'Übersprungen' }}: {{ report.summary.skipped }}
-      </span>
-      <span
-        class="tone-pink lum-pill-tone font-mono-num inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold"
+      </button>
+      <button
+        type="button"
+        class="tone-pink lum-pill-tone font-mono-num inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold"
+        :class="outcomeFilter === 'failed' ? 'ring-2 ring-[var(--tone-vivid)]/60' : ''"
+        @click="outcomeFilter = 'failed'"
       >
         <UIcon name="i-lucide-x-circle" class="size-3.5" aria-hidden="true" />
         {{ locale === 'en' ? 'Failed' : 'Fehlgeschlagen' }}: {{ report.summary.failed }}
-      </span>
+      </button>
       <span
         v-if="report.summary.createdCompanies > 0"
         class="tone-peach lum-pill-tone font-mono-num inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold"
@@ -145,7 +179,7 @@ function outcomeLabel(outcome: 'imported' | 'skipped' | 'failed'): string {
 
     <div class="lum-scrollbar max-h-72 space-y-1.5 overflow-y-auto pr-1">
       <div
-        v-for="item in report.items"
+        v-for="item in filteredItems"
         :key="`${item.clientKey}-${item.outcome}-${item.reasonCode ?? ''}`"
         class="lum-subtile flex flex-wrap items-start justify-between gap-2 rounded-2xl px-3.5 py-2.5 text-xs"
       >
@@ -164,10 +198,10 @@ function outcomeLabel(outcome: 'imported' | 'skipped' | 'failed'): string {
           </p>
         </div>
         <span
-          :class="outcomeTone(item.outcome)"
+          :class="outcomeTone(item)"
           class="lum-pill-tone shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold"
         >
-          {{ outcomeLabel(item.outcome) }}
+          {{ outcomeLabel(item) }}
         </span>
       </div>
     </div>

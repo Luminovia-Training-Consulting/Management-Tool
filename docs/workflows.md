@@ -1,6 +1,6 @@
 # End-to-End Operational Workflows
 
-Dieses Dokument beschreibt den vollständigen operativen Lebenszyklus im **Luminovia Management Tool 2027** – von den 4 Rollen (inkl. Dual-Role), Dozenten-Freischaltung, Werktags-Generator und Themen-Labels über Vergabemodi (`instant` / `apply`), Skill-Matching, Sperrzeiten, Vertretungen mit Honorar-Split, Post-Publish-Lock inkl. Diff-Alerts, Storno-Modi und 1-Klick-Durchführungsvermerk bis zum zweiseitigen Finanzbuch (AR/AP), Multi-Währung (`EUR`/`USD`/`AUD`/`CHF`), Monatsabschluss-ZIP und den **12 zweisprachigen Wiki-Artikeln**.
+Dieses Dokument beschreibt den vollständigen operativen Lebenszyklus im **Luminovia CMS** – von den 5 Rollen (`admin`, `manager`, `company`, `lecturer`, `senior_lecturer`, inkl. Dual-Role), Dozenten-Freischaltung, Werktags-Generator und Themen-Labels über Vergabemodi (`instant` / `apply`), Skill-Matching, Sperrzeiten, Vertretungen mit Honorar-Split, Post-Publish-Lock inkl. Diff-Alerts, Storno-Modi und 1-Klick-Durchführungsvermerk bis zum zweiseitigen Finanzbuch (AR/AP), Multi-Währung (`EUR`/`USD`/`AUD`/`CHF`), Monatsabschluss-ZIP und den **12 zweisprachigen Wiki-Artikeln**.
 
 ---
 
@@ -28,7 +28,7 @@ flowchart TD
 
 ---
 
-## 1. Die 4 Rollen (`admin`, `manager`, `company`, `lecturer`) & Dual-Role (`isLecturer`)
+## 1. Die 5 Rollen (`admin`, `manager`, `company`, `lecturer`, `senior_lecturer`) & Dual-Role (`isLecturer`)
 
 1. **`admin` vs. `manager` (`management`):**
    - Beide Rollen gehören zum operativen Management (`isManagementRole`) und sehen sämtliche Kurse, Preise, Dozentenhonorare, Margen (`marginCents`), den prozentualen Plattformanteil (`platformSharePercent`), interne Notizen, Audit-Logs und die Mail-Outbox. Sie verwalten Kurse, Vorlagen, Labels, Dozentenprofile, Vergütungsregeln, Buchungsfreigaben (`canBookCourses`), Rechnungsprüfungen, Ticket-Zuweisungen und Wiki-Artikel.
@@ -83,7 +83,7 @@ Die Fristen sind zentral in [`shared/utils/dates.ts`](../shared/utils/dates.ts) 
 | Aktion                          | Frist / Konstante                                                    | Regel                                                                                                                                                                   |
 | ------------------------------- | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Dozent sagt Kurs ab**         | **`14 Tage`** vor Kursstart (`LECTURER_CANCEL_MIN_DAYS_BEFORE = 14`) | Dozenten können zugewiesene Kurse nur bis mindestens 14 Kalendertage vor `firstStartDate` stornieren/freigeben (`409 CANCEL_DEADLINE_PASSED`).                          |
-| **Unternehmen löscht Kurs**     | **`7 Tage`** vor Kursstart (`COMPANY_DELETE_MIN_DAYS_BEFORE = 7`)    | Unternehmen können Nicht-Entwurfskurse nur bis mindestens 7 Kalendertage vor `firstStartDate` löschen (`409 DELETE_DEADLINE_PASSED`).                                   |
+| **Unternehmen löscht Kurs**     | Nur im Status **`draft`** (`POST_PUBLISH_LOCKED`)                    | Veröffentlichte/zugewiesene Kurse können von Unternehmen nicht mehr direkt gelöscht werden (`409 POST_PUBLISH_LOCKED`; Änderungen über `/api/change-requests`).         |
 | **Dozent ablehnen (& sperren)** | Jederzeit durch `management` / berechtigtes `company`                | Über `rejectLecturerSchema` mit optionaler Begründung (`reason`) und Schalter `blockLecturer: true`, der automatisch einen Eintrag in `company_lecturer_blocks` anlegt. |
 
 ---

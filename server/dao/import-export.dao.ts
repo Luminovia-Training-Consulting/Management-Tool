@@ -41,7 +41,8 @@ export function exportEntityData(
 
   switch (entity) {
     case 'courses': {
-      const courseFilters = ids && ids.length > 0 ? { ids } : undefined
+      const courseFilters =
+        ids && ids.length > 0 ? { ids, includeArchived: isMgmt } : { includeArchived: isMgmt }
       envelope = {
         schemaVersion: IMPORT_EXPORT_SCHEMA_VERSION,
         entity,
@@ -136,7 +137,7 @@ export function exportEntityData(
         schemaVersion: IMPORT_EXPORT_SCHEMA_VERSION,
         entity,
         exportedAt,
-        items: listTickets(actor, db),
+        items: listTickets(actor, db, true),
       }
       break
     }
@@ -154,7 +155,7 @@ export function exportEntityData(
         courses: listCourses(actor, { includeArchived: isMgmt }, db),
         finance: getFinanceSummary(actor, undefined, db),
         ratings: listRatings(actor, undefined, db),
-        tickets: listTickets(actor, db),
+        tickets: listTickets(actor, db, true),
         wiki: listWikiArticles(undefined, db),
       }
       if (isMgmt || actor.role === 'company') {

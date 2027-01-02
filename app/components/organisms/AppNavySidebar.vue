@@ -102,7 +102,7 @@ onBeforeUnmount(() => {
           <div class="font-display truncate text-sm leading-tight font-bold tracking-tight">
             {{ t('brand.name') }}
           </div>
-          <div class="truncate text-[10px] font-medium tracking-wide text-white/60">
+          <div class="truncate text-[11px] font-medium tracking-wide text-white/65">
             {{ t('brand.subtitle') }}
           </div>
         </div>
@@ -140,7 +140,7 @@ onBeforeUnmount(() => {
       <div v-for="group in visibleGroups" :key="group.labelKey">
         <div
           v-if="!collapsed"
-          class="mb-1 px-2 text-[10px] font-semibold tracking-[0.12em] text-white/55 uppercase"
+          class="mb-1 px-2 text-[11px] font-semibold tracking-[0.1em] text-white/60 uppercase"
         >
           {{ t(group.labelKey) }}
         </div>
@@ -169,8 +169,8 @@ onBeforeUnmount(() => {
                 class="grid size-6 shrink-0 place-items-center rounded-md transition-all duration-150"
                 :style="
                   isActive(item.to)
-                    ? 'color: #ffffff; background: color-mix(in oklab, var(--tone) 32%, rgba(255,255,255,0.08)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--tone) 52%, rgba(255,255,255,0.16));'
-                    : 'color: color-mix(in oklab, var(--tone) 78%, white); background: color-mix(in oklab, var(--tone) 18%, rgba(255,255,255,0.05)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--tone) 32%, rgba(255,255,255,0.08));'
+                    ? 'color: #ffffff; background: color-mix(in oklab, var(--tone) 30%, rgba(255,255,255,0.08)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--tone) 48%, rgba(255,255,255,0.16));'
+                    : 'color: rgba(226,232,240,0.82); background: rgba(255,255,255,0.05); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.08);'
                 "
                 aria-hidden="true"
               >
@@ -265,7 +265,7 @@ onBeforeUnmount(() => {
               <div class="font-display truncate text-sm leading-tight font-bold tracking-tight">
                 {{ t('brand.name') }}
               </div>
-              <div class="truncate text-[10px] font-medium text-white/60">
+              <div class="truncate text-[11px] font-medium text-white/65">
                 {{ t('brand.subtitle') }}
               </div>
             </div>
@@ -284,7 +284,7 @@ onBeforeUnmount(() => {
         <nav class="lum-scrollbar-dark relative z-10 flex-1 space-y-3 overflow-y-auto px-3 py-3">
           <div v-for="group in visibleGroups" :key="group.labelKey">
             <div
-              class="mb-1 px-2 text-[10px] font-semibold tracking-[0.12em] text-white/55 uppercase"
+              class="mb-1 px-2 text-[11px] font-semibold tracking-[0.1em] text-white/60 uppercase"
             >
               {{ t(group.labelKey) }}
             </div>
@@ -306,8 +306,8 @@ onBeforeUnmount(() => {
                     class="grid size-6 shrink-0 place-items-center rounded-md"
                     :style="
                       isActive(item.to)
-                        ? 'color: #ffffff; background: color-mix(in oklab, var(--tone) 32%, rgba(255,255,255,0.08)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--tone) 52%, rgba(255,255,255,0.16));'
-                        : 'color: color-mix(in oklab, var(--tone) 78%, white); background: color-mix(in oklab, var(--tone) 18%, rgba(255,255,255,0.05)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--tone) 32%, rgba(255,255,255,0.08));'
+                        ? 'color: #ffffff; background: color-mix(in oklab, var(--tone) 30%, rgba(255,255,255,0.08)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--tone) 48%, rgba(255,255,255,0.16));'
+                        : 'color: rgba(226,232,240,0.82); background: rgba(255,255,255,0.05); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.08);'
                     "
                     aria-hidden="true"
                   >

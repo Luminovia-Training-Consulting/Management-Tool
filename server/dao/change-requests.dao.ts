@@ -2,15 +2,15 @@ import { randomUUID } from 'node:crypto'
 import { and, eq } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import type { AppDatabase } from '../db/client'
-import { companies, companyLecturerBlocks, courses, courseSessions, users } from '../db/schema'
-import { readChangeRequestsFile, writeChangeRequestsFile } from '../utils/audit-file'
+import { companies, courses, courseSessions, users } from '../db/schema'
+import { readChangeRequestsFile, updateChangeRequestsStore } from '../utils/audit-file'
 import { isLecturerRole, isManagementRole } from '../../shared/schemas/common'
 import type {
   ChangeRequestDto,
   CreateChangeRequestInput,
   ResolveChangeRequestInput,
 } from '../../shared/schemas/courses'
-import { formatBerlinDate, nowUtcIso } from '../../shared/utils/dates'
+import { nowUtcIso } from '../../shared/utils/dates'
 import {
   DaoError,
   enqueueEmailInTx,
@@ -21,7 +21,7 @@ import {
   requireManagement,
 } from './audit.dao'
 import type { SessionActor } from './audit.dao'
-import { cleanupBlockedLecturerForCompanyInTx } from './cascade-cleanup.dao'
+import { insertCompanyBlockAndCleanupInTx } from './company-blocks.dao'
 import {
   computeCoursePublicDiff,
   computeCourseSchedule,
@@ -32,8 +32,6 @@ import {
 } from './course-rules.dao'
 
 const readAll = (db: AppDatabase) => readChangeRequestsFile<ChangeRequestDto>(db)
-const writeAll = (db: AppDatabase, items: ChangeRequestDto[]) =>
-  writeChangeRequestsFile<ChangeRequestDto>(db, items)
 
 export function purgeChangeRequestsForScope(
   scope: {
@@ -46,20 +44,55 @@ export function purgeChangeRequestsForScope(
 ): number {
   const courseIdSet = scope.courseIds?.length ? new Set(scope.courseIds) : null
   if (!scope.companyId && !scope.courseId && !courseIdSet && !scope.userId) return 0
-  const items = readAll(db)
-  if (items.length === 0) return 0
-  const remaining = items.filter((r) => {
-    if (scope.companyId && r.companyId === scope.companyId) return false
-    if (scope.courseId && r.courseId === scope.courseId) return false
-    if (courseIdSet && r.courseId && courseIdSet.has(r.courseId)) return false
-    if (scope.userId && (r.requestedByUserId === scope.userId || r.lecturerId === scope.userId)) {
-      return false
-    }
-    return true
+  return updateChangeRequestsStore<ChangeRequestDto, number>(db, (items) => {
+    if (items.length === 0) return { items, result: 0 }
+    const remaining = items.filter((r) => {
+      if (scope.companyId && r.companyId === scope.companyId) return false
+      if (scope.courseId && r.courseId === scope.courseId) return false
+      if (courseIdSet && r.courseId && courseIdSet.has(r.courseId)) return false
+      if (scope.userId && (r.requestedByUserId === scope.userId || r.lecturerId === scope.userId)) {
+        return false
+      }
+      return true
+    })
+    return { items: remaining, result: items.length - remaining.length }
   })
-  const removed = items.length - remaining.length
-  if (removed > 0) writeAll(db, remaining)
-  return removed
+}
+
+export function purgeStaleResolvedChangeRequests(
+  nowIso = nowUtcIso(),
+  retentionDays = 30,
+  db: AppDatabase = getDb().db,
+): number {
+  const safeDays = Math.max(1, Math.floor(retentionDays))
+  const cutoffMs = Date.parse(nowIso) - safeDays * 86_400_000
+  if (!Number.isFinite(cutoffMs)) return 0
+  const existingCompanyIds = new Set(
+    db
+      .select({ id: companies.id })
+      .from(companies)
+      .all()
+      .map((c) => c.id),
+  )
+  const activeCourseIds = new Set(
+    db
+      .select({ id: courses.id, status: courses.status, archivedAt: courses.archivedAt })
+      .from(courses)
+      .all()
+      .filter((c) => !c.archivedAt && c.status !== 'completed' && c.status !== 'cancelled')
+      .map((c) => c.id),
+  )
+  return updateChangeRequestsStore<ChangeRequestDto, number>(db, (items) => {
+    if (items.length === 0) return { items, result: 0 }
+    const remaining = items.filter((r) => {
+      if (!existingCompanyIds.has(r.companyId)) return false
+      if (r.courseId && !activeCourseIds.has(r.courseId)) return false
+      const createdMs = Date.parse(r.createdAt)
+      if (!Number.isFinite(createdMs) || createdMs < cutoffMs) return false
+      return true
+    })
+    return { items: remaining, result: items.length - remaining.length }
+  })
 }
 
 const REQUEST_TYPE_LABELS: Record<ChangeRequestDto['requestType'], string> = {
@@ -93,37 +126,14 @@ export function createChangeRequest(
   }
   const companyId = actor.companyId
 
-  let snapshot: ChangeRequestDto[] = []
   const created = db.transaction(
     (tx) => {
       const company = tx.select().from(companies).where(eq(companies.id, companyId)).get()
       if (!company) throw new DaoError(404, 'COMPANY_NOT_FOUND', 'Company not found')
 
-      let courseRow:
-        | {
-            id: string
-            courseCode: string
-            title: string
-            companyId: string
-            lecturerId: string | null
-            status: string
-            archivedAt: string | null
-          }
-        | undefined
+      let courseRow: typeof courses.$inferSelect | undefined
       if (input.courseId) {
-        courseRow = tx
-          .select({
-            id: courses.id,
-            courseCode: courses.courseCode,
-            title: courses.title,
-            companyId: courses.companyId,
-            lecturerId: courses.lecturerId,
-            status: courses.status,
-            archivedAt: courses.archivedAt,
-          })
-          .from(courses)
-          .where(eq(courses.id, input.courseId))
-          .get()
+        courseRow = tx.select().from(courses).where(eq(courses.id, input.courseId)).get()
         if (!courseRow) throw new DaoError(404, 'COURSE_NOT_FOUND', 'Course not found')
         if (courseRow.companyId !== companyId) {
           throw new DaoError(403, 'FORBIDDEN', 'You can only request changes for your own courses')
@@ -135,16 +145,94 @@ export function createChangeRequest(
             'Für archivierte Kurse können keine Änderungsanträge gestellt werden.',
           )
         }
-        if (courseRow.status === 'completed' || courseRow.status === 'cancelled') {
+        if (
+          courseRow.status === 'draft' ||
+          courseRow.status === 'completed' ||
+          courseRow.status === 'cancelled'
+        ) {
           throw new DaoError(
             409,
             'INVALID_STATUS',
-            'Für abgeschlossene oder stornierte Kurse können keine Änderungsanträge gestellt werden.',
+            'Für Entwürfe, abgeschlossene oder stornierte Kurse können keine Änderungsanträge gestellt werden.',
           )
         }
       }
 
       const targetLecturerId = input.lecturerId ?? courseRow?.lecturerId ?? null
+      if (input.requestType === 'block_lecturer' && !targetLecturerId) {
+        throw new DaoError(
+          400,
+          'LECTURER_REQUIRED',
+          'Bitte wählen Sie einen Dozenten für den Sperrantrag aus.',
+        )
+      }
+      if (input.requestType === 'remove_lecturer') {
+        if (!courseRow || courseRow.status !== 'assigned' || !courseRow.lecturerId) {
+          throw new DaoError(
+            409,
+            'COURSE_NOT_ASSIGNED',
+            'Diesem Kurs ist aktuell kein Dozent zugewiesen.',
+          )
+        }
+        if (input.lecturerId && input.lecturerId !== courseRow.lecturerId) {
+          throw new DaoError(
+            409,
+            'LECTURER_MISMATCH',
+            'Der ausgewählte Dozent ist diesem Kurs nicht zugewiesen.',
+          )
+        }
+      }
+      if (input.requestType === 'update_course' && courseRow && input.patch) {
+        const beforeSessions = tx
+          .select()
+          .from(courseSessions)
+          .where(eq(courseSessions.courseId, courseRow.id))
+          .all()
+        const simulatedSessions =
+          input.patch.sessions && input.patch.sessions.length > 0
+            ? input.patch.sessions.map((s, idx) => ({
+                id: s.id ?? '',
+                courseId: courseRow!.id,
+                lecturerId: s.lecturerId ?? null,
+                startDate: s.startDate,
+                endDate: s.endDate,
+                startTime: s.startTime ?? '09:00',
+                endTime: s.endTime ?? '17:00',
+                label: s.label ?? '',
+                sortOrder: idx,
+              }))
+            : beforeSessions
+        const simulatedCourse = {
+          ...courseRow,
+          title: input.patch.title ?? courseRow.title,
+          description: input.patch.description ?? courseRow.description,
+          className: input.patch.className ?? courseRow.className,
+          accessType: input.patch.accessType ?? courseRow.accessType,
+          requiresExam: input.patch.requiresExam ?? courseRow.requiresExam,
+          requiresCertification:
+            input.patch.requiresCertification ?? courseRow.requiresCertification,
+          meetingLink:
+            input.patch.meetingLink !== undefined ? input.patch.meetingLink : courseRow.meetingLink,
+          credentialsProvided:
+            input.patch.credentialsProvided !== undefined
+              ? input.patch.credentialsProvided
+              : courseRow.credentialsProvided,
+        }
+        const diffs = computeCoursePublicDiff(
+          courseRow,
+          beforeSessions,
+          simulatedCourse,
+          simulatedSessions,
+        )
+        if (diffs.length === 0) {
+          throw new DaoError(
+            400,
+            'NO_CHANGES',
+            'Der Änderungsantrag enthält keine tatsächlichen Änderungen am Kurs.',
+          )
+        }
+      }
+
       let lecturerName: string | null = null
       if (targetLecturerId) {
         const lec = tx
@@ -156,8 +244,7 @@ export function createChangeRequest(
         lecturerName = lec.name
       }
 
-      snapshot = readAll(db)
-      const duplicate = snapshot.some(
+      const duplicate = readAll(db).some(
         (r) =>
           r.companyId === companyId &&
           r.courseId === (courseRow?.id ?? null) &&
@@ -242,7 +329,10 @@ export function createChangeRequest(
     { behavior: 'immediate' },
   )
 
-  writeAll(db, [created, ...snapshot])
+  updateChangeRequestsStore<ChangeRequestDto, void>(db, (items) => ({
+    items: [created, ...items],
+    result: undefined,
+  }))
   return created
 }
 
@@ -297,44 +387,42 @@ export function resolveChangeRequest(
             }
           }
         } else if (req.requestType === 'block_lecturer' && req.lecturerId) {
-          tx.insert(companyLecturerBlocks)
-            .values({
-              id: randomUUID(),
-              companyId: req.companyId,
-              lecturerId: req.lecturerId,
-              reason: req.reason,
-              createdByUserId: actor.id,
-              createdAt: nowIso,
-            })
-            .onConflictDoNothing()
-            .run()
-          const todayBerlin = formatBerlinDate()
-          const { reopenedCourses } = cleanupBlockedLecturerForCompanyInTx(
-            tx,
-            company,
-            req.companyId,
-            req.lecturerId,
-            todayBerlin,
-            nowIso,
-          )
           const lec = tx
-            .select({ email: users.email })
+            .select({ id: users.id, email: users.email })
             .from(users)
-            .where(eq(users.id, req.lecturerId))
+            .where(and(eq(users.id, req.lecturerId), isLecturerUserSql()))
             .get()
+          if (!lec) {
+            throw new DaoError(
+              404,
+              'LECTURER_NOT_FOUND',
+              'Der zu sperrende Dozent existiert nicht mehr.',
+            )
+          }
+          const { reopenedCourses } = insertCompanyBlockAndCleanupInTx(tx, {
+            company,
+            companyId: req.companyId,
+            lecturerId: req.lecturerId,
+            reason: req.reason,
+            createdByUserId: actor.id,
+            nowIso,
+          })
           for (const course of reopenedCourses) {
-            if (lec) {
-              enqueueEmailInTx(tx, {
-                to: lec.email,
-                subject: `[Luminovia] Kurszuweisung aufgehoben: ${course.title} (${course.courseCode})`,
-                text: `Ihre Zuweisung für den Kurs "${course.title}" (${course.courseCode}) wurde im Rahmen einer Sperre durch das Management aufgehoben.`,
-                nowIso,
-              })
-            }
+            enqueueEmailInTx(tx, {
+              to: lec.email,
+              subject: `[Luminovia] Kurszuweisung aufgehoben: ${course.title} (${course.courseCode})`,
+              text: `Ihre Zuweisung für den Kurs "${course.title}" (${course.courseCode}) wurde im Rahmen einer Sperre durch das Management aufgehoben.`,
+              nowIso,
+            })
           }
         } else if (req.requestType === 'cancel_course' && req.courseId) {
           const course = tx.select().from(courses).where(eq(courses.id, req.courseId)).get()
-          if (course && course.status !== 'completed' && course.status !== 'cancelled') {
+          if (
+            course &&
+            !course.archivedAt &&
+            course.status !== 'completed' &&
+            course.status !== 'cancelled'
+          ) {
             const prevLecturer = course.lecturerId
               ? tx
                   .select({ email: users.email })
@@ -370,7 +458,7 @@ export function resolveChangeRequest(
           }
         } else if (req.requestType === 'update_course' && req.courseId && req.patch) {
           const course = tx.select().from(courses).where(eq(courses.id, req.courseId)).get()
-          if (course) {
+          if (course && !course.archivedAt) {
             const p = req.patch
             const beforeSessions = tx
               .select()
@@ -503,11 +591,10 @@ export function resolveChangeRequest(
     { behavior: 'immediate' },
   )
 
-  // Remove resolved request from JSON store so transient entries never accumulate.
-  writeAll(
-    db,
-    items.filter((r) => r.id !== requestId),
-  )
+  updateChangeRequestsStore<ChangeRequestDto, void>(db, (current) => ({
+    items: current.filter((r) => r.id !== requestId),
+    result: undefined,
+  }))
   return { resolved: true, id: requestId, decision: input.decision, requestType: req.requestType }
 }
 
@@ -540,9 +627,9 @@ export function deleteChangeRequest(
     },
     { behavior: 'immediate' },
   )
-  writeAll(
-    db,
-    items.filter((r) => r.id !== requestId),
-  )
+  updateChangeRequestsStore<ChangeRequestDto, void>(db, (current) => ({
+    items: current.filter((r) => r.id !== requestId),
+    result: undefined,
+  }))
   return { deleted: true, id: requestId }
 }

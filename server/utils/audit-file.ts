@@ -1,11 +1,15 @@
 import { randomUUID } from 'node:crypto'
 import {
   appendFileSync,
+  closeSync,
   existsSync,
   mkdirSync,
+  openSync,
   readFileSync,
+  readSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -40,6 +44,8 @@ interface AuditFileStore {
   pruneOlderThan: (cutoffIso: string) => number
 }
 
+const MAX_AUDIT_ENTRIES = 25_000
+
 const storesByKey = new WeakMap<object, AuditFileStore>()
 const dbPathByKey = new WeakMap<object, string>()
 let defaultDbKey: object | null = null
@@ -48,6 +54,33 @@ function resolveAuditLogFilePath(dbPath: string): string | null {
   if (process.env.AUDIT_LOG_PATH) return resolve(process.env.AUDIT_LOG_PATH)
   if (dbPath === ':memory:') return null
   return resolve(join(dirname(dbPath), 'logs', 'audit.jsonl'))
+}
+
+function fileNeedsLeadingNewline(filePath: string): boolean {
+  if (!existsSync(filePath)) return false
+  let fd: number | null = null
+  try {
+    const size = statSync(filePath).size
+    if (size === 0) return false
+    fd = openSync(filePath, 'r')
+    const buf = Buffer.alloc(1)
+    readSync(fd, buf, 0, 1, size - 1)
+    return buf[0] !== 0x0a
+  } catch {
+    return false
+  } finally {
+    if (fd !== null) closeSync(fd)
+  }
+}
+
+function quarantineCorruptFile(filePath: string, error: unknown): void {
+  const backupPath = `${filePath}.corrupt-${Date.now()}`
+  try {
+    if (existsSync(filePath)) renameSync(filePath, backupPath)
+    console.warn(`[audit-file] Quarantined corrupt JSON file to ${backupPath}:`, error)
+  } catch (renameErr) {
+    console.error(`[audit-file] Failed to quarantine corrupt JSON file ${filePath}:`, renameErr)
+  }
 }
 
 function writeFileAtomic(filePath: string, payload: string): void {
@@ -136,7 +169,8 @@ function createStore(filePath: string | null): AuditFileStore {
         .join('')
       if (!lines) return
       mkdirSync(dirname(filePath), { recursive: true })
-      appendFileSync(filePath, lines, 'utf8')
+      const prefix = fileNeedsLeadingNewline(filePath) ? '\n' : ''
+      appendFileSync(filePath, `${prefix}${lines}`, 'utf8')
       return
     }
     let current = hasClear ? [] : readJsonlFile(filePath)
@@ -198,7 +232,7 @@ function createStore(filePath: string | null): AuditFileStore {
         stagedOps.push({ type: 'append', entry })
         return
       }
-      applyOps([{ type: 'append', entry }])
+      flushOpsResilient([{ type: 'append', entry }])
     },
     clear: () => {
       if (txDepth > 0) {
@@ -222,12 +256,10 @@ function createStore(filePath: string | null): AuditFileStore {
         const stagedIds = new Set<string>()
         const startIdx = stagedOps.findLastIndex((op) => op.type === 'clear')
         const effectiveBase = startIdx >= 0 ? [] : base
-        if (startIdx >= 0) {
-          for (let i = startIdx + 1; i < stagedOps.length; i += 1) {
-            const op = stagedOps[i]!
-            if (op.type === 'append') stagedIds.add(op.entry.id)
-            else if (op.type === 'upsert') for (const e of op.entries) stagedIds.add(e.id)
-          }
+        for (let i = startIdx + 1; i < stagedOps.length; i += 1) {
+          const op = stagedOps[i]!
+          if (op.type === 'append') stagedIds.add(op.entry.id)
+          else if (op.type === 'upsert') for (const e of op.entries) stagedIds.add(e.id)
         }
         const existingIds = new Set([...effectiveBase.map((e) => e.id), ...stagedIds])
         const fresh = entries.filter((e) => {
@@ -246,8 +278,20 @@ function createStore(filePath: string | null): AuditFileStore {
     },
     pruneOlderThan: (cutoffIso) => {
       if (txDepth > 0) return 0
+      const cutoffMs = Date.parse(cutoffIso)
+      if (!Number.isFinite(cutoffMs)) return 0
       const all = filePath === null ? [...memoryEntries] : readJsonlFile(filePath)
-      const kept = all.filter((entry) => entry.createdAt >= cutoffIso)
+      const valid = all.filter((entry) => {
+        const ts = Date.parse(entry.createdAt)
+        return Number.isFinite(ts) && ts >= cutoffMs
+      })
+      const kept =
+        valid.length > MAX_AUDIT_ENTRIES
+          ? valid
+              .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+              .slice(0, MAX_AUDIT_ENTRIES)
+              .reverse()
+          : valid
       const removed = all.length - kept.length
       if (removed === 0) return 0
       if (filePath === null) memoryEntries = kept
@@ -308,8 +352,12 @@ export function readChangeRequestsFile<T>(dbKey: object): T[] {
   if (!existsSync(filePath)) return []
   try {
     const parsed = JSON.parse(readFileSync(filePath, 'utf8'))
-    return Array.isArray(parsed) ? (parsed as T[]) : []
-  } catch {
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter(
+      (item): item is T => Boolean(item) && typeof item === 'object' && !Array.isArray(item),
+    )
+  } catch (error) {
+    quarantineCorruptFile(filePath, error)
     return []
   }
 }
@@ -326,6 +374,16 @@ export function writeChangeRequestsFile<T>(dbKey: object, items: T[]): void {
     return
   }
   writeFileAtomic(filePath, JSON.stringify(items, null, 2))
+}
+
+export function updateChangeRequestsStore<T, R>(
+  dbKey: object,
+  mutator: (current: T[]) => { items: T[]; result: R },
+): R {
+  const current = readChangeRequestsFile<T>(dbKey)
+  const { items, result } = mutator(current)
+  writeChangeRequestsFile(dbKey, items)
+  return result
 }
 
 export function clearChangeRequestsStore(dbKey: object): void {
@@ -361,15 +419,19 @@ export function readAccessRemindersMap(dbKey: object): Map<string, AccessReminde
         for (const item of parsed as AccessReminderRecord[]) {
           if (
             item &&
+            typeof item === 'object' &&
             typeof item.courseId === 'string' &&
-            typeof item.firstStartDate === 'string'
+            item.courseId.length > 0 &&
+            typeof item.firstStartDate === 'string' &&
+            typeof item.accessType === 'string' &&
+            typeof item.sentAt === 'string'
           ) {
             map.set(item.courseId, item)
           }
         }
       }
-    } catch {
-      // Resilient fallback: treat corrupted file as empty map
+    } catch (error) {
+      quarantineCorruptFile(filePath, error)
     }
   }
   accessReminderRamCache.set(dbKey, map)
